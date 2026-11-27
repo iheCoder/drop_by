@@ -3,7 +3,7 @@
 const usageWeekdays=['周日','周一','周二','周三','周四','周五','周六'];
 const usageGroups={member:'成员',purpose:'用途',matter:'事项'};
 const usagePurposes={chat:'日常交流',research:'研究与探索',personality:'人物整理',compact:'上下文压缩',search:'网页搜索',read_page:'网页读取',control:'指令理解',preferences:'偏好设置',model:'模型调用'};
-const usageOutcomes={invalid_response:'模型响应解析失败',incomplete:'模型未完成输出',tool_calls:'生成了工具调用',no_message:'未生成消息正文',generated_message:'生成了消息正文',released:'预留已释放',empty:'没有可用结果，本次免费'};
+const usageOutcomes={not_sent:'确认未发出，已释放预留',invalid_response:'模型响应解析失败',incomplete:'模型未完成输出',tool_calls:'生成了工具调用',no_message:'未生成消息正文',generated_message:'生成了消息正文',released:'预留已释放',empty:'没有可用结果，本次免费'};
 const usagePageSize=2;
 let usageView;
 
@@ -152,7 +152,7 @@ function usageBreakdown(view) {
 function usageRecord(row,daily,open) {
   const settled=row.status==='settled';
   const amount=settled ? usageMoney(row.cost_micros,row.cost_micros>=10000?3:undefined) : usageMoney(row.reserved_micros);
-  const status=settled ? usageOutcomes[row.outcome] || '已完成' : row.status==='running'?'处理中，额度暂时占用':'结果待核实，额度暂时占用';
+  const status=settled ? usageOutcomes[row.outcome] || '已完成' : row.status==='running'?'处理中，额度暂时占用':'用量未知，按原估价暂占预算';
   const kind=usagePurposes[row.purpose] || '模型调用';
   const owner=usageIdentity(row,'member')[1], matter=usageMatterName(row);
   const time=(daily?'':usageDateLabel(row.day)+' ')+row.started_at.slice(11,16);
@@ -164,7 +164,7 @@ function usageRecord(row,daily,open) {
   return `<details class="usage-record" data-record="${row.id}" ${open?'open':''}><summary>${usageAvatar(row.member_id)}
     <span class="usage-record-label"><strong>${kind}${settled?'':` <span class="usage-pending">· ${row.status==='running'?'处理中':'待核实'}</span>`}</strong><small>${escapeHTML(time+' · '+owner+' · '+matter)}</small></span>
     <b>${amount}</b>${icon('chevron-down')}</summary>
-    <div class="usage-record-body"><dl><div><dt>模型 / 工具</dt><dd>${escapeHTML(row.model)}</dd></div>${row.provider?`<div><dt>接入点</dt><dd>${escapeHTML(row.provider)}</dd></div>`:''}<div><dt>用量</dt><dd>${usage}</dd></div><div><dt>结果</dt><dd>${status}</dd></div>
+    <div class="usage-record-body"><dl><div><dt>模型 / 工具</dt><dd>${escapeHTML(row.model)}</dd></div>${row.provider?`<div><dt>接入点</dt><dd>${escapeHTML(row.provider)}</dd></div>`:''}<div><dt>用量</dt><dd>${usage}</dd></div><div><dt>结果</dt><dd>${status}</dd></div>${row.failure_reason?`<div><dt>原因</dt><dd>${escapeHTML(row.failure_reason)}</dd></div>`:''}
     ${row.autonomous?'<div><dt>来源</dt><dd>成员自主行动</dd></div>':''}</dl>${link}</div></details>`;
 }
 function usageHistory(report,ascending) {

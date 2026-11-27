@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -34,11 +35,17 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 			if ctx.Err() != nil {
 				failure = ctx.Err()
 			} else {
-				status := 0
 				if response != nil {
-					status = response.StatusCode
+					var data []byte
+					if response.Body != nil {
+						data, _ = io.ReadAll(response.Body)
+						response.Body.Close()
+					}
+					failure = upstream.HTTPRejection(response, data, m.APIKey)
+				} else {
+					// 握手尚未成功，不可能已经写出 response.create。
+					failure = &upstream.Failure{Stage: "建立 Responses WebSocket 失败", Cause: failure, NotSent: true, Temporary: true}
 				}
-				failure = &upstream.Failure{Stage: "建立 Responses WebSocket 失败", Status: status, Temporary: status == 0 || status == 408 || status == 429 || status >= 500}
 			}
 		}
 		hooks.Connection(attempt, failure)
@@ -67,22 +74,32 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 	defer func() {
 		if completed == nil {
 			out.Raw = strings.Join(transcript, "\n")
-			_ = call.Complete(out, err)
+			if e := call.Complete(out, err); e != nil {
+				err = e
+			}
 		}
 		call.Close()
 		if queuedCall != nil {
+			if err != nil {
+				if e := queuedCall.Complete(model.Result{}, fmt.Errorf("续接结果未知：%v", err)); e != nil {
+					err = e
+				}
+			}
 			queuedCall.Close()
 		}
 	}()
+	if err = call.Sending(); err != nil {
+		return out, err
+	}
 	if err = wsjson.Write(ctx, conn, request); err != nil {
 		return out, err
 	}
 	call.Start(string(sentBody), "")
 
 	type event struct {
-		Type     string                `json:"type"`
-		Response responseEnvelope      `json:"response"`
-		Error    struct{ Code string } `json:"error"`
+		Type     string           `json:"type"`
+		Response responseEnvelope `json:"response"`
+		Error    responseError    `json:"error"`
 	}
 	type received struct {
 		Event event
@@ -139,6 +156,9 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 		}
 		queued = batch
 		body := map[string]any{"type": "response.steer", "previous_response_id": responseID, "input": "真人追加的消息：" + asJSON(batch)}
+		if err = queuedCall.Sending(); err != nil {
+			return err
+		}
 		err = wsjson.Write(ctx, conn, body)
 		steerStep = hooks.SendUpdate(asJSON(body), err)
 		if err == nil {
@@ -164,7 +184,7 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 				transcript = append(transcript, got.Raw)
 			}
 			if got.Err != nil {
-				return out, &upstream.Failure{Stage: "Responses WebSocket 中断，未读消息保留", Cause: got.Err, Temporary: ctx.Err() == nil}
+				return out, &upstream.Failure{Stage: "Responses WebSocket 中断，未读消息保留", Cause: got.Err, Temporary: false}
 			}
 			ev := got.Event
 			switch ev.Type {
@@ -202,6 +222,9 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 				if invalid {
 					resultErr = model.IncompleteError(result.IncompleteReason)
 				}
+				if result.DecodeError != nil {
+					resultErr = result.DecodeError
+				}
 				completed = &result
 				if err := call.Complete(result, resultErr); err != nil {
 					return out, err
@@ -232,7 +255,16 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 					return *completed, nil
 				}
 			case "response.failed", "error":
-				return out, fmt.Errorf("Responses WebSocket 返回失败：%s", ev.Error.Code)
+				m.applyEnvelopeUsage(&out, ev.Response, m.cache)
+				detail := ev.Error
+				if ev.Response.Error.Code != "" {
+					detail = ev.Response.Error
+				}
+				failure := upstream.Rejection(0, detail.Code, detail.Type, detail.Message, 0)
+				if active || len(ev.Response.Output) > 0 {
+					failure.Free = false
+				} // 已开始的响应可能产生用量。
+				return out, failure
 			}
 		}
 	}

@@ -98,7 +98,11 @@ type steeringBill struct {
 	call    usageReservation
 	step    string
 	reserve int64
+	failed  bool
+	reason  string
 }
+
+func (b *steeringBill) Sending() error { return b.model.Store.sending(b.call) }
 
 func (b *steeringBill) Start(body, parent string) {
 	b.step = beginModelAttempt(b.ctx, b.model.Model, body, 1, "", parent)
@@ -113,14 +117,20 @@ func (b *steeringBill) Complete(result model.Result, failure error) (err error) 
 		}
 		finishModelAttempt(b.ctx, b.step, result, failure, settled, actual, b.reserve, b.call, b.model.apiKey)
 	}()
-	if result.Usage.InputTokens+result.Usage.OutputTokens == 0 {
+	b.failed = failure != nil
+	b.reason = scrub(modelFailureReason(result, failure), b.model.apiKey)
+	if result.CostError != nil {
+		b.reason = result.CostError.Error()
+		return result.CostError
+	}
+	if !result.HasUsage {
+		if failure != nil {
+			return b.model.releaseUnsent(b.call, failure)
+		}
 		return nil
 	}
-	actual, err = result.CostMicros, result.CostError
-	if err != nil {
-		return err
-	}
-	if err := b.model.Store.settleCall(b.call, actual, result.Usage, usageOutcome(b.ctx, result)); err != nil {
+	actual = result.CostMicros
+	if err := b.model.Store.recordReceipt(b.call, usageReceipt{actual, result.Usage, usageOutcome(b.ctx, result)}, b.reason); err != nil {
 		return &modelAccountingError{err}
 	}
 	settled = true
@@ -132,5 +142,5 @@ func (b *steeringBill) Release() error {
 }
 
 func (b *steeringBill) Close() {
-	b.model.Store.finishUsageCall(b.call)
+	b.model.Store.finishUsageCall(b.call, b.reason, b.failed)
 }

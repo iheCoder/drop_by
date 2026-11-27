@@ -115,11 +115,14 @@ func (m *Client) Generate(ctx context.Context, payload []byte) (result model.Res
 		UsageMetadata *usageMetadata
 	}
 	if err = upstream.PostJSONWithAPIKey(ctx, m.HTTP, m.endpoint("generateContent"), apiKeyHeader, m.APIKey, payload, &out, &result.Raw); err != nil {
+		m.Price.applyUsage(&result, out.UsageMetadata)
 		var failure *upstream.Failure
 		if errors.As(err, &failure) && failure.Status == http.StatusBadRequest {
 			detail := strings.ToLower(failure.Detail)
 			if strings.Contains(detail, "the input token count exceeds the maximum number of tokens allowed") ||
 				(strings.Contains(detail, "the input token count") && strings.Contains(detail, "exceeds the maximum allowed")) {
+				// 供应商明确在输入容量检查时拒绝；后续缩小输入是另一笔请求。
+				failure.Free = true
 				return result, fmt.Errorf("%w：%w", model.ErrInputTooLarge, err)
 			}
 		}

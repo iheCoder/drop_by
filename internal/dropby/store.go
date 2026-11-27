@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 )
 
 type Store struct {
+	usageMu     sync.Mutex // 预留入账和登记处理者之间，扫描不能抢先接手。
+	activeUsage map[int64]bool
 	path        string
 	recallModel recallEncoderProcess
 	db          *sql.DB
@@ -54,7 +57,7 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, path: path, lock: lock, recallModel: newRecallEncoder(dir)}
+	s := &Store{activeUsage: make(map[int64]bool), db: db, path: path, lock: lock, recallModel: newRecallEncoder(dir)}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
@@ -123,6 +126,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.initPersonality(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.recoverUsageAtStartup(); err != nil {
 		db.Close()
 		return nil, err
 	}

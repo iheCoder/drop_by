@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -114,18 +115,23 @@ func (m *Client) Generate(ctx context.Context, payload []byte) (model.Result, er
 	var out responseEnvelope
 	var raw string
 	if err := upstream.PostJSON(ctx, m.HTTP, m.BaseURL+"/responses", m.APIKey, payload, &out, &raw); err != nil {
-		return model.Result{Raw: raw}, err
+		result := model.Result{Raw: raw}
+		m.applyEnvelopeUsage(&result, out, m.cache)
+		return result, err
 	}
 	result, err := m.decodeResponse(out)
 	result.Raw = raw
 	return result, err
 }
 
+type responseError struct{ Code, Type, Message string }
+
 type responseEnvelope struct {
+	Error             responseError     `json:"error"`
 	ID                string            `json:"id"`
 	Status            string            `json:"status"`
 	Output            []json.RawMessage `json:"output"`
-	Usage             responseUsage     `json:"usage"`
+	Usage             json.RawMessage   `json:"usage"`
 	CacheDiagnostic   json.RawMessage   `json:"prompt_cache_diagnostics"`
 	IncompleteDetails struct {
 		Reason string `json:"reason"`
@@ -135,7 +141,15 @@ type responseEnvelope struct {
 func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 	var err error
 	result := model.Result{ID: out.ID, CacheDiagnostic: out.CacheDiagnostic}
-	msg := model.ChatMessage{Role: "assistant", ResponseItems: out.Output, NativeSource: m.Source(), OutputTokens: out.Usage.OutputTokens}
+	m.applyEnvelopeUsage(&result, out, m.cache)
+	if out.Status == "failed" {
+		failure := upstream.Rejection(0, out.Error.Code, out.Error.Type, out.Error.Message, 0)
+		if len(out.Output) > 0 {
+			failure.Free = false
+		} // 已经产出内容，不能按执行前拒绝退款。
+		return result, failure
+	}
+	msg := model.ChatMessage{Role: "assistant", ResponseItems: out.Output, NativeSource: m.Source(), OutputTokens: result.Usage.OutputTokens}
 	finalText, unphasedText := "", ""
 	hasFinal := false
 	for _, rawItem := range out.Output {
@@ -145,7 +159,8 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 			Content                      []struct{ Type, Text string }
 		}
 		if err = json.Unmarshal(rawItem, &item); err != nil {
-			return result, err
+			result.DecodeError = fmt.Errorf("模型输出项目解析失败：%w", err)
+			return result, nil
 		}
 		switch item.Type {
 		case "message":
@@ -179,11 +194,22 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 	if result.Incomplete {
 		result.IncompleteReason = out.IncompleteDetails.Reason
 	}
-	// HTTP 和 WebSocket 都经过这里。缺少 TTL 细分时沿用本次请求的长缓存标记。
-	longCacheRequested := m.cache != nil && m.cache.longWrite
-	m.Price.applyUsage(&result, out.Usage, longCacheRequested)
-	if m.cache != nil {
-		m.cache.writeDetails = out.Usage.InputDetails.WriteDetails
-	}
 	return result, nil
+}
+
+func (m *Client) applyEnvelopeUsage(result *model.Result, out responseEnvelope, cache *cacheRequest) {
+	var counts struct {
+		Input  *int `json:"input_tokens"`
+		Output *int `json:"output_tokens"`
+	}
+	var usage responseUsage
+	if json.Unmarshal(out.Usage, &counts) != nil || counts.Input == nil || counts.Output == nil || json.Unmarshal(out.Usage, &usage) != nil {
+		return
+	}
+	longCacheRequested := cache != nil && cache.longWrite
+	m.Price.applyUsage(result, usage, longCacheRequested)
+	result.HasUsage = result.CostError == nil
+	if cache != nil {
+		cache.writeDetails = usage.InputDetails.WriteDetails
+	}
 }

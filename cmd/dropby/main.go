@@ -39,7 +39,7 @@ func run() error {
 		go obs.Serve()
 		defer obs.Close()
 	}
-	model := &dropby.HTTPModel{Config: c, Store: store, Client: &http.Client{Timeout: 4 * time.Minute}}
+	model := &dropby.HTTPModel{Config: c, Store: store, Client: &http.Client{Timeout: c.ModelRequestTimeout}}
 	engine := dropby.NewEngine(store, model, c)
 	engine.Observe = obs
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

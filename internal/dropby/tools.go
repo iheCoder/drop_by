@@ -565,13 +565,20 @@ func (t *Toolbox) webRequest(ctx context.Context, path string, body, out any) er
 		if err != nil {
 			return err
 		}
-		defer t.Store.finishUsageCall(call)
+		defer func() { t.Store.finishUsageCall(call, failureReason(err), err != nil) }()
+		if err = t.Store.sending(call); err != nil {
+			return err
+		}
 		err = requestJSON(ctx, &http.Client{Timeout: 45 * time.Second}, t.Config.SearchURL+"/"+path, t.Config.SearchKey, []byte(asJSON(body)), &response)
 		if err != nil {
 			var failure *requestFailure
-			// 收到供应商非成功状态可确认免费；断线或本地超时不能推断服务端结果。
-			if errors.As(err, &failure) && failure.Status != 0 {
-				if settleErr := t.Store.settleCall(call, 0, responseUsage{}, "released"); settleErr != nil {
+			// 网页调用也按发送与拒绝证据判零。普通 503 仍然未知。
+			if errors.As(err, &failure) && (failure.NotSent || failure.Free) {
+				outcome := "released"
+				if failure.NotSent {
+					outcome = "not_sent"
+				}
+				if settleErr := t.Store.recordReceipt(call, usageReceipt{Outcome: outcome}, failure.Error()); settleErr != nil {
 					return settleErr
 				}
 				released = true

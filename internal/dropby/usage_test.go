@@ -77,7 +77,10 @@ func TestUsageReportKeepsHistoryAndReconcilesPerRequest(t *testing.T) {
 	if u := weekly.Entries[0]; u.Purpose != "control" || u.MemberID != "" || u.ReservedMicros != 250 || u.Status != "running" {
 		t.Fatalf("会话共用判断仍在途: %+v", u)
 	}
-	s.finishUsageCall(pending)
+	if err := s.sending(pending); err != nil {
+		t.Fatal(err)
+	}
+	s.finishUsageCall(pending, "", true)
 	daily := read("day", oldDay)
 	if daily.End != week.AddDate(0, 0, 1).Format(usageDate) || len(daily.Entries) != 2 || daily.Entries[0].Status != "unknown" ||
 		daily.Entries[0].ReservedMicros != 250 || daily.Entries[0].CostMicros != 0 {
@@ -140,7 +143,10 @@ func TestCostScopeKeepsEstimateApartFromReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := reserve(own, nowAt, 5000)
-	s.finishUsageCall(held)
+	if err := s.sending(held); err != nil {
+		t.Fatal(err)
+	}
+	s.finishUsageCall(held, "", true)
 	reserve(usageCall{purpose: "research", provider: "Gemini", model: "gemini-4-hydrogen", member: m.ID, root: personal}, nowAt, 800)
 	unsent := reserve(own, nowAt, 900)
 	if err := s.settleCall(unsent, 0, responseUsage{}, "not_sent"); err != nil {
@@ -224,7 +230,11 @@ func TestUsageCallPreservesReservationDateAndRestartsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.reserveBudget(ctx, cfg, 400000, start, &call); err != nil {
+	pending, err := s.reserveBudget(ctx, cfg, 400000, start, &call)
+	if err == nil {
+		err = s.sending(pending)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.reserveBudget(ctx, cfg, 650000, start, &call); !errors.Is(err, ErrBudget) {

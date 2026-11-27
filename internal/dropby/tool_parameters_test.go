@@ -76,7 +76,8 @@ func TestWebParametersFullResultsRefreshAndBilling(t *testing.T) {
 	execute("search", map[string]any{"query": "empty"})
 	execute("search", map[string]any{"query": "empty"})
 	usage, _ := s.Usage()
-	if usage.CostMicros != 2*cfg.ToolCostMicros || usage.UnsettledMicros != 0 {
+	// 原始 400 没有不计费凭据，两次成功按次估算，另一笔暂占。
+	if usage.CostMicros-usage.UnsettledMicros != 2*cfg.ToolCostMicros || usage.UnsettledMicros != cfg.ToolCostMicros {
 		t.Fatalf("billing: %+v", usage)
 	}
 	before := calls
@@ -144,8 +145,9 @@ func TestWebRetryReleasesKnownFreeReservations(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls < 3 {
+			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(429)
-			fmt.Fprint(w, `{"error":{"message":"try later"}}`)
+			fmt.Fprint(w, `{"error":{"message":"try later","code":"rate_limit_exceeded"}}`)
 			return
 		}
 		fmt.Fprint(w, `{"results":[{"url":"https://example.com"}]}`)

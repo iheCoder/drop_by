@@ -91,7 +91,5 @@ func (p Price) applyUsage(result *model.Result, u responseUsage, longCacheReques
 	result.Usage.InputDetails.CachedTokens = u.InputDetails.CachedTokens
 	result.Usage.InputDetails.CacheWriteTokens = u.InputDetails.CacheWriteTokens
 	result.Usage.OutputDetails.ReasoningTokens = u.OutputDetails.ReasoningTokens
-	if u.InputTokens+u.OutputTokens > 0 {
-		result.CostMicros, result.CostError = p.costMicros(u, longCacheRequested)
-	}
+	result.CostMicros, result.CostError = p.costMicros(u, longCacheRequested)
 }

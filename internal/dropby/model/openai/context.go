@@ -48,15 +48,16 @@ func (m *Client) CompactBody(raw []byte) ([]byte, error) {
 func (m *Client) Compact(ctx context.Context, payload []byte) (result model.Result, err error) {
 	var out responseEnvelope
 	if err = upstream.PostJSON(ctx, m.HTTP, m.BaseURL+"/responses/compact", m.APIKey, payload, &out, &result.Raw); err != nil {
+		m.applyEnvelopeUsage(&result, out, nil)
 		return result, err
 	}
-	m.Price.applyUsage(&result, out.Usage, false)
+	m.applyEnvelopeUsage(&result, out, nil)
 	for _, item := range out.Output {
 		var value struct {
 			Type string `json:"type"`
 		}
 		if json.Unmarshal(item, &value) == nil && value.Type == "compaction" {
-			result.Message = model.ChatMessage{Role: "user", ResponseItems: out.Output, OutputTokens: out.Usage.OutputTokens, NativeSource: m.Source()}
+			result.Message = model.ChatMessage{Role: "user", ResponseItems: out.Output, OutputTokens: result.Usage.OutputTokens, NativeSource: m.Source()}
 			break
 		}
 	}

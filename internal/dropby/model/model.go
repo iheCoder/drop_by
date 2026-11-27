@@ -46,6 +46,7 @@ type ToolFunction struct {
 type Result struct {
 	ID               string
 	Message          ChatMessage
+	HasUsage         bool // 供应商给出完整且可信的用量，显式零也有意义。
 	Usage            Tokens
 	CostMicros       int64 // 按供应商模型费率估算，账本可直接结算。
 	CostError        error // 用量有矛盾时保留预留，同时保留响应原文。
@@ -98,6 +99,7 @@ type SteeringInput struct {
 }
 
 type SteeringCall interface {
+	Sending() error
 	Start(body, parent string)
 	Complete(Result, error) error
 	Release() error

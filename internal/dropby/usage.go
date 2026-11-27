@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"net/http"
 	"time"
 )
@@ -17,17 +16,18 @@ const settleDailyUsage = `UPDATE usage SET cost_micros=max(0,cost_micros-?+?),
 // 用途来自已有的调用节点。成员、会话与事项是独立维度，独立的系统判断可以没有成员。
 type usageCall struct {
 	purpose, provider, model string
-	member, room, root       string
+	member, room, root, work string
 }
 
 type usageCallKey struct{}
+type executingWorkKey struct{}
 
 func withUsageCall(ctx context.Context, call usageCall) context.Context {
 	return context.WithValue(ctx, usageCallKey{}, call)
 }
 
 func workUsage(purpose, member string, c Conversation, w Work) usageCall {
-	return usageCall{purpose: purpose, member: member, room: c.ID, root: rootOf(w)}
+	return usageCall{purpose: purpose, member: member, room: c.ID, root: rootOf(w), work: w.ID}
 }
 
 type usageReservation struct {
@@ -36,8 +36,6 @@ type usageReservation struct {
 }
 
 func (s *Store) initUsageCalls() error {
-	// 旧账只有日汇总，保持原始粒度。上次进程退出前仍在途的请求现在无法核实，
-	// 只调整展示状态，保留它占用的额度与请求发生日期。
 	_, err := s.db.Exec(`
 CREATE TABLE IF NOT EXISTS usage_calls(
  id INTEGER PRIMARY KEY, day TEXT NOT NULL REFERENCES usage(day), started_at TEXT NOT NULL,
@@ -49,13 +47,37 @@ CREATE TABLE IF NOT EXISTS usage_calls(
  cached_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0, reasoning_tokens INTEGER
 );
 CREATE INDEX IF NOT EXISTS usage_calls_day ON usage_calls(day,id);
-UPDATE usage_calls SET status='unknown' WHERE status='running';`)
-	return err
+`)
+	if err != nil {
+		return err
+	}
+	// 没有发送阶段的旧行不具备退款证据。只有新插入的预发记录可以据此判零。
+	for _, column := range []string{"send_phase", "receipt", "failure_reason", "work_id", "work_attempt"} {
+		var exists bool
+		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_calls') WHERE name=?)`, column).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			definition := " TEXT NOT NULL DEFAULT ''"
+			if column == "work_attempt" {
+				definition = " INTEGER NOT NULL DEFAULT 0"
+			}
+			if _, err := s.db.Exec("ALTER TABLE usage_calls ADD COLUMN " + column + definition); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS usage_calls_work_attempt ON usage_calls(work_id,work_attempt,id) WHERE work_id!='';
+CREATE INDEX IF NOT EXISTS usage_calls_running ON usage_calls(id) WHERE status='running' OR (status='unknown' AND receipt!='')`); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func insertUsageCall(tx *sql.Tx, call usageCall, day string, at time.Time, reserved int64, autonomous bool) (int64, error) {
-	result, err := tx.Exec(`INSERT INTO usage_calls(day,started_at,purpose,provider,model,member_id,conversation_id,root_id,autonomous,reserved_micros)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, day, at.Format(time.RFC3339Nano), call.purpose, call.provider, call.model, call.member, call.room, call.root, autonomous, reserved)
+	result, err := tx.Exec(`INSERT INTO usage_calls(day,started_at,purpose,provider,model,member_id,conversation_id,root_id,autonomous,reserved_micros,send_phase,work_id,work_attempt)
+ VALUES(?,?,?,?,?,?,?,?,?,?,'prepared',?,coalesce((SELECT attempts FROM work WHERE id=?),0))`, day, at.Format(time.RFC3339Nano), call.purpose, call.provider, call.model, call.member, call.room, call.root, autonomous, reserved, call.work, call.work)
 	if err != nil {
 		return 0, err
 	}
@@ -64,6 +86,9 @@ func insertUsageCall(tx *sql.Tx, call usageCall, day string, at time.Time, reser
 
 func (s *Store) reserveCall(ctx context.Context, c Config, cost int64, provider, model, purpose string) (usageReservation, error) {
 	call, _ := ctx.Value(usageCallKey{}).(usageCall)
+	if owner, ok := ctx.Value(executingWorkKey{}).(string); ok {
+		call.work = owner
+	}
 	call.provider, call.model = provider, model
 	if purpose != "" {
 		call.purpose = purpose
@@ -71,50 +96,13 @@ func (s *Store) reserveCall(ctx context.Context, c Config, cost int64, provider,
 	if call.purpose == "" {
 		call.purpose = "model"
 	}
-	return s.reserveBudget(ctx, c, cost, time.Now(), &call)
-}
-
-// 请求已离开本地调用边界而缺少可结算的用量。标记结果待核实，不释放预留。
-func (s *Store) finishUsageCall(call usageReservation) {
-	if call.id == 0 {
-		return
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
+	r, err := s.reserveBudget(ctx, c, cost, time.Now(), &call)
+	if err == nil {
+		s.activeUsage[r.id] = true
 	}
-	if _, err := s.db.Exec(`UPDATE usage_calls SET status='unknown' WHERE id=? AND status='running'`, call.id); err != nil {
-		slog.Error("无法更新额度明细状态", "error", err)
-	}
-}
-
-func (s *Store) settleCall(call usageReservation, actual int64, usage responseUsage, outcome string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var day string
-	var reserved int64
-	var autonomous bool
-	// 按单笔凭据结算。重复回执既不增加 token，也不释放其他并发请求的预留。
-	err = tx.QueryRow(`SELECT day,reserved_micros,autonomous FROM usage_calls WHERE id=? AND status='running'`, call.id).
-		Scan(&day, &reserved, &autonomous)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var autoDelta int64
-	if autonomous {
-		autoDelta = actual - reserved
-	}
-	if _, err = tx.Exec(settleDailyUsage, reserved, actual, autoDelta, usage.InputTokens, usage.OutputTokens, reserved, day); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`UPDATE usage_calls SET status='settled',outcome=?,cost_micros=?,input_tokens=?,output_tokens=?,
- cached_tokens=?,cache_write_tokens=?,reasoning_tokens=? WHERE id=?`, outcome, actual, usage.InputTokens, usage.OutputTokens,
-		usage.InputDetails.CachedTokens, usage.InputDetails.CacheWriteTokens, usage.OutputDetails.ReasoningTokens, call.id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return r, err
 }
 
 type usageEntry struct {
@@ -133,6 +121,7 @@ type usageEntry struct {
 	Matter          string `json:"matter"`
 	Status          string `json:"status"`
 	Outcome         string `json:"outcome"`
+	FailureReason   string `json:"failure_reason,omitempty"`
 	Autonomous      bool   `json:"autonomous"`
 	CostMicros      int64  `json:"cost_micros"`
 	ReservedMicros  int64  `json:"reserved_micros"`
@@ -184,6 +173,14 @@ type costTotals struct {
 	ReasoningMissing int   `json:"reasoning_missing"`
 }
 
+type costIssue struct {
+	ID      int64  `json:"id"`
+	Status  string `json:"status"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason"`
+	Amount  int64  `json:"amount"`
+}
+
 type costPart struct {
 	Purpose        string `json:"purpose"`
 	Model          string `json:"model"`
@@ -214,6 +211,7 @@ type costPlace struct {
 }
 
 type costScope struct {
+	Issues       []costIssue `json:"issues,omitempty"`
 	Mode         string      `json:"mode"` // room、member、personal、activity、all
 	Attribution  string      `json:"attribution,omitempty"`
 	Period       string      `json:"period"`
@@ -289,7 +287,7 @@ func (s *Store) readUsageReport(ctx context.Context, start, end, today time.Time
 	// 提示词、搜索参数、工具正文、个人探索的私有指令或模型输出。
 	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.day,u.started_at,u.purpose,u.provider,u.model,u.member_id,
  coalesce(json_extract(m.data,'$.name'),''),u.conversation_id,coalesce(c.name,''),u.root_id,coalesce(root.kind,''),
- coalesce(substr(msg.body,1,72),''),u.status,u.outcome,u.autonomous,u.cost_micros,
+ coalesce(substr(msg.body,1,72),''),u.status,u.outcome,u.failure_reason,u.autonomous,u.cost_micros,
  CASE WHEN u.status='settled' THEN 0 ELSE u.reserved_micros END,
  u.input_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.reasoning_tokens
  FROM usage_calls u LEFT JOIN members m ON m.id=u.member_id
@@ -305,7 +303,7 @@ func (s *Store) readUsageReport(ctx context.Context, start, end, today time.Time
 	for rows.Next() {
 		var u usageEntry
 		if err = rows.Scan(&u.ID, &u.Day, &u.StartedAt, &u.Purpose, &u.Provider, &u.Model, &u.MemberID, &u.MemberName,
-			&u.ConversationID, &u.Conversation, &u.RootID, &u.RootKind, &u.Matter, &u.Status, &u.Outcome, &u.Autonomous,
+			&u.ConversationID, &u.Conversation, &u.RootID, &u.RootKind, &u.Matter, &u.Status, &u.Outcome, &u.FailureReason, &u.Autonomous,
 			&u.CostMicros, &u.ReservedMicros, &u.InputTokens, &u.OutputTokens, &u.CachedTokens, &u.CacheWrite, &u.ReasoningTokens); err != nil {
 			return report, err
 		}
@@ -408,7 +406,12 @@ func (a *API) usageScope(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Store) readCostScope(ctx context.Context, q costQuery, today time.Time) (costScope, error) {
-	return queryCostScope(ctx, s.db, q, today)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return costScope{}, err
+	}
+	defer tx.Rollback()
+	return queryCostScope(ctx, tx, q, today)
 }
 
 func queryCostScope(ctx context.Context, db costDB, q costQuery, today time.Time) (costScope, error) {
@@ -481,6 +484,10 @@ func queryCostScope(ctx context.Context, db costDB, q costQuery, today time.Time
 			if report.Largest, err = costLargest(ctx, db, ownWhere, ownArgs); err != nil {
 				return costScope{}, err
 			}
+			report.Issues, err = costIssues(ctx, db, ownWhere, ownArgs)
+			if err != nil {
+				return costScope{}, err
+			}
 			report.Later, err = costPlaces(ctx, db, where+" AND root_id=? AND conversation_id<>?", append(append([]any{}, args...), q.Root, room), member)
 			if err != nil {
 				return costScope{}, err
@@ -503,6 +510,10 @@ func queryCostScope(ctx context.Context, db costDB, q costQuery, today time.Time
 			args = append(args, q.Member)
 		}
 		var err error
+		report.Issues, err = costIssues(ctx, db, where, args)
+		if err != nil {
+			return costScope{}, err
+		}
 		if report.Direct, err = costSum(ctx, db, where, args); err != nil {
 			return costScope{}, err
 		}
@@ -523,6 +534,23 @@ func queryCostScope(ctx context.Context, db costDB, q costQuery, today time.Time
 
 const costEstimate = `status='settled' AND outcome NOT IN ('not_sent','released')`
 
+func costIssues(ctx context.Context, db costDB, where string, args []any) ([]costIssue, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,status,outcome,failure_reason,CASE WHEN status='settled' THEN cost_micros ELSE reserved_micros END
+	FROM usage_calls`+where+` AND (status='running' OR status='unknown' OR failure_reason!='' OR outcome IN ('released','not_sent')) ORDER BY id DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var issues []costIssue
+	for rows.Next() {
+		var i costIssue
+		if err = rows.Scan(&i.ID, &i.Status, &i.Outcome, &i.Reason, &i.Amount); err != nil {
+			return nil, err
+		}
+		issues = append(issues, i)
+	}
+	return issues, rows.Err()
+}
 func costSum(ctx context.Context, db costDB, where string, args []any) (costTotals, error) {
 	var t costTotals
 	err := db.QueryRowContext(ctx, `SELECT
@@ -678,15 +706,4 @@ func costLegacy(ctx context.Context, db costDB, start, end string) (string, int,
 		return "", 0, 0, 0, nil
 	}
 	return "同一时间里还有只记在日汇总、无法归到会话或活动的费用。它们没有算进上面的数字，也没有当成零。", calls, cost, hold, nil
-}
-
-// 可证明没有发出的请求结算为零；超时/断线但发送结果不明仍保留 unknown。
-func (m *HTTPModel) releaseUnsent(call usageReservation, err error) error {
-	var failure *requestFailure
-	if errors.As(err, &failure) && failure.NotSent {
-		if e := m.Store.settleCall(call, 0, responseUsage{}, "not_sent"); e != nil {
-			return &modelAccountingError{e}
-		}
-	}
-	return nil
 }

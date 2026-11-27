@@ -37,6 +37,10 @@ func billing(err error, settled, released bool, actual, reserved int64) (status 
 	if errors.As(err, &failure) && failure.NotSent {
 		return "none", nil, nil
 	}
+	if errors.As(err, &failure) && failure.Free {
+		zero := int64(0)
+		return "released", &zero, nil
+	}
 	if reserved > 0 {
 		v := reserved
 		return "unknown", nil, &v
@@ -113,6 +117,12 @@ func finishModelAttempt(ctx context.Context, id string, response modelResult, er
 		summary = scrub(err.Error(), secret)
 	} else if err != nil {
 		output += "\n" + err.Error()
+	}
+	if err != nil {
+		summary = scrub(err.Error(), secret)
+	}
+	if response.Incomplete {
+		summary = response.IncompleteReason
 	}
 	costStatus, cost, hold := billing(err, settled, false, actual, heldMicros(call, reserved))
 	note(ctx, observe.Step{

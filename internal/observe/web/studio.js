@@ -1,4 +1,4 @@
-import { display } from "./studio-data.js?v=3";
+import { display } from "./studio-data.js?v=4";
 
 
 const M = display;
@@ -400,7 +400,7 @@ function moneyParts(bag) {
   return [
     bag.estimate_micros ? M.money(bag.estimate_micros) + " 用量估算" : "",
     bag.running_micros ? "进行中 " + M.money(bag.running_micros) : "",
-    bag.unverified_micros ? "预留 " + M.money(bag.unverified_micros) : ""
+    bag.unverified_micros ? "用量未知，暂占 " + M.money(bag.unverified_micros) : ""
   ].filter(Boolean).join(" · ");
 }
 function activityMoney(work) {
@@ -480,7 +480,7 @@ function costSummary(step) {
   if (step.costKind === "budget" || step.costKind === "not_sent") return "未发送";
   if (step.costKind === "released") return "不另计";
   if (step.costKind === "running" && step.reserve) return "进行中 " + M.money(step.reserve);
-  if (step.reserve) return "预留 " + M.money(step.reserve) + "，还没有回执";
+  if (step.reserve) return "用量未知，暂占 " + M.money(step.reserve);
   if (step.costStatus === "unknown") return "金额待确认";
   if (!step.price) return M.priceLabel(step);
   const bill = billOf(step);
@@ -1095,14 +1095,20 @@ function headerTotals(items) {
   const direct = source.account?.direct;
   if (!direct) return "";
   const running = direct.running_micros ? `<p class="hold"><small>进行中</small><strong>${M.money(direct.running_micros)}</strong></p>` : "";
-  const waiting = direct.unverified_micros ? `<p class="hold"><small>待核实</small><strong>${M.money(direct.unverified_micros)}</strong></p>` : "";
+  const waiting = direct.unverified_micros ? `<p class="hold"><small>用量未知，暂占</small><strong>${M.money(direct.unverified_micros)}</strong></p>` : "";
   const names = { chat: "聊天", research: "研究", search: "搜索", read_page: "读网页", compact: "压缩", personality: "人物整理", preferences: "偏好", control: "指令", model: "模型" };
   const parts = (source.account?.parts || []).filter(part => part.estimate_micros > 0);
   const split = parts.length > 1 ? `<div class="totals-parts">${parts.map(part => {
     const name = (names[part.purpose] || part.purpose || "调用") + (part.model ? " · " + part.model : "");
     return `<p><small>${M.esc(name)}</small><strong>${M.money(part.estimate_micros)}</strong></p>`;
   }).join("")}</div>` : "";
-  return `<div class="totals"><div class="totals-main"><p><small>用量估算</small><strong>${M.money(direct.estimate_micros || 0)}</strong></p>${running}${waiting}</div>${split}</div>`;
+  const issues = source.account?.issues || [];
+  const details = issues.length ? `<details><summary>请求结算明细（${issues.length}）</summary>${issues.map(issue => {
+    const kind = issue.status === "running" ? "在途预留" : issue.status === "unknown" ? "用量未知，暂占" :
+      issue.outcome === "not_sent" ? "确认未发送" : issue.outcome === "released" ? "确认不计费" : "按用量估算";
+    return `<p>#${M.esc(issue.id)} · ${kind} ${M.money(issue.amount)}${issue.reason ? " · " + M.esc(issue.reason) : ""}</p>`;
+  }).join("")}</details>` : "";
+  return `<div class="totals"><div class="totals-main"><p><small>按用量估算</small><strong>${M.money(direct.estimate_micros || 0)}</strong></p>${running}${waiting}</div>${split}${details}</div>`;
 }
 function render() {
   const oldThread = document.getElementById("thread");

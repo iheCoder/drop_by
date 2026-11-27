@@ -125,7 +125,7 @@ func TestUnsentRequestReleasesReservation(t *testing.T) {
 	if err = m.releaseUnsent(call, err); err != nil {
 		t.Fatal(err)
 	}
-	s.finishUsageCall(call)
+	s.finishUsageCall(call, "", true)
 	var status, outcome string
 	var cost int64
 	s.db.QueryRow("SELECT status,outcome,cost_micros FROM usage_calls WHERE id=?", call.id).Scan(&status, &outcome, &cost)

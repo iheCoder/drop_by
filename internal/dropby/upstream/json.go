@@ -31,7 +31,7 @@ func PostJSONWithAPIKey(ctx context.Context, client *http.Client, endpoint, head
 func postJSON(ctx context.Context, client *http.Client, endpoint, header, credential, key string, body []byte, out any, raw *string) error {
 	req, e := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if e != nil {
-		return e
+		return &Failure{Stage: "创建请求失败", Cause: e, NotSent: true}
 	}
 	req.Header.Set(header, credential)
 	req.Header.Set("Content-Type", "application/json")
@@ -55,47 +55,86 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, header, creden
 		if ctx.Err() != nil {
 			cause, stage = ctx.Err(), ctx.Err().Error()
 		}
-		return &Failure{Stage: stage, Cause: cause, Temporary: ctx.Err() == nil, NotSent: notSent}
+		return &Failure{Stage: stage, Cause: cause, Temporary: ctx.Err() == nil && notSent, NotSent: notSent}
 	}
 	defer r.Body.Close()
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		wait := time.Duration(0)
-		if seconds, err := strconv.Atoi(r.Header.Get("Retry-After")); err == nil {
-			wait = time.Duration(seconds) * time.Second
-		} else if date, err := http.ParseTime(r.Header.Get("Retry-After")); err == nil {
-			wait = time.Until(date)
-		}
-		var detail struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
 		rawBody, _ := io.ReadAll(r.Body)
 		if raw != nil {
 			*raw = string(rawBody)
 		}
-		_ = json.NewDecoder(bytes.NewReader(rawBody)).Decode(&detail)
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if out != nil {
+			_ = json.Unmarshal(rawBody, out)
 		}
-		message := detail.Error.Message
-		if key != "" {
-			message = strings.ReplaceAll(message, key, "[credential]")
-		}
-		return &Failure{Detail: message, Stage: "服务请求失败", Status: r.StatusCode, RetryAfter: wait, Temporary: r.StatusCode == 429 || r.StatusCode == 408 || r.StatusCode >= 500}
+		return HTTPRejection(r, rawBody, key)
 	}
 	b, e := io.ReadAll(r.Body)
 	if raw != nil {
 		*raw = string(b)
 	}
 	if e != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		// 连接收尾失败时，已经完整收到的有效 JSON 仍可能携带可信用量。
+		if json.Valid(b) {
+			_ = json.Unmarshal(b, out)
 		}
-		return &Failure{Stage: "读取服务结果中断", Temporary: true}
+		if ctx.Err() != nil {
+			return &Failure{Stage: "读取服务结果中断", Cause: ctx.Err()}
+		}
+		var timeout net.Error
+		if errors.As(e, &timeout) && timeout.Timeout() {
+			return &Failure{Stage: "等待服务响应超时", Cause: e}
+		}
+		return &Failure{Stage: "读取服务结果中断", Cause: e}
 	}
 	if e = json.Unmarshal(b, out); e != nil {
 		return fmt.Errorf("服务返回了无法识别的 JSON")
 	}
 	return nil
+}
+
+// HTTP 和 WebSocket 握手读取同一种供应商错误。保留有效的 Retry-After: 0。
+func HTTPRejection(r *http.Response, body []byte, key string) *Failure {
+	var detail struct {
+		Error struct {
+			Message, Type string
+			Code          json.RawMessage
+		}
+	}
+	_ = json.Unmarshal(body, &detail)
+	var code string
+	_ = json.Unmarshal(detail.Error.Code, &code)
+	message := detail.Error.Message
+	if key != "" {
+		message = strings.ReplaceAll(message, key, "[credential]")
+		code = strings.ReplaceAll(code, key, "[credential]")
+	}
+	wait := -time.Second // 省略/无效；明确为零时沿用现有的退避间隔。
+	header := r.Header.Get("Retry-After")
+	if seconds, err := strconv.Atoi(header); err == nil && seconds >= 0 {
+		wait = time.Duration(seconds) * time.Second
+	} else if at, err := http.ParseTime(header); err == nil {
+		wait = max(0, time.Until(at))
+	}
+	return Rejection(r.StatusCode, code, detail.Error.Type, message, wait)
+}
+
+// Rejection 单凭 400、429、503 无法判定费用。识别供应商的明确拒绝代码，
+// 余额不足即使带有 Retry-After 也停止。限流带等待时间才允许自动重试。
+func Rejection(status int, code, kind, message string, wait time.Duration) *Failure {
+	f := &Failure{Stage: "服务请求失败", Status: status, Detail: message, RetryAfter: wait}
+	if message == "" {
+		f.Detail = code
+	}
+	for _, value := range []string{code, kind, strings.TrimRight(strings.ToLower(strings.TrimSpace(message)), ".。")} {
+		switch value {
+		case "insufficient_quota", "insufficient_balance", "insufficient_user_quota", "billing_hard_limit_reached", "insufficient quota", "insufficient balance", "insufficient account balance", "insufficient funds", "额度不足", "余额不足", "账户余额不足", "账户额度不足":
+			f.Free = true
+			return f
+		}
+	}
+	if status == http.StatusTooManyRequests && (code == "rate_limit_exceeded" || kind == "rate_limit_exceeded" || code == "rate_limit_error" || kind == "rate_limit_error" || strings.EqualFold(message, "rate limit exceeded")) {
+		f.Free = true
+		f.Temporary = wait >= 0
+	}
+	return f
 }

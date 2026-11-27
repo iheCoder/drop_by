@@ -12,6 +12,10 @@ var errActionStopped = fmt.Errorf("%w：该行动已停止", ErrStale)
 // 不新增恢复计数或网络状态机。可恢复的网络错误回到原工作，沿用个人时钟间隔；
 // 用户停止和永久参数错误不会因这个分支复活，历史 failed 也不会批量重放。
 func recoverableNetwork(err error) bool {
+	var ended *finishedRequestError
+	if errors.As(err, &ended) {
+		return false
+	}
 	var failure *requestFailure
 	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &failure) && failure.Temporary)
 }

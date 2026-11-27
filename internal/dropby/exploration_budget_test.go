@@ -297,7 +297,10 @@ func TestExplorationSettlementReleasesAndUnknownKeepsTheReservation(t *testing.T
 		t.Fatal("账单里没有这笔已结算的调用")
 	}
 	unknown := held[1]
-	s.finishUsageCall(unknown)
+	if err := s.sending(unknown); err != nil {
+		t.Fatal(err)
+	}
+	s.finishUsageCall(unknown, "", true)
 	spent, err = autonomousWindowSpend(s.db, time.Now(), cfg.explorationWindow())
 	if err != nil || spent != settledCharge+2*reserved {
 		t.Fatalf("结果未知的调用应继续占用预留: %d %v", spent, err)

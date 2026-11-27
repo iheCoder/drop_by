@@ -193,6 +193,9 @@ func TestCancellationKeepsCauseAndCorrectReservation(t *testing.T) {
 				defer stop()
 				expected = context.DeadlineExceeded
 			}
+			if err := s.sending(call); err != nil {
+				t.Fatal(err)
+			}
 			attempts := 0
 			err = retryRequest(ctx, func() error {
 				attempts++
@@ -207,7 +210,7 @@ func TestCancellationKeepsCauseAndCorrectReservation(t *testing.T) {
 			if err := model.releaseUnsent(call, err); err != nil {
 				t.Fatal(err)
 			}
-			s.finishUsageCall(call)
+			s.finishUsageCall(call, "", true)
 			var status string
 			var cost int64
 			if err := s.db.QueryRow(`SELECT status,cost_micros FROM usage_calls WHERE id=?`, call.id).Scan(&status, &cost); err != nil {

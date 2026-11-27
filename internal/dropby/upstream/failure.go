@@ -16,6 +16,7 @@ type Failure struct {
 	Status     int
 	RetryAfter time.Duration
 	Temporary  bool
+	Free       bool // 供应商明确拒绝执行。
 	NotSent    bool // 仅在可证明连接未建立/请求尚未开始时释放预留。
 }
 
@@ -25,11 +26,18 @@ func (e *Failure) Error() string {
 	if e.Status != 0 {
 		return fmt.Sprintf("%s：HTTP %d %s", e.Stage, e.Status, e.Detail)
 	}
+	if e.Detail != "" {
+		return e.Stage + "：" + e.Detail
+	}
 	return e.Stage
 }
 func Retry(ctx context.Context, request func() error) error {
 	for attempt := 0; ; attempt++ {
 		err := request()
+		var terminal interface{ NoRequestRetry() }
+		if errors.As(err, &terminal) {
+			return err
+		}
 		var failure *Failure
 		if !errors.As(err, &failure) || !failure.Temporary || attempt >= 2 {
 			return err

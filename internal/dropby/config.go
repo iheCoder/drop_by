@@ -19,6 +19,7 @@ type Config struct {
 	Models                 modelConfig
 	Address, DataDir       string
 	SearchURL, SearchKey   string
+	ModelRequestTimeout    time.Duration
 	ExploreInterval        time.Duration
 	WeeklyBudgetMicros     int64
 	TemporaryBudgetMicros  int64
@@ -47,7 +48,8 @@ type configFile struct {
 		ExplorationWindow      *string  `yaml:"exploration_window"`
 		ExplorationWindowShare *float64 `yaml:"exploration_window_share"`
 	} `yaml:"budget"`
-	ExploreInterval *string `yaml:"explore_interval"`
+	ModelRequestTimeout *string `yaml:"model_request_timeout"`
+	ExploreInterval     *string `yaml:"explore_interval"`
 }
 
 func LoadConfig() (Config, error) {
@@ -107,6 +109,10 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("临时预算需要有效金额与带时区的截止时间")
 		}
 		c.TemporaryBudgetMicros, c.TemporaryBudgetUntil = amount, until
+	}
+	c.ModelRequestTimeout, err = time.ParseDuration(fileValue(raw.ModelRequestTimeout, getenv("DROPBY_MODEL_REQUEST_TIMEOUT"), "5m"))
+	if err != nil || c.ModelRequestTimeout <= 0 {
+		return c, fmt.Errorf("model_request_timeout / DROPBY_MODEL_REQUEST_TIMEOUT 须为正时长，例如 5m")
 	}
 	c.ExploreInterval, err = time.ParseDuration(fileValue(raw.ExploreInterval, getenv("DROPBY_EXPLORE_INTERVAL"), "30m"))
 	if err != nil || c.ExploreInterval < time.Minute {

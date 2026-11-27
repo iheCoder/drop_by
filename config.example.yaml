@@ -16,6 +16,8 @@ budget:
   exploration_window: 8h
   exploration_window_share: 0.25
 
+# 单次模型请求的等待上限，包括响应正文。
+model_request_timeout: 5m
 explore_interval: 30m
 
 models:

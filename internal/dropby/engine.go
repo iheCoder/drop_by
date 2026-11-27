@@ -54,7 +54,16 @@ func (e *Engine) Run(ctx context.Context) {
 	// 首轮 dispatch 会按当前配置核对余额。重启本身不应提前执行尚未放得下的工作。
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var nextUsageScan time.Time
 	for {
+		// 复用调度循环；每个请求超时周期检查一次漏账，正常请求当场结算。
+		if interval := e.Config.ModelRequestTimeout; interval > 0 && !time.Now().Before(nextUsageScan) {
+			at := time.Now()
+			nextUsageScan = at.Add(interval)
+			if err := e.Store.scanUsage(at.Add(-interval)); err != nil {
+				slog.Error("扫描未结请求失败", "error", err)
+			}
+		}
 		if e.Config.Models.ready(sceneExploration) {
 			if err := e.Store.ScheduleExploration(); err != nil {
 				slog.Error("安排探索失败", "error", err)
@@ -158,7 +167,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 					tr.End(status, result)
 				}
 			}()
-			err := e.process(runCtx, w)
+			err := e.process(context.WithValue(runCtx, executingWorkKey{}, w.ID), w)
 			w.BudgetRequired = 0
 			var due time.Time
 			status, result, due = "done", "", time.Now()
@@ -172,6 +181,8 @@ func (e *Engine) dispatch(ctx context.Context) {
 				switch {
 				case errors.Is(err, errActionYield):
 					status, due = "pending", time.Now().Add(time.Second)
+				case ctx.Err() != nil && interruptedModelRequest(err):
+					status = "failed" // 服务退出时已发出的请求不能回队列重放。
 				case errors.Is(err, context.Canceled):
 					if ctx.Err() != nil || w.ConversationID == "" || w.Kind == "research" || w.Kind == "revisit" {
 						status = "pending"

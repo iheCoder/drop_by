@@ -185,6 +185,22 @@ func (s *Store) weeklyUsageAt(at time.Time) (Usage, error) {
 }
 
 // 只描述供应商响应的形态。生成正文并不等同于发布，非成员调用也不猜测内部决策。
+// 业务结果和计费证据独立；即使没有用量，也保留已知的截断或解析原因。
+func modelFailureReason(r modelResult, err error) string {
+	switch {
+	case err != nil:
+		return err.Error()
+	case r.DecodeError != nil:
+		return r.DecodeError.Error()
+	case r.Incomplete:
+		return model.IncompleteError(r.IncompleteReason).Error()
+	case !r.HasUsage:
+		return "供应商未返回可结算的用量"
+	default:
+		return ""
+	}
+}
+
 func usageOutcome(ctx context.Context, r model.Result) string {
 	if r.DecodeError != nil {
 		return "invalid_response"
@@ -285,7 +301,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 	reserve := m.reserveMicros(inputEstimate, m.maxOutputTokens)
 	var response modelResult
 	// 每个真正发出的请求单独预留、结算。网络结果未知的旧请求不冒充免费；
-	// 自动恢复只重发模型请求，已完成的本地工具不会再执行。
+	// 只有确认未发的临时故障或带等待时间的短时限流才自动重试。
 	steering, _ := ctx.Value(steeringKey{}).(*steeringInput)
 	if steerer, ok := m.backend.(model.SteeringSession); ok && steering != nil && m.steeringEnabled() {
 		response, e = steerer.Steer(ctx, encoded, inputEstimate, steering, chain, m.steeringHooks(ctx))
@@ -307,23 +323,29 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 			if err != nil {
 				return &modelAccountingError{err}
 			}
-			defer m.Store.finishUsageCall(call)
+			defer func() { m.Store.finishUsageCall(call, scrub(modelFailureReason(response, err), m.apiKey), err != nil) }()
+			if err = m.Store.sending(call); err != nil {
+				return &modelAccountingError{err}
+			}
 			response, err = m.backend.Generate(ctx, encoded)
-			if err != nil {
+			if response.CostError != nil {
+				return response.CostError
+			}
+			if response.HasUsage {
+				actual = response.CostMicros
+				reason := scrub(modelFailureReason(response, err), m.apiKey)
+				if e := m.Store.recordReceipt(call, usageReceipt{actual, response.Usage, usageOutcome(ctx, response)}, reason); e != nil {
+					return &modelAccountingError{e}
+				}
+				settled = true
+				if err != nil {
+					return requestEnded(err)
+				}
+			} else if err != nil {
 				if releaseErr := m.releaseUnsent(call, err); releaseErr != nil {
 					return releaseErr
 				}
 				return err
-			}
-			if response.CostError != nil {
-				return response.CostError
-			}
-			if response.Usage.InputTokens+response.Usage.OutputTokens > 0 {
-				actual = response.CostMicros
-				if err = m.Store.settleCall(call, actual, response.Usage, usageOutcome(ctx, response)); err != nil {
-					return &modelAccountingError{err}
-				}
-				settled = true
 			}
 			// 本地解析失败也有实际用量；结算后交给观测和成员原样记录。
 			return response.DecodeError
@@ -338,7 +360,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 			smaller.inputRejected = true
 			return smaller.completeWithinBudget(ctx, messages, defs, jsonOutput, chain, false)
 		}
-		return ChatMessage{}, e
+		return ChatMessage{}, requestEnded(e)
 	}
 	if response.Incomplete {
 		return ChatMessage{}, model.IncompleteError(response.IncompleteReason)

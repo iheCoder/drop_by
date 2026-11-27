@@ -143,7 +143,7 @@ func TestRoleContextExcludesExecutionDiagnostics(t *testing.T) {
 	}
 }
 
-// 外部服务短暂失败时只重发该模型请求；参数错误不原样重试。
+// 普通 503 缺少未执行凭据；它和参数错误都不能原样自动重发。
 func TestModelRequestRetriesOnlyTransientFailure(t *testing.T) {
 	for _, status := range []int{503, 400} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
@@ -161,8 +161,8 @@ func TestModelRequestRetriesOnlyTransientFailure(t *testing.T) {
 			cfg.setModelEndpoint(server.URL)
 			model := HTTPModel{Config: cfg, Store: s, Client: server.Client()}
 			_, err := model.Complete(context.Background(), []ChatMessage{{Role: "user", Content: "test"}}, nil, true)
-			if status == 503 && (err != nil || calls.Load() != 2) {
-				t.Fatalf("短暂错误未恢复: %v %d", err, calls.Load())
+			if status == 503 && (err == nil || calls.Load() != 1) {
+				t.Fatalf("无用量的 503 被自动重发: %v %d", err, calls.Load())
 			}
 			if status == 400 && (err == nil || calls.Load() != 1) {
 				t.Fatalf("错误请求被反复重放: %v %d", err, calls.Load())

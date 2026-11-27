@@ -83,5 +83,6 @@ func (p Price) applyUsage(result *model.Result, u *usageMetadata) {
 		value := int(thoughts)
 		result.Usage.OutputDetails.ReasoningTokens = &value
 	}
+	result.HasUsage = true
 	result.CostMicros = p.costMicros(input, u.Cached, output)
 }

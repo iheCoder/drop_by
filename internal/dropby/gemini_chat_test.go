@@ -457,6 +457,10 @@ func TestGeminiLocalEstimateKeepsSearchReceiptUntilItNeedsSegmenting(t *testing.
 			wantRequests := int32(1)
 			if tc.rejection != "" && tc.wantDeferred {
 				wantRequests = 2
+				d := meterForTest(t, s, cfg).Direct
+				if d.ReleasedCalls != 1 || d.UnverifiedCalls != 0 || d.EstimateCalls != 1 {
+					t.Fatalf("被容量检查拒绝的原请求应免费，缩小后的新请求独立结算：%+v", d)
+				}
 			}
 			wantError := tc.rejection != "" && !tc.wantDeferred
 			if (err != nil) != wantError || requests.Load() != wantRequests {

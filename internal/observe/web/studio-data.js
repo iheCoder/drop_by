@@ -18,7 +18,7 @@ function priceLabel(step) {
   if (step.costKind === "budget" || step.costKind === "not_sent") return "未发送";
   if (step.costKind === "released") return "不另计";
   if (step.costKind === "running" && step.reserve) return "进行中 " + money(step.reserve);
-  if (step.reserve) return "预留 " + money(step.reserve);
+  if (step.reserve) return "用量未知，暂占 " + money(step.reserve);
   if (step.costStatus === "unknown") return "金额待确认";
   if (step.price || step.costStatus === "settled") return money(step.price || 0);
   return "不另计";

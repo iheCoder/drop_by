@@ -70,6 +70,7 @@ go run ./cmd/observe
 | --- | --- | --- |
 | `DROPBY_ADDR` | `127.0.0.1:8090` | 只允许本机回环监听 |
 | `DROPBY_DATA_DIR` | `data` | 数据目录；每个目录独立 |
+| `DROPBY_MODEL_REQUEST_TIMEOUT` | `5m` | 单次模型请求超时，对应 YAML 的 `model_request_timeout`，例如 `90s` 或 `8m` |
 | `DROPBY_CONFIG` | `config.yaml` | 应用配置文件路径 |
 | `DROPBY_WEEKLY_BUDGET_USD` | `20` | 每周估算费用总上限 |
 | `DROPBY_EXPLORE_INTERVAL` | `30m` | 旧工作间隔与网络故障恢复间隔；自主唤醒按成员自己的节律 |

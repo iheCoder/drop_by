@@ -333,22 +333,27 @@ func (m *modelCall) compactHistory(ctx context.Context, history []ChatMessage, c
 	if err != nil {
 		return ChatMessage{}, &modelAccountingError{err}
 	}
-	defer m.Store.finishUsageCall(call)
-	if result, err = compactor.Compact(ctx, compactBody); err != nil {
-		if releaseErr := m.releaseUnsent(call, err); releaseErr != nil {
-			return ChatMessage{}, releaseErr
-		}
-		return ChatMessage{}, fmt.Errorf("上下文压缩尚未完成：%w", err)
+	defer func() { m.Store.finishUsageCall(call, scrub(modelFailureReason(result, err), m.apiKey), err != nil) }()
+	if err = m.Store.sending(call); err != nil {
+		return ChatMessage{}, &modelAccountingError{err}
 	}
-	if result.Usage.InputTokens+result.Usage.OutputTokens > 0 {
-		actual, err = result.CostMicros, result.CostError
-		if err != nil {
-			return ChatMessage{}, err
-		}
-		if err = m.Store.settleCall(call, actual, result.Usage, ""); err != nil {
-			return ChatMessage{}, &modelAccountingError{err}
+	result, err = compactor.Compact(ctx, compactBody)
+	if result.CostError != nil {
+		return ChatMessage{}, result.CostError
+	}
+	if result.HasUsage {
+		actual = result.CostMicros
+		if e := m.Store.recordReceipt(call, usageReceipt{actual, result.Usage, ""}, failureReason(err)); e != nil {
+			return ChatMessage{}, &modelAccountingError{e}
 		}
 		settled = true
+	} else if err != nil {
+		if e := m.releaseUnsent(call, err); e != nil {
+			return ChatMessage{}, e
+		}
+	}
+	if err != nil {
+		return ChatMessage{}, fmt.Errorf("上下文压缩尚未完成：%w", requestEnded(err))
 	}
 	if len(result.Message.ResponseItems) > 0 {
 		return result.Message, nil
