@@ -47,7 +47,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		definition("send_message", "可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
 			"conversation_id": textField("目的聊天 ID，普通聊天省略则发在当前聊天"),
 			"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息"},
-			"reply_to":        textField("可选的目的聊天消息 ID"),
+			"reply_to":        textField("平常接话直接发，默认不填。需要让读者知道你特指哪一条消息时，再填那条消息的 ID。"),
 			"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选成果 tool_run ID"},
 			"notify":          map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"},
 		}, "messages"),
