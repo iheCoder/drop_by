@@ -353,6 +353,8 @@ func TestGroupGemini400Fallback(t *testing.T) {
 			var gemini, backup atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/v1beta/models/gemini-4-hydrogen:countTokens":
+					io.WriteString(w, `{"totalTokens":100}`)
 				case "/v1beta/models/gemini-4-hydrogen:generateContent":
 					gemini.Add(1)
 					body := map[string]any{"error": map[string]string{"message": "The request could not be completed."}}

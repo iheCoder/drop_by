@@ -24,7 +24,7 @@ func TestPersonalExplorationKeepsLongCacheAtRepeatedHistory(t *testing.T) {
 	}
 	old := "先前确认的原文：" + strings.Repeat("多次活动会用到的资料。", 420)
 	window := []ChatMessage{{Role: "user", Content: old}}
-	if _, err = s.db.Exec(`INSERT INTO working_contexts VALUES('',?,0,?)`, member.ID, asJSON(window)); err != nil {
+	if _, err = s.db.Exec(`INSERT INTO working_contexts(conversation_id,member_id,seen,messages) VALUES('',?,0,?)`, member.ID, asJSON(window)); err != nil {
 		t.Fatal(err)
 	}
 

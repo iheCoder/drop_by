@@ -56,6 +56,8 @@ func TestMemberRequestsKeepDeliveredHistoryAcrossActions(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
+		// 真实工具声明与多轮历史合计可能超过测试服务默认的 32 KiB 帧限。
+		conn.SetReadLimit(-1)
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		var request wireRequest

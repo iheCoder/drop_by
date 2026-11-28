@@ -87,7 +87,7 @@ func TestCompactionSavedBeforeFollowupNetworkFailure(t *testing.T) {
 	}
 	var saved []ChatMessage
 	ctx := context.WithValue(context.Background(), preparedContextKey{}, savePreparedContext(func(ms []ChatMessage) error { saved = ms; return nil }))
-	_, _, _, err = m.prepareLargeResponse(ctx, largeArtifactChain(), nil, false)
+	_, err = m.prepareWindow(ctx, largeArtifactChain(), nil, false)
 	if err == nil || !strings.Contains(asJSON(saved), "saved") {
 		t.Fatalf("成功压缩丢失: %v %v", saved, err)
 	}

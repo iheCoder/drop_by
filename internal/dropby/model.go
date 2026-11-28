@@ -45,7 +45,8 @@ type modelCall struct {
 	backend       model.Session
 	reserveMicros func(input, output int) int64
 	outputSchema  *model.OutputSchema
-	inputRejected bool
+	rejectedInput int
+	pressure      *windowPressure
 }
 
 type Usage struct {
@@ -269,38 +270,26 @@ func (m *HTTPModel) complete(ctx context.Context, messages []ChatMessage, defs [
 }
 
 func (m *modelCall) responseBody(messages []ChatMessage, defs []ToolDefinition, jsonOutput bool) ([]byte, error) {
-	ordered, boundary := memberRequestMessages(messages)
-	return m.backend.Build(ordered, boundary, defs, jsonOutput, m.outputSchema)
+	return m.buildWindow(messages, defs, jsonOutput, 0)
 }
 
 func (m *modelCall) complete(ctx context.Context, messages []ChatMessage, defs []ToolDefinition, jsonOutput bool, chain *[]ChatMessage) (ChatMessage, error) {
+	m.pressure, _ = ctx.Value(windowPressureKey{}).(*windowPressure)
 	m.applyAutonomousHydrogenCap(ctx)
 	beginCall(ctx)
 	return m.completeWithinBudget(ctx, messages, defs, jsonOutput, chain, m.TokenCounting == "local")
 }
 
 func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMessage, defs []ToolDefinition, jsonOutput bool, chain *[]ChatMessage, allowSmallerRetry bool) (ChatMessage, error) {
-	// 在模型边界统一检查完整请求，参与判断与行动共用此处。
-	// 不先截短工具正文；保守估算超出时使用实际计数与原生压缩。
-	encoded, inputEstimate, e := boundedRequest(messages, m.ContextTokenBudget, m.maxOutputTokens, m.backend.Estimate, func(input []ChatMessage) ([]byte, error) {
-		return m.responseBody(input, defs, jsonOutput)
-	})
-	capacity := m.ContextTokenBudget
-	if capacity == 0 {
-		capacity = 100000
-	}
-	if e != nil && capacity > m.maxOutputTokens {
-		var prepared []ChatMessage
-		encoded, inputEstimate, prepared, e = m.prepareLargeResponse(ctx, messages, defs, jsonOutput)
-		if e == nil && chain != nil {
-			*chain = prepared
-		}
-		if e == nil {
-			messages = prepared
-		}
-	}
+	// 容量准备的结果同时用于计费、普通生成和 WebSocket 生成；提醒仅在请求中。
+	req, e := m.prepareWindow(ctx, messages, defs, jsonOutput)
 	if e != nil {
 		return ChatMessage{}, e
+	}
+	encoded, inputEstimate := req.raw, req.tokens
+	messages = req.messages
+	if chain != nil {
+		*chain = messages
 	}
 	if m.TokenCounting == "local" {
 		note(ctx, observe.Step{
@@ -318,7 +307,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 			at = m.cacheTime()
 		}
 		cacheBackend.BeginCache(cache.state.value, cache.workID, at)
-		encoded, e = m.responseBody(messages, defs, jsonOutput)
+		encoded, e = m.buildWindow(messages, defs, jsonOutput, req.reminder)
 		if e != nil {
 			return ChatMessage{}, e
 		}
@@ -381,8 +370,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 			// 把这次被拒的输入排除在重试预算外，走原有的回读整理。
 			// 只重发一次更小的生成请求，工具执行仍由外层继续。
 			smaller := *m
-			smaller.ContextTokenBudget = min(capacity, m.maxOutputTokens+inputEstimate-1)
-			smaller.inputRejected = true
+			smaller.rejectedInput = inputEstimate
 			return smaller.completeWithinBudget(ctx, messages, defs, jsonOutput, chain, false)
 		}
 		return ChatMessage{}, requestEnded(classifyRouteFailure(e, response))
@@ -397,6 +385,9 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 		state, observation := cacheBackend.FinishCache(response)
 		cache.state.value = state
 		recordCache(ctx, observation, m.Model)
+	}
+	if m.pressure != nil && req.reminder > 0 {
+		m.pressure.LastReminder = req.reminder
 	}
 	return response.Message, nil
 }

@@ -81,10 +81,12 @@ func removeRepeatedLastMessage(scene map[string]json.RawMessage, history []ChatM
 		json.Unmarshal(room["last_message"], &lastBody) != nil || lastSeq == 0 || lastBody == "" {
 		return
 	}
+	var roomID string
+	_ = json.Unmarshal(room["id"], &roomID)
 	for i := len(history) - 1; i >= 0; i-- {
 		_, originals, _ := messageBlock(history[i])
 		for _, original := range originals {
-			if original.Seq == lastSeq && original.Body == lastBody {
+			if original.Seq == lastSeq && (original.Body == lastBody || (original.BodyReference != "" && original.ConversationID == roomID)) {
 				delete(room, "last_message")
 				scene["conversation"], _ = json.Marshal(room)
 				return

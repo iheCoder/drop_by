@@ -24,6 +24,8 @@ func TestLiveMemberContextReplay(t *testing.T) {
 	if err != nil || !cfg.ModelReady() {
 		t.Fatalf("需要可用的模型配置: %v", err)
 	}
+	// 回放固定使用聊天名单的首选模型，让下面的隔离输出预留实际生效。
+	delete(cfg.Models.pools, sceneChat)
 	cfg.setSteering(false)
 	cfg.SearchKey = ""
 	// 预留按请求字节的保守上界计算，和已结算成本分开限制。
@@ -114,7 +116,7 @@ func TestLiveMemberContextReplay(t *testing.T) {
 					if len(old) > 0 {
 						seen = old[len(old)-1].Seq
 					}
-					if _, err := s.db.Exec("INSERT INTO working_contexts VALUES(?,?,?,?)", room.ID, member.ID, seen, asJSON(history)); err != nil {
+					if _, err := s.db.Exec("INSERT INTO working_contexts(conversation_id,member_id,seen,messages) VALUES(?,?,?,?)", room.ID, member.ID, seen, asJSON(history)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -141,7 +143,7 @@ func TestLiveMemberContextReplay(t *testing.T) {
 						messages = append([]ChatMessage(nil), messages...)
 						for i := range messages {
 							if messages[i].Role == "system" {
-								messages[i].Content = strings.Replace(messages[i].Content, "工作窗口会延续。需要更新续接内容时，用 organize_context。旧记录可按需回读，以最新现场为准。", "工作窗口持续保留，资料与旧记录可按需用工具读取和整理；最新现场提供当前身份信息与用户控制。", 1)
+								messages[i].Content = strings.Replace(messages[i].Content, "工作窗口会延续。旧记录可按需回读，以最新现场为准。", "工作窗口持续保留，资料与旧记录可按需用工具读取和整理；最新现场提供当前身份信息与用户控制。", 1)
 							}
 						}
 						for i := range defs {

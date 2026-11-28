@@ -11,18 +11,22 @@ import (
 // 工作上下文属于一个成员在一个场景中的连续理解；断点属于某次未完行动。
 // 前者在行动结束后保留，后者仍按原来的幂等执行规则删除。
 type workingContext struct {
+	Pressure windowPressure
 	Seen     int64
 	Messages []ChatMessage
 }
 
 func (s *Store) loadWorkingContext(room, member string) (workingContext, error) {
 	var result workingContext
-	var raw string
-	err := s.db.QueryRow(`SELECT seen,messages FROM working_contexts WHERE conversation_id=? AND member_id=?`, room, member).Scan(&result.Seen, &raw)
+	var raw, pressure string
+	err := s.db.QueryRow(`SELECT seen,messages,window_pressure FROM working_contexts WHERE conversation_id=? AND member_id=?`, room, member).Scan(&result.Seen, &raw, &pressure)
 	if err == sql.ErrNoRows {
 		return result, nil
 	}
 	if err != nil {
+		return result, err
+	}
+	if err = json.Unmarshal([]byte(pressure), &result.Pressure); err != nil {
 		return result, err
 	}
 	err = json.Unmarshal([]byte(raw), &result.Messages)

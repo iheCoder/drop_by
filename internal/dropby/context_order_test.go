@@ -126,7 +126,7 @@ func TestLegacySceneOrderRestoredBeforeCompletedCausesAreRemoved(t *testing.T) {
 	}
 	legacy := []ChatMessage{{Role: "system", Content: "旧身份"}, blocks[2], blocks[1], blocks[0]}
 	legacy = append(legacy, actions...)
-	if _, err := s.db.Exec(`INSERT INTO working_contexts VALUES(?,?,?,?)`, c.ID, m.ID, 3, asJSON(legacy)); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO working_contexts(conversation_id,member_id,seen,messages) VALUES(?,?,?,?)`, c.ID, m.ID, 3, asJSON(legacy)); err != nil {
 		t.Fatal(err)
 	}
 	window, err := s.loadWorkingContext(c.ID, m.ID)

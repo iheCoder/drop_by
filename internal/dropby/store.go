@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
-	if err = s.initCheckpointRoutes(); err != nil {
+	if err = s.initWindowColumns(); err != nil {
 		db.Close()
 		return nil, err
 	}

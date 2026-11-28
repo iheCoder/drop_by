@@ -1,6 +1,7 @@
 package dropby
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
 )
@@ -17,13 +18,17 @@ type actionCheckpoint struct {
 	Seen            int64
 	Messages        []ChatMessage
 	RouteOrder      []string
+	Pressure        windowPressure
 }
 
 func (s *Store) loadAction(work, member string) (actionCheckpoint, error) {
 	var cp actionCheckpoint
-	var raw, routes string
-	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages,route_order FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw, &routes)
+	var raw, routes, pressure string
+	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw, &routes, &pressure)
 	if err != nil {
+		return cp, err
+	}
+	if err = json.Unmarshal([]byte(pressure), &cp.Pressure); err != nil {
 		return cp, err
 	}
 	if err = json.Unmarshal([]byte(routes), &cp.RouteOrder); err != nil {
@@ -53,7 +58,34 @@ func (s *Store) saveAction(cp actionCheckpoint) error {
 	if cp.WorkID == "" {
 		return nil
 	} // 无持久工作的一次性调用没有可恢复的调度身份。
-	_, err := s.db.Exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages,route_order) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages,route_order=excluded.route_order", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages), asJSON(cp.RouteOrder))
+	return cp.write(s.db.Exec)
+}
+
+func (cp actionCheckpoint) write(exec func(string, ...any) (sql.Result, error)) error {
+	_, err := exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages,route_order=excluded.route_order,window_pressure=excluded.window_pressure", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages), asJSON(cp.RouteOrder), asJSON(cp.Pressure))
+	return err
+}
+
+// 同一成员的未完行动可能交错。提醒和连续次数属于会话，不能等行动
+// 成功才发布，否则报错后的另一项新工作会从旧次数重新开始。
+func (s *Store) saveWindowAction(cp actionCheckpoint, room string, previous *windowPressure) error {
+	if cp.WorkID == "" || (cp.Pressure.Consecutive == previous.Consecutive && cp.Pressure.LastReminder == previous.LastReminder) {
+		return s.saveAction(cp)
+	}
+	err := s.Guard("", 0, func(tx *sql.Tx) error {
+		if err := cp.write(tx.Exec); err != nil {
+			return err
+		}
+		// 尚无已完成窗口时只创建空记录。这里不能抢先发布未完行动的正文。
+		_, err := tx.Exec(`INSERT INTO working_contexts(conversation_id,member_id,seen,messages,window_pressure)
+			VALUES(?,?,0,'[]',json_object('consecutive',?,'last_reminder_percent',?))
+			ON CONFLICT(conversation_id,member_id) DO UPDATE SET window_pressure=json_patch(working_contexts.window_pressure,excluded.window_pressure)`,
+			room, cp.MemberID, cp.Pressure.Consecutive, cp.Pressure.LastReminder)
+		return err
+	})
+	if err == nil {
+		previous.Consecutive, previous.LastReminder = cp.Pressure.Consecutive, cp.Pressure.LastReminder
+	}
 	return err
 }
 
@@ -75,15 +107,22 @@ func (s *Store) pendingActions(work string) ([]string, error) {
 	return members, rows.Err()
 }
 
-// 老断点没有抽签记录，首次续接时随本次行动保存选择。
-func (s *Store) initCheckpointRoutes() error {
-	var exists bool
-	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('action_checkpoints') WHERE name='route_order')`).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		_, err := s.db.Exec(`ALTER TABLE action_checkpoints ADD COLUMN route_order TEXT NOT NULL DEFAULT '[]'`)
-		return err
+// 给旧窗口与未完行动补齐运行元数据。原消息格式及内容无需改写。
+func (s *Store) initWindowColumns() error {
+	for _, col := range []struct{ table, name, fallback string }{
+		{"action_checkpoints", "route_order", "'[]'"},
+		{"action_checkpoints", "window_pressure", "'{}'"},
+		{"working_contexts", "window_pressure", "'{}'"},
+	} {
+		var exists bool
+		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", col.table, col.name).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := s.db.Exec("ALTER TABLE " + col.table + " ADD COLUMN " + col.name + " TEXT NOT NULL DEFAULT " + col.fallback); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

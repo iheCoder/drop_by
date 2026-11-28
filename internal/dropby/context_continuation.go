@@ -2,6 +2,7 @@ package dropby
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -42,189 +43,206 @@ func (m *modelCall) countResponseInput(ctx context.Context, raw []byte) (int, er
 	return count, classifyRouteFailure(err, modelResult{})
 }
 
-// 真实请求放不下时，先为待交付的内容留空间，再处理已经读过的历史。
-// 本人整理选中的内容、最新人物和行动目标继续由应用原样交付。
-func (m *modelCall) prepareLargeResponse(ctx context.Context, messages []ChatMessage, defs []ToolDefinition, jsonOutput bool) ([]byte, int, []ChatMessage, error) {
-	encode := func(window []ChatMessage) ([]byte, error) { return m.responseBody(window, defs, jsonOutput) }
-	recount := func(window []ChatMessage) ([]byte, int, error) {
-		raw, err := encode(window)
-		if err != nil {
-			return nil, 0, err
-		}
-		// 没有远程计数的接入点用同一套本地规则检查缩小后的窗口，
-		// 仍按原流程保留未交付内容和工具回执。
-		if m.TokenCounting == "local" {
-			count, err := m.backend.Estimate(window, func([]ChatMessage) ([]byte, error) { return raw, nil })
-			return raw, count, err
-		}
-		count, err := m.countResponseInput(ctx, raw)
-		return raw, count, err
+// 在本次选中的模型上处理容量。提前压缩只面向持续的成员工作窗口；
+// 其他一次性请求继续使用已有的硬上限恢复，非原生接入点沿用来源回读。
+func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, defs []ToolDefinition, jsonOutput bool) (windowRequest, error) {
+	measure := func(window []ChatMessage, exact bool) (windowRequest, error) {
+		return m.measureWindow(ctx, window, defs, jsonOutput, exact)
 	}
-	raw, count, err := recount(messages)
+	pending := m.pressure != nil && m.pressure.PendingBefore > 0
+	// 已有连续未达标记录时，解除错误也需要核对本次完整输入。
+	full, err := measure(messages, pending || (m.pressure != nil && m.pressure.Consecutive > 0))
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("无法核对实际输入容量：%w", err)
+		return full, err
 	}
-	capacity := m.ContextTokenBudget
-	if capacity == 0 {
-		capacity = 100000
+	limit := m.hardInputLimit()
+	// 上次压缩的原生候选若还超硬限，先走分段回读，再以选定的完整请求结算。
+	if !pending || full.tokens <= limit {
+		if err = m.observeWindow(ctx, full, false); err != nil {
+			return full, err
+		}
 	}
-	limit := capacity - m.maxOutputTokens
-	if count <= limit {
-		return raw, count, messages, nil
+	_, native := m.backend.(model.CompactionSession)
+	early := m.pressure != nil && native && percentUsed(full.tokens, m.inputLimit()) >= m.Config.windowPolicy().CompactPercent
+	if full.tokens <= limit && !early {
+		return full, nil
 	}
 
 	core, history, next := splitCompactionWindow(messages)
+	freshHistory := len(history) > 0 && (m.pressure == nil || m.pressure.HandledHistory == "" || historyFingerprint(history) != m.pressure.HandledHistory)
+	if full.tokens <= limit && !freshHistory {
+		// 同一失败断点原样恢复不能继续偷跑生成。若后来有新的已读材料，
+		// 仍允许一次正常压缩来解除问题，连续次数只在实际降线时清零。
+		if m.pressure != nil && m.pressure.HandledHistory != "" && m.pressure.Consecutive >= m.Config.windowPolicy().ConsecutiveLimit {
+			return full, m.compactionLimitError(full.tokens)
+		}
+		return full, nil
+	}
 	canReadResults, canReadHistory := false, false
 	for _, def := range defs {
 		canReadResults = canReadResults || def.Function.Name == "read_tool_result"
 		canReadHistory = canReadHistory || def.Function.Name == "recall"
 	}
-	tooLarge := func(count int) error {
+	tooLarge := func(req windowRequest) error {
 		if m.TokenCounting == "local" {
-			return fmt.Errorf("%w：本地估算续接需要 %d 个输入 token，可用 %d，原始记录已保留", ErrContextCapacity, count, limit)
+			return fmt.Errorf("%w：本地估算续接需要 %d 个输入 token，可用 %d，原始记录已保留", ErrContextCapacity, req.tokens, limit)
 		}
-		return fmt.Errorf("%w：续接仍需 %d 个输入 token，可用 %d，原始记录已保留", ErrContextCapacity, count, limit)
+		return fmt.Errorf("%w：续接仍需 %d 个输入 token，可用 %d，原始记录已保留", ErrContextCapacity, req.tokens, limit)
 	}
-	save := func(window []ChatMessage) error {
-		if save, ok := ctx.Value(preparedContextKey{}).(savePreparedContext); ok {
-			return save(window)
-		}
-		return nil
-	}
+	accept := func(req windowRequest) (windowRequest, error) { return req, m.observeWindow(ctx, req, true) }
 
-	// 先看当前资料自己能否放下。只有实测确实超限，才将其中最占空间的
-	// 已存结果改成明确的待交付回执。已有同批短结果仍完整交付。
-	required := slices.Concat(core, next)
-	deferred := false
-	_, _, estimateErr := boundedRequest(required, capacity, m.maxOutputTokens, m.backend.Estimate, encode)
-	// 已被供应商拒绝时，即使只保留当前资料也要实际缩短一次，
-	// 否则会把刚刚被拒绝的正文再发一遍。
-	if len(history) == 0 || estimateErr != nil || m.inputRejected {
-		requiredRaw, requiredCount := raw, count
+	// 仅在硬容量不足时动待交付的内容。逐个换出最大的可回读项，
+	// 短结果以及同批失败回执仍完整交给成员。
+	if full.tokens > limit {
+		required := slices.Concat(core, next)
+		current := full
 		if len(history) > 0 {
-			requiredRaw, requiredCount, err = recount(required)
+			current, err = measure(required, false)
 			if err != nil {
-				return nil, 0, nil, fmt.Errorf("无法核对当前资料容量：%w", err)
+				return current, err
 			}
 		}
-		for requiredCount > limit || (m.inputRejected && !deferred && canReadResults) {
-			if !canReadResults || !deferLargestResult(required) {
-				if requiredCount > limit {
-					return nil, 0, nil, tooLarge(requiredCount)
+		deferred := false
+		for current.tokens > limit || (m.rejectedInput > 0 && !deferred && canReadResults) {
+			if !deferLargestSource(required, canReadHistory, canReadResults) {
+				if current.tokens > limit {
+					if pending {
+						if err = m.observeWindow(ctx, full, true); err != nil {
+							return full, err
+						}
+					}
+					return current, tooLarge(current)
 				}
 				break
 			}
 			deferred = true
-			requiredRaw, requiredCount, err = recount(required)
+			current, err = measure(required, true)
 			if err != nil {
-				return nil, 0, nil, fmt.Errorf("无法核对分段续接容量：%w", err)
+				return current, err
+			}
+		}
+		if deferred {
+			core, next = required[:len(core)], required[len(core):]
+			full, err = measure(slices.Concat(core, history, next), true)
+			if err != nil {
+				return full, err
+			}
+			if full.tokens <= limit {
+				return accept(full)
 			}
 		}
 		if len(history) == 0 {
-			return requiredRaw, requiredCount, required, save(required)
+			return full, tooLarge(full)
 		}
-		core, next = required[:len(core)], required[len(core):]
-	}
-	if deferred {
-		window := slices.Concat(core, history, next)
-		raw, count, err = recount(window)
-		if err != nil {
-			return nil, 0, nil, err
-		}
-		if count <= limit {
-			return raw, count, window, save(window)
-		}
-	}
-	if _, ok := m.backend.(model.CompactionSession); !ok {
-		// 接入点没有原生压缩时，只替换已读且可按来源回查的正文。
-		// 当前目标、未交付内容以及函数调用与回执的配对均保留。
-		shorter, changed := referenceOldContext(history, canReadHistory, canReadResults)
-		if changed {
-			window := slices.Concat(core, shorter, next)
-			raw, count, err = recount(window)
-			if err != nil {
-				return nil, 0, nil, err
-			}
-			if count <= limit {
-				return raw, count, window, save(window)
-			}
-		}
-		return nil, 0, nil, tooLarge(count)
 	}
 
-	compact := func(history []ChatMessage, count int) ([]byte, int, []ChatMessage, error) {
-		item, err := m.compactHistory(ctx, history, count)
+	compact := func(material []ChatMessage, before windowRequest) (windowRequest, error) {
+		// 恢复期间收到新材料或候选仍超硬限，需要第二次压缩时，
+		// 先把上一轮的完整请求核对完，避免覆盖未结算的那一次。
+		if m.pressure != nil && m.pressure.PendingBefore > 0 {
+			if err := m.observeWindow(ctx, before, true); err != nil {
+				return before, err
+			}
+		}
+		item, err := m.compactHistory(ctx, material, before.tokens)
 		if err != nil {
-			return nil, 0, nil, err
+			return windowRequest{}, err
 		}
 		window := slices.Concat(core, []ChatMessage{item}, next)
-		raw, actual, err := recount(window)
+		// 原生调用已经完成。成员断点先保存返回值与待核对标志；若计数请求
+		// 失败，恢复只补做计数。核对结果和连续次数由 observeWindow 同时提交。
+		if m.pressure != nil {
+			_, preparedHistory, _ := splitCompactionWindow(window)
+			m.pressure.HandledHistory = historyFingerprint(preparedHistory)
+			m.pressure.PendingBefore = before.tokens
+			if err = saveWindow(ctx, window); err != nil {
+				return windowRequest{}, err
+			}
+		}
+		result, err := measure(window, true)
 		if err != nil {
-			// 计数中断时，能由保守上界确认放得下的压缩成果仍可落盘。
-			// 无法确认的候选保留在本次请求中，断点仍从原来的历史恢复。
-			if _, _, estimateErr := boundedRequest(window, capacity, m.maxOutputTokens, m.backend.Estimate, encode); estimateErr == nil {
-				if saveErr := save(window); saveErr != nil {
-					return nil, 0, nil, saveErr
+			if m.pressure == nil {
+				if _, _, checkErr := boundedRequest(window, limit+m.maxOutputTokens, m.maxOutputTokens, m.backend.Estimate, func(input []ChatMessage) ([]byte, error) { return m.responseBody(input, defs, jsonOutput) }); checkErr == nil {
+					if saveErr := saveWindow(ctx, window); saveErr != nil {
+						return result, saveErr
+					}
 				}
 			}
-			return nil, 0, nil, fmt.Errorf("压缩后容量核对未完成：%w", err)
+			return result, fmt.Errorf("压缩后容量核对未完成：%w", err)
 		}
-		if actual <= limit {
-			err = save(window)
+		if result.tokens <= limit {
+			return accept(result)
 		}
-		return raw, actual, window, err
+		return result, nil
 	}
-	preparedRaw, preparedCount, prepared, err := compact(history, count)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	if preparedCount <= limit {
-		return preparedRaw, preparedCount, prepared, nil
+	best := full
+	if native && freshHistory {
+		best, err = compact(history, full)
+		if err != nil {
+			return best, err
+		}
+		if best.tokens <= limit {
+			return best, nil
+		}
+		// 提前压缩偶尔会返回更大的窗口。原请求装得下时仍能继续，
+		// 不允许一个过大的压缩候选把可发的工作变成硬容量错误。
+		if full.tokens <= limit {
+			if m.pressure != nil {
+				m.pressure.HandledHistory = historyFingerprint(history)
+			}
+			return accept(full)
+		}
 	}
 
-	// 供应商可能原样保留旧原话。重新从本地旧历史出发，把可回读的旧正文
-	// 换成来源。若已经能继续，直接生成，避免再花一次压缩费用。
+	// 供应商有时会保留已读长原话。回到原历史换出可回读的正文。
+	// 能发就继续；只有材料确实变小且仍过硬上限，才再付费压缩一次。
 	shorter, changed := referenceOldContext(history, canReadHistory, canReadResults)
 	if changed {
-		window := slices.Concat(core, shorter, next)
-		raw, smaller, err := recount(window)
+		candidate, err := measure(slices.Concat(core, shorter, next), true)
 		if err != nil {
-			return nil, 0, nil, err
+			return candidate, err
 		}
-		if smaller <= limit {
-			return raw, smaller, window, save(window)
+		if candidate.tokens <= limit {
+			return accept(candidate)
 		}
-		// 只有输入确实变小时才尝试第二次，仍完整使用新的原生输出。
-		if smaller < count {
-			retryRaw, retryCount, retryWindow, err := compact(shorter, smaller)
+		if native && candidate.tokens < full.tokens {
+			retry, err := compact(shorter, candidate)
 			if err != nil {
-				return nil, 0, nil, err
+				return retry, err
 			}
-			if retryCount <= limit {
-				return retryRaw, retryCount, retryWindow, nil
+			if retry.tokens <= limit {
+				return retry, nil
 			}
-			if retryCount < preparedCount {
-				prepared, preparedCount = retryWindow, retryCount
+			if retry.tokens < best.tokens {
+				best = retry
 			}
 		}
 	}
+	if canReadResults || canReadHistory {
+		window := slices.Clone(best.messages)
+		for deferLargestSource(window, canReadHistory, canReadResults) {
+			candidate, err := measure(window, true)
+			if err != nil {
+				return candidate, err
+			}
+			if candidate.tokens <= limit {
+				return accept(candidate)
+			}
+			best = candidate
+		}
+	}
+	if m.pressure != nil && m.pressure.PendingBefore > 0 {
+		if err = m.observeWindow(ctx, best, true); err != nil {
+			return best, err
+		}
+	}
+	return best, tooLarge(best)
+}
 
-	// 已读历史的替代路径都试过后，仍可能是压缩状态与一份新资料合起来
-	// 放不下。沿用原生窗口，只延期超限的可回读资料，避免重复付费压缩。
-	if canReadResults {
-		deferredWindow := slices.Clone(prepared)
-		for deferLargestResult(deferredWindow) {
-			raw, actual, err := recount(deferredWindow)
-			if err != nil {
-				return nil, 0, nil, err
-			}
-			if actual <= limit {
-				return raw, actual, deferredWindow, save(deferredWindow)
-			}
-			preparedCount = actual
-		}
-	}
-	return nil, 0, nil, tooLarge(preparedCount)
+// 只比较送入原生压缩的已读材料。时间、最新现场或待交付项的变化不值得
+// 为同一份历史再调用一次；新读过的聊天或工具结果自然形成不同指纹。
+func historyFingerprint(history []ChatMessage) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(asJSON(history))))
 }
 
 // 请求组装已把当前现场和行动说明移到末尾。压缩只接收已读前缀，遇到

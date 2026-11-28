@@ -46,57 +46,91 @@ func readOrganizedReceipts(item ChatMessage) []organizedReceipt {
 	return receipts
 }
 
-// 真实计数确认容量不足后，才将占用最多的可回读结果改成回执，
-// 每次改完重新计数。用字节给候选排序，不用它代替容量，也不切断原文。
-func deferLargestResult(window []ChatMessage) bool {
-	var largest, saved int
-	var replacement string
-	for i, item := range window {
-		if item.Role == "tool" {
-			ref := toolResultReference(item.Content, "deferred")
-			if gain := len(item.Content) - len(ref); gain > saved {
-				largest, saved, replacement = i, gain, ref
-			}
-			continue
-		}
-		// 成员选中的工具材料也可能单份就超限。保留其选择和原始记录
-		// 入口，让它用分段读取继续。便笺和所选消息原话保持完整。
-		if raw, ok := strings.CutPrefix(item.Content, organizedContextPrefix); item.Role == "user" && len(item.ResponseItems) == 0 && ok {
-			var organization organizedContext
-			if json.Unmarshal([]byte(raw), &organization) == nil {
-				var chosen int
-				var ref string
-				for j, run := range organization.ToolRuns {
-					candidate := toolRunReference(run.ID, run.Status, "deferred")
-					if gain := len(run.Result) - len(candidate); run.ID != "" && gain > saved {
-						chosen, saved, ref = j, gain, candidate
-					}
-				}
-				if ref != "" {
-					organization.ToolRuns[chosen].Result = ref
-					largest, replacement = i, organizedContextPrefix+asJSON(organization)
-				}
-			}
-			continue
-		}
-		receipts := readOrganizedReceipts(item)
-		var largestReceipt int
-		var ref string
-		for j, receipt := range receipts {
-			candidate := toolResultReference(receipt.Result, "deferred")
-			if gain := len(receipt.Result) - len(candidate); gain > saved {
-				largestReceipt, saved, ref = j, gain, candidate
-			}
-		}
-		if ref != "" {
-			receipts[largestReceipt].Result = ref
-			largest, replacement = i, organizedReceiptsPrefix+asJSON(receipts)
+// 只在硬上限不足时使用。选出一份已落库且当前工具确实能够回读的正文，
+// 每次换出后重新核对容量。单独选中的段落和小回执可以照常随行。
+func deferLargestSource(window []ChatMessage, canReadHistory, canReadResults bool) bool {
+	var saved int
+	var replace func()
+	consider := func(gain int, apply func()) {
+		if gain > saved {
+			saved, replace = gain, apply
 		}
 	}
-	if saved == 0 {
+	const messageReference = "全文尚未交付。用 recall 按本条消息 ID、offset 和 length 分段读。"
+	for i, item := range window {
+		if canReadResults && item.Role == "tool" {
+			ref := toolResultReference(item.Content, "deferred")
+			consider(len(item.Content)-len(ref), func() { window[i].Content = ref })
+			continue
+		}
+		if item.Role != "user" || len(item.ResponseItems) > 0 {
+			continue
+		}
+		// 消息保留原 ID、作者和来源。回读说明独立于 body，不能充当作者原话。
+		if prefix, msgs, ok := messageBlock(item); canReadHistory && ok && prefix != "" {
+			for j, msg := range msgs {
+				if msg.ConversationID == "" || msg.ID == "" {
+					continue
+				}
+				consider(len(msg.Body)-len(messageReference), func() {
+					msgs[j].Body, msgs[j].BodyReference = "", messageReference
+					window[i].Content = prefix + asJSON(msgs)
+				})
+			}
+			continue
+		}
+		if raw, ok := strings.CutPrefix(item.Content, organizedContextPrefix); ok {
+			var org organizedContext
+			if json.Unmarshal([]byte(raw), &org) != nil {
+				continue
+			}
+			commit := func() { window[i].Content = organizedContextPrefix + asJSON(org) }
+			if canReadHistory {
+				for j, msg := range org.Messages {
+					if msg.ID == "" || msg.ConversationID == "" {
+						continue
+					}
+					consider(len(msg.Body)-len(messageReference), func() {
+						org.Messages[j].Body, org.Messages[j].BodyReference = "", messageReference
+						commit()
+					})
+				}
+			}
+			if canReadResults {
+				for j, run := range org.ToolRuns {
+					if run.ID == "" {
+						continue
+					}
+					ref := toolRunReference(run.ID, run.Status, "deferred")
+					consider(len(run.Result)-len(ref), func() {
+						org.ToolRuns[j].Result = ref
+						commit()
+					})
+					// 保存失败时，大草稿可能只在入参中。按原调用 ID 和路径仍能精确回读。
+					args := json.RawMessage(asJSON(map[string]string{"tool_run_id": run.ID, "delivery": "deferred", "detail": "入参全文尚未交付。用 read_tool_result 指定 arguments_path 和读取范围。"}))
+					consider(len(run.Arguments)-len(args), func() {
+						org.ToolRuns[j].Arguments = args
+						commit()
+					})
+				}
+			}
+			continue
+		}
+		if canReadResults {
+			receipts := readOrganizedReceipts(item)
+			for j, receipt := range receipts {
+				ref := toolResultReference(receipt.Result, "deferred")
+				consider(len(receipt.Result)-len(ref), func() {
+					receipts[j].Result = ref
+					window[i].Content = organizedReceiptsPrefix + asJSON(receipts)
+				})
+			}
+		}
+	}
+	if replace == nil {
 		return false
 	}
-	window[largest].Content = replacement
+	replace()
 	return true
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Toolbox struct {
@@ -39,8 +40,8 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 			"body": textField("更新后保留的全部近期关注。没写进来的旧关注会被删掉。全部放下时传空字符串 \"\"。"),
 		}, "body"),
 		definition("read_domain_profile", "按 self.domain_names 中的名称读取本人的领域画像全文和版本。", map[string]any{"domain": textField("要读取的领域名称")}, "domain"),
-		definition("organize_context", "更新给下次的工作窗口。按你的特质和眼下关注重新挑选，换题时把无关旧事留在历史。新便笺和所选原话替换旧窗口，同批新结果照常交付。", map[string]any{
-			"note":              textField("写给接下来的自己，留下会影响后续的个人判断、有效约定或未完线索。已完结且无关的事项直接省略，可为空。"),
+		definition("organize_context", "用新便笺和选中的原文替换当前工作窗口。只有与眼下话题或任务强相关的内容才留原文。其他内容，结合你的人格、相关领域画像和当前状态，值得回顾的留一句概括和可回读的来源，其余移出窗口。", map[string]any{
+			"note":              textField("概括和对应的来源索引写在一起，不只留 ID。可为空。"),
 			"keep_message_ids":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "措辞会影响理解时保留原话，可选本人参与聊天中的消息 ID"},
 			"keep_tool_run_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "仍需在窗口中使用的工具结果 ID，可以选一次分段读取的结果"},
 		}, "note"),
@@ -132,6 +133,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}
 		if name == "read_tool_result" {
 			defs[i].Function.Parameters.(map[string]any)["required"] = []string{}
+			props["arguments_path"] = textField("按 ID 读取入参中的 JSON 路径，如 /content 或 /messages/0。query、offset 和 length 作用于该字段，省略路径时沿用结果读取。")
 			props["query"] = textField("省略 id 时检索当前聊天可见工具的参数和结果；提供 id 时从 offset 起定位此文本")
 		}
 		if name == "schedule_exploration" {
@@ -296,6 +298,7 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 		Body           string       `json:"body"`
 		Domain         string       `json:"domain"`
 		Query          string       `json:"query"`
+		ArgumentsPath  *string      `json:"arguments_path"`
 		URL            string       `json:"url"`
 		Title          string       `json:"title"`
 		Content        string       `json:"content"`
@@ -400,6 +403,9 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 		return t.sendQuestion(ctx, c, m, w, call, args.Text, args.Options)
 	case "read_tool_result":
 		if args.ID == "" {
+			if args.ArgumentsPath != nil {
+				return nil, fmt.Errorf("读取入参字段需要工具记录 ID")
+			}
 			return t.toolIndex(c.ID, m.ID, args.Query, args.Offset, args.Limit)
 		}
 		var run ToolRun
@@ -410,23 +416,41 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 		if !toolResultVisibleTo(run, m.ID) {
 			return nil, fmt.Errorf("当前聊天没有这条可读取的行动记录")
 		}
-		if args.Query != "" {
-			chars := []rune(run.Result)
-			if args.Offset < 0 || args.Offset > len(chars) {
-				return nil, fmt.Errorf("读取位置无效")
+		// 原结果与入参字段共用字符坐标。按字段读取时只回传该页，
+		// 避免把数据库里的完整草稿再附在响应旁边。
+		body := run.Result
+		page := map[string]any{"tool_run_id": args.ID, "name": run.Name, "created_at": run.CreatedAt}
+		if args.ArgumentsPath != nil {
+			body, err = toolArgumentText(originalArguments, *args.ArgumentsPath)
+			if err != nil {
+				return nil, err
 			}
-			position := strings.Index(string(chars[args.Offset:]), args.Query)
-			if position < 0 {
-				return map[string]any{"tool_run_id": args.ID, "found": false}, nil
-			}
-			args.Offset += len([]rune(string(chars[args.Offset:])[:position]))
+			page["arguments_path"] = *args.ArgumentsPath
+		} else {
+			page["arguments"] = json.RawMessage(originalArguments)
 		}
-		chars := []rune(run.Result)
+		chars := []rune(body)
 		if args.Offset < 0 || args.Offset > len(chars) {
 			return nil, fmt.Errorf("读取位置无效")
 		}
+		if args.ArgumentsPath != nil {
+			page["total_chars"] = len(chars)
+		}
+		if args.Query != "" {
+			suffix := string(chars[args.Offset:])
+			position := strings.Index(suffix, args.Query)
+			if position < 0 {
+				miss := map[string]any{"tool_run_id": args.ID, "found": false}
+				if args.ArgumentsPath != nil {
+					miss["arguments_path"], miss["total_chars"] = *args.ArgumentsPath, len(chars)
+				}
+				return miss, nil
+			}
+			args.Offset += utf8.RuneCountInString(suffix[:position])
+		}
 		end := args.Offset + min(args.Length, len(chars)-args.Offset)
-		return map[string]any{"tool_run_id": args.ID, "name": run.Name, "arguments": json.RawMessage(originalArguments), "created_at": run.CreatedAt, "content": string(chars[args.Offset:end]), "next_offset": end, "has_more": end < len(chars)}, nil
+		page["content"], page["next_offset"], page["has_more"] = string(chars[args.Offset:end]), end, end < len(chars)
+		return page, nil
 	case "recall":
 		var q recallRequest
 		decoder := json.NewDecoder(strings.NewReader(call.Function.Arguments))

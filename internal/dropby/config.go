@@ -15,7 +15,27 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// 两条线都按本次模型扣除输出预留后的输入容量计算。
+type windowPolicy struct {
+	ReminderPercent  float64 `yaml:"reminder_percent"`
+	ReminderGrowth   float64 `yaml:"reminder_growth_points"`
+	CompactPercent   float64 `yaml:"compact_percent"`
+	ConsecutiveLimit int     `yaml:"max_consecutive_compactions"`
+}
+
+func defaultWindowPolicy() windowPolicy {
+	return windowPolicy{ReminderPercent: 55, ReminderGrowth: 5, CompactPercent: 85, ConsecutiveLimit: 3}
+}
+
+func (cfg Config) windowPolicy() windowPolicy {
+	if cfg.Window == (windowPolicy{}) {
+		return defaultWindowPolicy()
+	}
+	return cfg.Window
+}
+
 type Config struct {
+	Window                 windowPolicy
 	Models                 modelConfig
 	Address, DataDir       string
 	SearchURL, SearchKey   string
@@ -33,6 +53,7 @@ type Config struct {
 }
 
 type configFile struct {
+	Window windowPolicy `yaml:"context_window"`
 	Models struct {
 		Providers map[string]modelProvider `yaml:"providers"`
 		Scenes    map[modelScene]struct {
@@ -69,7 +90,7 @@ func LoadConfig() (Config, error) {
 	path := os.Getenv("DROPBY_CONFIG")
 	file, err := os.Open(firstValue(path, "config.yaml"))
 	if errors.Is(err, os.ErrNotExist) && path == "" {
-		return configFile{}.resolve(os.Getenv)
+		return configFile{Window: defaultWindowPolicy()}.resolve(os.Getenv)
 	}
 	if err != nil {
 		return Config{}, fmt.Errorf("打开应用配置：%w", err)
@@ -83,7 +104,7 @@ func LoadConfig() (Config, error) {
 }
 
 func decodeConfig(file io.Reader, getenv func(string) string) (Config, error) {
-	var raw configFile
+	raw := configFile{Window: defaultWindowPolicy()}
 	decoder := yaml.NewDecoder(file)
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&raw); err != nil {
@@ -98,6 +119,7 @@ func decodeConfig(file io.Reader, getenv func(string) string) (Config, error) {
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c := Config{
+		Window:                raw.Window,
 		Models:                modelConfig{Providers: raw.Models.Providers, Scenes: make(map[modelScene]modelSettings), pools: make(map[modelScene][]modelCandidate)},
 		GroupReplyWaitPercent: 80,
 		GroupAutoReplyLimit:   10,
@@ -106,6 +128,10 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
+	}
+	p := c.Window
+	if !(0 <= p.ReminderPercent && p.ReminderPercent < p.CompactPercent && p.CompactPercent <= 100 && p.ReminderGrowth > 0 && !math.IsInf(p.ReminderGrowth, 0) && p.ConsecutiveLimit > 0) {
+		return c, fmt.Errorf("context_window 需要 0 ≤ reminder_percent < compact_percent ≤ 100，提醒增长量和连续次数须为正数")
 	}
 	for scene, settings := range raw.Models.Scenes {
 		c.Models.Scenes[scene] = settings.modelSettings

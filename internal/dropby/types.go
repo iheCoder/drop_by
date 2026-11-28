@@ -73,6 +73,8 @@ type Message struct {
 	// 仅从这条公开消息的真实工具引用派生；保存作品本身不等于向群里分享。
 	Artifacts []Artifact        `json:"artifacts,omitempty"`
 	Reactions []MessageReaction `json:"reactions,omitempty"`
+	// 仅在超限请求的窗口副本里标出正文回读入口。聊天库仍保存原话。
+	BodyReference string `json:"body_reference,omitempty"`
 }
 
 type Memory struct {

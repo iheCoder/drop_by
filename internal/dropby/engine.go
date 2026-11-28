@@ -466,7 +466,7 @@ func memberSystem(m Member, instruction string) ChatMessage {
 wakeup 是你的长期自主活动节律。一次自主唤醒给你时间按自己的特质、兴趣和当下情况决定做什么：你可以自己探索、做事、与人交流，也可以什么都不做。是否分享、和谁分享，由你自己判断；不必为了这次唤醒刻意找话题或制造成果。
 用你平时说话的口气聊天。
 消息通过 send_message 发出，个人活动省略目的地时发给真人私聊。结束行动返回 JSON {"outcome":"实际行动结果"}，它仅作运行记录。运行故障和额度由界面呈现。
-工作窗口会延续。需要更新续接内容时，用 organize_context。旧记录可按需回读，以最新现场为准。
+工作窗口会延续。旧记录可按需回读，以最新现场为准。
 personal_focus 是你上次记下的近期关注。自己有了新兴趣、关心的重点变了，或已经放下某个方向时，用 set_personal_focus 更新。
 state 是在这段聊天里的当前感受或目标；省略沿用，空串清除。state_source_ids 可附来源。
 conversation.responsibilities 是当前组织职责，按真人约定用 apply_instruction 记录；工作安排、进展与结束通过相应工具处理。`}
@@ -715,8 +715,11 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		cause.PendingDelivery = true
 		messages = append(messages, cause)
-		cp = actionCheckpoint{ID: newID("msg"), WorkID: w.ID, MemberID: m.ID, Seen: seen}
+		cp = actionCheckpoint{ID: newID("msg"), WorkID: w.ID, MemberID: m.ID, Seen: seen, Pressure: window.Pressure}
 	}
+	// 共享的两个数以本会话的最新值为准，未完成压缩及其材料指纹属于具体断点。
+	cp.Pressure.Consecutive, cp.Pressure.LastReminder = window.Pressure.Consecutive, window.Pressure.LastReminder
+	persist := func() error { return e.Store.saveWindowAction(cp, c.ID, &window.Pressure) }
 	cp.Revision = c.Revision
 	cp.ProfileRevision = m.ProfileRevision
 	// 一次成员回复（包括工具往返和断点恢复）共享选择。私聊与其他场景从名单首项开始。
@@ -725,7 +728,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		cp.RouteOrder = pool.keys()
 		pool.save = func(keys []string) error {
 			cp.RouteOrder = keys
-			return e.Store.saveAction(cp)
+			return persist()
 		}
 		ctx = context.WithValue(ctx, replyPoolKey{}, pool)
 	}
@@ -751,7 +754,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		messages = distinctMessageSources(messages)
 		cp.Messages = messages
-		if err := e.Store.saveAction(cp); err != nil {
+		if err := persist(); err != nil {
 			return Outcome{}, err
 		}
 		// 当前调用结束且断点落盘后交接给已在等待的聊天；不取消在途写操作。
@@ -767,8 +770,14 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			// 已成功压缩的窗口立即保存，不依赖随后生成成功。
 			modelCtx := context.WithValue(ctx, preparedContextKey{}, savePreparedContext(func(prepared []ChatMessage) error {
 				cp.Messages, cp.Seen = prepared, seen
-				return e.Store.saveAction(cp)
+				if err := persist(); err != nil {
+					return err
+				}
+				// 同一次调用切换备用项时，也从刚落盘的现场接续。
+				messages = prepared
+				return nil
 			}))
+			modelCtx = context.WithValue(modelCtx, windowPressureKey{}, &cp.Pressure)
 			r, err = e.completeMemberModel(modelCtx, c, &seen, &messages, defs)
 			if err != nil {
 				return Outcome{}, err
@@ -779,7 +788,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			}
 			messages = append(messages, r)
 			cp.Messages, cp.Seen = messages, seen
-			err = e.Store.saveAction(cp)
+			err = persist()
 		}
 		if err != nil {
 			return Outcome{}, err
@@ -825,7 +834,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				}
 			}
 			cp.Messages, cp.Seen = messages, seen
-			if err = e.Store.saveAction(cp); err != nil {
+			if err = persist(); err != nil {
 				return out, err
 			}
 			return out, nil

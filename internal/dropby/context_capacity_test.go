@@ -35,7 +35,7 @@ func TestCapacityContinuesWithNewBatchAfterOversizedCompaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			history := appendDeliveredMessages(nil, []Message{old})
-			if _, err := s.db.Exec("INSERT INTO working_contexts VALUES(?,?,?,?)", room.ID, member.ID, old.Seq, asJSON(history)); err != nil {
+			if _, err := s.db.Exec("INSERT INTO working_contexts(conversation_id,member_id,seen,messages) VALUES(?,?,?,?)", room.ID, member.ID, old.Seq, asJSON(history)); err != nil {
 				t.Fatal(err)
 			}
 			goal := userMessage(room, "本轮只整理桌面便笺，别改原稿。")

@@ -20,6 +20,13 @@ budget:
 model_request_timeout: 5m
 explore_interval: 30m
 
+# 以本次模型扣除输出预留后的输入容量为分母。
+context_window:
+  reminder_percent: 55
+  reminder_growth_points: 5
+  compact_percent: 85
+  max_consecutive_compactions: 3
+
 group_chat:
   # 等待紧邻前一位发完首批消息的概率（百分比）。
   reply_wait_percent: 80
