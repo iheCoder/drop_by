@@ -46,7 +46,7 @@ func (m *modelCall) buildWindow(messages []ChatMessage, defs []ToolDefinition, j
 	ordered, boundary := memberRequestMessages(messages)
 	if reminder > 0 {
 		// 另建请求尾部，不能写入历史、缓存边界或随后要压缩的材料。
-		ordered = append(ordered[:len(ordered):len(ordered)], ChatMessage{Role: "user", Content: fmt.Sprintf("当前工作窗口已占可用输入容量的 %.1f%%。有明显可以省下的内容再整理，否则直接继续。", reminder)})
+		ordered = append(ordered[:len(ordered):len(ordered)], ChatMessage{Role: "user", Content: fmt.Sprintf("当前工作窗口已占可用输入容量的 %.1f%%。请判断现在使用 organize_context，能否为后续对话省下输入开销，或减少无关内容的干扰。", reminder)})
 	}
 	return m.backend.Build(ordered, boundary, defs, jsonOutput, m.outputSchema)
 }

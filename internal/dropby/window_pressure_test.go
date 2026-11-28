@@ -104,7 +104,7 @@ func TestWindowThresholdsAcrossMemberActions(t *testing.T) {
 			t.Fatalf("%s 压缩/生成 %d/%d", test.issue, compacts.Load(), generations.Load())
 		}
 		raw := sent.Load().(string)
-		if n := strings.Count(raw, hint); (test.wantHint == "" && n != 0) || (test.wantHint != "" && (n != 1 || !strings.Contains(raw, hint+test.wantHint+"。有明显可以省下的内容再整理，否则直接继续。"))) {
+		if n := strings.Count(raw, hint); (test.wantHint == "" && n != 0) || (test.wantHint != "" && (n != 1 || !strings.Contains(raw, hint+test.wantHint+"。请判断现在使用 organize_context，能否为后续对话省下输入开销，或减少无关内容的干扰。"))) {
 			t.Fatalf("%s 提醒不符", test.issue)
 		}
 		if test.wantHint != "" {
