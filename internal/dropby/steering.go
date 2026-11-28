@@ -14,7 +14,19 @@ type steeringInput = model.SteeringInput
 // 只将真人追加内容送入 steering。事件只是唤醒提示，SQLite 才是可靠来源，
 // 因而连接失败或通知合并都不会消耗未读位置；同伴发言仍在普通行动边界接续。
 func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *int64, messages *[]ChatMessage, defs []ToolDefinition) (ChatMessage, error) {
-	if !e.Config.Models.route(sceneFromContext(ctx)).steeringEnabled() {
+	cfg := e.Config.Models
+	enabled := cfg.route(sceneFromContext(ctx)).steeringEnabled()
+	if pool := cfg.poolForCall(ctx); pool != nil {
+		// 若备用项支持追加消息，也须在本次请求之前开始监听。实际发送仍由当前供应商决定。
+		enabled = false
+		for _, item := range pool.remaining {
+			if cfg.Providers[item.Provider].steeringEnabled() {
+				enabled = true
+				break
+			}
+		}
+	}
+	if !enabled {
 		return completeModel(ctx, e.Model, messages, defs, true)
 	}
 	events, unsubscribe := e.Hub.Subscribe()
@@ -105,7 +117,7 @@ type steeringBill struct {
 func (b *steeringBill) Sending() error { return b.model.Store.sending(b.call) }
 
 func (b *steeringBill) Start(body, parent string) {
-	b.step = beginModelAttempt(b.ctx, b.model.Model, body, 1, "", parent)
+	b.step = b.model.beginModelAttempt(b.ctx, body, 1, "", parent)
 }
 
 func (b *steeringBill) Complete(result model.Result, failure error) (err error) {
@@ -115,7 +127,7 @@ func (b *steeringBill) Complete(result model.Result, failure error) (err error) 
 		if err != nil {
 			failure = err
 		}
-		finishModelAttempt(b.ctx, b.step, result, failure, settled, actual, b.reserve, b.call, b.model.apiKey)
+		b.model.finishModelAttempt(b.ctx, b.step, result, failure, settled, actual, b.reserve, b.call)
 	}()
 	b.failed = failure != nil
 	b.reason = scrub(modelFailureReason(result, failure), b.model.apiKey)

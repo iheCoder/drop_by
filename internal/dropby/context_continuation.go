@@ -39,7 +39,7 @@ func (m *modelCall) countResponseInput(ctx context.Context, raw []byte) (int, er
 		previous = noteInputCount(ctx, attempt, previous, string(payload), scrub(response, m.apiKey), err)
 		return err
 	})
-	return count, err
+	return count, classifyRouteFailure(err, modelResult{})
 }
 
 // 真实请求放不下时，先为待交付的内容留空间，再处理已经读过的历史。
@@ -353,7 +353,7 @@ func (m *modelCall) compactHistory(ctx context.Context, history []ChatMessage, c
 		}
 	}
 	if err != nil {
-		return ChatMessage{}, fmt.Errorf("上下文压缩尚未完成：%w", requestEnded(err))
+		return ChatMessage{}, fmt.Errorf("上下文压缩尚未完成：%w", requestEnded(classifyRouteFailure(err, result)))
 	}
 	if len(result.Message.ResponseItems) > 0 {
 		return result.Message, nil

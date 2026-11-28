@@ -16,13 +16,17 @@ type actionCheckpoint struct {
 	ProfileRevision int
 	Seen            int64
 	Messages        []ChatMessage
+	RouteOrder      []string
 }
 
 func (s *Store) loadAction(work, member string) (actionCheckpoint, error) {
 	var cp actionCheckpoint
-	var raw string
-	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw)
+	var raw, routes string
+	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages,route_order FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw, &routes)
 	if err != nil {
+		return cp, err
+	}
+	if err = json.Unmarshal([]byte(routes), &cp.RouteOrder); err != nil {
 		return cp, err
 	}
 	err = json.Unmarshal([]byte(raw), &cp.Messages)
@@ -49,7 +53,7 @@ func (s *Store) saveAction(cp actionCheckpoint) error {
 	if cp.WorkID == "" {
 		return nil
 	} // 无持久工作的一次性调用没有可恢复的调度身份。
-	_, err := s.db.Exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages) VALUES(?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages))
+	_, err := s.db.Exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages,route_order) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages,route_order=excluded.route_order", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages), asJSON(cp.RouteOrder))
 	return err
 }
 
@@ -69,4 +73,17 @@ func (s *Store) pendingActions(work string) ([]string, error) {
 		members = append(members, member)
 	}
 	return members, rows.Err()
+}
+
+// 老断点没有抽签记录，首次续接时随本次行动保存选择。
+func (s *Store) initCheckpointRoutes() error {
+	var exists bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('action_checkpoints') WHERE name='route_order')`).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		_, err := s.db.Exec(`ALTER TABLE action_checkpoints ADD COLUMN route_order TEXT NOT NULL DEFAULT '[]'`)
+		return err
+	}
+	return nil
 }

@@ -82,7 +82,7 @@ func beginCall(ctx context.Context) {
 	}
 }
 
-func beginModelAttempt(ctx context.Context, modelName, input string, attempt int, retryOf, parent string) string {
+func (m *modelCall) beginModelAttempt(ctx context.Context, input string, attempt int, retryOf, parent string) string {
 	tr := observe.Current(ctx)
 	if tr == nil {
 		return ""
@@ -94,13 +94,13 @@ func beginModelAttempt(ctx context.Context, modelName, input string, attempt int
 	tr.SetModel(id)
 	tr.Write(observe.Step{
 		ID: id, CallID: tr.Call(), ParentID: parent, RetryOf: retryOf,
-		Kind: "model", Name: modelName, Attempt: attempt, Status: "started",
-		Input: input, Summary: modelName,
+		Kind: "model", Name: m.Model, Attempt: attempt, Status: "started",
+		Input: input, Summary: m.Provider + " / " + m.Model,
 	})
 	return id
 }
 
-func finishModelAttempt(ctx context.Context, id string, response modelResult, err error, settled bool, actual, reserved int64, call usageReservation, secret string) {
+func (m *modelCall) finishModelAttempt(ctx context.Context, id string, response modelResult, err error, settled bool, actual, reserved int64, call usageReservation) {
 	if id == "" {
 		return
 	}
@@ -114,19 +114,19 @@ func finishModelAttempt(ctx context.Context, id string, response modelResult, er
 		output = modelObserved(response.Message, err)
 	} else if response.DecodeError != nil && err != nil {
 		// 响应已到达但本地解析失败。原因写在步骤上，快照里的供应商 JSON 仍能直接回放。
-		summary = scrub(err.Error(), secret)
+		summary = scrub(err.Error(), m.apiKey)
 	} else if err != nil {
 		output += "\n" + err.Error()
 	}
 	if err != nil {
-		summary = scrub(err.Error(), secret)
+		summary = scrub(err.Error(), m.apiKey)
 	}
 	if response.Incomplete {
 		summary = response.IncompleteReason
 	}
 	costStatus, cost, hold := billing(err, settled, false, actual, heldMicros(call, reserved))
 	note(ctx, observe.Step{
-		ID: id, Status: status, Summary: summary, Output: scrub(output, secret),
+		ID: id, Status: status, Summary: m.Provider + " · " + summary, Output: scrub(output, m.apiKey),
 		CostStatus: costStatus, CostMicros: cost, ReservedMicros: hold, BusinessID: callRef(call),
 	})
 }

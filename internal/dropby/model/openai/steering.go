@@ -261,10 +261,7 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 					detail = ev.Response.Error
 				}
 				failure := upstream.Rejection(0, detail.Code, detail.Type, detail.Message, 0)
-				if active || len(ev.Response.Output) > 0 {
-					failure.Free = false
-				} // 已开始的响应可能产生用量。
-				return out, failure
+				return out, upstream.WithExecutionEvidence(failure, active || completed != nil || queuedCall != nil || len(ev.Response.Output) > 0)
 			}
 		}
 	}

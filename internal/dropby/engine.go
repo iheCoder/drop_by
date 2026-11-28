@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"sync"
@@ -29,10 +30,17 @@ type Engine struct {
 	wg          sync.WaitGroup
 	memberGates sync.Map
 	wakeReviews sync.Map
+
+	groupStartAfter func(time.Duration) <-chan time.Time
+	drawGroupModel  func() float64
 }
 
 func NewEngine(s *Store, m Model, c Config) *Engine {
-	e := &Engine{Store: s, Model: m, Config: c, Hub: NewHub(), running: map[string]context.CancelFunc{}, activities: map[string]Activity{}}
+	e := &Engine{
+		Store: s, Model: m, Config: c, Hub: NewHub(),
+		running: map[string]context.CancelFunc{}, activities: map[string]Activity{},
+		groupStartAfter: time.After, drawGroupModel: rand.Float64,
+	}
 	e.Tools = &Toolbox{Store: s, Model: m, Config: c, Hub: e.Hub, Activity: e.setActivity}
 	return e
 }
@@ -705,6 +713,16 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	}
 	cp.Revision = c.Revision
 	cp.ProfileRevision = m.ProfileRevision
+	// 一次成员回复（包括工具往返和断点恢复）共享选择。私聊与其他场景从名单首项开始。
+	weighted := groupReply(c, w)
+	if pool := e.Config.Models.replyPool(scene, weighted, cp.RouteOrder, e.drawGroupModel); pool != nil {
+		cp.RouteOrder = pool.keys()
+		pool.save = func(keys []string) error {
+			cp.RouteOrder = keys
+			return e.Store.saveAction(cp)
+		}
+		ctx = context.WithValue(ctx, replyPoolKey{}, pool)
+	}
 	defs := e.Tools.Definitions(m, c, w)
 	for {
 		if w.ID != "" {

@@ -117,7 +117,7 @@ func (m *Client) Generate(ctx context.Context, payload []byte) (model.Result, er
 	if err := upstream.PostJSON(ctx, m.HTTP, m.BaseURL+"/responses", m.APIKey, payload, &out, &raw); err != nil {
 		result := model.Result{Raw: raw}
 		m.applyEnvelopeUsage(&result, out, m.cache)
-		return result, err
+		return result, upstream.WithExecutionEvidence(err, len(out.Output) > 0)
 	}
 	result, err := m.decodeResponse(out)
 	result.Raw = raw
@@ -144,10 +144,7 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 	m.applyEnvelopeUsage(&result, out, m.cache)
 	if out.Status == "failed" {
 		failure := upstream.Rejection(0, out.Error.Code, out.Error.Type, out.Error.Message, 0)
-		if len(out.Output) > 0 {
-			failure.Free = false
-		} // 已经产出内容，不能按执行前拒绝退款。
-		return result, failure
+		return result, upstream.WithExecutionEvidence(failure, len(out.Output) > 0)
 	}
 	msg := model.ChatMessage{Role: "assistant", ResponseItems: out.Output, NativeSource: m.Source(), OutputTokens: result.Usage.OutputTokens}
 	finalText, unphasedText := "", ""

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +17,10 @@ import (
 // 的回应不共用终态：同伴回复失败不能把已完成研究重做，研究很慢也不占用全群。
 func directedWork(w Work) bool {
 	return w.MemberID != "" && (w.Kind == "research" || w.Kind == "revisit" || w.Kind == "share")
+}
+
+func groupReply(c Conversation, w Work) bool {
+	return c.Kind == "group" && (w.Kind == "chat" || w.Kind == "followup")
 }
 
 // 每位成员独立行动。两人的交流可以继续，不必等第三人读完资料或从故障中恢复。
@@ -51,7 +56,8 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		}
 		seen[id] = last
 	}
-	start := func(id string) {
+	start := func(id string, resume bool) {
+		after := seen[id]
 		busy[id] = true
 		actionWork := w
 		if started[id] || (w.MemberID != "" && id != w.MemberID) {
@@ -61,6 +67,13 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
+			// 只有新一轮群聊机会才错开起步。断点恢复继续原行动。
+			if !resume && groupReply(c, actionWork) {
+				if err := e.waitGroupStart(ctx, c.ID, id, after); err != nil {
+					completed <- result{id, after, err}
+					return
+				}
+			}
 			m, err := e.Store.Member(id)
 			var last int64
 			if err == nil {
@@ -128,7 +141,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 			freshOpportunity = false
 		}
 		if contains(pending, id) || freshOpportunity || unseen > 0 {
-			start(id)
+			start(id, contains(pending, id))
 		}
 	}
 	decided = true
@@ -171,11 +184,45 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 				return err
 			}
 			if latest > max(seen[id], failed[id]) {
-				start(id)
+				start(id, false)
 			}
 		}
 	}
 	return e.memberFailures(failures)
+}
+
+// 等候期间只查明确的 @ 元数据。到点或本人被点名后，memberAction 才读取人物、群消息和行动现场。
+func (e *Engine) waitGroupStart(ctx context.Context, room, member string, after int64) error {
+	delay := e.Config.GroupReplyDelay
+	if delay.Max == 0 {
+		return ctx.Err()
+	}
+	events, unsubscribe := e.Hub.Subscribe()
+	defer unsubscribe()
+	var deadline <-chan time.Time
+	for {
+		var mentioned bool
+		err := e.Store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m, json_each(m.mentions) mention
+   WHERE m.conversation_id=? AND m.seq>? AND m.author_id<>? AND mention.value=?)`, room, after, member, member).Scan(&mentioned)
+		if err != nil || mentioned {
+			return err
+		}
+		if deadline == nil {
+			wait := delay.Min
+			if delay.Max > wait {
+				wait += time.Duration(rand.Uint64N(uint64(delay.Max-wait) + 1))
+			}
+			deadline = e.groupStartAfter(wait)
+		}
+		// 后来的普通补充不会重置计时。即使聊天通知被合并，仍从库里查全部未读点名。
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline:
+			return nil
+		case <-events:
+		}
+	}
 }
 
 // 群里每位成员各自失败。只有一个人时保留原来的原因；好几个人时写上名字，

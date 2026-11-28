@@ -46,6 +46,7 @@ func actionScene(personal bool, kind string) modelScene {
 type modelConfig struct {
 	Providers map[string]modelProvider     `yaml:"providers"`
 	Scenes    map[modelScene]modelSettings `yaml:"scenes"`
+	pools     map[modelScene][]modelCandidate
 }
 
 type modelProvider struct {
@@ -81,7 +82,17 @@ func (cfg modelConfig) route(scene modelScene) modelRoute {
 func (c Config) ChatModelName() string { return c.Models.Scenes[sceneChat].Model }
 func (c Config) ModelReady() bool      { return c.Models.ready(sceneChat) }
 
-func (cfg modelConfig) ready(scene modelScene) bool { return cfg.route(scene).apiKey != "" }
+func (cfg modelConfig) ready(scene modelScene) bool {
+	if cfg.route(scene).apiKey != "" {
+		return true
+	}
+	for _, candidate := range cfg.pools[scene] {
+		if cfg.Providers[candidate.Provider].apiKey != "" {
+			return true
+		}
+	}
+	return false
+}
 
 func (p modelProvider) steeringEnabled() bool { return p.MidTurnSteering != nil && *p.MidTurnSteering }
 func (p modelProvider) cacheEnabled() bool    { return p.CacheBreakpoints != nil && *p.CacheBreakpoints }
@@ -96,14 +107,21 @@ func (cfg *modelConfig) resolve(getenv func(string) string) error {
 		cfg.Scenes = make(map[modelScene]modelSettings)
 	}
 	// 只有场景没有指定接入点时，才使用原有 OpenAI 环境配置。
+	needsDefault := false
 	for _, scene := range modelScenes {
-		if cfg.Scenes[scene].Provider == "" {
-			if _, ok := cfg.Providers[defaultModelProvider]; !ok {
-				enabled := true
-				cfg.Providers[defaultModelProvider] = modelProvider{Protocol: responsesProtocol, CacheBreakpoints: &enabled}
+		if pool := cfg.pools[scene]; len(pool) > 0 {
+			for _, item := range pool {
+				if item.Provider == "" {
+					needsDefault = true
+				}
 			}
-			break
+		} else if cfg.Scenes[scene].Provider == "" {
+			needsDefault = true
 		}
+	}
+	if _, ok := cfg.Providers[defaultModelProvider]; needsDefault && !ok {
+		enabled := true
+		cfg.Providers[defaultModelProvider] = modelProvider{Protocol: responsesProtocol, CacheBreakpoints: &enabled}
 	}
 	for name, provider := range cfg.Providers {
 		if name == "" {
@@ -157,21 +175,41 @@ func (cfg *modelConfig) resolve(getenv func(string) string) error {
 		cfg.Providers[name] = provider
 	}
 	for _, scene := range modelScenes {
+		if pool := cfg.pools[scene]; len(pool) > 0 {
+			for i := range pool {
+				if err := cfg.resolveSettings(&pool[i].modelSettings, scene, fmt.Sprintf("models.scenes.%s.candidates[%d]", scene, i), getenv); err != nil {
+					return err
+				}
+			}
+			if err := resolveProbabilities(pool); err != nil {
+				return fmt.Errorf("models.scenes.%s：%w", scene, err)
+			}
+			// 现有展示和单模型入口继续使用名单的第一项。
+			cfg.Scenes[scene] = pool[0].modelSettings
+			continue
+		}
 		settings := cfg.Scenes[scene]
-		if settings.Provider == "" {
-			settings.Provider = defaultModelProvider
-		}
-		provider, ok := cfg.Providers[settings.Provider]
-		if !ok {
-			return fmt.Errorf("models.scenes.%s.provider 需要引用已定义的供应商", scene)
-		}
-		if err := resolveProviderScene(&settings, scene, provider.Protocol, settings.Provider == defaultModelProvider, getenv); err != nil {
-			return fmt.Errorf("models.scenes.%s：%w", scene, err)
+		if err := cfg.resolveSettings(&settings, scene, "models.scenes."+string(scene), getenv); err != nil {
+			return err
 		}
 		cfg.Scenes[scene] = settings
 	}
 	if len(cfg.Scenes) != len(modelScenes) {
 		return fmt.Errorf("models.scenes 包含未识别的场景")
+	}
+	return nil
+}
+
+func (cfg modelConfig) resolveSettings(settings *modelSettings, scene modelScene, path string, getenv func(string) string) error {
+	if settings.Provider == "" {
+		settings.Provider = defaultModelProvider
+	}
+	provider, ok := cfg.Providers[settings.Provider]
+	if !ok {
+		return fmt.Errorf("%s.provider 需要引用已定义的供应商", path)
+	}
+	if err := resolveProviderScene(settings, scene, provider.Protocol, settings.Provider == defaultModelProvider, getenv); err != nil {
+		return fmt.Errorf("%s：%w", path, err)
 	}
 	return nil
 }

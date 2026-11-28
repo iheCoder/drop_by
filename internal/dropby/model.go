@@ -231,16 +231,41 @@ func (m *HTTPModel) Complete(ctx context.Context, messages []ChatMessage, defs [
 }
 
 func (m *HTTPModel) complete(ctx context.Context, messages []ChatMessage, defs []ToolDefinition, jsonOutput bool, chain *[]ChatMessage) (ChatMessage, error) {
-	route := m.Config.Models.route(sceneFromContext(ctx))
-	if route.apiKey == "" {
-		return ChatMessage{}, ErrUnavailable
+	cfg := m.Config.Models
+	pool := cfg.poolForCall(ctx)
+	for {
+		route := cfg.route(sceneFromContext(ctx))
+		if pool != nil {
+			settings := pool.remaining[0].modelSettings
+			route = modelRoute{settings, cfg.Providers[settings.Provider]}
+		}
+		var reply ChatMessage
+		var err error
+		if route.apiKey == "" {
+			err = ErrUnavailable
+		} else {
+			call, buildErr := m.newModelCall(route)
+			if buildErr != nil {
+				return ChatMessage{}, buildErr
+			}
+			call.outputSchema, _ = ctx.Value(outputSchemaKey{}).(*model.OutputSchema)
+			reply, err = call.complete(ctx, messages, defs, jsonOutput, chain)
+		}
+		var switchable *switchableModelError
+		if pool == nil || len(pool.remaining) == 1 || ctx.Err() != nil || (err != ErrUnavailable && !errors.As(err, &switchable)) {
+			return reply, err
+		}
+		// 仅重试当前模型步骤，不重放已执行工具。先保存选定的备用项再向其发请求。
+		pool.remaining = pool.remaining[1:]
+		if pool.save != nil {
+			if saveErr := pool.save(pool.keys()); saveErr != nil {
+				return ChatMessage{}, &modelAccountingError{saveErr}
+			}
+		}
+		if chain != nil {
+			messages = *chain
+		}
 	}
-	call, err := m.newModelCall(route)
-	if err != nil {
-		return ChatMessage{}, err
-	}
-	call.outputSchema, _ = ctx.Value(outputSchemaKey{}).(*model.OutputSchema)
-	return call.complete(ctx, messages, defs, jsonOutput, chain)
 }
 
 func (m *modelCall) responseBody(messages []ChatMessage, defs []ToolDefinition, jsonOutput bool) ([]byte, error) {
@@ -314,10 +339,10 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 			var call usageReservation
 			settled := false
 			var actual int64
-			stepID := beginModelAttempt(ctx, m.Model, string(encoded), attempt, previous, "")
+			stepID := m.beginModelAttempt(ctx, string(encoded), attempt, previous, "")
 			previous = stepID
 			defer func() {
-				finishModelAttempt(ctx, stepID, response, err, settled, actual, reserve, call, m.apiKey)
+				m.finishModelAttempt(ctx, stepID, response, err, settled, actual, reserve, call)
 			}()
 			call, err = m.Store.reserveCall(ctx, m.Config, reserve, m.Provider, m.Model, "")
 			if err != nil {
@@ -360,7 +385,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 			smaller.inputRejected = true
 			return smaller.completeWithinBudget(ctx, messages, defs, jsonOutput, chain, false)
 		}
-		return ChatMessage{}, requestEnded(e)
+		return ChatMessage{}, requestEnded(classifyRouteFailure(e, response))
 	}
 	if response.Incomplete {
 		return ChatMessage{}, model.IncompleteError(response.IncompleteReason)

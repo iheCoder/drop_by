@@ -49,7 +49,7 @@ func (m *Client) Compact(ctx context.Context, payload []byte) (result model.Resu
 	var out responseEnvelope
 	if err = upstream.PostJSON(ctx, m.HTTP, m.BaseURL+"/responses/compact", m.APIKey, payload, &out, &result.Raw); err != nil {
 		m.applyEnvelopeUsage(&result, out, nil)
-		return result, err
+		return result, upstream.WithExecutionEvidence(err, len(out.Output) > 0)
 	}
 	m.applyEnvelopeUsage(&result, out, nil)
 	for _, item := range out.Output {

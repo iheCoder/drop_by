@@ -20,6 +20,9 @@ budget:
 model_request_timeout: 5m
 explore_interval: 30m
 
+# 新的普通群聊回复在此区间独立抽取起步时间，明确 @ 本人直接开始。
+group_reply_delay: {min: 0s, max: 10s}
+
 models:
   providers:
     OpenAI:
@@ -65,6 +68,14 @@ models:
     #     toolConfig:
     #       functionCallingConfig:
     #         mode: VALIDATED  # 约束工具参数，同时保留直接回复的选择。
+
+    # 可用 candidates 替换整个单模型场景。每项沿用对应协议的原生 options。
+    # 全部省略 probability 时顺序兜底；填写后仅群聊回复随机首选。
+    # 两项可省略一项以补足 100；三项及以上须填齐，0 只作备用。
+    # chat:
+    #   candidates:
+    #     - {provider: OpenAI, model: gpt-6.1-terra, probability: 80, options: {max_output_tokens: 8000}}
+    #     - {provider: Gemini, model: gemini-4-hydrogen, probability: 20, options: {generationConfig: {maxOutputTokens: 32768}}}
 
     research:
       provider: OpenAI

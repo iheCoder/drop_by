@@ -21,6 +21,7 @@ type Config struct {
 	SearchURL, SearchKey   string
 	ModelRequestTimeout    time.Duration
 	ExploreInterval        time.Duration
+	GroupReplyDelay        groupReplyDelay
 	WeeklyBudgetMicros     int64
 	TemporaryBudgetMicros  int64
 	TemporaryBudgetUntil   time.Time
@@ -30,8 +31,23 @@ type Config struct {
 	ToolCostMicros         int64
 }
 
+type groupReplyDelay struct {
+	Min time.Duration `yaml:"min"`
+	Max time.Duration `yaml:"max"`
+}
+
 type configFile struct {
-	Models modelConfig `yaml:"models"`
+	Models struct {
+		Providers map[string]modelProvider `yaml:"providers"`
+		Scenes    map[modelScene]struct {
+			modelSettings `yaml:",inline"`
+			Candidates    []modelCandidate `yaml:"candidates"`
+		} `yaml:"scenes"`
+	} `yaml:"models"`
+	GroupReplyDelay struct {
+		Min *time.Duration `yaml:"min"`
+		Max *time.Duration `yaml:"max"`
+	} `yaml:"group_reply_delay"`
 	Server struct {
 		Address *string `yaml:"address"`
 		DataDir *string `yaml:"data_dir"`
@@ -85,12 +101,31 @@ func decodeConfig(file io.Reader, getenv func(string) string) (Config, error) {
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c := Config{
-		Models:         raw.Models,
-		Address:        fileValue(raw.Server.Address, getenv("DROPBY_ADDR"), "127.0.0.1:8090"),
-		DataDir:        fileValue(raw.Server.DataDir, getenv("DROPBY_DATA_DIR"), "data"),
-		SearchURL:      fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
-		SearchKey:      fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
-		ToolCostMicros: 750,
+		Models:          modelConfig{Providers: raw.Models.Providers, Scenes: make(map[modelScene]modelSettings), pools: make(map[modelScene][]modelCandidate)},
+		GroupReplyDelay: groupReplyDelay{Max: 10 * time.Second},
+		Address:         fileValue(raw.Server.Address, getenv("DROPBY_ADDR"), "127.0.0.1:8090"),
+		DataDir:         fileValue(raw.Server.DataDir, getenv("DROPBY_DATA_DIR"), "data"),
+		SearchURL:       fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
+		SearchKey:       fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
+		ToolCostMicros:  750,
+	}
+	for scene, settings := range raw.Models.Scenes {
+		c.Models.Scenes[scene] = settings.modelSettings
+		if settings.Candidates != nil {
+			if len(settings.Candidates) == 0 || settings.Provider != "" || settings.Model != "" || settings.Options != nil || settings.ContextTokenBudget != 0 {
+				return c, fmt.Errorf("models.scenes.%s 请使用单模型配置或非空 candidates 列表", scene)
+			}
+			c.Models.pools[scene] = settings.Candidates
+		}
+	}
+	if raw.GroupReplyDelay.Min != nil {
+		c.GroupReplyDelay.Min = *raw.GroupReplyDelay.Min
+	}
+	if raw.GroupReplyDelay.Max != nil {
+		c.GroupReplyDelay.Max = *raw.GroupReplyDelay.Max
+	}
+	if c.GroupReplyDelay.Min < 0 || c.GroupReplyDelay.Max < c.GroupReplyDelay.Min {
+		return c, fmt.Errorf("group_reply_delay 需要 0 ≤ min ≤ max")
 	}
 	// 已经配置周额度时，旧的日额度不会影响启动。只有旧配置时告知用户迁移。
 	if raw.Budget.WeeklyUSD == nil && getenv("DROPBY_DAILY_BUDGET_USD") != "" && getenv("DROPBY_WEEKLY_BUDGET_USD") == "" {

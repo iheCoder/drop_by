@@ -31,6 +31,17 @@ func (e *Failure) Error() string {
 	}
 	return e.Stage
 }
+
+// 即使错误文字写着“余额不足”，已经开始生成或同时返回了输出，就不能当成
+// 执行前拒绝。保留原始错误，交给账本按实际用量或结果未知结算。
+func WithExecutionEvidence(err error, started bool) error {
+	var failure *Failure
+	if started && errors.As(err, &failure) {
+		failure.Free, failure.Temporary, failure.NotSent = false, false, false
+	}
+	return err
+}
+
 func Retry(ctx context.Context, request func() error) error {
 	for attempt := 0; ; attempt++ {
 		err := request()

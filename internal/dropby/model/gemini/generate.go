@@ -116,6 +116,9 @@ func (m *Client) Generate(ctx context.Context, payload []byte) (result model.Res
 	}
 	if err = upstream.PostJSONWithAPIKey(ctx, m.HTTP, m.endpoint("generateContent"), apiKeyHeader, m.APIKey, payload, &out, &result.Raw); err != nil {
 		m.Price.applyUsage(&result, out.UsageMetadata)
+		if len(out.Candidates) > 0 {
+			return result, upstream.WithExecutionEvidence(err, true)
+		}
 		var failure *upstream.Failure
 		if errors.As(err, &failure) && failure.Status == http.StatusBadRequest {
 			detail := strings.ToLower(failure.Detail)
