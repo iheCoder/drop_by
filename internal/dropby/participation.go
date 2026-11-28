@@ -17,7 +17,11 @@ type MemberState struct {
 }
 
 func (s *Store) initParticipation() error {
-	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS member_observations(
+	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS group_reply_state(
+ conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL REFERENCES members(id),
+ judged_seq INTEGER NOT NULL, entries INTEGER NOT NULL, queued_work TEXT NOT NULL,
+ PRIMARY KEY(conversation_id,member_id));
+ CREATE TABLE IF NOT EXISTS member_observations(
 	 conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL REFERENCES members(id),
 	 seen_seq INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '[]',
 	 updated_at TEXT NOT NULL DEFAULT '', PRIMARY KEY(conversation_id, member_id));`)

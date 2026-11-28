@@ -65,7 +65,7 @@ func TestChatAndObservationKeepResponsesUsage(t *testing.T) {
 
 			chatAPI := NewHandler(engine)
 			chatPath := "/api/conversations/" + room.ID
-			if w := preferenceRequest(chatAPI, "POST", chatPath+"/messages", map[string]string{"body": "缓存结算验收原话"}); w.Code != 201 {
+			if w := preferenceRequest(chatAPI, "POST", chatPath+"/messages", map[string]any{"body": "缓存结算验收原话", "mentions": []string{member.ID}}); w.Code != 201 {
 				t.Fatalf("聊天提交失败: %d %s", w.Code, w.Body)
 			}
 			engine.dispatch(t.Context())

@@ -31,7 +31,7 @@ func TestGeminiChatSearchWithoutCallIDs(t *testing.T) {
 func checkGeminiSearchReply(t *testing.T, first string, queries []string, resume bool) {
 	t.Helper()
 	s, room, member := fixture(t)
-	if err := s.AddUserMessage(userMessage(room, "请核对这些资料"), time.Hour); err != nil {
+	if err := s.AddUserMessage(mentionedMessage(room, member, "请核对这些资料"), time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	work := latestChatWork(t, s, room.ID)

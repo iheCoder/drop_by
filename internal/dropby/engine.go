@@ -450,6 +450,10 @@ func (e *Engine) process(ctx context.Context, w Work) error {
 		_, err = e.memberAction(ctx, c, m, w)
 		return err
 	}
+	// 只有群消息触发的接话使用入队额度；原先指定给成员的无消息事项沿用原入口。
+	if groupReply(c, w) && !(w.Kind == "followup" && w.MemberID != "" && w.SourceID == "") {
+		return e.groupConversation(ctx, c, w)
+	}
 	return e.converse(ctx, c, w)
 }
 

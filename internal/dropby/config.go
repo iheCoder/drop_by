@@ -21,6 +21,7 @@ type Config struct {
 	SearchURL, SearchKey   string
 	ModelRequestTimeout    time.Duration
 	ExploreInterval        time.Duration
+	GroupAutoReplyLimit    int
 	GroupReplyWaitPercent  int
 	WeeklyBudgetMicros     int64
 	TemporaryBudgetMicros  int64
@@ -39,8 +40,12 @@ type configFile struct {
 			Candidates    []modelCandidate `yaml:"candidates"`
 		} `yaml:"scenes"`
 	} `yaml:"models"`
-	GroupReplyWaitPercent *int `yaml:"group_reply_wait_percent"`
-	Server                struct {
+	GroupChat struct {
+		ReplyWaitPercent *int `yaml:"reply_wait_percent"`
+		AutoReplyLimit   *int `yaml:"auto_reply_limit"`
+	} `yaml:"group_chat"`
+	LegacyGroupWaitPercent *int `yaml:"group_reply_wait_percent"`
+	Server                 struct {
 		Address *string `yaml:"address"`
 		DataDir *string `yaml:"data_dir"`
 	} `yaml:"server"`
@@ -95,6 +100,7 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c := Config{
 		Models:                modelConfig{Providers: raw.Models.Providers, Scenes: make(map[modelScene]modelSettings), pools: make(map[modelScene][]modelCandidate)},
 		GroupReplyWaitPercent: 80,
+		GroupAutoReplyLimit:   10,
 		Address:               fileValue(raw.Server.Address, getenv("DROPBY_ADDR"), "127.0.0.1:8090"),
 		DataDir:               fileValue(raw.Server.DataDir, getenv("DROPBY_DATA_DIR"), "data"),
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
@@ -110,10 +116,18 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 			c.Models.pools[scene] = settings.Candidates
 		}
 	}
-	if raw.GroupReplyWaitPercent != nil {
-		c.GroupReplyWaitPercent = *raw.GroupReplyWaitPercent
+	if raw.GroupChat.AutoReplyLimit != nil {
+		c.GroupAutoReplyLimit = *raw.GroupChat.AutoReplyLimit
+	}
+	// 已发布版本的顶层等待概率仍可读取，显式的新配置优先。
+	waitPercent := raw.GroupChat.ReplyWaitPercent
+	if waitPercent == nil {
+		waitPercent = raw.LegacyGroupWaitPercent
+	}
+	if waitPercent != nil {
+		c.GroupReplyWaitPercent = *waitPercent
 		if c.GroupReplyWaitPercent < 0 || c.GroupReplyWaitPercent > 100 {
-			return c, fmt.Errorf("group_reply_wait_percent 应在 0 到 100 之间")
+			return c, fmt.Errorf("group_chat.reply_wait_percent 应在 0 到 100 之间")
 		}
 	}
 	// 已经配置周额度时，旧的日额度不会影响启动。只有旧配置时告知用户迁移。

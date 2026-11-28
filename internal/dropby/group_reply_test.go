@@ -35,8 +35,34 @@ func TestGroupReplyPredecessor(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			e := NewEngine(s, modelFunc(func(callCtx context.Context, ms []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
+			e := NewEngine(s, groupTestModel(func(callCtx context.Context, ms []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
 				id := callCtx.Value(usageCallKey{}).(usageCall).member
+				if sceneFromContext(callCtx) == sceneQuickDecision {
+					// 可控的异步判断：B 在 A 已入队后返回，C 在 B 已入队后返回。
+					// 即使它们属于不同批次，原先的相邻等待用例也必须成立。
+					prior := ""
+					if id == b {
+						prior = a
+					}
+					if id == last {
+						prior = b
+					}
+					for prior != "" {
+						var admitted bool
+						if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM group_reply_state WHERE conversation_id=? AND member_id=? AND judged_seq>0)`, c.ID, prior).Scan(&admitted); err != nil {
+							return ChatMessage{}, err
+						}
+						if admitted {
+							break
+						}
+						select {
+						case <-callCtx.Done():
+							return ChatMessage{}, callCtx.Err()
+						case <-time.After(time.Millisecond):
+						}
+					}
+					return jsonReply(map[string]bool{"join": true}), nil
+				}
 				if _, loaded := seen.LoadOrStore(id, true); loaded {
 					// A 已经发言，但本次工具往返还没有结束。
 					if id == a && (mode == "published" || mode == "send_failed") {
@@ -178,4 +204,11 @@ func TestGroupToolScope(t *testing.T) {
 			}
 		}
 	}
+}
+
+// 与默认愿意接话的行动测试桩不同，这个模拟器向用例交付每一次轻量和正式请求。
+type groupTestModel modelFunc
+
+func (f groupTestModel) Complete(ctx context.Context, ms []ChatMessage, defs []ToolDefinition, json bool) (ChatMessage, error) {
+	return f(ctx, ms, defs, json)
 }

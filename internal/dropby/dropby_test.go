@@ -18,6 +18,10 @@ import (
 type modelFunc func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error)
 
 func (f modelFunc) Complete(c context.Context, m []ChatMessage, d []ToolDefinition, j bool) (ChatMessage, error) {
+	// 既有行动模拟器默认愿意接话，专门的入队测试直接模拟判断结果。
+	if sceneFromContext(c) == sceneQuickDecision {
+		return jsonReply(map[string]bool{"join": true}), nil
+	}
 	return f(c, m, d, j)
 }
 
@@ -43,7 +47,7 @@ func testConfig() Config {
 	}
 	// 既有测试把探索比例设成整个周额度，总预算仍是唯一上限。
 	// 产品默认 0.4、8h、0.25 由配置加载和探索额度测试覆盖。
-	return Config{Address: "127.0.0.1:8090", Models: models, SearchKey: "test-only", ExploreInterval: time.Hour, WeeklyBudgetMicros: 1_000_000, ExplorationShare: 1, ExplorationWindow: 8 * time.Hour, ExplorationWindowShare: 1, ToolCostMicros: 750}
+	return Config{GroupAutoReplyLimit: 10, Address: "127.0.0.1:8090", Models: models, SearchKey: "test-only", ExploreInterval: time.Hour, WeeklyBudgetMicros: 1_000_000, ExplorationShare: 1, ExplorationWindow: 8 * time.Hour, ExplorationWindowShare: 1, ToolCostMicros: 750}
 }
 func fixture(t *testing.T) (*Store, Conversation, Member) {
 	t.Helper()
@@ -72,6 +76,13 @@ func addWork(t *testing.T, s *Store, c Conversation, m Member, kind string) Work
 }
 func userMessage(c Conversation, body string) Message {
 	return Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: "user", Body: body, CreatedAt: now()}
+}
+
+// 明确点名让只验正式调用和费用的模拟供应商直接进入回复。
+func mentionedMessage(c Conversation, m Member, body string) Message {
+	msg := userMessage(c, body)
+	msg.Mentions = []string{m.ID}
+	return msg
 }
 func toolCall(name string, args any) ToolCall {
 	var call ToolCall

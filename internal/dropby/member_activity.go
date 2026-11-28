@@ -65,8 +65,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		}
 		seen[id] = last
 	}
-	start := func(id string, prev, turn *groupTurn) {
-		after := seen[id]
+	start := func(id string) {
 		busy[id] = true
 		actionWork := w
 		if started[id] || (w.MemberID != "" && id != w.MemberID) {
@@ -76,21 +75,10 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			memberCtx := ctx
-			if turn != nil {
-				defer turn.release()
-				memberCtx = context.WithValue(ctx, groupTurnKey{}, turn)
-			}
-			if prev != nil {
-				if err := e.waitGroupTurn(ctx, c.ID, id, after, prev.ready); err != nil {
-					completed <- result{id, after, err}
-					return
-				}
-			}
 			m, err := e.Store.Member(id)
 			var last int64
 			if err == nil {
-				last, err = e.memberAction(memberCtx, c, m, actionWork)
+				last, err = e.memberAction(ctx, c, m, actionWork)
 			}
 			completed <- result{id, last, err}
 		}()
@@ -137,44 +125,6 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		initial = filtered
 	}
 
-	// 每批只排列本来就有参与机会的成员。等待关系留在本轮，恢复中的行动直接继续。
-	startRound := func(ids, resumed []string) error {
-		if !groupReply(c, w) || len(ids) < 2 {
-			for _, id := range ids {
-				start(id, nil, nil)
-			}
-			return nil
-		}
-		var ordinary, immediate []string
-		for _, id := range ids {
-			mentioned, err := e.groupMentioned(ctx, c.ID, id, seen[id])
-			if err != nil {
-				return err
-			}
-			if mentioned || contains(resumed, id) {
-				immediate = append(immediate, id)
-			} else {
-				ordinary = append(ordinary, id)
-			}
-		}
-		e.shuffleGroup(len(ordinary), func(i, j int) { ordinary[i], ordinary[j] = ordinary[j], ordinary[i] })
-		var prev *groupTurn
-		for _, id := range immediate {
-			turn := &groupTurn{room: c.ID, ready: make(chan struct{})}
-			start(id, nil, turn)
-			prev = turn
-		}
-		for _, id := range ordinary {
-			turn := &groupTurn{room: c.ID, ready: make(chan struct{})}
-			var wait *groupTurn
-			if prev != nil && e.drawGroupWait(100) < e.Config.GroupReplyWaitPercent {
-				wait = prev
-			}
-			start(id, wait, turn)
-			prev = turn
-		}
-		return nil
-	}
 	var candidates []string
 	for _, id := range initial {
 		if !contains(c.MemberIDs, id) {
@@ -196,8 +146,8 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 			candidates = append(candidates, id)
 		}
 	}
-	if err := startRound(candidates, pending); err != nil {
-		return err
+	for _, id := range candidates {
+		start(id)
 	}
 	decided = true
 	failures := map[string]error{}
@@ -243,17 +193,17 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 				candidates = append(candidates, id)
 			}
 		}
-		if err := startRound(candidates, nil); err != nil {
-			return err
+		for _, id := range candidates {
+			start(id)
 		}
 	}
 	return e.memberFailures(failures)
 }
 
-func (e *Engine) groupMentioned(ctx context.Context, room, member string, after int64) (bool, error) {
-	var mentioned bool
-	err := e.Store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m, json_each(m.mentions) mention
-   WHERE m.conversation_id=? AND m.seq>? AND m.author_id<>? AND mention.value=?)`, room, after, member, member).Scan(&mentioned)
+func (e *Engine) groupMentionSeq(ctx context.Context, room, member string, after int64) (int64, error) {
+	var mentioned int64
+	err := e.Store.db.QueryRowContext(ctx, `SELECT coalesce(max(m.seq),0) FROM messages m, json_each(m.mentions) mention
+   WHERE m.conversation_id=? AND m.seq>? AND m.author_id='user' AND mention.value=?`, room, after, member).Scan(&mentioned)
 	return mentioned, err
 }
 
@@ -262,8 +212,8 @@ func (e *Engine) waitGroupTurn(ctx context.Context, room, member string, after i
 	events, unsubscribe := e.Hub.Subscribe()
 	defer unsubscribe()
 	for {
-		mentioned, err := e.groupMentioned(ctx, room, member, after)
-		if err != nil || mentioned {
+		mentioned, err := e.groupMentionSeq(ctx, room, member, after)
+		if err != nil || mentioned > 0 {
 			return err
 		}
 		select {
@@ -393,6 +343,11 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 		recordedAction = action
 		if _, err := tx.Exec(`INSERT INTO participation VALUES(?,?,?,?,?,?)`, w.ID, m.ID, action, clip(out.Outcome, 500), true, now()); err != nil {
 			return err
+		}
+		if groupReply(c, w) {
+			if _, err := tx.Exec(`UPDATE group_reply_state SET queued_work='' WHERE conversation_id=? AND member_id=? AND queued_work=?`, c.ID, m.ID, w.ID); err != nil {
+				return err
+			}
 		}
 		// 窗口与行动完成原子落盘；静默结束也保留连续理解，崩溃后不会重放已发消息。
 		var raw string

@@ -413,6 +413,10 @@ func (s *Store) AddUserMessage(m Message, interval time.Duration) error {
 	if e = insertMessage(tx, m); e != nil {
 		return e
 	}
+	// 真人发言与本群自动接话计数清零一起提交，角色发消息不经过此入口。
+	if _, e = tx.Exec(`UPDATE group_reply_state SET entries=0 WHERE conversation_id=? AND entries<>0`, m.ConversationID); e != nil {
+		return e
+	}
 	// 发自己的话就继续聊天。立即收起选项，避免模型请求尚未完成时问题仍占住界面；
 	// 自由回答是否属于这个问题，稍后由语义判断确认，绝不要求额外点“跳过”。
 	if _, e = tx.Exec(`UPDATE message_questions SET status=CASE WHEN message_id=? THEN 'answered' ELSE 'dismissed' END,response_id=? WHERE status='open' AND message_id IN (SELECT id FROM messages WHERE conversation_id=?)`, m.ReplyTo, m.ID, m.ConversationID); e != nil {

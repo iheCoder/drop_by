@@ -12,6 +12,7 @@ import (
 type modelScene string
 
 const (
+	sceneQuickDecision  modelScene = "quick_decision"
 	sceneChat           modelScene = "chat"
 	sceneResearch       modelScene = "research"
 	sceneExploration    modelScene = "personal_exploration"
@@ -21,7 +22,7 @@ const (
 	defaultModelProvider = "OpenAI"
 )
 
-var modelScenes = [...]modelScene{sceneChat, sceneResearch, sceneExploration, sceneMemberSettings}
+var modelScenes = [...]modelScene{sceneChat, sceneResearch, sceneExploration, sceneMemberSettings, sceneQuickDecision}
 
 type modelSceneKey struct{}
 

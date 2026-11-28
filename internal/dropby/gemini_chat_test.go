@@ -257,7 +257,7 @@ func TestGeminiChatAndObservation(t *testing.T) {
 
 			chatAPI := NewHandler(engine)
 			chatPath := "/api/conversations/" + room.ID
-			if w := preferenceRequest(chatAPI, "POST", chatPath+"/messages", map[string]string{"body": human}); w.Code != 201 {
+			if w := preferenceRequest(chatAPI, "POST", chatPath+"/messages", map[string]any{"body": human, "mentions": []string{member.ID}}); w.Code != 201 {
 				t.Fatalf("提交聊天失败: %d %s", w.Code, w.Body)
 			}
 			engine.dispatch(t.Context())

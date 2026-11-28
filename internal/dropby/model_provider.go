@@ -119,6 +119,8 @@ func resolveOpenAIScene(s *modelSettings, scene modelScene, legacyFallback bool,
 	modelName, outputEnv, effortEnv, effort, output := "gpt-6.1-sol", "DROPBY_MAX_OUTPUT_TOKENS", "DROPBY_REASONING", "low", 8000
 	modelEnv := "DROPBY_MODEL"
 	switch scene {
+	case sceneQuickDecision:
+		modelName, modelEnv, effortEnv, effort, output = "gpt-6-luna", "", "", "none", 400
 	case sceneChat:
 		modelName, modelEnv, effortEnv, effort = "gpt-6.1-terra", "DROPBY_CHAT_MODEL", "", "none"
 	case sceneResearch, sceneExploration:

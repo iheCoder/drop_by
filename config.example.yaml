@@ -20,8 +20,11 @@ budget:
 model_request_timeout: 5m
 explore_interval: 30m
 
-# 群聊普通候选等待紧邻前一位的概率（百分比）。
-group_reply_wait_percent: 80
+group_chat:
+  # 等待紧邻前一位发完首批消息的概率（百分比）。
+  reply_wait_percent: 80
+  # 每人在本群两次真人发言之间可自动入队的次数。
+  auto_reply_limit: 10
 
 models:
   providers:
@@ -76,6 +79,11 @@ models:
     #   candidates:
     #     - {provider: OpenAI, model: gpt-6.1-terra, probability: 80, options: {max_output_tokens: 8000}}
     #     - {provider: Gemini, model: gemini-4-hydrogen, probability: 20, options: {generationConfig: {maxOutputTokens: 32768}}}
+
+    quick_decision:
+      provider: OpenAI
+      model: gpt-6-luna
+      options: {reasoning: {effort: none}, max_output_tokens: 400}
 
     research:
       provider: OpenAI

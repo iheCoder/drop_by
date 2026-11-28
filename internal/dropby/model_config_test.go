@@ -39,6 +39,7 @@ func TestExampleModelConfigPreservesSceneDefaults(t *testing.T) {
 		output int
 	}{
 		{sceneChat, "gpt-6.1-terra", "none", 8000},
+		{sceneQuickDecision, "gpt-6-luna", "none", 400},
 		{sceneResearch, "gpt-6.1-sol", "high", 25000},
 		{sceneExploration, "gpt-6.1-sol", "high", 25000},
 		{sceneMemberSettings, "gpt-6.1-sol", "low", 8000},
@@ -231,5 +232,23 @@ models:
 	if chat.BaseURL != "https://file.example/v1" || chat.Model != "gpt-6.1-terra" ||
 		chat.apiKey != "legacy-openai-key" || chat.steeringEnabled() || chat.maxOutputTokens != 500 {
 		t.Fatal("接入点和场景的显式配置没有优先，或遗漏环境回退")
+	}
+}
+
+// 已发布的配置可直接升级；嵌套值为零也属于用户明确设置。
+func TestGroupChatConfigKeys(t *testing.T) {
+	for _, tc := range []struct {
+		yaml        string
+		wait, limit int
+	}{
+		{"", 80, 10},
+		{"group_reply_wait_percent: 46", 46, 10},
+		{"group_chat: {reply_wait_percent: 27, auto_reply_limit: 4}", 27, 4},
+		{"group_reply_wait_percent: 46\ngroup_chat: {reply_wait_percent: 0, auto_reply_limit: 0}", 0, 0},
+	} {
+		cfg, err := decodeConfig(strings.NewReader(tc.yaml+"\nmodels: {}"), func(string) string { return "" })
+		if err != nil || cfg.GroupReplyWaitPercent != tc.wait || cfg.GroupAutoReplyLimit != tc.limit {
+			t.Fatalf("wait=%d limit=%d err=%v", cfg.GroupReplyWaitPercent, cfg.GroupAutoReplyLimit, err)
+		}
 	}
 }

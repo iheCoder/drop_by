@@ -509,7 +509,7 @@ func TestExplorationOriginStaysOnContinuationsAndToolCalls(t *testing.T) {
 	}
 	clearActionMemory(t, s)
 	beforeChat := usageRows(t, s)
-	msg := userMessage(c, "帮我查一下这张旧照片")
+	msg := mentionedMessage(c, m, "帮我查一下这张旧照片")
 	if err = s.AddUserMessage(msg, time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -764,7 +764,7 @@ func TestExplorationRecoveryDoesNotReplayOrBlockHumans(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE personal_activity SET next_at=? WHERE member_id=?`, time.Now().Add(time.Hour).UnixMilli(), m.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Submit(userMessage(c, "现在聊一聊")); err != nil {
+	if err := e.Submit(mentionedMessage(c, m, "现在聊一聊")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, 5*time.Second, func() bool {
@@ -825,7 +825,7 @@ func TestExplorationRequestThatCannotFitDoesNotSpin(t *testing.T) {
 	if !strings.Contains(result, "最近8小时") || requests.Load() != 0 {
 		t.Fatalf("空窗口也放不下时不应发出请求: result=%s requests=%d", result, requests.Load())
 	}
-	if err := e.Submit(userMessage(c, "现在聊一聊")); err != nil {
+	if err := e.Submit(mentionedMessage(c, m, "现在聊一聊")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, 5*time.Second, func() bool { return testMemberSpoke(s, c.ID, m.ID) })
