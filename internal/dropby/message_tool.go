@@ -58,6 +58,9 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 	}
 	noteSentMessage(ctx, m.ID, c.ID, destination.ID, id, false)
 
+	if turn, ok := ctx.Value(groupTurnKey{}).(*groupTurn); ok && turn.room == destination.ID {
+		turn.release()
+	}
 	t.Hub.Publish(destination.ID)
 	return map[string]string{"message_id": id, "conversation_id": destination.ID, "message": body}, nil
 }

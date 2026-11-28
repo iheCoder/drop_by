@@ -20,8 +20,8 @@ budget:
 model_request_timeout: 5m
 explore_interval: 30m
 
-# 新的普通群聊回复在此区间独立抽取起步时间，明确 @ 本人直接开始。
-group_reply_delay: {min: 0s, max: 10s}
+# 群聊普通候选等待紧邻前一位的概率（百分比）。
+group_reply_wait_percent: 80
 
 models:
   providers:

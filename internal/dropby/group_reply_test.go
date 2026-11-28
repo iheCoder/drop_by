@@ -2,146 +2,152 @@ package dropby
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-// 使用测试控制的计时信号。从正常 Submit 到真实参与记录，检查模型实际收到的现场。
-func TestGroupStartReadsAtDeadlineOrMention(t *testing.T) {
-	for _, name := range []string{"initial_mention", "plain_name_then_deadline", "later_mention"} {
-		t.Run(name, func(t *testing.T) {
-			s, room, member := fixture(t)
+// 从正常群聊入口驱动三人。A 的失败只影响本人；B 真正发出的消息必须进入 C 的第一次请求。
+func TestGroupReplyPredecessor(t *testing.T) {
+	for _, mode := range []string{"quiet", "error", "timeout", "published", "parallel_middle", "parallel_all", "initial_mention", "later_mention"} {
+		t.Run(mode, func(t *testing.T) {
+			s, c, _ := groupWithMembers(t, 3)
+			a, b, last := c.MemberIDs[0], c.MemberIDs[1], c.MemberIDs[2]
+			if mode == "initial_mention" {
+				a, b = b, a
+			}
 			cfg := testConfig()
-			cfg.GroupReplyDelay = groupReplyDelay{Min: time.Second, Max: 10 * time.Second}
-			inputs := make(chan string, 4)
-			e := NewEngine(s, modelFunc(func(ctx context.Context, messages []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
-				inputs <- asJSON(messages)
+			cfg.GroupReplyWaitPercent = 80
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			type request struct{ id, body string }
+			calls := make(chan request, 3)
+			gate := make(chan struct{})
+			var seen sync.Map
+			e := NewEngine(s, modelFunc(func(callCtx context.Context, ms []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
+				id := callCtx.Value(usageCallKey{}).(usageCall).member
+				if _, loaded := seen.LoadOrStore(id, true); loaded {
+					// A 已经发言，但本次工具往返还没有结束。
+					if id == a && mode == "published" {
+						select {
+						case <-gate:
+						case <-ctx.Done():
+							return ChatMessage{}, ctx.Err()
+						}
+					}
+					return jsonReply(Outcome{}), nil
+				}
+				if !strings.Contains(asJSON(defs), groupChatGuidance) {
+					t.Error("群聊首次请求缺少说明")
+				}
+				calls <- request{id, asJSON(ms)}
+				if id == a {
+					if mode == "published" {
+						return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "A的观察"})}}, nil
+					}
+					select {
+					case <-gate:
+					case <-ctx.Done():
+						return ChatMessage{}, ctx.Err()
+					}
+					switch mode {
+					case "error":
+						return ChatMessage{}, errors.New("模拟成员失败")
+					case "timeout":
+						return ChatMessage{}, context.DeadlineExceeded
+					}
+				}
+				if id == b {
+					return jsonReply(Outcome{Message: "B补充的细节"}), nil
+				}
 				return jsonReply(Outcome{}), nil
 			}), cfg)
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-			defer cancel()
-			timers := make(chan time.Duration, 4)
-			deadline := make(chan time.Time)
-			e.groupStartAfter = func(d time.Duration) <-chan time.Time { timers <- d; return deadline }
-			msg := userMessage(room, member.Name+"，来聊聊")
-			if name == "initial_mention" {
-				msg.Mentions = []string{member.ID}
+			e.shuffleGroup = func(int, func(int, int)) {}
+			draws := 0
+			e.drawGroupWait = func(int) int {
+				draws++
+				if mode == "parallel_all" || (mode == "parallel_middle" && draws == 1) {
+					return 80
+				}
+				return 79
+			}
+			msg := userMessage(c, "聊聊这个细节")
+			if mode == "initial_mention" {
+				msg.Mentions = []string{a}
 			}
 			if err := e.Submit(msg); err != nil {
 				t.Fatal(err)
 			}
-			w := latestChatWork(t, s, room.ID)
+			w := latestChatWork(t, s, c.ID)
 			if ok, err := s.Claim(w.ID); err != nil || !ok {
-				t.Fatal("领取聊天", err)
+				t.Fatal("领取工作", err)
 			}
 			done := make(chan error, 1)
 			go func() { done <- e.process(ctx, w) }()
-			if name != "initial_mention" {
+			next := func() request {
+				t.Helper()
 				select {
-				case d := <-timers:
-					if d < time.Second || d > 10*time.Second {
-						t.Fatal(d)
-					}
-				case <-inputs:
-					t.Fatal("仅在正文叫名字就提前读取了现场")
+				case r := <-calls:
+					return r
 				case <-ctx.Done():
-					t.Fatal(ctx.Err())
+					t.Fatal("后续成员未开始", ctx.Err())
+					return request{}
 				}
-				more := userMessage(room, "这是等待期间追加的条件")
-				if name == "later_mention" {
-					more.Mentions = []string{member.ID}
-				}
+			}
+			first := next()
+			if mode != "parallel_middle" && mode != "parallel_all" && first.id != a {
+				t.Fatal("首位错误", first.id)
+			}
+			if mode == "later_mention" {
+				more := userMessage(c, "等待时新增的条件")
+				more.Mentions = []string{b}
 				if err := e.Submit(more); err != nil {
 					t.Fatal(err)
 				}
-				if name == "plain_name_then_deadline" {
-					close(deadline)
-				}
 			}
-			select {
-			case body := <-inputs:
-				if !strings.Contains(body, msg.ID) || (name != "initial_mention" && !strings.Contains(body, "这是等待期间追加的条件")) {
-					t.Fatal("模型未读取起步时的最新现场")
-				}
-			case <-ctx.Done():
-				t.Fatal("成员未按时开始", ctx.Err())
+			switch mode {
+			case "quiet", "timeout", "error", "initial_mention":
+				close(gate)
 			}
-			if err := <-done; err != nil {
+			requests := map[string]string{first.id: first.body}
+			for range 2 {
+				r := next()
+				requests[r.id] = r.body
+			}
+			if mode != "parallel_all" && !strings.Contains(requests[last], "B补充的细节") {
+				t.Fatal("C 的实际输入缺少 B 的消息")
+			}
+			if mode == "published" && !strings.Contains(requests[b], "A的观察") {
+				t.Fatal("B 没读到 A 的发言")
+			}
+			if mode == "later_mention" && !strings.Contains(requests[b], "等待时新增的条件") {
+				t.Fatal("没有读取新的点名")
+			}
+			switch mode {
+			case "parallel_middle", "parallel_all", "later_mention", "published":
+				close(gate)
+			}
+			err := <-done
+			if mode != "error" && mode != "timeout" && err != nil {
 				t.Fatal(err)
-			}
-			if len(inputs) != 0 || len(timers) != 0 {
-				t.Fatalf("额外调用 %d，额外延时 %d", len(inputs), len(timers))
 			}
 		})
 	}
 }
 
-func TestMentionOnlyExpeditesNamedGroupMember(t *testing.T) {
-	// 第一位先发言，另外两位各有自己的起步信号。等候者到点才能读到先发出的消息。
-	s, room, people := groupWithMembers(t, 3)
-	cfg := testConfig()
-	cfg.GroupReplyDelay = groupReplyDelay{Max: time.Second}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	type input struct{ member, body string }
-	calls := make(chan input, 8)
-	e := NewEngine(s, modelFunc(func(ctx context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
-		who := ctx.Value(usageCallKey{}).(usageCall).member
-		calls <- input{who, asJSON(ms)}
-		if who == people[0].ID {
-			return jsonReply(Outcome{Message: "我先看到了另一个细节"}), nil
-		}
-		return jsonReply(Outcome{}), nil
-	}), cfg)
-	timers := make(chan chan time.Time, 4)
-	e.groupStartAfter = func(time.Duration) <-chan time.Time { tick := make(chan time.Time); timers <- tick; return tick }
-	msg := userMessage(room, "聊一聊")
-	msg.Mentions = []string{people[0].ID}
-	if err := e.Submit(msg); err != nil {
-		t.Fatal(err)
-	}
-	w := latestChatWork(t, s, room.ID)
-	done := make(chan error, 1)
-	events, unsubscribe := e.Hub.Subscribe()
-	defer unsubscribe()
-	go func() { done <- e.process(ctx, w) }()
-	select {
-	case first := <-calls:
-		if first.member != people[0].ID {
-			t.Fatal("未点名成员抢先开始")
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	for !testMemberSpoke(s, room.ID, people[0].ID) {
-		select {
-		case <-events:
-		case <-ctx.Done():
-			t.Fatal("被点名者未独立发布")
-		}
-	}
-	for range 2 {
-		select {
-		case tick := <-timers:
-			close(tick)
-		case <-ctx.Done():
-			t.Fatal("没有独立起步时间")
-		}
-		select {
-		case next := <-calls:
-			if next.member == people[0].ID || !strings.Contains(next.body, "我先看到了另一个细节") {
-				t.Fatal("没有在到点后读到同伴消息")
+func TestGroupToolScope(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	for _, room := range []string{"group", "direct", "personal"} {
+		for _, kind := range []string{"chat", "followup", "research", "revisit", "share", "explore"} {
+			c.Kind = room
+			defs := e.Tools.Definitions(m, c, Work{Kind: kind})
+			want := room == "group" && (kind == "chat" || kind == "followup")
+			if strings.Contains(asJSON(defs), groupChatGuidance) != want {
+				t.Fatalf("工具场景 %s/%s", room, kind)
 			}
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
 		}
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	records, err := s.Participations(room.ID)
-	if err != nil || len(records) != 3 || len(calls) != 0 {
-		t.Fatalf("参与机会重复：%+v, %v", records, err)
 	}
 }

@@ -22,6 +22,8 @@ type Toolbox struct {
 	Activity func(string, string, string)
 }
 
+const groupChatGuidance = "默认从你的人格和相关领域画像出发，带来群里还没说过的东西：提出不同的观点或做法；即使结论一致，也可以给出你自己的判断依据、案例或观察；也可以顺着话题引出有意思的联想。只有没有新内容可带来时，才用简短认同、表情回应，或不回复。"
+
 func definition(name, desc string, properties map[string]any, required ...string) ToolDefinition {
 	// JSON Schema 的 required 必须是数组；无必填参数的检索工具传 []，不能传 null。
 	if required == nil {
@@ -56,6 +58,10 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		// 本地成果创作是基本能力，旧成员不必重新配置工具才能生成网页。
 		definition("save_artifact", "保存可查看的 Markdown 或 HTML 成果，如小卡片、文章、网页草稿。HTML 使用完整自包含文档和内联样式，不依赖 CDN 或外部资源。修改时提供原 id，新版本保留历史。", map[string]any{"id": textField("修改已有成果的 ID，新建时省略"), "title": textField("具体标题"), "format": map[string]any{"type": "string", "enum": []string{"markdown", "html"}, "description": "新建默认 markdown；修改省略时沿用原格式"}, "content": textField("完整内容；HTML 使用完整源代码")}, "title", "content"),
 		definition("cancel_work", "取消自己在当前聊天里已经安排、但现在不再需要的后续或研究；不能取消同伴的工作，自己的已结束工作会返回实际终态。先从已有工作中取真实 ID；用户改意或事情已解决时及时取消。", map[string]any{"id": textField("自己的待执行工作 ID")}, "id"),
+	}
+	// 声明本身交付群聊说明，成员第一次决定要不要接话时就能看到。
+	if groupReply(c, w) {
+		defs = append(defs, definition("group_chat", groupChatGuidance, map[string]any{}))
 	}
 	if !c.ResearchPaused {
 		defs = append(defs, definition("schedule_followup", "预约稍后检查某件事，例如邀请后是否有人回应、约定是否有进展。到期会读取最新消息和工作，再自行决定行动；服务需运行。", map[string]any{"instruction": textField("到时要核对的具体事情或相关消息，以及自己的打算"), "reason": textField("来自哪段交流、兴趣或真实进展"), "delay_seconds": map[string]any{"type": "integer", "minimum": 1}, "due_at": textField("可选绝对时间，RFC3339且含时区，例如2026-11-08T09:00:00+08:00；与delay_seconds只选一个。一次定时，不是周期任务，服务需运行。")}, "instruction"))
@@ -340,6 +346,8 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 			}
 		}
 		return nil, fmt.Errorf("没有名为 %q 的领域画像，可查看 self.domain_names", domain)
+	case "group_chat":
+		return groupChatGuidance, nil
 	case "organize_context":
 		return t.Store.organizeContext(c, m, call.Function.Arguments)
 	case "send_message":
@@ -632,7 +640,7 @@ func decode(s string, out any) { _ = json.Unmarshal([]byte(s), out) }
 // 这些现有工具只读取数据；结果未落盘的读取可以重做。写入/发送不走这条路径。
 func readOnlyTool(name string) bool {
 	switch name {
-	case "organize_context", "search", "read_page", "read_conversation", "recall", "read_work", "read_tool_result", "read_domain_profile":
+	case "group_chat", "organize_context", "search", "read_page", "read_conversation", "recall", "read_work", "read_tool_result", "read_domain_profile":
 		return true
 	}
 	return false

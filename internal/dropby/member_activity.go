@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +21,16 @@ func directedWork(w Work) bool {
 func groupReply(c Conversation, w Work) bool {
 	return c.Kind == "group" && (w.Kind == "chat" || w.Kind == "followup")
 }
+
+// 每轮每人独有。群内第一条消息提交后即可放行，静默、失败或超时则在退出时放行。
+type groupTurn struct {
+	room  string
+	ready chan struct{}
+	once  sync.Once
+}
+type groupTurnKey struct{}
+
+func (t *groupTurn) release() { t.once.Do(func() { close(t.ready) }) }
 
 // 每位成员独立行动。两人的交流可以继续，不必等第三人读完资料或从故障中恢复。
 func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
@@ -56,7 +65,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		}
 		seen[id] = last
 	}
-	start := func(id string, resume bool) {
+	start := func(id string, prev, turn *groupTurn) {
 		after := seen[id]
 		busy[id] = true
 		actionWork := w
@@ -67,9 +76,13 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			// 只有新一轮群聊机会才错开起步。断点恢复继续原行动。
-			if !resume && groupReply(c, actionWork) {
-				if err := e.waitGroupStart(ctx, c.ID, id, after); err != nil {
+			memberCtx := ctx
+			if turn != nil {
+				defer turn.release()
+				memberCtx = context.WithValue(ctx, groupTurnKey{}, turn)
+			}
+			if prev != nil {
+				if err := e.waitGroupTurn(ctx, c.ID, id, after, prev.ready); err != nil {
 					completed <- result{id, after, err}
 					return
 				}
@@ -77,7 +90,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 			m, err := e.Store.Member(id)
 			var last int64
 			if err == nil {
-				last, err = e.memberAction(ctx, c, m, actionWork)
+				last, err = e.memberAction(memberCtx, c, m, actionWork)
 			}
 			completed <- result{id, last, err}
 		}()
@@ -124,6 +137,45 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		initial = filtered
 	}
 
+	// 每批只排列本来就有参与机会的成员。等待关系留在本轮，恢复中的行动直接继续。
+	startRound := func(ids, resumed []string) error {
+		if !groupReply(c, w) || len(ids) < 2 {
+			for _, id := range ids {
+				start(id, nil, nil)
+			}
+			return nil
+		}
+		var ordinary, immediate []string
+		for _, id := range ids {
+			mentioned, err := e.groupMentioned(ctx, c.ID, id, seen[id])
+			if err != nil {
+				return err
+			}
+			if mentioned || contains(resumed, id) {
+				immediate = append(immediate, id)
+			} else {
+				ordinary = append(ordinary, id)
+			}
+		}
+		e.shuffleGroup(len(ordinary), func(i, j int) { ordinary[i], ordinary[j] = ordinary[j], ordinary[i] })
+		var prev *groupTurn
+		for _, id := range immediate {
+			turn := &groupTurn{room: c.ID, ready: make(chan struct{})}
+			start(id, nil, turn)
+			prev = turn
+		}
+		for _, id := range ordinary {
+			turn := &groupTurn{room: c.ID, ready: make(chan struct{})}
+			var wait *groupTurn
+			if prev != nil && e.drawGroupWait(100) < e.Config.GroupReplyWaitPercent {
+				wait = prev
+			}
+			start(id, wait, turn)
+			prev = turn
+		}
+		return nil
+	}
+	var candidates []string
 	for _, id := range initial {
 		if !contains(c.MemberIDs, id) {
 			continue
@@ -141,8 +193,11 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 			freshOpportunity = false
 		}
 		if contains(pending, id) || freshOpportunity || unseen > 0 {
-			start(id, contains(pending, id))
+			candidates = append(candidates, id)
 		}
+	}
+	if err := startRound(candidates, pending); err != nil {
+		return err
 	}
 	decided = true
 	failures := map[string]error{}
@@ -175,6 +230,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		}
 		// 新收到别人的话会唤醒已结束的行动；自己的消息不自动唤醒自己。
 		// 本人可以在同一行动中通过 send_message 继续说，不必靠自发事件续命。
+		candidates = candidates[:0]
 		for _, id := range c.MemberIDs {
 			if busy[id] {
 				continue
@@ -184,41 +240,36 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 				return err
 			}
 			if latest > max(seen[id], failed[id]) {
-				start(id, false)
+				candidates = append(candidates, id)
 			}
+		}
+		if err := startRound(candidates, nil); err != nil {
+			return err
 		}
 	}
 	return e.memberFailures(failures)
 }
 
-// 等候期间只查明确的 @ 元数据。到点或本人被点名后，memberAction 才读取人物、群消息和行动现场。
-func (e *Engine) waitGroupStart(ctx context.Context, room, member string, after int64) error {
-	delay := e.Config.GroupReplyDelay
-	if delay.Max == 0 {
-		return ctx.Err()
-	}
+func (e *Engine) groupMentioned(ctx context.Context, room, member string, after int64) (bool, error) {
+	var mentioned bool
+	err := e.Store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m, json_each(m.mentions) mention
+   WHERE m.conversation_id=? AND m.seq>? AND m.author_id<>? AND mention.value=?)`, room, after, member, member).Scan(&mentioned)
+	return mentioned, err
+}
+
+// 等待中新到的明确 @ 仍立即唤醒本人。普通补充留给行动开始时一起读取。
+func (e *Engine) waitGroupTurn(ctx context.Context, room, member string, after int64, ready <-chan struct{}) error {
 	events, unsubscribe := e.Hub.Subscribe()
 	defer unsubscribe()
-	var deadline <-chan time.Time
 	for {
-		var mentioned bool
-		err := e.Store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m, json_each(m.mentions) mention
-   WHERE m.conversation_id=? AND m.seq>? AND m.author_id<>? AND mention.value=?)`, room, after, member, member).Scan(&mentioned)
+		mentioned, err := e.groupMentioned(ctx, room, member, after)
 		if err != nil || mentioned {
 			return err
 		}
-		if deadline == nil {
-			wait := delay.Min
-			if delay.Max > wait {
-				wait += time.Duration(rand.Uint64N(uint64(delay.Max-wait) + 1))
-			}
-			deadline = e.groupStartAfter(wait)
-		}
-		// 后来的普通补充不会重置计时。即使聊天通知被合并，仍从库里查全部未读点名。
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-deadline:
+		case <-ready:
 			return nil
 		case <-events:
 		}

@@ -31,15 +31,16 @@ type Engine struct {
 	memberGates sync.Map
 	wakeReviews sync.Map
 
-	groupStartAfter func(time.Duration) <-chan time.Time
-	drawGroupModel  func() float64
+	shuffleGroup   func(int, func(int, int))
+	drawGroupWait  func(int) int
+	drawGroupModel func() float64
 }
 
 func NewEngine(s *Store, m Model, c Config) *Engine {
 	e := &Engine{
 		Store: s, Model: m, Config: c, Hub: NewHub(),
 		running: map[string]context.CancelFunc{}, activities: map[string]Activity{},
-		groupStartAfter: time.After, drawGroupModel: rand.Float64,
+		shuffleGroup: rand.Shuffle, drawGroupWait: rand.IntN, drawGroupModel: rand.Float64,
 	}
 	e.Tools = &Toolbox{Store: s, Model: m, Config: c, Hub: e.Hub, Activity: e.setActivity}
 	return e
