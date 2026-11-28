@@ -871,7 +871,7 @@ func TestBudgetRecoveryLetsMemberReconsiderUnsentSearch(t *testing.T) {
 				t.Fatal(err)
 			}
 			work := addWork(t, s, c, m, "research")
-			send := toolCall("send_message", map[string]any{"message": "我先记下这件事"})
+			send := toolCall("send_message", map[string]any{"messages": []string{"我先记下这件事"}})
 			oldSearch := toolCall("search", map[string]any{"query": "蓝色自行车"})
 			newSearch := toolCall("search", map[string]any{"query": "蓝色自行车"})
 			e := NewEngine(s, modelFunc(func(ctx context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {

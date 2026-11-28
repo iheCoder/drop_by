@@ -11,7 +11,7 @@ import (
 
 // 从正常群聊入口驱动三人。A 的失败只影响本人；B 真正发出的消息必须进入 C 的第一次请求。
 func TestGroupReplyPredecessor(t *testing.T) {
-	for _, mode := range []string{"quiet", "error", "timeout", "published", "parallel_middle", "parallel_all", "initial_mention", "later_mention"} {
+	for _, mode := range []string{"quiet", "error", "timeout", "published", "send_failed", "parallel_middle", "parallel_all", "initial_mention", "later_mention"} {
 		t.Run(mode, func(t *testing.T) {
 			s, c, _ := groupWithMembers(t, 3)
 			a, b, last := c.MemberIDs[0], c.MemberIDs[1], c.MemberIDs[2]
@@ -26,26 +26,42 @@ func TestGroupReplyPredecessor(t *testing.T) {
 			calls := make(chan request, 3)
 			gate := make(chan struct{})
 			var seen sync.Map
+			var laterSent bool // A 的模型调用在自己的行动内串行。
+			if mode == "send_failed" {
+				// 第二个气泡写入失败。第一个也应回滚，等待者应在 A 继续行动时就能开始。
+				_, err := s.db.Exec(`CREATE TRIGGER fail_second BEFORE INSERT ON messages WHEN NEW.body='模拟第二条写入失败'
+					BEGIN SELECT RAISE(ABORT,'发送中断'); END`)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			e := NewEngine(s, modelFunc(func(callCtx context.Context, ms []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
 				id := callCtx.Value(usageCallKey{}).(usageCall).member
 				if _, loaded := seen.LoadOrStore(id, true); loaded {
 					// A 已经发言，但本次工具往返还没有结束。
-					if id == a && mode == "published" {
+					if id == a && (mode == "published" || mode == "send_failed") {
 						select {
 						case <-gate:
+							if mode == "published" && !laterSent {
+								laterSent = true
+								return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"A后来的补充"}})}}, nil
+							}
 						case <-ctx.Done():
 							return ChatMessage{}, ctx.Err()
 						}
 					}
 					return jsonReply(Outcome{}), nil
 				}
-				if !strings.Contains(asJSON(defs), groupChatGuidance) {
+				if !strings.Contains(asJSON(defs), groupChatGuidance) || !strings.Contains(ms[0].Content, "用你平时说话的口气聊天。") {
 					t.Error("群聊首次请求缺少说明")
 				}
 				calls <- request{id, asJSON(ms)}
 				if id == a {
 					if mode == "published" {
-						return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "A的观察"})}}, nil
+						return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"A的观察", "A接着说的细节"}})}}, nil
+					}
+					if mode == "send_failed" {
+						return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"未提交的观察", "模拟第二条写入失败"}})}}, nil
 					}
 					select {
 					case <-gate:
@@ -119,17 +135,29 @@ func TestGroupReplyPredecessor(t *testing.T) {
 			if mode != "parallel_all" && !strings.Contains(requests[last], "B补充的细节") {
 				t.Fatal("C 的实际输入缺少 B 的消息")
 			}
-			if mode == "published" && !strings.Contains(requests[b], "A的观察") {
-				t.Fatal("B 没读到 A 的发言")
+			if mode == "published" {
+				first, second := strings.Index(requests[b], "A的观察"), strings.Index(requests[b], "A接着说的细节")
+				if first < 0 || second <= first {
+					t.Fatal("B 的首次请求没有按发送顺序读到 A 的完整一批")
+				}
+			}
+			if mode == "send_failed" && strings.Contains(requests[b], "未提交的观察") {
+				t.Fatal("B 读到了发送失败的消息")
 			}
 			if mode == "later_mention" && !strings.Contains(requests[b], "等待时新增的条件") {
 				t.Fatal("没有读取新的点名")
 			}
 			switch mode {
-			case "parallel_middle", "parallel_all", "later_mention", "published":
+			case "parallel_middle", "parallel_all", "later_mention", "published", "send_failed":
 				close(gate)
 			}
 			err := <-done
+			if mode == "published" {
+				msgs, readErr := s.Messages(c.ID, 0, -1)
+				if readErr != nil || len(msgs) == 0 || msgs[len(msgs)-1].Body != "A后来的补充" {
+					t.Fatal("后续补充没有按原行动发出", msgs, readErr)
+				}
+			}
 			if mode != "error" && mode != "timeout" && err != nil {
 				t.Fatal(err)
 			}

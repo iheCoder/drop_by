@@ -82,7 +82,7 @@ func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 			}
 			json.Unmarshal([]byte(messages[len(messages)-1].Content), &result)
 			artifactRun = result.ID
-			sentCall = toolCall("send_message", map[string]any{"conversation_id": room.ID, "message": "纸折个方向，动作就变了。我做了个小东西。", "evidence": []string{artifactRun}})
+			sentCall = toolCall("send_message", map[string]any{"conversation_id": room.ID, "messages": []string{"纸折个方向，动作就变了。我做了个小东西。"}, "evidence": []string{artifactRun}})
 			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{sentCall}}, nil
 		}
 		if calls == 4 {
@@ -291,13 +291,13 @@ func TestSendMessagePostsThenReadsNewPeer(t *testing.T) {
 			if err := s.Publish(Message{ID: "new_peer", ConversationID: c.ID, AuthorID: people[0].ID, Body: "我先想到声音能改变视觉。", CreatedAt: now()}, c.Revision); err != nil {
 				return ChatMessage{}, err
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "尚未看见同伴时的草稿"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"尚未看见同伴时的草稿"}})}}, nil
 		}
 		if calls == 2 {
 			if strings.Contains(asJSON(messages), `"status":"not_sent"`) || !strings.Contains(messages[len(messages)-1].Content, "声音能改变视觉") {
 				t.Error("新现场没有交给发言本人")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "我想反过来试试，画面会怎样改变声音。"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"我想反过来试试，画面会怎样改变声音。"}})}}, nil
 		}
 		return jsonReply(Outcome{}), nil
 	}), testConfig())
@@ -317,7 +317,7 @@ func TestCoalescedMessagesStillWakeTheirAuthorsForEachOther(t *testing.T) {
 	for _, m := range people {
 		personal, _ := s.personalConversation(m.ID)
 		work := addWork(t, s, personal, m, "explore")
-		if _, err := e.Tools.Execute(context.Background(), personal, m, work, toolCall("send_message", map[string]string{"conversation_id": c.ID, "message": m.Name + "的新发现"})); err != nil {
+		if _, err := e.Tools.Execute(context.Background(), personal, m, work, toolCall("send_message", map[string]any{"conversation_id": c.ID, "messages": []string{m.Name + "的新发现"}})); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -365,7 +365,7 @@ func TestResearchPublicationInvitesPeersBeforeItsOwnActionEnds(t *testing.T) {
 		if input.Trigger.ID == work.ID {
 			steps++
 			if steps == 1 {
-				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "先分享一个方向，我接着查。"})}}, nil
+				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"先分享一个方向，我接着查。"}})}}, nil
 			}
 			close(started)
 			select {

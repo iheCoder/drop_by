@@ -76,8 +76,8 @@ func TestWebParametersFullResultsRefreshAndBilling(t *testing.T) {
 	execute("search", map[string]any{"query": "empty"})
 	execute("search", map[string]any{"query": "empty"})
 	usage, _ := s.Usage()
-	// 原始 400 没有不计费凭据，两次成功按次估算，另一笔暂占。
-	if usage.CostMicros-usage.UnsettledMicros != 2*cfg.ToolCostMicros || usage.UnsettledMicros != cfg.ToolCostMicros {
+	// 无用量的 HTTP 400 释放预留，两次成功按次估算。
+	if usage.CostMicros-usage.UnsettledMicros != 2*cfg.ToolCostMicros || usage.UnsettledMicros != 0 {
 		t.Fatalf("billing: %+v", usage)
 	}
 	before := calls

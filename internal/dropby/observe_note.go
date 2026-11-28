@@ -37,7 +37,7 @@ func billing(err error, settled, released bool, actual, reserved int64) (status 
 	if errors.As(err, &failure) && failure.NotSent {
 		return "none", nil, nil
 	}
-	if errors.As(err, &failure) && failure.Free {
+	if errors.As(err, &failure) && failure.ReleaseWithoutUsage() {
 		zero := int64(0)
 		return "released", &zero, nil
 	}

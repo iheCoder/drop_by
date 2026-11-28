@@ -343,3 +343,101 @@ models:
 		t.Fatal("测光失败结算错误", states)
 	}
 }
+
+// 从群聊入口触发一次被点名的回复。Gemini 模拟中转返回同一个 400，
+// 只有不带用量的拒绝才切到备用；备用实际调用发送工具，两个气泡只发布一次。
+func TestGroupGemini400Fallback(t *testing.T) {
+	for _, charged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with_usage_%t", charged), func(t *testing.T) {
+			s, room, member := fixture(t)
+			var gemini, backup atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1beta/models/gemini-4-hydrogen:generateContent":
+					gemini.Add(1)
+					body := map[string]any{"error": map[string]string{"message": "The request could not be completed."}}
+					if charged {
+						body["usageMetadata"] = map[string]int{"promptTokenCount": 100, "candidatesTokenCount": 10, "totalTokenCount": 110}
+					}
+					w.WriteHeader(400)
+					json.NewEncoder(w).Encode(body)
+				case "/responses":
+					if backup.Add(1) == 1 {
+						var req struct {
+							Tools []struct {
+								Name       string
+								Parameters struct {
+									Properties map[string]json.RawMessage
+									Required   []string
+								}
+							}
+						}
+						if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+							t.Error(err)
+						}
+						found := false
+						for _, tool := range req.Tools {
+							if tool.Name == "send_message" {
+								found = tool.Parameters.Properties["message"] == nil && tool.Parameters.Properties["messages"] != nil && slices.Equal(tool.Parameters.Required, []string{"messages"})
+							}
+						}
+						if !found {
+							t.Error("实际请求的发送工具未统一为 messages")
+						}
+						fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"send1","name":"send_message","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, `{"messages":["我想去泉州。","逛老街也行。"]}`)
+					} else {
+						io.WriteString(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{}"}]}],"usage":{"input_tokens":100,"output_tokens":10}}`)
+					}
+				default:
+					t.Errorf("意外请求 %s", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer server.Close()
+			raw := fmt.Sprintf(`
+models:
+  providers:
+    Gemini: {protocol: gemini_generate_content, base_url: %s, api_key: fake-native}
+    backup: {protocol: openai_responses, base_url: %s, api_key: fake-backup}
+  scenes:
+    chat:
+      candidates:
+        - {provider: Gemini, model: gemini-4-hydrogen, probability: 10}
+        - {provider: backup, model: gpt-6.1-terra, probability: 90}`, server.URL, server.URL)
+			cfg, err := decodeConfig(strings.NewReader(raw), func(string) string { return "" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg)
+			e.drawGroupModel = func() float64 { return 0 }
+			msg := userMessage(room, "想去哪儿？")
+			msg.Mentions = []string{member.ID}
+			if err := e.Submit(msg); err != nil {
+				t.Fatal(err)
+			}
+			err = e.process(t.Context(), latestChatWork(t, s, room.ID))
+			if (err != nil) != charged || gemini.Load() != 1 {
+				t.Fatal(err, gemini.Load())
+			}
+			var status, outcome string
+			var cost, in, pending int64
+			if err := s.db.QueryRow("SELECT status,outcome,cost_micros,input_tokens FROM usage_calls WHERE provider='Gemini'").Scan(&status, &outcome, &cost, &in); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.db.QueryRow("SELECT sum(unsettled_micros) FROM usage").Scan(&pending); err != nil || pending != 0 || status != "settled" {
+				t.Fatal(err, pending, status)
+			}
+			rows, err := s.Messages(room.ID, 0, -1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if charged {
+				if cost <= 0 || in != 100 || backup.Load() != 0 || len(rows) != 1 {
+					t.Fatal("带用量的失败未按实际结算", cost, in, backup.Load(), rows)
+				}
+			} else if cost != 0 || outcome != "released" || backup.Load() != 2 || len(rows) != 3 || rows[1].AuthorID != member.ID || rows[2].AuthorID != member.ID || rows[1].Body != "我想去泉州。" || rows[2].Body != "逛老街也行。" {
+				t.Fatal("无用量的拒绝未释放或备用没有完成本次发言", cost, outcome, backup.Load(), rows)
+			}
+		})
+	}
+}

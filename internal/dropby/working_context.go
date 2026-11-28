@@ -197,8 +197,9 @@ func (s *Store) organizedChatAction(w Work, member string, selected []Message) (
 	}) {
 		current["initial_user_request"] = w.Instruction
 	}
-	rows, err := s.db.Query(`SELECT CASE WHEN json_valid(result) THEN json_extract(result,'$.message_id') END FROM tool_runs
- WHERE work_id=? AND member_id=? AND status='succeeded' AND name IN ('send_message','send_private') ORDER BY rowid`, w.ID, member)
+	rows, err := s.db.Query(`SELECT ids.value FROM tool_runs t, json_each(
+ CASE WHEN json_valid(t.result) THEN coalesce(json_extract(t.result,'$.message_ids'),json_array(json_extract(t.result,'$.message_id'))) END
+ ) ids WHERE t.work_id=? AND t.member_id=? AND t.status='succeeded' AND t.name IN ('send_message','send_private') ORDER BY t.rowid, ids.key`, w.ID, member)
 	if err != nil {
 		return ChatMessage{}, err
 	}
@@ -297,17 +298,28 @@ func messageBlock(item ChatMessage) (string, []Message, bool) {
 	return "", nil, false
 }
 
+type messageText struct {
+	Message  string   `json:"message"`
+	Messages []string `json:"messages"`
+}
+
+// 旧工作窗口的调用保留原参数，读取历史时同时认识旧单条和数组。
+func (args messageText) historicalBodies() []string {
+	if args.Message == "" {
+		return args.Messages
+	}
+	return append([]string{args.Message}, args.Messages...)
+}
+
 // 发送参数只有与成功回执的消息 ID 对上才算已经交付。失败、未执行的调用
 // 不能吞掉真正到达的消息；不依靠文字相似或“这是自己说的”来猜测。
 func sentContextMessages(history []ChatMessage) map[string]string {
-	calls, sent := map[string]string{}, map[string]string{}
+	calls, sent := map[string][]string{}, map[string]string{}
 	for _, item := range history {
 		for _, call := range item.ToolCalls {
-			var args struct {
-				Message string `json:"message"`
-			}
-			if call.Function.Name == "send_message" && json.Unmarshal([]byte(call.Function.Arguments), &args) == nil && args.Message != "" {
-				calls[call.ID] = args.Message
+			var args messageText
+			if call.Function.Name == "send_message" && json.Unmarshal([]byte(call.Function.Arguments), &args) == nil {
+				calls[call.ID] = args.historicalBodies()
 			}
 		}
 		if item.Role != "tool" {
@@ -316,13 +328,25 @@ func sentContextMessages(history []ChatMessage) map[string]string {
 		var receipt struct {
 			Status string `json:"status"`
 			Result struct {
-				ID      string  `json:"message_id"`
-				Message *string `json:"message"`
+				ID      string   `json:"message_id"`
+				IDs     []string `json:"message_ids"`
+				Message *string  `json:"message"`
 			} `json:"result"`
 		}
-		body, ok := calls[item.ToolCallID]
-		if ok && json.Unmarshal([]byte(item.Content), &receipt) == nil && receipt.Status == "succeeded" && receipt.Result.ID != "" && (receipt.Result.Message == nil || *receipt.Result.Message == body) {
-			sent[receipt.Result.ID] = body
+		bodies := calls[item.ToolCallID]
+		if len(bodies) == 0 || json.Unmarshal([]byte(item.Content), &receipt) != nil || receipt.Status != "succeeded" {
+			continue
+		}
+		ids := receipt.Result.IDs
+		if len(ids) == 0 {
+			ids = []string{receipt.Result.ID}
+		}
+		if len(ids) == len(bodies) && (receipt.Result.Message == nil || *receipt.Result.Message == bodies[0]) {
+			for i, id := range ids {
+				if id != "" {
+					sent[id] = bodies[i]
+				}
+			}
 		}
 	}
 	return sent

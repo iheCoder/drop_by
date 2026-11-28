@@ -37,7 +37,7 @@ func TestMemberRequestsKeepDeliveredHistoryAcrossActions(t *testing.T) {
 		t.Fatalf("读取小说失败: %v", err)
 	}
 	room.LastMessage, room.LastSeq = novel.Body, rows[0].Seq
-	call := json.RawMessage(`{"type":"function_call","name":"send_message","call_id":"review_call","arguments":"{\"message\":\"我喜欢小说的开头。\"}"}`)
+	call := json.RawMessage(`{"type":"function_call","name":"send_message","call_id":"review_call","arguments":"{\"messages\":[\"我喜欢小说的开头。\"]}"}`)
 	finished := json.RawMessage(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"outcome\":\"已处理\"}"}]}`)
 	outputs := make(chan json.RawMessage, 3)
 	outputs <- call

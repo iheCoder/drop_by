@@ -47,6 +47,10 @@ func TestSettlementSupplierResponses(t *testing.T) {
 		unknown, free bool
 	}{
 		{"quota", 429, `{"error":{"code":"insufficient_quota","message":"账户余额不足"}}`, "余额不足", 0, false, true},
+		{"400_without_usage", 400, `{"error":{"message":"request failed"}}`, "400", 0, false, true},
+		{"400_partial_output_without_usage", 400, `{"error":{"message":"request failed"},"output":[{"type":"message"}]}`, "400", 0, false, true},
+		{"400_with_usage", 400, `{"error":{"message":"request failed"},"usage":{"input_tokens":100000,"output_tokens":40000}}`, "400", 300000, false, false},
+		{"400_partial_usage", 400, `{"error":{"message":"request failed"},"usage":{"input_tokens":100000}}`, "400", 0, true, false},
 		{"503", 503, `{"error":{"message":"upstream unavailable"}}`, "503", 0, true, false},
 		{"permission", 403, `{"error":{"message":"forbidden"}}`, "403", 0, true, false},
 		{"ambiguous_429", 429, `{"error":{"message":"try again"}}`, "429", 0, true, false},

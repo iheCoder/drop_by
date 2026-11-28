@@ -95,7 +95,9 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, header, creden
 // HTTP 和 WebSocket 握手读取同一种供应商错误。保留有效的 Retry-After: 0。
 func HTTPRejection(r *http.Response, body []byte, key string) *Failure {
 	var detail struct {
-		Error struct {
+		Usage         *json.RawMessage `json:"usage"`
+		UsageMetadata *json.RawMessage `json:"usageMetadata"`
+		Error         struct {
 			Message, Type string
 			Code          json.RawMessage
 		}
@@ -115,10 +117,16 @@ func HTTPRejection(r *http.Response, body []byte, key string) *Failure {
 	} else if at, err := http.ParseTime(header); err == nil {
 		wait = max(0, time.Until(at))
 	}
-	return Rejection(r.StatusCode, code, detail.Error.Type, message, wait)
+	f := Rejection(r.StatusCode, code, detail.Error.Type, message, wait)
+	if r.StatusCode == http.StatusBadRequest {
+		// 两种协议的用量优先于状态码；字段已返回但无法计价时仍保留预留。
+		f.BadRequestWithoutUsage = detail.Usage == nil && detail.UsageMetadata == nil
+		f.Free = f.BadRequestWithoutUsage
+	}
+	return f
 }
 
-// Rejection 单凭 400、429、503 无法判定费用。识别供应商的明确拒绝代码，
+// 无用量的 400 按本地预算规则释放；其他状态继续识别明确的拒绝代码，
 // 余额不足即使带有 Retry-After 也停止。限流带等待时间才允许自动重试。
 func Rejection(status int, code, kind, message string, wait time.Duration) *Failure {
 	f := &Failure{Stage: "服务请求失败", Status: status, Detail: message, RetryAfter: wait}

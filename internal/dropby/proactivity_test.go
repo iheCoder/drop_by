@@ -201,7 +201,7 @@ func TestIndependentBackgroundWorkDoesNotOccupyHumanResponse(t *testing.T) {
 			return jsonReply(Control{}), nil
 		}
 		if len(ms) == 3 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "我在，接着聊。"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"我在，接着聊。"}})}}, nil
 		}
 		return jsonReply(Outcome{}), nil
 	}), testConfig())

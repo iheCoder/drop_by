@@ -10,14 +10,20 @@ import (
 // Failure 保留故障分类和供应商 error.message，凭据在请求边界脱敏。
 // 只在外部只读/模型请求边界重试；不重放工具，也不重跑整项工作。
 type Failure struct {
-	Cause      error // 保留取消/超时等原始语义；费用状态不能改变调度器的恢复判断。
-	Detail     string
-	Stage      string
-	Status     int
-	RetryAfter time.Duration
-	Temporary  bool
-	Free       bool // 供应商明确拒绝执行。
-	NotSent    bool // 仅在可证明连接未建立/请求尚未开始时释放预留。
+	Cause                  error // 保留取消/超时等原始语义；费用状态不能改变调度器的恢复判断。
+	Detail                 string
+	Stage                  string
+	Status                 int
+	RetryAfter             time.Duration
+	Temporary              bool
+	Free                   bool // 可释放预留并允许走备用路由；已产生输出时清除。
+	BadRequestWithoutUsage bool // HTTP 400 未附用量，按本地政策零费用结算。
+	NotSent                bool // 仅在可证明连接未建立/请求尚未开始时释放预留。
+}
+
+// 只在没有返回用量时使用。400 即使附带部分输出也释放预算，切换路由另看执行证据。
+func (e *Failure) ReleaseWithoutUsage() bool {
+	return e.Free || e.BadRequestWithoutUsage
 }
 
 func (e *Failure) Unwrap() error { return e.Cause }

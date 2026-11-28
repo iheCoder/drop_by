@@ -84,7 +84,7 @@ func TestRecallSQLScopeAndShares(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Result.ID == "" {
 		t.Fatal(raw, err)
 	}
-	_, err = box.perform(t.Context(), personal, author, work, toolCall("send_message", map[string]any{"conversation_id": room.ID, "message": "第一版", "evidence": []string{saved.ID}}))
+	_, err = box.perform(t.Context(), personal, author, work, toolCall("send_message", map[string]any{"conversation_id": room.ID, "messages": []string{"第一版"}, "evidence": []string{saved.ID}}))
 	if err != nil {
 		t.Fatal(err)
 	}

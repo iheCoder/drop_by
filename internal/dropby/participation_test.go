@@ -142,7 +142,7 @@ func TestConcurrentMembersSeePeersWithoutWaitingForSlowMember(t *testing.T) {
 			case <-ctx.Done():
 				return ChatMessage{}, ctx.Err()
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "像又添了一份周末作业。"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"像又添了一份周末作业。"}})}}, nil
 		case members[1].ID:
 			bOnce.Do(func() { close(bThinking) })
 			if !testMemberSpoke(s, c.ID, members[0].ID) {

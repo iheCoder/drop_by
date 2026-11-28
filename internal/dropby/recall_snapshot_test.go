@@ -166,7 +166,7 @@ func TestIsolatedLiangRecall(t *testing.T) {
 	var sent struct {
 		ID string `json:"message_id"`
 	}
-	run("send_message", map[string]any{"conversation_id": groupID, "message": "隔离引用测试", "evidence": []string{h.Evidence}}, &sent)
+	run("send_message", map[string]any{"conversation_id": groupID, "messages": []string{"隔离引用测试"}, "evidence": []string{h.Evidence}}, &sent)
 	msgs, err := s.Messages(groupID, 0, 1)
 	if err != nil || len(msgs) != 1 || msgs[0].ID != sent.ID || len(msgs[0].Artifacts) != 1 || msgs[0].Artifacts[0].ID != h.ID || msgs[0].Artifacts[0].Version != 1 {
 		t.Fatal("消息没有固定到原版本", err)

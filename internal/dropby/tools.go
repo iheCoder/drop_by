@@ -44,7 +44,13 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 			"keep_message_ids":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "措辞会影响理解时保留原话，可选本人参与聊天中的消息 ID"},
 			"keep_tool_run_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "仍需在窗口中使用的工具结果 ID，可以选一次分段读取的结果"},
 		}, "note"),
-		definition("send_message", "发送消息后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{"conversation_id": textField("目的聊天 ID，普通聊天省略则发在当前聊天"), "message": textField("自己的消息"), "reply_to": textField("可选的目的聊天消息 ID"), "evidence": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选成果 tool_run ID"}, "notify": map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"}}, "message"),
+		definition("send_message", "可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
+			"conversation_id": textField("目的聊天 ID，普通聊天省略则发在当前聊天"),
+			"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息"},
+			"reply_to":        textField("可选的目的聊天消息 ID"),
+			"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选成果 tool_run ID"},
+			"notify":          map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"},
+		}, "messages"),
 		definition("read_tool_result", "查找或读取本人可访问的工具记录。省略 id 可按 query 检索或浏览索引，提供 id 按需读取正文。", map[string]any{"id": textField("真实 tool_run ID"), "offset": map[string]any{"type": "integer", "minimum": 0}}, "id"),
 		recallDefinition(),
 		definition("remember", "保存个人经历或想法。更新用原 id 和 revision；body 为空时删除。", map[string]any{
@@ -137,6 +143,16 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 }
 
 func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (string, error) {
+	// 首次向当前群发送的调用结束就放行，失败或复用回执也走这一出口。
+	// 参数无法解析时没有可执行的发送，也让同伴继续；明确发往别处则与本群无关。
+	if turn, ok := ctx.Value(groupTurnKey{}).(*groupTurn); ok && call.Function.Name == "send_message" {
+		var target struct {
+			Room string `json:"conversation_id"`
+		}
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &target); err != nil || target.Room == "" || target.Room == turn.room {
+			defer turn.release()
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -270,6 +286,8 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 
 func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (any, error) {
 	var args struct {
+		Message        string       `json:"message"` // send_private 的单条正文。
+		Messages       []string     `json:"messages"`
 		ConversationID string       `json:"conversation_id"`
 		ReplyTo        string       `json:"reply_to"`
 		Evidence       []string     `json:"evidence"`
@@ -285,7 +303,6 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 		Instruction    string       `json:"instruction"`
 		Reason         string       `json:"reason"`
 		DelaySeconds   int          `json:"delay_seconds"`
-		Message        string       `json:"message"`
 		Notify         bool         `json:"notify"`
 		Offset         int          `json:"offset"`
 		Text           string       `json:"text"`
@@ -351,7 +368,7 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 	case "organize_context":
 		return t.Store.organizeContext(c, m, call.Function.Arguments)
 	case "send_message":
-		return t.sendMessage(ctx, c, m, w, call, args.ConversationID, args.Message, args.ReplyTo, args.Evidence, args.Notify)
+		return t.sendMessage(ctx, c, m, w, call, args.ConversationID, args.Messages, args.ReplyTo, args.Evidence, args.Notify)
 	case "read_conversation":
 		room, err := t.Store.accessibleConversation(m.ID, args.ConversationID)
 		if err != nil {

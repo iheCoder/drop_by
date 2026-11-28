@@ -102,7 +102,7 @@ func TestMemberOrganizesBeforeCapacityAndRetainsOriginals(t *testing.T) {
 			if !strings.Contains(asJSON(ms), "原文尾部") {
 				t.Error("主动读取正文被提前截断")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_tool_result", map[string]any{"id": "new_page", "length": 100000}), toolCall("organize_context", map[string]any{"note": note, "keep_message_ids": []string{source.ID}}), toolCall("send_message", map[string]string{"message": "那就随便聊聊。"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_tool_result", map[string]any{"id": "new_page", "length": 100000}), toolCall("organize_context", map[string]any{"note": note, "keep_message_ids": []string{source.ID}}), toolCall("send_message", map[string]any{"messages": []string{"那就随便聊聊。"}})}}, nil
 		default:
 			if strings.Contains(asJSON(ms), strings.Repeat("旧节目资料", 50)) {
 				t.Error("主动整理后旧正文仍在请求里")
@@ -171,7 +171,7 @@ func TestOrganizedChatKeepsCurrentRequestUntilCompletion(t *testing.T) {
 			sent := false
 			send := func() ChatMessage {
 				sent = true
-				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "时间胶囊！"})}}
+				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"时间胶囊！"}})}}
 			}
 			e := NewEngine(s, modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 				calls++

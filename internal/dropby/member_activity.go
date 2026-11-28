@@ -22,7 +22,7 @@ func groupReply(c Conversation, w Work) bool {
 	return c.Kind == "group" && (w.Kind == "chat" || w.Kind == "followup")
 }
 
-// 每轮每人独有。群内第一条消息提交后即可放行，静默、失败或超时则在退出时放行。
+// 每轮每人独有。首次群内发送的一批消息处理完即可放行，静默、失败或超时则在退出时放行。
 type groupTurn struct {
 	room  string
 	ready chan struct{}

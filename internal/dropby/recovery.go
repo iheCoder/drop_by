@@ -41,6 +41,17 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 		}
 		if err == sql.ErrNoRows {
 			result = asJSON(map[string]string{"status": "not_executed", "reason": "恢复时先结合最新情况重新决定"})
+		} else if status == "running" && call.Function.Name == "send_message" {
+			// 新现场到达后只补交已发送的事实，不能为了拿回回执而执行旧稿。
+			receipt, err := e.Store.interruptedSendReceipt(sentMessageID(w, m, call))
+			if err != nil {
+				return nil, err
+			}
+			if receipt.MessageID != "" {
+				result = asJSON(map[string]any{"tool_run_id": id, "status": "succeeded", "result": receipt})
+			} else {
+				result = asJSON(map[string]string{"status": "unconfirmed", "tool_run_id": id})
+			}
 		} else if status == "running" {
 			var body string
 			messageErr := e.Store.db.QueryRow(`SELECT body FROM messages WHERE id=?`, sentMessageID(w, m, call)).Scan(&body)

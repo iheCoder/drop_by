@@ -35,7 +35,7 @@ func TestLaterDecisionFailurePreservesPublishedConversation(t *testing.T) {
 	e := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
 		calls++
 		if calls == 1 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "听雨也不错。"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"听雨也不错。"}})}}, nil
 		}
 		return ChatMessage{}, errors.New("模型本次请求失败")
 	}), testConfig())

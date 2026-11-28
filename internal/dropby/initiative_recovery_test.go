@@ -196,7 +196,7 @@ func TestFailedMemberReceivesNewPeerMessage(t *testing.T) {
 		}
 		if scene.Self.ID == b.ID && bc.Add(1) == 1 {
 			<-failed
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": "另一个想法，你怎么看？"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"另一个想法，你怎么看？"}})}}, nil
 		}
 		return jsonReply(Outcome{}), nil
 	}), testConfig())
@@ -223,7 +223,7 @@ func TestPersonalStopInstructionPreventsSameBatchPublication(t *testing.T) {
 		}
 		return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{
 			toolCall("apply_instruction", map[string]any{"conversation_id": c.ID, "source_id": msg.ID, "stop_ids": []string{w.ID}}),
-			toolCall("send_message", map[string]any{"conversation_id": c.ID, "message": "不该发出的旧成果"}),
+			toolCall("send_message", map[string]any{"conversation_id": c.ID, "messages": []string{"不该发出的旧成果"}}),
 		}}, nil
 	}), testConfig())
 	if _, err := e.memberAction(context.Background(), p, m, w); err != nil {

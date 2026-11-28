@@ -26,7 +26,7 @@ func TestConversationEndsByChoiceBeyondOldLimit(t *testing.T) {
 			return jsonReply(Outcome{Outcome: "本轮观点已经表达完"}), nil
 		}
 
-		return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]string{"message": fmt.Sprintf("回应第 %d 个论点", spoken.Add(1))})}}, nil
+		return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{fmt.Sprintf("回应第 %d 个论点", spoken.Add(1))}})}}, nil
 	}), testConfig())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

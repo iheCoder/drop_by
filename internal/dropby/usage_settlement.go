@@ -185,7 +185,7 @@ func failureReason(err error) string {
 
 func (m *HTTPModel) releaseUnsent(call usageReservation, err error) error {
 	var f *requestFailure
-	if errors.As(err, &f) && (f.NotSent || f.Free) {
+	if errors.As(err, &f) && (f.NotSent || f.ReleaseWithoutUsage()) {
 		outcome := "released"
 		if f.NotSent {
 			outcome = "not_sent"

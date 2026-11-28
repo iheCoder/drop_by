@@ -62,7 +62,7 @@ func TestActionTimelineAndMessageSources(t *testing.T) {
 				}
 			}
 			if calls == 1 {
-				sentCall = toolCall("send_message", map[string]string{"message": fmt.Sprintf("本轮回应%d", round)})
+				sentCall = toolCall("send_message", map[string]any{"messages": []string{fmt.Sprintf("本轮回应%d", round)}})
 				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{sentCall}}, nil
 			}
 			return jsonReply(Outcome{Outcome: "本次完成"}), nil
