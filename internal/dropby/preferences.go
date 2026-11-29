@@ -311,7 +311,7 @@ func (s *Store) AskQuestion(c Conversation, m Member, q Question, body string, e
 	if err := validateQuestion(q); err != nil {
 		return Message{}, err
 	}
-	out := Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: strings.TrimSpace(body), Question: &q, QuestionStatus: "open", CreatedAt: now()}
+	out := Message{ID: s.ids.New("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: strings.TrimSpace(body), Question: &q, QuestionStatus: "open", CreatedAt: now()}
 	if out.Body == "" {
 		out.Body = q.Text
 	}
@@ -345,7 +345,7 @@ func (s *Store) EnsureWelcome(c Conversation) error {
 	if err != nil {
 		return err
 	}
-	return s.Publish(Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: m.Profile, CreatedAt: now()}, c.Revision)
+	return s.Publish(Message{ID: s.ids.New("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: m.Profile, CreatedAt: now()}, c.Revision)
 }
 
 func (a *API) memberQuestion(w http.ResponseWriter, r *http.Request) {

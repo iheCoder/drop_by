@@ -3,7 +3,6 @@ package dropby
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -40,7 +39,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 			"body": textField("更新后保留的全部近期关注。没写进来的旧关注会被删掉。全部放下时传空字符串 \"\"。"),
 		}, "body"),
 		definition("read_domain_profile", "按 self.domain_names 中的名称读取本人的领域画像全文和版本。", map[string]any{"domain": textField("要读取的领域名称")}, "domain"),
-		definition("organize_context", "用新便笺和选中的原文替换当前工作窗口。只有与眼下话题或任务强相关的内容才留原文。其他内容，结合你的人格、相关领域画像和当前状态，值得回顾的留一句概括和可回读的来源，其余移出窗口。", map[string]any{
+		definition("organize_context", "用新便笺和选中的记录替换当前工作窗口。只选留与眼下话题或任务强相关、还需直接使用的记录。结合你的人格、相关领域画像和当前状态回看这段经历，你以后还想记得什么？用自己的话记下在意的具体之处，旁边附上能找回相关原文的来源。其余移出窗口。", map[string]any{
 			"note":              textField("概括和对应的来源索引写在一起，不只留 ID。可为空。"),
 			"keep_message_ids":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "措辞会影响理解时保留原话，可选本人参与聊天中的消息 ID"},
 			"keep_tool_run_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "仍需在窗口中使用的工具结果 ID，可以选一次分段读取的结果"},
@@ -195,41 +194,34 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 
 	// 同一条模型 tool_call 的重放复用已有结果；新的调用 ID 是成员的新行动，
 	// 不按相似文本去重。执行中断且结果不明时禁止盲目重放写操作。
-	runID := newID("tool")
+	run := ToolRun{WorkID: w.ID, MemberID: m.ID, CallID: call.ID, ConversationID: c.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: now()}
+	// 同一模型调用可能正由另一个协程执行。先等它交付回执，再走相同的恢复判断。
 	if call.ID != "" {
-		runID = fmt.Sprintf("tool_%x", sha256.Sum256([]byte(w.ID+"\x00"+m.ID+"\x00"+call.ID)))
-	}
-	resuming := false
-	var oldStatus, oldResult string
-	readErr := t.Store.db.QueryRow("SELECT status,result FROM tool_runs WHERE id=?", runID).Scan(&oldStatus, &oldResult)
-	if readErr == nil {
-		if oldStatus == "running" {
-			if !readOnlyTool(call.Function.Name) && call.Function.Name != "send_message" && call.Function.Name != reactionTool && call.Function.Name != "ask_question" && call.Function.Name != personalFocusTool {
-				noteBlockedTool(ctx, call.Function.Name, call.Function.Arguments, "结果不明，没有重放")
-				return "", errUncertainTool
-			}
-			resuming = true
-		} else {
-			noteReusedTool(ctx, runID, call.Function.Name, call.Function.Arguments, oldResult)
-			return asJSON(map[string]any{"tool_run_id": runID, "status": oldStatus, "result": json.RawMessage(oldResult)}), nil
-		}
-	}
-	if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
-		return "", readErr
-	}
-	run := ToolRun{ID: runID, WorkID: w.ID, ConversationID: c.ID, MemberID: m.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: now()}
-	if !resuming {
-		if err := t.Store.RecordTool(run); err != nil {
+		release, err := t.Store.lockTool(ctx, w.ID, m.ID, call.ID)
+		if err != nil {
 			return "", err
 		}
+		defer release()
+	}
+	existed, err := t.Store.beginToolRun(&run)
+	if err != nil {
+		return "", err
+	}
+	runID := run.ID
+	if existed && run.Status != "running" {
+		noteReusedTool(ctx, run.ID, run.Name, call.Function.Arguments, run.Result)
+		return asJSON(map[string]any{"tool_run_id": run.ID, "status": run.Status, "result": json.RawMessage(run.Result)}), nil
+	}
+	if existed && !readOnlyTool(run.Name) && run.Name != "send_message" && run.Name != reactionTool && run.Name != "ask_question" && run.Name != personalFocusTool {
+		noteBlockedTool(ctx, run.Name, call.Function.Arguments, "结果不明，没有重放")
+		return "", errUncertainTool
 	}
 	if t.Activity != nil && call.Function.Name != reactionTool {
 		labels := map[string]string{personalFocusTool: "正在更新近期关注", "organize_context": "正在整理思路", "search": "正在搜索网页", "read_page": "正在阅读网页", "save_artifact": "正在保存成果", "remember": "正在整理经历", "schedule_exploration": "正在安排后续探索", "schedule_followup": "正在记下之后想继续的事", "set_wakeup_rhythm": "正在调整自己的活动节律", "cancel_work": "正在取消已不需要的安排", "ask_question": "正在提出一个问题", "send_message": "正在发送消息", "read_conversation": "正在看聊天近况", "send_private": "正在准备私聊", "recall": "正在回顾", "read_tool_result": "正在核对已有材料", "read_work": "正在查看实际进展", "delegate_work": "正在和同伴分工", "close_responsibility": "正在整理已完成的分工"}
 		t.Activity(c.ID, m.ID, labels[call.Function.Name])
 	}
-	toolStep := beginTool(ctx, run.ID, call.Function.Name, call.Function.Arguments, resuming)
+	toolStep := beginTool(ctx, run.ID, call.Function.Name, call.Function.Arguments, existed)
 	var result any
-	var err error
 	// 表情和当前状态会把变更与成功回执一起提交。其余工具在执行后保存回执。
 	receiptSaved := false
 	switch call.Function.Name {
@@ -240,7 +232,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		result, err = t.Store.setPersonalFocus(ctx, c, m.ID, call.Function.Arguments, runID)
 		receiptSaved = err == nil
 	default:
-		result, err = t.perform(ctx, c, m, w, call)
+		result, err = t.performRun(ctx, c, m, w, call, run.ID)
 	}
 	status := "succeeded"
 	if err != nil {
@@ -286,7 +278,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	return asJSON(map[string]any{"tool_run_id": run.ID, "status": status, "result": result}), nil
 }
 
-func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (any, error) {
+func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, runID string) (any, error) {
 	var args struct {
 		Message        string       `json:"message"` // send_private 的单条正文。
 		Messages       []string     `json:"messages"`
@@ -349,7 +341,7 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 
 	switch call.Function.Name {
 	case "apply_instruction":
-		return t.applyInstruction(ctx, c, m, w, call)
+		return t.applyInstruction(ctx, c, m, w, call, runID)
 	case "read_domain_profile":
 		member, err := t.Store.Member(m.ID)
 		if err != nil {
@@ -371,7 +363,7 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 	case "organize_context":
 		return t.Store.organizeContext(c, m, call.Function.Arguments)
 	case "send_message":
-		return t.sendMessage(ctx, c, m, w, call, args.ConversationID, args.Messages, args.ReplyTo, args.Evidence, args.Notify)
+		return t.sendMessage(ctx, c, m, w, messageIDForRun(runID), args.ConversationID, args.Messages, args.ReplyTo, args.Evidence, args.Notify)
 	case "read_conversation":
 		room, err := t.Store.accessibleConversation(m.ID, args.ConversationID)
 		if err != nil {
@@ -400,7 +392,7 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 	case "cancel_work":
 		return t.Store.CancelOwnWork(c, m, args.ID)
 	case "ask_question":
-		return t.sendQuestion(ctx, c, m, w, call, args.Text, args.Options)
+		return t.sendQuestion(ctx, c, m, w, messageIDForRun(runID), args.Text, args.Options)
 	case "read_tool_result":
 		if args.ID == "" {
 			if args.ArgumentsPath != nil {
@@ -550,7 +542,7 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 		if err != nil {
 			return nil, err
 		}
-		message := Message{workID: w.ID, ID: newID("msg"), ConversationID: direct.ID, AuthorID: m.ID, Body: args.Message, Notify: args.Notify, CreatedAt: now()}
+		message := Message{workID: w.ID, ID: t.Store.ids.New("msg"), ConversationID: direct.ID, AuthorID: m.ID, Body: args.Message, Notify: args.Notify, CreatedAt: now()}
 		err = t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 			var paused bool
 			if err := tx.QueryRow(`SELECT discussion_paused FROM conversations WHERE id=?`, direct.ID).Scan(&paused); err != nil {
@@ -580,7 +572,7 @@ func (t *Toolbox) Schedule(ctx context.Context, c Conversation, m Member, source
 	if strings.TrimSpace(instruction) == "" {
 		return nil, fmt.Errorf("后台行动需要具体内容")
 	}
-	w := Work{ID: newID("work"), ParentID: source.ID, ConversationID: c.ID, MemberID: m.ID, RootID: rootOf(source), Autonomous: autonomousWork(source), Kind: "research", Instruction: instruction, Reason: reason, SourceID: source.SourceID, Status: "pending", DueAt: due.UnixMilli(), CreatedAt: now()}
+	w := Work{ID: t.Store.ids.New("work"), ParentID: source.ID, ConversationID: c.ID, MemberID: m.ID, RootID: rootOf(source), Autonomous: autonomousWork(source), Kind: "research", Instruction: instruction, Reason: reason, SourceID: source.SourceID, Status: "pending", DueAt: due.UnixMilli(), CreatedAt: now()}
 	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		return insertWork(tx, w)
 	})

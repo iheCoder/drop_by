@@ -122,3 +122,5 @@ func load(v *atomic.Value) string {
 	s, _ := v.Load().(string)
 	return s
 }
+
+func (t *Trace) NewID(prefix string) string { return t.log.ids.New(prefix) }

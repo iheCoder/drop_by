@@ -114,7 +114,7 @@ func (s *Store) ScheduleExploration() error {
 			}
 			continue
 		}
-		w := Work{ID: newID("work"), MemberID: id, Kind: "explore", Autonomous: true, Instruction: "这是你自己的活动时间。", Status: "pending", DueAt: at.UnixMilli(), CreatedAt: now()}
+		w := Work{ID: s.ids.New("work"), MemberID: id, Kind: "explore", Autonomous: true, Instruction: "这是你自己的活动时间。", Status: "pending", DueAt: at.UnixMilli(), CreatedAt: now()}
 		if err = insertWork(tx, w); err != nil {
 			return err
 		}
@@ -133,7 +133,7 @@ func (s *Store) ScheduleFollowup(c Conversation, m Member, source Work, instruct
 	if strings.TrimSpace(instruction) == "" {
 		return nil, fmt.Errorf("后续需要具体关注和实际来由")
 	}
-	w := Work{ID: newID("work"), ParentID: source.ID, RootID: rootOf(source), ConversationID: c.ID, MemberID: m.ID, Kind: "revisit", Autonomous: autonomousWork(source), Instruction: instruction, Reason: reason, SourceID: source.SourceID, Status: "pending", DueAt: due.UnixMilli(), CreatedAt: now()}
+	w := Work{ID: s.ids.New("work"), ParentID: source.ID, RootID: rootOf(source), ConversationID: c.ID, MemberID: m.ID, Kind: "revisit", Autonomous: autonomousWork(source), Instruction: instruction, Reason: reason, SourceID: source.SourceID, Status: "pending", DueAt: due.UnixMilli(), CreatedAt: now()}
 	err := s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		// 不同调用可以预约不同观察时点；同一次调用恢复由工具入口保护。
 		return insertWork(tx, w)

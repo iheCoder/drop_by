@@ -293,7 +293,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 	}
 	if m.TokenCounting == "local" {
 		note(ctx, observe.Step{
-			ID: observe.NewID("step"), Kind: "request", Name: "input_tokens_local", Status: "succeeded",
+			Kind: "request", Name: "input_tokens_local", Status: "succeeded",
 			Summary: fmt.Sprintf("本地估算输入 %d token", inputEstimate),
 			Output:  asJSON(map[string]int{"estimated_input_tokens": inputEstimate}),
 		})

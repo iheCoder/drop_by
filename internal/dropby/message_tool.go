@@ -2,7 +2,6 @@ package dropby
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -16,7 +15,7 @@ type sendReceipt struct {
 	MessageIDs     []string `json:"message_ids,omitempty"`
 }
 
-func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, target string, bodies []string, reply string, evidence []string, notify bool) (any, error) {
+func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w Work, base string, target string, bodies []string, reply string, evidence []string, notify bool) (any, error) {
 	if target == "" {
 		target = c.ID
 	}
@@ -43,7 +42,6 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 	}
 
 	// 首条沿用旧 ID，后续气泡以同一调用内的位置区分。同文也可以是两条独立消息。
-	base := sentMessageID(w, m, call)
 	ids := make([]string, len(bodies))
 	reused := make([]bool, len(bodies))
 	receipt := sendReceipt{ConversationID: destination.ID, MessageID: base}
@@ -68,7 +66,7 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 					return err
 				}
 				if destination.ID != c.ID || directedWork(w) {
-					if err := wakeConversation(tx, msg, w); err != nil {
+					if err := t.Store.wakeConversation(tx, msg, w); err != nil {
 						return err
 					}
 				}
@@ -118,8 +116,4 @@ func (s *Store) interruptedSendReceipt(base string) (sendReceipt, error) {
 		receipt.MessageIDs = append(receipt.MessageIDs, id)
 	}
 	return receipt, rows.Err()
-}
-
-func sentMessageID(w Work, m Member, call ToolCall) string {
-	return fmt.Sprintf("msg_%x", sha256.Sum256([]byte(w.ID+"\x00"+m.ID+"\x00"+call.ID)))
 }

@@ -324,7 +324,7 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 				return err
 			}
 			if target.ID != c.ID || directedWork(w) {
-				if err := wakeConversation(tx, *msg, w); err != nil {
+				if err := e.Store.wakeConversation(tx, *msg, w); err != nil {
 					return err
 				}
 			}
@@ -406,7 +406,7 @@ func (e *Engine) recordMemberAction(w Work, member, action, reason string) error
 
 // 对方房间即使正在处理其他工作，也留下一个持久唤醒。只合并尚未执行的通知，
 // 不把“正在运行”当作已经读到新消息；否则工作恰好结束时会漏掉新发言。
-func wakeConversation(tx *sql.Tx, msg Message, parent Work) error {
+func (s *Store) wakeConversation(tx *sql.Tx, msg Message, parent Work) error {
 	var existing string
 	err := tx.QueryRow(`SELECT id FROM work WHERE conversation_id=? AND kind='followup' AND status='pending' LIMIT 1`, msg.ConversationID).Scan(&existing)
 	if err == nil {
@@ -415,5 +415,5 @@ func wakeConversation(tx *sql.Tx, msg Message, parent Work) error {
 	if err != sql.ErrNoRows {
 		return err
 	}
-	return insertWork(tx, Work{ID: newID("work"), ConversationID: msg.ConversationID, Kind: "followup", SourceID: msg.ID, RootID: rootOf(parent), Autonomous: parent.Autonomous, Status: "pending", DueAt: time.Now().UnixMilli(), CreatedAt: now()})
+	return insertWork(tx, Work{ID: s.ids.New("work"), ConversationID: msg.ConversationID, Kind: "followup", SourceID: msg.ID, RootID: rootOf(parent), Autonomous: parent.Autonomous, Status: "pending", DueAt: time.Now().UnixMilli(), CreatedAt: now()})
 }

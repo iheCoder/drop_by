@@ -32,10 +32,8 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 	}
 	start := len(messages)
 	for _, call := range last.ToolCalls {
-		var status, result string
-		// 工具和消息使用相同的调用散列，仅前缀不同。
-		id := "tool_" + sentMessageID(w, m, call)[4:]
-		err := e.Store.db.QueryRow(`SELECT status,result FROM tool_runs WHERE id=?`, id).Scan(&status, &result)
+		var id, status, result string
+		err := e.Store.db.QueryRow(`SELECT id,status,result FROM tool_runs WHERE work_id=? AND member_id=? AND call_id=? AND call_id<>''`, w.ID, m.ID, call.ID).Scan(&id, &status, &result)
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
@@ -43,7 +41,7 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 			result = asJSON(map[string]string{"status": "not_executed", "reason": "恢复时先结合最新情况重新决定"})
 		} else if status == "running" && call.Function.Name == "send_message" {
 			// 新现场到达后只补交已发送的事实，不能为了拿回回执而执行旧稿。
-			receipt, err := e.Store.interruptedSendReceipt(sentMessageID(w, m, call))
+			receipt, err := e.Store.interruptedSendReceipt(messageIDForRun(id))
 			if err != nil {
 				return nil, err
 			}
@@ -54,7 +52,7 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 			}
 		} else if status == "running" {
 			var body string
-			messageErr := e.Store.db.QueryRow(`SELECT body FROM messages WHERE id=?`, sentMessageID(w, m, call)).Scan(&body)
+			messageErr := e.Store.db.QueryRow(`SELECT body FROM messages WHERE id=?`, messageIDForRun(id)).Scan(&body)
 			if messageErr == nil {
 				result = asJSON(map[string]string{"status": "succeeded", "message": body})
 			} else {

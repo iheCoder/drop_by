@@ -13,10 +13,13 @@ import (
 	"syscall"
 	"time"
 
+	"drop_by/internal/shortid"
 	_ "modernc.org/sqlite"
 )
 
 type Store struct {
+	ids         shortid.Pool
+	activeTools sync.Map
 	usageMu     sync.Mutex // 预留入账和登记处理者之间，扫描不能抢先接手。
 	activeUsage map[int64]bool
 	path        string
@@ -58,6 +61,18 @@ func OpenStore(dir string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{activeUsage: make(map[int64]bool), db: db, path: path, lock: lock, recallModel: newRecallEncoder(dir)}
+	// 旧库中的散列由旧成员号和工作号导出。直接启动会把已执行的调用当成新行动。
+	// 首次切换先在独立副本上迁移记录和引用，再由正常服务打开迁好的库。
+	var needsMigration bool
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tool_runs')
+		AND NOT EXISTS(SELECT 1 FROM pragma_table_info('tool_runs') WHERE name='call_id')`).Scan(&needsMigration)
+	if err != nil || needsMigration {
+		db.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("此数据库仍使用旧记录号，请先运行 scripts/migrate_short_ids.py 生成短号副本")
+	}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
@@ -80,7 +95,7 @@ CREATE TABLE IF NOT EXISTS working_contexts(conversation_id TEXT NOT NULL, membe
 CREATE TABLE IF NOT EXISTS action_checkpoints(id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES work(id), member_id TEXT NOT NULL, revision INTEGER NOT NULL, seen INTEGER NOT NULL, messages TEXT NOT NULL, UNIQUE(work_id,member_id));
 CREATE INDEX IF NOT EXISTS participation_work ON participation(work_id);
 CREATE TABLE IF NOT EXISTS tool_runs(id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES work(id), conversation_id TEXT NOT NULL, member_id TEXT NOT NULL, name TEXT NOT NULL, arguments TEXT NOT NULL,
- result TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
+ result TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, call_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS artifacts(id TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL,
  title TEXT NOT NULL, content TEXT NOT NULL, source_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id,version));
 CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, cost_micros INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0);
@@ -130,6 +145,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.initPersonality(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.initToolIdentities(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -218,7 +237,7 @@ func (s *Store) insertMember(m Member, rhythm *wakeRhythm) error {
 }
 
 func (s *Store) CreateConversation(name, kind string, ids []string, interval time.Duration, portrait ...string) (Conversation, error) {
-	c := Conversation{ID: newID("room"), Name: name, Kind: kind, MemberIDs: ids, UpdatedAt: now()}
+	c := Conversation{ID: s.ids.New("room"), Name: name, Kind: kind, MemberIDs: ids, UpdatedAt: now()}
 	if kind == "group" && len(portrait) > 0 {
 		c.Avatar = portrait[0]
 	}
@@ -452,7 +471,7 @@ func (s *Store) AddUserMessage(m Message, interval time.Duration) error {
 	if _, e = tx.Exec(`UPDATE work SET status='superseded' WHERE conversation_id=? AND kind NOT IN ('research','revisit') AND (status IN ('pending','waiting_budget') OR (? AND status='running'))`, m.ConversationID, discussion || research); e != nil {
 		return e
 	}
-	w := Work{ID: newID("work"), ConversationID: m.ConversationID, Kind: "chat", Instruction: m.Body, SourceID: m.ID, Status: "pending", DueAt: time.Now().UnixMilli(), CreatedAt: now()}
+	w := Work{ID: s.ids.New("work"), ConversationID: m.ConversationID, Kind: "chat", Instruction: m.Body, SourceID: m.ID, Status: "pending", DueAt: time.Now().UnixMilli(), CreatedAt: now()}
 	if e = insertWork(tx, w); e != nil {
 		return e
 	}
@@ -713,7 +732,7 @@ func (s *Store) ToolRuns(room, work string) ([]ToolRun, error) {
 	return list, rows.Err()
 }
 func (s *Store) RecordTool(r ToolRun) error {
-	_, e := s.db.Exec(`INSERT INTO tool_runs VALUES(?,?,?,?,?,?,?,?,?)`, r.ID, r.WorkID, r.ConversationID, r.MemberID, r.Name, string(r.Arguments), r.Result, r.Status, r.CreatedAt)
+	_, e := s.db.Exec(`INSERT INTO tool_runs(id,work_id,conversation_id,member_id,name,arguments,result,status,created_at,call_id) VALUES(?,?,?,?,?,?,?,?,?,?)`, r.ID, r.WorkID, r.ConversationID, r.MemberID, r.Name, string(r.Arguments), r.Result, r.Status, r.CreatedAt, r.CallID)
 	return e
 }
 func (s *Store) Artifacts(room string) ([]Artifact, error) {

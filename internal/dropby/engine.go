@@ -312,7 +312,7 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 		return err
 	}
 	return e.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
-		if err := applyResponsibilities(tx, c, w, control.ResponsibilityChanges); err != nil {
+		if err := e.Store.applyResponsibilities(tx, c, w, control.ResponsibilityChanges); err != nil {
 			return err
 		}
 		if control.RelatedWorkID != "" && control.RelatedWorkID != w.ID {
@@ -715,7 +715,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		cause.PendingDelivery = true
 		messages = append(messages, cause)
-		cp = actionCheckpoint{ID: newID("msg"), WorkID: w.ID, MemberID: m.ID, Seen: seen, Pressure: window.Pressure}
+		cp = actionCheckpoint{ID: e.Store.ids.New("msg"), WorkID: w.ID, MemberID: m.ID, Seen: seen, Pressure: window.Pressure}
 	}
 	// 共享的两个数以本会话的最新值为准，未完成压缩及其材料指纹属于具体断点。
 	cp.Pressure.Consecutive, cp.Pressure.LastReminder = window.Pressure.Consecutive, window.Pressure.LastReminder

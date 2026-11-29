@@ -137,7 +137,7 @@ func TestTemporarySubcoordinationEndsWithoutChangingPersonality(t *testing.T) {
 	fake := root
 	fake.SourceID = "not-a-human-message"
 	err = s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
-		return applyResponsibilities(tx, c, fake, []ResponsibilityChange{{MemberID: m[2].ID, Body: "自己任命自己"}})
+		return s.applyResponsibilities(tx, c, fake, []ResponsibilityChange{{MemberID: m[2].ID, Body: "自己任命自己"}})
 	})
 	if err == nil || errors.Is(err, ErrBudget) {
 		t.Fatal("缺少真人来源的任命被接受")
@@ -191,7 +191,7 @@ func TestResponsibilityRetryReusesTheSameHumanAgreement(t *testing.T) {
 	changes := []ResponsibilityChange{{MemberID: m.ID, Body: "共同研究时帮助分工和跟进"}}
 	// 同一条真人消息在执行恢复后重读两次，不能重复制造长期职责。
 	for i := 0; i < 2; i++ {
-		if err := s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error { return applyResponsibilities(tx, c, w, changes) }); err != nil {
+		if err := s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error { return s.applyResponsibilities(tx, c, w, changes) }); err != nil {
 			t.Fatal(err)
 		}
 	}

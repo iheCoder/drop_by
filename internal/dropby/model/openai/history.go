@@ -26,7 +26,7 @@ func (m *Client) responsesHistory(history []model.ChatMessage, cacheEnd *int) []
 		// 旧库没有来源标签，只让默认接入点沿用原有续接。新配置中的
 		// 其他接入点只收到旧历史里的可见内容和工具事实。
 		foreign := msg.NativeSource != source && (msg.NativeSource != "" || !m.AllowLegacyHistory)
-		if foreign && len(msg.ResponseItems) > 0 {
+		if foreign && (len(msg.ResponseItems) > 0 || len(msg.ToolCalls) > 0) {
 			if result == nil {
 				result = append(make([]model.ChatMessage, 0, len(history)), history[:i]...)
 			}

@@ -22,7 +22,7 @@ func TestSendMessageBatchReplay(t *testing.T) {
 	call := toolCall("send_message", map[string]any{"messages": bodies, "reply_to": source.ID})
 	first := sentMessageID(work, m, call)
 	run := "tool_" + first[4:]
-	if err := s.RecordTool(ToolRun{ID: run, WorkID: work.ID, MemberID: m.ID, ConversationID: room.ID,
+	if err := s.RecordTool(ToolRun{ID: run, CallID: call.ID, WorkID: work.ID, MemberID: m.ID, ConversationID: room.ID,
 		Name: "send_message", Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: now()}); err != nil {
 		t.Fatal(err)
 	}

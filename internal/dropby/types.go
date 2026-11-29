@@ -1,8 +1,6 @@
 package dropby
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -117,6 +115,7 @@ type Work struct {
 }
 
 type ToolRun struct {
+	CallID         string           `json:"-"` // 与原调用配对，角色回读时只使用记录号。
 	Display        *ActivitySummary `json:"display,omitempty"`
 	ID             string           `json:"id"`
 	WorkID         string           `json:"work_id"`
@@ -165,13 +164,6 @@ var (
 	ErrUnavailable     = errors.New("场景的模型服务尚未配置，请检查 config.yaml 中的供应商配置")
 )
 
-func newID(prefix string) string {
-	var b [12]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	return prefix + "_" + hex.EncodeToString(b[:])
-}
 func now() string         { return time.Now().UTC().Format(time.RFC3339Nano) }
 func asJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 func clip(s string, n int) string {

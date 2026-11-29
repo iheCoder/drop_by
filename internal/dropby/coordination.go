@@ -68,7 +68,7 @@ WHERE conversation_id=? AND substr(id,1,13)='coordination_' AND status IN ('pend
 // DelegateWork 安排一项可检查结果的真实行动，不生成同伴的台词，也不直接转交
 // 任何人的私有记忆。成员自己执行 research，仍可根据新情境说明不适合或不必继续。
 func (s *Store) DelegateWork(c Conversation, coordinator Member, source Work, memberID, instruction, reason string, organize ...bool) (Work, error) {
-	w := Work{ID: newID("work"), ConversationID: c.ID, MemberID: memberID,
+	w := Work{ID: s.ids.New("work"), ConversationID: c.ID, MemberID: memberID,
 		Kind: "research", AssignedBy: coordinator.ID, Instruction: strings.TrimSpace(instruction),
 		Reason: strings.TrimSpace(reason), Status: "pending", DueAt: time.Now().UnixMilli(), CreatedAt: now()}
 	if w.Instruction == "" || w.Reason == "" {
@@ -114,7 +114,7 @@ func (s *Store) DelegateWork(c Conversation, coordinator Member, source Work, me
 		}
 		if len(organize) > 0 && organize[0] {
 			// 这是原委托内的子事项组织权；不是把对方升为整个群的长期负责人。
-			_, err := tx.Exec(`INSERT INTO responsibilities(id,conversation_id,member_id,scope_id,body,source_id) VALUES(?,?,?,?,?,?)`, newID("responsibility"), c.ID, memberID, w.ID, "受 "+coordinator.Name+" 委托组织这项工作："+w.Instruction, w.SourceID)
+			_, err := tx.Exec(`INSERT INTO responsibilities(id,conversation_id,member_id,scope_id,body,source_id) VALUES(?,?,?,?,?,?)`, s.ids.New("responsibility"), c.ID, memberID, w.ID, "受 "+coordinator.Name+" 委托组织这项工作："+w.Instruction, w.SourceID)
 			return err
 		}
 		return nil

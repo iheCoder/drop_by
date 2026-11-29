@@ -236,7 +236,7 @@ func (a *API) createMember(w http.ResponseWriter, r *http.Request) {
 	}
 	// 只填名字也生成具体起点。模型成功后一次保存；重开资料、换群与重启不再生成。
 	// 工具是产品能力，生成性格不同时替成员改变工具配置。
-	m := Member{ID: newID("member"), Name: in.Name, Direction: in.Direction, Color: in.Color, Avatar: in.Avatar, AvatarIcon: in.AvatarIcon, CreatedAt: now(), Questions: in.Questions, Answers: in.Answers, Tools: []string{"search", "read_page", "save_artifact"}}
+	m := Member{ID: a.engine.Store.ids.New("member"), Name: in.Name, Direction: in.Direction, Color: in.Color, Avatar: in.Avatar, AvatarIcon: in.AvatarIcon, CreatedAt: now(), Questions: in.Questions, Answers: in.Answers, Tools: []string{"search", "read_page", "save_artifact"}}
 	var err error
 	m, err = generateMemberProfile(r.Context(), a.engine.Model, m)
 	if err != nil {
@@ -609,7 +609,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m := Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now()}
+	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now()}
 	if err = a.engine.Submit(m); err != nil {
 		a.fail(w, err)
 		return

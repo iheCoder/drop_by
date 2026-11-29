@@ -150,7 +150,7 @@ func (m *modelCall) observeWindow(ctx context.Context, req windowRequest, persis
 			if state.Consecutive >= cfg.ConsecutiveLimit {
 				status = "failed"
 			}
-			tr.Write(observe.Step{ID: observe.NewID("step"), CallID: tr.Call(), ParentID: tr.Compact(), Kind: "request", Name: "compact_capacity", Status: status,
+			tr.Write(observe.Step{ID: tr.NewID("step"), CallID: tr.Call(), ParentID: tr.Compact(), Kind: "request", Name: "compact_capacity", Status: status,
 				Summary: fmt.Sprintf("完整输入 %d → %d，可用 %d，剩余 %d，连续未降线 %d 次", old.PendingBefore, req.tokens, limit, limit-req.tokens, state.Consecutive),
 				Output:  asJSON(map[string]any{"before_tokens": old.PendingBefore, "after_tokens": req.tokens, "input_limit": limit, "remaining_tokens": limit - req.tokens, "threshold_percent": cfg.CompactPercent, "consecutive": state.Consecutive})})
 		}

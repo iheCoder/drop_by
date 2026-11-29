@@ -159,7 +159,7 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 	}
 	next := previous
 	if next.ID == "" {
-		next = Memory{ID: newID("memory"), MemberID: m.ID, ConversationID: c.ID}
+		next = Memory{ID: t.Store.ids.New("memory"), MemberID: m.ID, ConversationID: c.ID}
 	}
 	switch args.Scope {
 	case "": // 更新时沿用原范围，不因省略 scope 把个人经历悄悄搬回当前房间。

@@ -87,7 +87,7 @@ func (t *Toolbox) saveArtifact(ctx context.Context, c Conversation, m Member, w 
 	}
 	newArtifact := a.ID == ""
 	if newArtifact {
-		a.ID = newID("artifact")
+		a.ID = t.Store.ids.New("artifact")
 	}
 	a.Version, a.ConversationID, a.MemberID = 1, c.ID, m.ID
 	a.SourceID, a.CreatedAt = w.SourceID, now()

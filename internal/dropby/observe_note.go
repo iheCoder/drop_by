@@ -13,6 +13,9 @@ import (
 
 func note(ctx context.Context, s observe.Step) {
 	if tr := observe.Current(ctx); tr != nil {
+		if s.ID == "" {
+			s.ID = tr.NewID("step")
+		}
 		tr.Write(s)
 	}
 }
@@ -77,7 +80,7 @@ func noteActor(ctx context.Context, member, room string) {
 
 func beginCall(ctx context.Context) {
 	if tr := observe.Current(ctx); tr != nil {
-		tr.SetCall(observe.NewID("call"))
+		tr.SetCall(tr.NewID("call"))
 		tr.SetCompact("")
 	}
 }
@@ -90,7 +93,7 @@ func (m *modelCall) beginModelAttempt(ctx context.Context, input string, attempt
 	if parent == "" {
 		parent = tr.Compact()
 	}
-	id := observe.NewID("step")
+	id := tr.NewID("step")
 	tr.SetModel(id)
 	tr.Write(observe.Step{
 		ID: id, CallID: tr.Call(), ParentID: parent, RetryOf: retryOf,
@@ -147,7 +150,7 @@ func beginCompact(ctx context.Context, input string) string {
 	if tr == nil {
 		return ""
 	}
-	id := observe.NewID("step")
+	id := tr.NewID("step")
 	tr.SetCompact(id)
 	tr.Write(observe.Step{
 		ID: id, CallID: tr.Call(), Kind: "compact", Name: "compact", Status: "started",
@@ -161,7 +164,7 @@ func noteInputCount(ctx context.Context, attempt int, retryOf, input, output str
 	if tr == nil {
 		return ""
 	}
-	id := observe.NewID("step")
+	id := tr.NewID("step")
 	status := "succeeded"
 	if err != nil {
 		status = "failed"
@@ -201,7 +204,7 @@ func noteConnection(ctx context.Context, attempt int, retryOf string, err error,
 	if tr == nil {
 		return ""
 	}
-	id := observe.NewID("step")
+	id := tr.NewID("step")
 	status := "succeeded"
 	output := ""
 	if err != nil {
@@ -229,7 +232,7 @@ func noteSteering(ctx context.Context, input, status, output string) string {
 	if tr == nil {
 		return ""
 	}
-	id := observe.NewID("step")
+	id := tr.NewID("step")
 	tr.Write(observe.Step{
 		ID: id, CallID: tr.Call(), ParentID: tr.Model(), Kind: "steering", Name: "steer",
 		Status: status, Input: input, Output: output, Summary: "中途追加",
@@ -239,14 +242,14 @@ func noteSteering(ctx context.Context, input, status, output string) string {
 
 func noteParticipation(ctx context.Context, member, action, full string) {
 	note(ctx, observe.Step{
-		ID: observe.NewID("step"), Kind: "participation", Name: member, Status: action,
+		Kind: "participation", Name: member, Status: action,
 		Summary: full, MemberID: member,
 	})
 }
 
 func noteNotCalled(ctx context.Context, member string) {
 	note(ctx, observe.Step{
-		ID: observe.NewID("step"), Kind: "participation", Name: member, Status: "not_called",
+		Kind: "participation", Name: member, Status: "not_called",
 		Summary: "这次没有叫到", MemberID: member,
 	})
 }
@@ -257,7 +260,7 @@ func noteSentMessage(ctx context.Context, author, source, target, messageID stri
 		status, summary = "reused", "这条消息之前已经写入，没有再发一次"
 	}
 	note(ctx, observe.Step{
-		ID: observe.NewID("step"), Kind: "message", Name: "send_message", Status: status,
+		Kind: "message", Name: "send_message", Status: status,
 		Summary: summary, BusinessID: messageID, MemberID: author,
 		ConversationID: source, TargetID: target, ParentID: modelParent(ctx),
 	})
@@ -276,7 +279,7 @@ func noteReusedTool(ctx context.Context, businessID, name, args, result string) 
 		return
 	}
 	tr.Write(observe.Step{
-		ID: observe.NewID("step"), CallID: tr.Call(), ParentID: tr.Model(),
+		ID: tr.NewID("step"), CallID: tr.Call(), ParentID: tr.Model(),
 		Kind: "tool", Name: name, Status: "reused", BusinessID: businessID,
 		Input: args, Output: result, Summary: "复用已有结果，没有再执行",
 	})
@@ -288,7 +291,7 @@ func noteBlockedTool(ctx context.Context, name, args, summary string) {
 		return
 	}
 	tr.Write(observe.Step{
-		ID: observe.NewID("step"), CallID: tr.Call(), ParentID: tr.Model(),
+		ID: tr.NewID("step"), CallID: tr.Call(), ParentID: tr.Model(),
 		Kind: "tool", Name: name, Status: "blocked", Input: args, Summary: summary,
 	})
 }
@@ -298,7 +301,7 @@ func beginTool(ctx context.Context, businessID, name, args string, resuming bool
 	if tr == nil {
 		return ""
 	}
-	id := observe.NewID("step")
+	id := tr.NewID("step")
 	tr.SetTool(id)
 	summary := name
 	status := "started"
@@ -325,7 +328,7 @@ func noteWebTry(ctx context.Context, name string, attempt int, retryOf, input, o
 	if tr == nil {
 		return ""
 	}
-	id := observe.NewID("step")
+	id := tr.NewID("step")
 	status := "succeeded"
 	if err != nil {
 		status = "failed"

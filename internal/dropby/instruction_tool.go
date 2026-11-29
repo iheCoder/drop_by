@@ -40,7 +40,7 @@ func instructionDefinition() ToolDefinition {
 	}, "source_id")
 }
 
-func (t *Toolbox) applyInstruction(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (any, error) {
+func (t *Toolbox) applyInstruction(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, runID string) (any, error) {
 	var args struct {
 		Control
 		ConversationID string `json:"conversation_id"`
@@ -63,7 +63,7 @@ func (t *Toolbox) applyInstruction(ctx context.Context, c Conversation, m Member
 		return nil, fmt.Errorf("找不到对应的真人指示：%w", err)
 	}
 	source.ConversationID, source.SourceID = c.ID, args.SourceID
-	args.Control.receiptID = "tool_" + sentMessageID(w, m, call)[4:]
+	args.Control.receiptID = runID
 	if w.ConversationID == "" {
 		args.Control.personalWorkID = w.ID
 	}
@@ -77,7 +77,7 @@ func (t *Toolbox) applyInstruction(ctx context.Context, c Conversation, m Member
 }
 
 // 问题卡与普通消息共享调用身份和持久唤醒。成功回执丢失后重试不会多发一个问题。
-func (t *Toolbox) sendQuestion(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, body string, options []string) (any, error) {
+func (t *Toolbox) sendQuestion(ctx context.Context, c Conversation, m Member, w Work, messageID string, body string, options []string) (any, error) {
 	if c.ID == "" {
 		var err error
 		c, err = t.Store.CreateConversation(m.Name, "direct", []string{m.ID}, t.Config.ExploreInterval)
@@ -91,7 +91,7 @@ func (t *Toolbox) sendQuestion(ctx context.Context, c Conversation, m Member, w 
 	if err := validateQuestion(Question{Text: body, Options: options}); err != nil {
 		return nil, err
 	}
-	msg := Message{workID: w.ID, ID: sentMessageID(w, m, call), ConversationID: c.ID, AuthorID: m.ID, Body: body, Question: &Question{Text: body, Options: options}, CreatedAt: now()}
+	msg := Message{workID: w.ID, ID: messageID, ConversationID: c.ID, AuthorID: m.ID, Body: body, Question: &Question{Text: body, Options: options}, CreatedAt: now()}
 	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -106,7 +106,7 @@ func (t *Toolbox) sendQuestion(ctx context.Context, c Conversation, m Member, w 
 		if err := publishMessage(tx, msg); err != nil {
 			return err
 		}
-		return wakeConversation(tx, msg, w)
+		return t.Store.wakeConversation(tx, msg, w)
 	})
 	if err == nil {
 		t.Hub.Publish(c.ID)

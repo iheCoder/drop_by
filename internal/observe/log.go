@@ -1,19 +1,20 @@
 package observe
 
 import (
-	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"time"
 
+	"drop_by/internal/shortid"
 	_ "modernc.org/sqlite"
 )
 
 // Log 是主服务的观测写入器。它使用自己的 SQLite 文件，不打开聊天库，也不做业务初始化。
 // 写入走内存队列。队列满或落盘失败时聊天继续，观测页能看到缺了记录。
 type Log struct {
+	ids     shortid.Pool
 	db      *sql.DB
 	ch      chan writeOp
 	next    atomic.Int64
@@ -56,6 +57,10 @@ CREATE TABLE IF NOT EXISTS gaps(
 		return nil, err
 	}
 	log := &Log{db: db, ch: make(chan writeOp, 256), stop: make(chan struct{}), done: make(chan struct{})}
+	if err := log.ids.Load(db, `SELECT id FROM runs UNION ALL SELECT id FROM steps UNION ALL SELECT DISTINCT call_id FROM steps WHERE call_id<>''`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	var maxSeq int64
 	if err = db.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM steps`).Scan(&maxSeq); err != nil {
 		db.Close()
@@ -197,7 +202,7 @@ func (l *Log) BeginRun(r Run) string {
 		return ""
 	}
 	if r.ID == "" {
-		r.ID = NewID("run")
+		r.ID = l.ids.New("run")
 	}
 	if r.Status == "" {
 		r.Status = "running"
@@ -279,14 +284,6 @@ func endedOf(s Step) string {
 		return ""
 	}
 	return now()
-}
-
-func NewID(prefix string) string {
-	var b [12]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return prefix + "_" + now()
-	}
-	return prefix + "_" + fmt.Sprintf("%x", b[:])
 }
 
 func now() string { return time.Now().Format(time.RFC3339Nano) }

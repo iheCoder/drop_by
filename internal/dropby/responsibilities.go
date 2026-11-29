@@ -68,7 +68,7 @@ func (s *Store) Responsibilities(room string) ([]Responsibility, error) {
 
 // 接受明确真人约定的解释结果。ID、群成员、源消息与事项范围仍由代码核实，
 // 其他 BOT 的发言不能调用这个入口给自己任命。撤销职责不取消已经做出的成果。
-func applyResponsibilities(tx *sql.Tx, c Conversation, source Work, changes []ResponsibilityChange) error {
+func (s *Store) applyResponsibilities(tx *sql.Tx, c Conversation, source Work, changes []ResponsibilityChange) error {
 	if len(changes) == 0 {
 		return nil
 	}
@@ -157,7 +157,7 @@ func applyResponsibilities(tx *sql.Tx, c Conversation, source Work, changes []Re
 			}
 		}
 		if id == "" {
-			id = newID("responsibility")
+			id = s.ids.New("responsibility")
 		}
 		if _, err := tx.Exec(`INSERT INTO responsibilities(id,conversation_id,member_id,scope_id,body,source_id) VALUES(?,?,?,?,?,?)
  ON CONFLICT(id) DO UPDATE SET member_id=excluded.member_id,body=excluded.body,source_id=excluded.source_id,revoked=0`, id, c.ID, change.MemberID, change.ScopeID, strings.TrimSpace(change.Body), source.SourceID); err != nil {

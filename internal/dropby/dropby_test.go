@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"drop_by/internal/shortid"
 )
 
 type modelFunc func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error)
@@ -848,4 +850,14 @@ func TestResponsesPreservesReasoningAndToolOutput(t *testing.T) {
 	if !strings.Contains(reply.Content, "已核对") {
 		t.Fatal("最终结果未解析")
 	}
+}
+
+func newID(prefix string) string { return shortid.Random(prefix) }
+
+// 直接调用工具正文的单元测试没有入库的执行，使用同一算法构造首次分配的编号。
+func sentMessageID(w Work, m Member, call ToolCall) string {
+	return "msg_" + callDigest(w.ID, m.ID, call.ID)[:16]
+}
+func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (any, error) {
+	return t.performRun(ctx, c, m, w, call, "tool_"+callDigest(w.ID, m.ID, call.ID)[:16])
 }
