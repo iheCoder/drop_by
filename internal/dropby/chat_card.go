@@ -1,0 +1,204 @@
+package dropby
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+type ChatCard struct {
+	Kind    string      `json:"kind"`
+	Options []string    `json:"options,omitempty"`
+	Reveal  string      `json:"reveal,omitempty"`
+	Entries []CardEntry `json:"entries,omitempty"`
+}
+type CardEntry struct {
+	ActorID string `json:"actor_id"`
+	Option  *int   `json:"option,omitempty"`
+	Text    string `json:"text,omitempty"`
+}
+type cardArgs struct {
+	Kind      string   `json:"kind"`
+	Text      string   `json:"text"`
+	Options   []string `json:"options"`
+	Reveal    string   `json:"reveal"`
+	MessageID string   `json:"message_id"`
+	Option    *int     `json:"option"`
+	Entry     string   `json:"entry"`
+}
+
+func chatCardDefinition() ToolDefinition {
+	return definition("chat_card", "在聊天中发起投票、接龙，或发布点击后揭晓的内容。普通闲聊不用发卡。要参与已有卡，填写 message_id 和自己的 option（从 0 开始）或 entry。要了解当前接龙或自己投票后的结果，可只填 message_id。", map[string]any{
+		"kind": map[string]any{"type": "string", "enum": []string{"poll", "chain", "reveal"}},
+		"text": textField("新卡片的简短问题、邀请或描述"), "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"reveal":     textField("揭晓卡点开后显示的内容；投票可选填，投完才显示。支持 Markdown"),
+		"message_id": textField("已发布卡片的消息 ID；新建时省略"),
+		"option":     map[string]any{"type": "integer", "minimum": 0},
+		"entry":      textField("自己想补充的一项接龙内容"),
+	})
+}
+
+func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work, id string, args cardArgs) (any, error) {
+	if c.ID == "" {
+		var err error
+		c, err = t.Store.CreateConversation(m.Name, "direct", []string{m.ID}, t.Config.ExploreInterval)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if args.MessageID != "" {
+		card, err := t.Store.applyCardEntry(c.ID, args.MessageID, m.ID, args)
+		if err == nil && (args.Option != nil || args.Entry != "") {
+			t.Hub.Publish(c.ID)
+		}
+		return card, err
+	}
+	text := strings.TrimSpace(args.Text)
+	card := &ChatCard{Kind: args.Kind}
+	if text == "" {
+		return nil, fmt.Errorf("卡片缺少题目或说明")
+	}
+	switch card.Kind {
+	case "poll":
+		if err := validateQuestion(Question{Text: text, Options: args.Options}); err != nil {
+			return nil, err
+		}
+		card.Options = args.Options
+		card.Reveal = strings.TrimSpace(args.Reveal)
+	case "chain":
+	case "reveal":
+		card.Reveal = strings.TrimSpace(args.Reveal)
+		if card.Reveal == "" {
+			return nil, fmt.Errorf("还没有可揭晓的内容")
+		}
+	default:
+		return nil, fmt.Errorf("请选择投票、接龙或揭晓")
+	}
+	msg := Message{ID: id, ConversationID: c.ID, AuthorID: m.ID, Body: text, Card: card, CreatedAt: now(), workID: w.ID}
+	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)`, id).Scan(&exists); err != nil || exists {
+			return err
+		}
+		if c.DiscussionPaused {
+			return ErrStale
+		}
+		if err := publishMessage(tx, msg); err != nil {
+			return err
+		}
+		return t.Store.wakeConversation(tx, msg, w)
+	})
+	if err == nil {
+		t.Hub.Publish(c.ID)
+	}
+	return map[string]string{"message_id": id, "kind": card.Kind}, err
+}
+
+func insertChatCard(tx *sql.Tx, m Message) error {
+	if m.Card == nil {
+		return nil
+	}
+	_, err := tx.Exec(`INSERT INTO message_cards(message_id,card) VALUES(?,?)`, m.ID, asJSON(m.Card))
+	return err
+}
+
+func (s *Store) applyCardEntry(room, id, actor string, args cardArgs) (ChatCard, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ChatCard{}, err
+	}
+	defer tx.Rollback()
+	var raw string
+	var card ChatCard
+	err = tx.QueryRow(`SELECT c.card FROM message_cards c JOIN messages m ON m.id=c.message_id
+	 WHERE m.conversation_id=? AND m.id=? AND (?='user' OR EXISTS(SELECT 1 FROM participants WHERE conversation_id=m.conversation_id AND member_id=?))`, room, id, actor, actor).Scan(&raw)
+	if err != nil {
+		return card, err
+	}
+	if err = json.Unmarshal([]byte(raw), &card); err != nil {
+		return card, err
+	}
+	entry := CardEntry{ActorID: actor, Option: args.Option, Text: strings.TrimSpace(args.Entry)}
+	if args.Option != nil || args.Entry != "" {
+		switch card.Kind {
+		case "poll":
+			if entry.Option == nil || *entry.Option < 0 || *entry.Option >= len(card.Options) || entry.Text != "" {
+				return card, fmt.Errorf("请选择卡片上已有的选项")
+			}
+		case "chain":
+			if entry.Text == "" || entry.Option != nil {
+				return card, fmt.Errorf("请写下你想补充的一项")
+			}
+		default:
+			return card, fmt.Errorf("这张卡片不接收提交")
+		}
+		replaced := false
+		for i, old := range card.Entries {
+			if old.ActorID == actor {
+				card.Entries[i] = entry
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			card.Entries = append(card.Entries, entry)
+		}
+		if _, err = tx.Exec(`UPDATE message_cards SET card=? WHERE message_id=?`, asJSON(card), id); err != nil {
+			return card, err
+		}
+	}
+	return card.visibleTo(actor), tx.Commit()
+}
+
+// Poll votes are revealed to an actor only after that actor has voted.
+func (card ChatCard) visibleTo(actor string) ChatCard {
+	if card.Kind == "poll" {
+		for _, entry := range card.Entries {
+			if entry.ActorID == actor {
+				return card
+			}
+		}
+		card.Entries = nil
+		card.Reveal = ""
+	}
+	return card
+}
+
+func (a *API) cardEntry(w http.ResponseWriter, r *http.Request) {
+	var args cardArgs
+	if !readBody(w, r, &args) {
+		return
+	}
+	if args.Entry == "" && args.Option == nil {
+		respond(w, 400, map[string]string{"error": "请先选择或填写内容"})
+		return
+	}
+	card, err := a.engine.Store.applyCardEntry(r.PathValue("id"), r.PathValue("message"), "user", args)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			respond(w, 404, map[string]string{"error": "找不到这张卡"})
+		} else {
+			respond(w, 400, map[string]string{"error": err.Error()})
+		}
+		return
+	}
+	a.engine.Hub.Publish(r.PathValue("id"))
+	respond(w, 200, card)
+}
+
+// Chat history carries the question, not spoilers. The browser gets results for the person who voted.
+func restoreVotedCards(messages []Message, actor string) {
+	for i, msg := range messages {
+		if msg.cardForViewer == nil {
+			continue
+		}
+		visible := msg.cardForViewer.visibleTo(actor)
+		messages[i].Card = &visible
+	}
+}

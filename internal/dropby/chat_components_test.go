@@ -135,3 +135,57 @@ func TestChatImageUploadAndProviderInputs(t *testing.T) {
 	}
 
 }
+
+func TestChatCardsKeepQuestionBehaviorAndOneEntryPerActor(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	w := addWork(t, s, c, m, "chat")
+	makeCard := func(id string, args cardArgs) {
+		t.Helper()
+		if _, err := e.Tools.chatCard(t.Context(), c, m, w, id, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeCard("poll", cardArgs{Kind: "poll", Text: "先去哪？", Options: []string{"展览", "音乐会"}, Reveal: "只在选完后出现"})
+	makeCard("chain", cardArgs{Kind: "chain", Text: "各丢一个点子"})
+	makeCard("reveal", cardArgs{Kind: "reveal", Text: "猜猜看", Reveal: "**这里是答案**"})
+	q, err := s.AskQuestion(c, m, Question{Text: "你在哪?", Options: []string{"A", "B"}}, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	option := 0
+	if _, err = e.Tools.chatCard(t.Context(), c, m, w, "vote", cardArgs{MessageID: "poll", Option: &option}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/conversations/" + c.ID
+	before := requestChat(t, h, "GET", path, "", 200)
+	if bytes.Contains(before.Body.Bytes(), []byte(`"option":0`)) || bytes.Contains(before.Body.Bytes(), []byte("只在选完后出现")) {
+		t.Fatal("showed votes before human response")
+	}
+	requestChat(t, h, "PUT", path+"/messages/poll/card-entry", `{"option":5}`, 400)
+	voted := requestChat(t, h, "PUT", path+"/messages/poll/card-entry", `{"option":0}`, 200)
+	if !bytes.Contains(voted.Body.Bytes(), []byte(`"actor_id":"user","option":0`)) || !bytes.Contains(voted.Body.Bytes(), []byte("只在选完后出现")) {
+		t.Fatal(voted.Body.String())
+	}
+	requestChat(t, h, "PUT", path+"/messages/poll/card-entry", `{"option":1}`, 200)
+	requestChat(t, h, "PUT", path+"/messages/chain/card-entry", `{"entry":"一份新主意"}`, 200)
+	list, err := s.Messages(c.ID, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundQuestion bool
+	for _, msg := range list {
+		if msg.ID == q.ID && msg.QuestionStatus == "open" {
+			foundQuestion = true
+		}
+	}
+	if !foundQuestion {
+		t.Fatal("card participation closed an unrelated existing question")
+	}
+	after := requestChat(t, h, "GET", path, "", 200)
+	if bytes.Count(after.Body.Bytes(), []byte(`"actor_id":"user","option":`)) != 1 || !bytes.Contains(after.Body.Bytes(), []byte(`"actor_id":"user","option":1`)) ||
+		!bytes.Contains(after.Body.Bytes(), []byte("一份新主意")) || !bytes.Contains(after.Body.Bytes(), []byte("这里是答案")) {
+		t.Fatal(after.Body.String())
+	}
+}

@@ -95,6 +95,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 			"emoji":      map[string]any{"type": "string", "enum": faces},
 			"present":    map[string]any{"type": "boolean", "description": "true 添加自己的回应；false 撤回自己的回应"},
 		}, "message_id", "emoji", "present"))
+		defs = append(defs, chatCardDefinition())
 		defs = append(defs, definition("ask_question", "在聊天里发布一个可自由回答的选择题。用户也可以直接聊别的；调用成功即已发布。", map[string]any{"text": textField("一个简短自然的问题"), "options": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "minItems": 2, "description": "可选答案"}}, "text", "options"))
 		defs = append(defs, definition("send_private", "向真人发送私聊消息。", map[string]any{"message": textField("自然的私聊内容"), "notify": map[string]string{"type": "boolean"}}, "message", "notify"))
 	}
@@ -146,11 +147,12 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (string, error) {
 	// 首次向当前群发送的调用结束就放行，失败或复用回执也走这一出口。
 	// 参数无法解析时没有可执行的发送，也让同伴继续；明确发往别处则与本群无关。
-	if turn, ok := ctx.Value(groupTurnKey{}).(*groupTurn); ok && call.Function.Name == "send_message" {
+	if turn, ok := ctx.Value(groupTurnKey{}).(*groupTurn); ok && (call.Function.Name == "send_message" || call.Function.Name == "ask_question" || call.Function.Name == "chat_card") {
 		var target struct {
-			Room string `json:"conversation_id"`
+			Room      string `json:"conversation_id"`
+			MessageID string `json:"message_id"`
 		}
-		if err := json.Unmarshal([]byte(call.Function.Arguments), &target); err != nil || target.Room == "" || target.Room == turn.room {
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &target); err != nil || (target.MessageID == "" && (target.Room == "" || target.Room == turn.room)) {
 			defer turn.release()
 		}
 	}
@@ -212,12 +214,12 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		noteReusedTool(ctx, run.ID, run.Name, call.Function.Arguments, run.Result)
 		return asJSON(map[string]any{"tool_run_id": run.ID, "status": run.Status, "result": json.RawMessage(run.Result)}), nil
 	}
-	if existed && !readOnlyTool(run.Name) && run.Name != "send_message" && run.Name != reactionTool && run.Name != "ask_question" && run.Name != personalFocusTool {
+	if existed && !readOnlyTool(run.Name) && run.Name != "send_message" && run.Name != reactionTool && run.Name != "ask_question" && run.Name != "chat_card" && run.Name != personalFocusTool {
 		noteBlockedTool(ctx, run.Name, call.Function.Arguments, "结果不明，没有重放")
 		return "", errUncertainTool
 	}
 	if t.Activity != nil && call.Function.Name != reactionTool {
-		labels := map[string]string{personalFocusTool: "正在更新近期关注", "organize_context": "正在整理思路", "search": "正在搜索网页", "read_page": "正在阅读网页", "save_artifact": "正在保存成果", "remember": "正在整理经历", "schedule_exploration": "正在安排后续探索", "schedule_followup": "正在记下之后想继续的事", "set_wakeup_rhythm": "正在调整自己的活动节律", "cancel_work": "正在取消已不需要的安排", "ask_question": "正在提出一个问题", "send_message": "正在发送消息", "read_conversation": "正在看聊天近况", "send_private": "正在准备私聊", "recall": "正在回顾", "read_tool_result": "正在核对已有材料", "read_work": "正在查看实际进展", "delegate_work": "正在和同伴分工", "close_responsibility": "正在整理已完成的分工"}
+		labels := map[string]string{personalFocusTool: "正在更新近期关注", "organize_context": "正在整理思路", "search": "正在搜索网页", "read_page": "正在阅读网页", "save_artifact": "正在保存成果", "remember": "正在整理经历", "schedule_exploration": "正在安排后续探索", "schedule_followup": "正在记下之后想继续的事", "set_wakeup_rhythm": "正在调整自己的活动节律", "cancel_work": "正在取消已不需要的安排", "chat_card": "正在处理互动卡片", "ask_question": "正在提出一个问题", "send_message": "正在发送消息", "read_conversation": "正在看聊天近况", "send_private": "正在准备私聊", "recall": "正在回顾", "read_tool_result": "正在核对已有材料", "read_work": "正在查看实际进展", "delegate_work": "正在和同伴分工", "close_responsibility": "正在整理已完成的分工"}
 		t.Activity(c.ID, m.ID, labels[call.Function.Name])
 	}
 	toolStep := beginTool(ctx, run.ID, call.Function.Name, call.Function.Arguments, existed)
@@ -391,6 +393,12 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		return map[string]string{"responsibility_id": args.ID, "status": "closed"}, t.Store.CloseResponsibility(c, m, w, args.ID)
 	case "cancel_work":
 		return t.Store.CancelOwnWork(c, m, args.ID)
+	case "chat_card":
+		var card cardArgs
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &card); err != nil {
+			return nil, err
+		}
+		return t.chatCard(ctx, c, m, w, messageIDForRun(runID), card)
 	case "ask_question":
 		return t.sendQuestion(ctx, c, m, w, messageIDForRun(runID), args.Text, args.Options)
 	case "read_tool_result":
