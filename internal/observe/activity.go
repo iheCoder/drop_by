@@ -73,7 +73,11 @@ ORDER BY s.seq`, detail, detail, string(keys))
 	var events []ActivityEvent
 	for rows.Next() {
 		var e ActivityEvent
-		if err := rows.Scan(&e.WorkID, &e.MemberID, &e.Kind, &e.Step, &e.MessageID, &e.RoomID, &e.At, &e.Output); err != nil {
+		var stored any
+		if err := rows.Scan(&e.WorkID, &e.MemberID, &e.Kind, &e.Step, &e.MessageID, &e.RoomID, &e.At, &stored); err != nil {
+			return nil, err
+		}
+		if e.Output, err = unpackSnapshot(stored); err != nil {
 			return nil, err
 		}
 		events = append(events, e)

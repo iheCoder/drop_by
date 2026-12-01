@@ -274,7 +274,7 @@ func (l *Log) WriteStep(s Step) {
 		_, err = tx.Exec(`INSERT INTO snapshots(step_id,input,output) VALUES(?,?,?)
  ON CONFLICT(step_id) DO UPDATE SET
   input=CASE WHEN excluded.input<>'' THEN excluded.input ELSE snapshots.input END,
-  output=CASE WHEN excluded.output<>'' THEN excluded.output ELSE snapshots.output END`, s.ID, s.Input, s.Output)
+  output=CASE WHEN excluded.output<>'' THEN excluded.output ELSE snapshots.output END`, s.ID, packSnapshot(s.Input), packSnapshot(s.Output))
 		return err
 	})
 }

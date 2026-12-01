@@ -50,8 +50,10 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/activity/{work}", a.activityRecord)
 	mux.HandleFunc("PATCH /api/conversations/{id}/coordinator", a.coordinator)
 	mux.HandleFunc("POST /api/conversations/{id}/messages", a.sendMessage)
+	mux.HandleFunc("GET /api/conversations/{id}/messages", a.messageHistory)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/card-entry", a.cardEntry)
 	mux.HandleFunc("GET /api/conversations/{id}/messages/{message}/images/{position}", a.messageImage)
+	mux.HandleFunc("GET /api/chat-images/{message}/{position}", a.messageImage)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/reaction", a.messageReaction)
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
@@ -470,6 +472,42 @@ func (a *API) latestMessage(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]int64{"last_seq": seq})
 }
 
+type chatMessagePage struct {
+	Messages   []Message `json:"messages"`
+	HasEarlier bool      `json:"has_earlier"`
+}
+
+func (a *API) readMessagePage(room string, before int64) (chatMessagePage, error) {
+	const pageSize = 60
+	messages, err := a.engine.Store.Messages(room, before, pageSize+1)
+	page := chatMessagePage{Messages: messages, HasEarlier: len(messages) > pageSize}
+	if page.HasEarlier {
+		page.Messages = messages[1:] // 查询按时间正序返回，多取的最早一条属于下一页。
+	}
+	restoreVotedCards(page.Messages, "user")
+	return page, err
+}
+
+func (a *API) messageHistory(w http.ResponseWriter, r *http.Request) {
+	room := r.PathValue("id")
+	var exists bool
+	if err := a.engine.Store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?)", room).Scan(&exists); err != nil {
+		a.fail(w, err)
+		return
+	}
+	if !exists {
+		respond(w, 404, map[string]string{"error": "聊天不存在"})
+		return
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	page, err := a.readMessagePage(room, before)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	respond(w, 200, page)
+}
+
 func (a *API) conversation(w http.ResponseWriter, r *http.Request) {
 	c, err := a.engine.Store.Conversation(r.PathValue("id"))
 	if err != nil {
@@ -477,12 +515,12 @@ func (a *API) conversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	messages, err := a.engine.Store.Messages(c.ID, before, 60)
+	page, err := a.readMessagePage(c.ID, before)
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
-	restoreVotedCards(messages, "user")
+	messages := page.Messages
 	jobs, err := a.engine.Store.Works(c.ID)
 	if err != nil {
 		a.fail(w, err)
@@ -566,7 +604,17 @@ func (a *API) conversation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	respond(w, 200, map[string]any{"reply_notice": replyNotice, "conversation": c, "messages": messages, "work": jobs, "plans": plans, "artifacts": artifacts, "participation": decisions, "tool_runs": runs, "member_states": memberStates, "wake_rhythms": rhythms, "has_earlier": len(messages) == 60})
+	data := map[string]any{"reply_notice": replyNotice, "conversation": c, "messages": messages, "work": jobs, "plans": plans, "artifacts": artifacts, "participation": decisions, "tool_runs": runs, "member_states": memberStates, "wake_rhythms": rhythms, "has_earlier": page.HasEarlier}
+	if from, _ := strconv.ParseInt(r.URL.Query().Get("cards_from"), 10, 64); from > 0 && len(messages) > 0 && from < messages[0].Seq {
+		// 网页已上翻到旧卡。只补这些卡对真人可见的最新状态，不重传旧页正文。
+		cards, err := a.engine.Store.visibleCards(c.ID, from, messages[0].Seq)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		data["historical_cards"] = cards
+	}
+	respond(w, 200, data)
 }
 
 func (a *API) coordinator(w http.ResponseWriter, r *http.Request) {
@@ -639,7 +687,7 @@ func (a *API) artifact(w http.ResponseWriter, r *http.Request) {
 func (a *API) toolRun(w http.ResponseWriter, r *http.Request) {
 	var run ToolRun
 	var args string
-	err := a.engine.Store.db.QueryRow(`SELECT id,work_id,conversation_id,member_id,name,arguments,result,status,created_at FROM tool_runs WHERE id=?`, r.PathValue("id")).Scan(&run.ID, &run.WorkID, &run.ConversationID, &run.MemberID, &run.Name, &args, &run.Result, &run.Status, &run.CreatedAt)
+	err := a.engine.Store.db.QueryRow(`SELECT id,work_id,conversation_id,member_id,name,arguments,result,status,created_at,reread_at FROM tool_runs WHERE id=?`, r.PathValue("id")).Scan(&run.ID, &run.WorkID, &run.ConversationID, &run.MemberID, &run.Name, &args, &run.Result, &run.Status, &run.CreatedAt, &run.RereadAt)
 	if err != nil {
 		respond(w, 404, map[string]string{"error": "行动记录不存在"})
 		return

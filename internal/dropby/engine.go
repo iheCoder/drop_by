@@ -215,7 +215,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 					} else {
 						status = "superseded"
 					}
-				case recoverableNetwork(err):
+				case resumeNetworkWork(w, err):
 					status, due = "pending", time.Now().Add(e.Config.ExploreInterval)
 				case errors.Is(err, ErrBudget):
 					var rejection *budgetRejection
@@ -733,6 +733,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		messages = append(messages, cause)
 		cp = actionCheckpoint{ID: e.Store.ids.New("msg"), WorkID: w.ID, MemberID: m.ID, Seen: seen, Pressure: window.Pressure}
 	}
+	e.Store.dateStoredToolReceipts(messages)
 	if c.ID == "" && w.Kind == "explore" && w.ID != "" && (loadErr != nil || len(cp.MemoryPicks) != 0) {
 		cp.MemoryPicks, err = e.Store.addExplorationMemories(m.ID, messages, cp.MemoryPicks)
 		if err != nil {
@@ -875,7 +876,8 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				return Outcome{}, err
 			}
 			if err != nil {
-				result = asJSON(map[string]string{"error": err.Error(), "status": "failed"})
+				// 参数等问题可能没有执行记录，只标明这一次收到报错的时刻。
+				result = asJSON(map[string]string{"error": err.Error(), "status": "failed", "reported_at": now()})
 			}
 			messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
 			if call.Function.Name == "apply_instruction" && err == nil {
@@ -918,18 +920,24 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			}
 			if call.Function.Name == "organize_context" {
 				var receipt struct {
-					ID     string           `json:"tool_run_id"`
-					Status string           `json:"status"`
-					Result organizedContext `json:"result"`
+					ID        string           `json:"tool_run_id"`
+					Status    string           `json:"status"`
+					StartedAt string           `json:"started_at"`
+					RereadAt  string           `json:"reread_at"`
+					Result    organizedContext `json:"result"`
 				}
 				if parseJSON(result, &receipt) == nil && receipt.Status == "succeeded" {
 					organization = &receipt.Result
 					// 选择已经和工具回执一起入库。日常便笺不用反复提示“下次带上”。
 					organization.NextExplorationMemoryIDs = nil
 					// 回执确认这次替换已执行。便笺正文只交付一份。
-					organizationReceipt = organizedReceipt{Name: call.Function.Name, CallID: call.ID, Result: asJSON(map[string]string{
-						"tool_run_id": receipt.ID, "status": receipt.Status, "work_id": w.ID,
-					})}
+					fact := map[string]string{
+						"tool_run_id": receipt.ID, "status": receipt.Status, "started_at": receipt.StartedAt, "work_id": w.ID,
+					}
+					if receipt.RereadAt != "" {
+						fact["reread_at"] = receipt.RereadAt
+					}
+					organizationReceipt = organizedReceipt{Name: call.Function.Name, CallID: call.ID, Result: asJSON(fact)}
 				}
 			}
 		}

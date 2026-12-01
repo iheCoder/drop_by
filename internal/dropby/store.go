@@ -739,7 +739,7 @@ func (s *Store) Memories(member, room string) ([]Memory, error) {
 	return list, rows.Err()
 }
 func (s *Store) ToolRuns(room, work string) ([]ToolRun, error) {
-	rows, e := s.db.Query(`SELECT id,work_id,conversation_id,member_id,name,arguments,result,status,created_at FROM tool_runs WHERE conversation_id=? AND (?='' OR work_id=?) ORDER BY created_at DESC LIMIT 30`, room, work, work)
+	rows, e := s.db.Query(`SELECT id,work_id,conversation_id,member_id,name,arguments,result,status,created_at,reread_at FROM tool_runs WHERE conversation_id=? AND (?='' OR work_id=?) ORDER BY created_at DESC LIMIT 30`, room, work, work)
 	if e != nil {
 		return nil, e
 	}
@@ -748,7 +748,7 @@ func (s *Store) ToolRuns(room, work string) ([]ToolRun, error) {
 	for rows.Next() {
 		var r ToolRun
 		var args string
-		if e = rows.Scan(&r.ID, &r.WorkID, &r.ConversationID, &r.MemberID, &r.Name, &args, &r.Result, &r.Status, &r.CreatedAt); e != nil {
+		if e = rows.Scan(&r.ID, &r.WorkID, &r.ConversationID, &r.MemberID, &r.Name, &args, &r.Result, &r.Status, &r.CreatedAt, &r.RereadAt); e != nil {
 			return nil, e
 		}
 		r.Arguments = json.RawMessage(args)
@@ -757,7 +757,7 @@ func (s *Store) ToolRuns(room, work string) ([]ToolRun, error) {
 	return list, rows.Err()
 }
 func (s *Store) RecordTool(r ToolRun) error {
-	_, e := s.db.Exec(`INSERT INTO tool_runs(id,work_id,conversation_id,member_id,name,arguments,result,status,created_at,call_id) VALUES(?,?,?,?,?,?,?,?,?,?)`, r.ID, r.WorkID, r.ConversationID, r.MemberID, r.Name, string(r.Arguments), r.Result, r.Status, r.CreatedAt, r.CallID)
+	_, e := s.db.Exec(`INSERT INTO tool_runs(id,work_id,conversation_id,member_id,name,arguments,result,status,created_at,call_id,reread_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, r.ID, r.WorkID, r.ConversationID, r.MemberID, r.Name, string(r.Arguments), r.Result, r.Status, r.CreatedAt, r.CallID, r.RereadAt)
 	return e
 }
 func (s *Store) Artifacts(room string) ([]Artifact, error) {

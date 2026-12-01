@@ -65,6 +65,7 @@ type MemoryEvidence struct {
 	AuthorID       string `json:"author_id"`
 	Kind           string `json:"kind"`
 	CreatedAt      string `json:"created_at"`
+	RereadAt       string `json:"reread_at,omitempty"`
 	Body           string `json:"body,omitempty"`
 }
 
@@ -77,8 +78,8 @@ func (s *Store) memoryEvidence(member string, ids []string, includeBodies bool) 
 		e.Kind = "message"
 		if errors.Is(err, sql.ErrNoRows) {
 			var name, status string
-			err = s.db.QueryRow(`SELECT conversation_id,member_id,created_at,name,status,CASE WHEN ? THEN result ELSE '' END FROM tool_runs WHERE id=?`, includeBodies, id).
-				Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &name, &status, &e.Body)
+			err = s.db.QueryRow(`SELECT conversation_id,member_id,created_at,reread_at,name,status,CASE WHEN ? THEN result ELSE '' END FROM tool_runs WHERE id=?`, includeBodies, id).
+				Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.RereadAt, &name, &status, &e.Body)
 			e.Kind = "tool:" + name
 			// 失败和旧笔记也可以成为反思的来源；保留真实种类与状态，
 			// 不由代码替成员判断该材料能支持什么结论。

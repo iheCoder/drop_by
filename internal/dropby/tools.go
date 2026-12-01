@@ -251,7 +251,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	runID := run.ID
 	if existed && run.Status != "running" {
 		noteReusedTool(ctx, run.ID, run.Name, call.Function.Arguments, run.Result)
-		return asJSON(map[string]any{"tool_run_id": run.ID, "status": run.Status, "result": json.RawMessage(run.Result)}), nil
+		return asJSON(run.receipt()), nil
 	}
 	if existed && !readOnlyTool(run.Name) && run.Name != "send_message" && run.Name != reactionTool && run.Name != "ask_question" && run.Name != "chat_card" && run.Name != personalFocusTool {
 		noteBlockedTool(ctx, run.Name, call.Function.Arguments, "结果不明，没有重放")
@@ -273,7 +273,12 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		result, err = t.Store.setPersonalFocus(ctx, c, m.ID, call.Function.Arguments, runID)
 		receiptSaved = err == nil
 	default:
-		result, err = t.performRun(ctx, c, m, w, call, run.ID)
+		// 已完成的调用已在上面原样返回。中断后真的重新读取时，新结果和这次
+		// 读取的时刻一起落盘，后续重放仍能分清首次发起和重新观察。
+		if existed && (readOnlyTool(run.Name) || viewingCard(run.Name, call.Function.Arguments)) {
+			run.RereadAt = now()
+		}
+		result, err = t.performRun(ctx, c, m, w, call, run)
 		if organized, ok := result.(organizedContext); ok && err == nil && len(organized.NextExplorationMemoryIDs) > 0 {
 			receiptSaved = true // 选择和成功回执已一起落盘，故障重放不会再次排入。
 		}
@@ -281,16 +286,14 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	status := "succeeded"
 	if err != nil {
 		status = "failed"
-		result = map[string]any{"error": err.Error()}
+		failure := map[string]any{"error": err.Error(), "failed_at": now()}
+		result = failure
 		if errors.Is(err, ErrBudget) {
-			result = map[string]any{
-				"status": "not_sent", "reason": "上次额度不足，受阻的那次请求没有发出；请按当前情况重新决定。",
-				"previous_budget_rejection": err.Error(),
-			}
+			failure["status"] = "not_sent"
 		}
 		var transport *requestFailure
 		if errors.As(err, &transport) {
-			result = map[string]any{"error": err.Error(), "execution_error": true}
+			failure["execution_error"] = true
 		}
 		var pending *pendingResearchError
 		if errors.As(err, &pending) {
@@ -306,7 +309,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	// 完整工具返回值留在本地；旧上下文可以折叠，原始结果始终可回读。
 	raw := asJSON(result)
 	if !receiptSaved {
-		if _, saveErr := t.Store.db.Exec(`UPDATE tool_runs SET result=?,status=? WHERE id=?`, raw, status, run.ID); saveErr != nil {
+		if _, saveErr := t.Store.db.Exec(`UPDATE tool_runs SET result=?,status=?,reread_at=? WHERE id=?`, raw, status, run.RereadAt, run.ID); saveErr != nil {
 			finishTool(ctx, toolStep, "failed", saveErr.Error())
 			return "", saveErr
 		}
@@ -319,10 +322,12 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	if errors.Is(err, ErrBudget) || errors.Is(err, ErrStale) || errors.Is(err, context.Canceled) {
 		return "", err
 	}
-	return asJSON(map[string]any{"tool_run_id": run.ID, "status": status, "result": result}), nil
+	run.Status, run.Result = status, raw
+	return asJSON(run.receipt()), nil
 }
 
-func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, runID string) (any, error) {
+func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, run ToolRun) (any, error) {
+	runID := run.ID
 	var args struct {
 		Message        string          `json:"message"` // send_private 的单条正文。
 		Messages       []string        `json:"messages"`
@@ -425,7 +430,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 					}
 				}
 				if runID != "" {
-					_, err := tx.Exec(`UPDATE tool_runs SET status='succeeded',result=? WHERE id=?`, asJSON(organized), runID)
+					_, err := tx.Exec(`UPDATE tool_runs SET status='succeeded',result=?,reread_at=? WHERE id=?`, asJSON(organized), run.RereadAt, runID)
 					return err
 				}
 				return nil
@@ -478,7 +483,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		}
 		var run ToolRun
 		var originalArguments string
-		if err := t.Store.db.QueryRow(`SELECT member_id,name,result,arguments,created_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, args.ID, m.ID, m.ID).Scan(&run.MemberID, &run.Name, &run.Result, &originalArguments, &run.CreatedAt); err != nil {
+		if err := t.Store.db.QueryRow(`SELECT member_id,name,result,arguments,created_at,reread_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, args.ID, m.ID, m.ID).Scan(&run.MemberID, &run.Name, &run.Result, &originalArguments, &run.CreatedAt, &run.RereadAt); err != nil {
 			return nil, fmt.Errorf("当前聊天没有这条可读取的行动记录")
 		}
 		if !toolResultVisibleTo(run, m.ID) {
@@ -488,6 +493,9 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		// 避免把数据库里的完整草稿再附在响应旁边。
 		body := run.Result
 		page := map[string]any{"tool_run_id": args.ID, "name": run.Name, "created_at": run.CreatedAt}
+		if run.RereadAt != "" {
+			page["reread_at"] = run.RereadAt
+		}
 		if args.ArgumentsPath != nil {
 			body, err = toolArgumentText(originalArguments, *args.ArgumentsPath)
 			if err != nil {

@@ -859,5 +859,5 @@ func sentMessageID(w Work, m Member, call ToolCall) string {
 	return "msg_" + callDigest(w.ID, m.ID, call.ID)[:16]
 }
 func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (any, error) {
-	return t.performRun(ctx, c, m, w, call, "tool_"+callDigest(w.ID, m.ID, call.ID)[:16])
+	return t.performRun(ctx, c, m, w, call, ToolRun{ID: "tool_" + callDigest(w.ID, m.ID, call.ID)[:16]})
 }

@@ -26,6 +26,7 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 	attempt := 0
 	err = upstream.Retry(ctx, func() error {
 		attempt++
+		finishConnection := hooks.BeginConnection(attempt)
 		var response *http.Response
 		var failure error
 		conn, response, failure = websocket.Dial(ctx, m.BaseURL+"/responses", &websocket.DialOptions{
@@ -48,11 +49,11 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 				}
 			}
 		}
-		hooks.Connection(attempt, failure)
+		finishConnection(failure)
 		return failure
 	})
 	if err != nil {
-		return out, err
+		return out, upstream.BeforeGeneration(err)
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(-1)

@@ -4,8 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"syscall"
 	"time"
 )
+
+// 此时失败的是容量计数或 WebSocket 握手，正式生成还没有发出。
+// 标记只供原探索稍后续接，不改变已经发出的请求如何结算或重试。
+type PreGenerationDisconnect struct{ error }
+
+func (e *PreGenerationDisconnect) Unwrap() error { return e.error }
+
+func BeforeGeneration(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var network net.Error
+	var dns *net.DNSError
+	temporary := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		(errors.As(err, &network) && network.Timeout()) || (errors.As(err, &dns) && dns.IsTemporary)
+	for _, cause := range []error{syscall.ECONNRESET, syscall.ECONNREFUSED, syscall.EPIPE, syscall.ECONNABORTED, syscall.ENETDOWN, syscall.ENETUNREACH, syscall.EHOSTUNREACH} {
+		temporary = temporary || errors.Is(err, cause)
+	}
+	if temporary {
+		return &PreGenerationDisconnect{err}
+	}
+	return err
+}
 
 // Failure 保留故障分类和供应商 error.message，凭据在请求边界脱敏。
 // 只在外部只读/模型请求边界重试；不重放工具，也不重跑整项工作。

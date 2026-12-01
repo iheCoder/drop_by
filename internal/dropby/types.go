@@ -132,6 +132,7 @@ type ToolRun struct {
 	Result         string           `json:"result"`
 	Status         string           `json:"status"`
 	CreatedAt      string           `json:"created_at"`
+	RereadAt       string           `json:"reread_at,omitempty"` // 仅当一次中断的读取实际重新执行时记录。
 }
 
 // Activity 是进程此刻真实执行的动作；Participation 是可回看的一次参与判断。

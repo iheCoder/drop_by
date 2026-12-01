@@ -591,7 +591,12 @@ function loadSnapshot(step) {
 function payloadHTML(work, step) {
   const tone = toneKey(step);
   if (step.snapshot) {
-    return `${snapshotHTML(step)}${costBlock(step)}`;
+    const images = new Set((step.snapshot.data?.input || "").match(/"\/api\/chat-images\/[\w-]+\/\d+"/g) || []);
+    const links = [...images].map(quoted => {
+      const path = JSON.parse(quoted), [, , , message, position] = path.split("/");
+      return `<a href="${M.esc(path)}" target="_blank" rel="noopener">查看消息 ${M.esc(message)} 的第 ${Number(position) + 1} 张原图</a>`;
+    });
+    return `${links.length ? `<div class="fields">${links.join(" ")}</div>` : ""}${snapshotHTML(step)}${costBlock(step)}`;
   }
   if (step.kind === "model" || step.kind === "compact") {
     const all = step.segments || [];

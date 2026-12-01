@@ -86,7 +86,8 @@ func insertChatImages(tx *sql.Tx, m Message) error {
 func (a *API) messageImage(w http.ResponseWriter, r *http.Request) {
 	var mime string
 	var data []byte
-	err := a.engine.Store.db.QueryRow(`SELECT i.mime,i.data FROM message_images i JOIN messages m ON m.id=i.message_id WHERE m.conversation_id=? AND m.id=? AND i.position=?`, r.PathValue("id"), r.PathValue("message"), r.PathValue("position")).Scan(&mime, &data)
+	room := r.PathValue("id")
+	err := a.engine.Store.db.QueryRow(`SELECT i.mime,i.data FROM message_images i JOIN messages m ON m.id=i.message_id WHERE m.id=? AND i.position=? AND (?='' OR m.conversation_id=?)`, r.PathValue("message"), r.PathValue("position"), room, room).Scan(&mime, &data)
 	if err != nil {
 		http.NotFound(w, r)
 		return

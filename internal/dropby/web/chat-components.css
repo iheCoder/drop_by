@@ -32,8 +32,16 @@
 .message-bubble .question-option { border-color: var(--line); background: var(--surface); color: var(--ink); border-radius: 10px; font-size: 14px; min-height: 40px; }
 .message-bubble .question-option:hover { border-color: #98c0c2; background: #eef8f8; }
 .message-bubble .poll-option { background: linear-gradient(90deg, var(--blue-soft) var(--vote-share), var(--surface) var(--vote-share)); }
-.message-bubble .poll-option:hover { background: linear-gradient(90deg, #cce7e8 var(--vote-share), #eef8f8 var(--vote-share)); }
-.message-bubble .poll-option[aria-pressed="true"] { border-color: #83b8bc; color: var(--blue-hover); }
+.message-bubble .poll-choice { justify-content: flex-start; cursor: pointer; }
+.poll-choice input { accent-color: var(--blue-hover); }
+.poll-choice:has(:checked) { border-color: var(--blue-hover); }
+.poll-submit { margin-top: 8px; }
+.poll-form fieldset { min-width: 0; padding: 0; border: 0; margin-inline: 0; }
+.message-bubble .poll-option { display: block; cursor: default; }
+.message-bubble .poll-option:hover { border-color: var(--line); background: linear-gradient(90deg, var(--blue-soft) var(--vote-share), var(--surface) var(--vote-share)); }
+.poll-option > div { display: flex; align-items: center; gap: 6px; }
+.poll-option small { margin-left: auto; white-space: nowrap; }
+.poll-option p { margin: 2px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .chat-reveal summary { color: var(--blue-hover); }
 .chat-image .icon, .question-option > .icon { flex: none; }
 @media (max-width:760px) { .message-bubble .question-option { min-height: 44px; } }

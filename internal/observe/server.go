@@ -43,6 +43,7 @@ func newHandler(chat chatReader) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", health)
 	mux.HandleFunc("GET /api/catalog", chat.catalog)
+	mux.HandleFunc("GET /api/chat-images/{message}/{position}", chat.image)
 	mux.HandleFunc("GET /api/conversations/{id}/messages", chat.messages)
 	mux.HandleFunc("GET /api/conversations/{id}/deliveries", listDeliveries)
 	mux.HandleFunc("GET /api/costs", chat.costs)

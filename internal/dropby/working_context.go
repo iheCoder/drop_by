@@ -112,7 +112,7 @@ func (s *Store) organizeContext(c Conversation, m Member, raw string) (organized
 	for _, id := range args.ToolIDs {
 		var run ToolRun
 		var arguments string
-		if err := s.db.QueryRow(`SELECT id,work_id,conversation_id,member_id,name,arguments,status,result,created_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, id, m.ID, m.ID).Scan(&run.ID, &run.WorkID, &run.ConversationID, &run.MemberID, &run.Name, &arguments, &run.Status, &run.Result, &run.CreatedAt); err != nil {
+		if err := s.db.QueryRow(`SELECT id,work_id,conversation_id,member_id,name,arguments,status,result,created_at,reread_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, id, m.ID, m.ID).Scan(&run.ID, &run.WorkID, &run.ConversationID, &run.MemberID, &run.Name, &arguments, &run.Status, &run.Result, &run.CreatedAt, &run.RereadAt); err != nil {
 			return result, fmt.Errorf("找不到本人可读取的工具记录：%s", id)
 		}
 		if !toolResultVisibleTo(run, m.ID) {

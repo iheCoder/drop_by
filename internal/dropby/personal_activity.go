@@ -228,7 +228,7 @@ func (e *Engine) personalContext(m Member, w Work) (map[string]any, error) {
 }
 
 func (s *Store) personalToolRuns(member string) ([]ToolRun, error) {
-	rows, err := s.db.Query(`SELECT id,work_id,member_id,name,arguments,result,status,created_at FROM tool_runs WHERE conversation_id='' AND member_id=? ORDER BY rowid DESC`, member)
+	rows, err := s.db.Query(`SELECT id,work_id,member_id,name,arguments,result,status,created_at,reread_at FROM tool_runs WHERE conversation_id='' AND member_id=? ORDER BY rowid DESC`, member)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (s *Store) personalToolRuns(member string) ([]ToolRun, error) {
 	for rows.Next() {
 		var r ToolRun
 		var args string
-		if err = rows.Scan(&r.ID, &r.WorkID, &r.MemberID, &r.Name, &args, &r.Result, &r.Status, &r.CreatedAt); err != nil {
+		if err = rows.Scan(&r.ID, &r.WorkID, &r.MemberID, &r.Name, &args, &r.Result, &r.Status, &r.CreatedAt, &r.RereadAt); err != nil {
 			return nil, err
 		}
 		r.Arguments = []byte(args)

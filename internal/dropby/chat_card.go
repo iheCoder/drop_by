@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -20,6 +21,15 @@ type CardEntry struct {
 	Option  *int   `json:"option,omitempty"`
 	Text    string `json:"text,omitempty"`
 }
+
+var errVoteLocked = errors.New("这张卡已经投过票，提交后不能改选")
+
+// chat_card 也能只查看旧卡；恢复这种读取时，结果反映此刻的投票或接龙。
+func viewingCard(name, raw string) bool {
+	var args cardArgs
+	return name == "chat_card" && json.Unmarshal([]byte(raw), &args) == nil && args.MessageID != "" && args.Option == nil && args.Entry == ""
+}
+
 type cardArgs struct {
 	Kind      string   `json:"kind"`
 	Text      string   `json:"text"`
@@ -36,12 +46,13 @@ func chatCardDefinition() ToolDefinition {
 		"text": textField("新卡片的简短问题、邀请或描述"), "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		"reveal":     textField("揭晓卡点开后显示的内容；投票可选填，投完才显示。支持 Markdown"),
 		"message_id": textField("已发布卡片的消息 ID；新建时省略"),
-		"option":     map[string]any{"type": "integer", "minimum": 0},
+		"option":     map[string]any{"type": "integer", "minimum": 0, "description": "提交自己的最终选项，每人一票"},
 		"entry":      textField("自己想补充的一项接龙内容"),
 	})
 }
 
 func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work, id string, args cardArgs) (any, error) {
+	sourceRoom := c.ID
 	if c.ID == "" {
 		var err error
 		c, err = t.Store.CreateConversation(m.Name, "direct", []string{m.ID}, t.Config.ExploreInterval)
@@ -78,11 +89,11 @@ func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work
 		return nil, fmt.Errorf("请选择投票、接龙或揭晓")
 	}
 	msg := Message{ID: id, ConversationID: c.ID, AuthorID: m.ID, Body: text, Card: card, CreatedAt: now(), workID: w.ID}
+	var exists bool
 	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var exists bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)`, id).Scan(&exists); err != nil || exists {
 			return err
 		}
@@ -95,6 +106,8 @@ func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work
 		return t.Store.wakeConversation(tx, msg, w)
 	})
 	if err == nil {
+		// 只有发布卡片会产生聊天消息；参与、查看和更新接龙不增加投递数。
+		noteSentMessage(ctx, m.ID, sourceRoom, c.ID, id, exists)
 		t.Hub.Publish(c.ID)
 	}
 	return map[string]string{"message_id": id, "kind": card.Kind}, err
@@ -141,6 +154,13 @@ func (s *Store) applyCardEntry(room, id, actor string, args cardArgs) (ChatCard,
 		replaced := false
 		for i, old := range card.Entries {
 			if old.ActorID == actor {
+				if card.Kind == "poll" {
+					// 网络重送同一票可取回已提交的结果，另选一项不能覆盖旧票。
+					if old.Option == nil || *old.Option != *entry.Option {
+						return ChatCard{}, errVoteLocked
+					}
+					return card.visibleTo(actor), tx.Commit()
+				}
 				card.Entries[i] = entry
 				replaced = true
 				break
@@ -181,7 +201,9 @@ func (a *API) cardEntry(w http.ResponseWriter, r *http.Request) {
 	}
 	card, err := a.engine.Store.applyCardEntry(r.PathValue("id"), r.PathValue("message"), "user", args)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, errVoteLocked) {
+			respond(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		} else if err == sql.ErrNoRows {
 			respond(w, 404, map[string]string{"error": "找不到这张卡"})
 		} else {
 			respond(w, 400, map[string]string{"error": err.Error()})
@@ -201,4 +223,26 @@ func restoreVotedCards(messages []Message, actor string) {
 		visible := msg.cardForViewer.visibleTo(actor)
 		messages[i].Card = &visible
 	}
+}
+
+func (s *Store) visibleCards(room string, from, before int64) (map[string]ChatCard, error) {
+	rows, err := s.db.Query(`SELECT m.id,c.card FROM messages m JOIN message_cards c ON c.message_id=m.id
+		WHERE m.conversation_id=? AND m.seq>=? AND m.seq<?`, room, from, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cards := map[string]ChatCard{}
+	for rows.Next() {
+		var id, raw string
+		var card ChatCard
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &card); err != nil {
+			return nil, err
+		}
+		cards[id] = card.visibleTo("user")
+	}
+	return cards, rows.Err()
 }

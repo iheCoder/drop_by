@@ -1,6 +1,7 @@
 'use strict';
 
 let imageDraft = [];
+const pollDrafts = new Map();
 const openReveals = new Set(), chainDrafts = new Map(), savingCardEntries = new Set();
 
 function imageGallery(message) {
@@ -20,11 +21,17 @@ function interactiveCard(message) {
   if (card.kind === 'reveal') return `<details class="chat-reveal" data-reveal="${id}" ${openReveals.has(message.id) ? 'open' : ''}><summary><span>展开看看</span>${icon('chevron-right')}</summary><div class="reveal-content">${richText(card.reveal || '')}</div></details>`;
   if (card.kind === 'poll') {
     const own = entries.find(e => e.actor_id === 'user');
-    return `<div class="chat-card"><div class="card-caption">投票${own ? ` · ${entries.length} 票` : ' · 选完看结果'}</div><div class="question-options">${card.options.map((option, i) => {
-      const count = entries.filter(e => e.option === i).length;
-      const ratio = entries.length ? Math.round(100 * count / entries.length) : 0;
-      return `<button type="button" class="question-option poll-option" aria-pressed="${own?.option === i}" data-vote="${i}" data-card-id="${id}" style="--vote-share:${own ? ratio : 0}%"><span>${escapeHTML(option)}</span><small>${own ? `${count} 票` : ''}${own?.option === i ? icon('check') : ''}</small></button>`;
-    }).join('')}</div>${own && card.reveal ? `<div class="reveal-content">${richText(card.reveal)}</div>` : ''}</div>`;
+    if (!own) {
+      const draft = pollDrafts.get(message.id);
+      return `<form class="chat-card poll-form" data-card-id="${id}" aria-label="投票"><div class="card-caption">投完可见大家的选择</div>
+        <fieldset class="question-options" aria-label="选择一项" ${savingCardEntries.has(message.id) ? 'disabled' : ''}>${card.options.map((option, i) => `<label class="question-option poll-choice"><input type="radio" name="option" value="${i}" ${draft === i ? 'checked' : ''}><span>${escapeHTML(option)}</span></label>`).join('')}</fieldset>
+        <button type="submit" class="question-option poll-submit" ${draft == null || savingCardEntries.has(message.id) ? 'disabled' : ''}>投票</button></form>`;
+    }
+    return `<div class="chat-card poll-results" tabindex="-1" aria-label="投票结果"><div class="card-caption">投票 · ${entries.length} 票</div><div class="question-options">${card.options.map((option, i) => {
+      const voters = entries.filter(e => e.option === i);
+      const ratio = Math.round(100 * voters.length / entries.length);
+      return `<div class="question-option poll-option" style="--vote-share:${ratio}%"><div><span>${escapeHTML(option)}</span>${own.option === i ? icon('check') : ''}<small>${voters.length} 票 · ${ratio}%</small></div>${voters.length ? `<p>${voters.map(e => escapeHTML(e.actor_id === 'user' ? '我' : authorName(e.actor_id))).join('、')}</p>` : ''}</div>`;
+    }).join('')}</div>${card.reveal ? `<div class="reveal-content">${richText(card.reveal)}</div>` : ''}</div>`;
   }
   if (card.kind === 'chain') {
     const hasEntry = entries.some(e => e.actor_id === 'user');
@@ -74,14 +81,22 @@ async function submitCardEntry(id, input) {
   const room = selected;
   try {
     const card = await api(`/api/conversations/${room}/messages/${id}/card-entry`, {method:'PUT',body:JSON.stringify(input)});
+    if (input.option != null) pollDrafts.delete(id);
     if (input.entry != null && chainDrafts.get(id) === input.entry) chainDrafts.delete(id);
     if (room === selected) {
       const message = messages.find(m => m.id === id);
       if (message) { message.card = card; renderMessages(false); }
-      document.getElementById(`message-${id}`)?.querySelector('[aria-pressed="true"], .chain-form input')?.focus({preventScroll:true});
+      document.getElementById(`message-${id}`)?.querySelector('.poll-results, .chain-form input')?.focus({preventScroll:true});
     }
-  } catch (e) { toast(e.message); }
-  finally { savingCardEntries.delete(id); }
+  } catch (e) { toast(e.message); scheduleRefresh(); }
+  finally {
+    savingCardEntries.delete(id);
+    const form = document.getElementById(`message-${id}`)?.querySelector('.poll-form');
+    if (form) {
+      form.querySelector('fieldset').disabled = false;
+      form.querySelector('.poll-submit').disabled = !pollDrafts.has(id);
+    }
+  }
 }
 $('messages').addEventListener('click', event => {
   const image = event.target.closest('[data-image-src]');
@@ -90,14 +105,28 @@ $('messages').addEventListener('click', event => {
     $('viewed-chat-image').alt = image.dataset.imageName;
     lightbox.showModal();
   }
-  const vote = event.target.closest('[data-vote]');
-  if (vote) submitCardEntry(vote.dataset.cardId, {option:Number(vote.dataset.vote)});
+});
+$('messages').addEventListener('change', event => {
+  const form = event.target.closest('.poll-form');
+  if (!form || event.target.name !== 'option') return;
+  pollDrafts.set(form.dataset.cardId, Number(event.target.value));
+  form.querySelector('.poll-submit').disabled = savingCardEntries.has(form.dataset.cardId);
 });
 $('messages').addEventListener('input', event => {
   const form = event.target.closest('.chain-form');
   if (form) chainDrafts.set(form.dataset.cardId, event.target.value);
 });
 $('messages').addEventListener('submit', event => {
+  if (event.target.matches('.poll-form')) {
+    event.preventDefault();
+    const form = event.target, choice = form.querySelector('input:checked');
+    if (choice) {
+      form.querySelector('fieldset').disabled = true;
+      form.querySelector('.poll-submit').disabled = true;
+      submitCardEntry(form.dataset.cardId, {option:Number(choice.value)});
+    }
+    return;
+  }
   if (!event.target.matches('.chain-form')) return;
   event.preventDefault();
   const text = event.target.elements.entry.value;

@@ -159,12 +159,24 @@ func beginCompact(ctx context.Context, input string) string {
 	return id
 }
 
-func noteInputCount(ctx context.Context, attempt int, retryOf, input, output string, err error) string {
+// 每次真正发起计数或握手前先落开始步骤；退避时间属于两次步骤之间。
+func beginPreparationRequest(ctx context.Context, attempt int, retryOf, name, summary string, payload []byte) string {
 	tr := observe.Current(ctx)
 	if tr == nil {
 		return ""
 	}
 	id := tr.NewID("step")
+	tr.Write(observe.Step{
+		ID: id, CallID: tr.Call(), ParentID: tr.Compact(), RetryOf: retryOf, Kind: "request",
+		Name: name, Attempt: attempt, Status: "started", Input: modelTraceInput(payload), Summary: summary,
+	})
+	return id
+}
+
+func finishPreparationRequest(ctx context.Context, id, output string, err error, secret string) {
+	if id == "" {
+		return
+	}
 	status := "succeeded"
 	if err != nil {
 		status = "failed"
@@ -172,11 +184,7 @@ func noteInputCount(ctx context.Context, attempt int, retryOf, input, output str
 			output = err.Error()
 		}
 	}
-	tr.Write(observe.Step{
-		ID: id, CallID: tr.Call(), RetryOf: retryOf, Kind: "request", Name: "input_tokens",
-		Attempt: attempt, Status: status, Input: input, Output: output, Summary: "输入计数",
-	})
-	return id
+	note(ctx, observe.Step{ID: id, Status: status, Output: scrub(output, secret)})
 }
 
 func finishCompact(ctx context.Context, id, output string, err error, settled bool, actual, reserved int64, call usageReservation, secret string) {
@@ -197,27 +205,6 @@ func finishCompact(ctx context.Context, id, output string, err error, settled bo
 		ID: id, Status: status, Summary: status, Output: scrub(output, secret),
 		CostStatus: costStatus, CostMicros: cost, ReservedMicros: hold, BusinessID: callRef(call),
 	})
-}
-
-func noteConnection(ctx context.Context, attempt int, retryOf string, err error, secret string) string {
-	tr := observe.Current(ctx)
-	if tr == nil {
-		return ""
-	}
-	id := tr.NewID("step")
-	status := "succeeded"
-	output := ""
-	if err != nil {
-		status = "failed"
-		output = scrub(err.Error(), secret)
-	}
-	parent := tr.Compact()
-	tr.Write(observe.Step{
-		ID: id, CallID: tr.Call(), ParentID: parent, RetryOf: retryOf,
-		Kind: "request", Name: "websocket", Attempt: attempt, Status: status,
-		Output: output, Summary: "建立连接",
-	})
-	return id
 }
 
 func finishSteering(ctx context.Context, id, status, output string) {

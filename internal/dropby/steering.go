@@ -78,8 +78,9 @@ func (m *modelCall) steeringHooks(ctx context.Context) model.SteeringHooks {
 			}
 			return &steeringBill{model: m, ctx: ctx, call: call, reserve: reserve}, nil
 		},
-		Connection: func(attempt int, err error) {
-			previous = noteConnection(ctx, attempt, previous, err, m.apiKey)
+		BeginConnection: func(attempt int) func(error) {
+			previous = beginPreparationRequest(ctx, attempt, previous, "websocket", "建立连接", nil)
+			return func(err error) { finishPreparationRequest(ctx, previous, "", err, m.apiKey) }
 		},
 		SendUpdate: func(body string, err error) string {
 			if err != nil {

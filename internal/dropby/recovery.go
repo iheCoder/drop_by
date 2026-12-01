@@ -5,9 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"drop_by/internal/dropby/upstream"
 )
 
 var errActionStopped = fmt.Errorf("%w：该行动已停止", ErrStale)
+
+func resumeNetworkWork(w Work, err error) bool {
+	var disconnected *upstream.PreGenerationDisconnect
+	if w.Kind == "explore" && w.ConversationID == "" && errors.As(err, &disconnected) {
+		return true
+	}
+	return recoverableNetwork(err)
+}
 
 // 不新增恢复计数或网络状态机。可恢复的网络错误回到原工作，沿用个人时钟间隔；
 // 用户停止和永久参数错误不会因这个分支复活，历史 failed 也不会批量重放。
@@ -32,34 +42,35 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 	}
 	start := len(messages)
 	for _, call := range last.ToolCalls {
-		var id, status, result string
-		err := e.Store.db.QueryRow(`SELECT id,status,result FROM tool_runs WHERE work_id=? AND member_id=? AND call_id=? AND call_id<>''`, w.ID, m.ID, call.ID).Scan(&id, &status, &result)
+		var run ToolRun
+		var result string
+		err := e.Store.db.QueryRow(`SELECT id,status,result,created_at,reread_at FROM tool_runs WHERE work_id=? AND member_id=? AND call_id=? AND call_id<>''`, w.ID, m.ID, call.ID).Scan(&run.ID, &run.Status, &run.Result, &run.CreatedAt, &run.RereadAt)
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
 		if err == sql.ErrNoRows {
-			result = asJSON(map[string]string{"status": "not_executed", "reason": "恢复时先结合最新情况重新决定"})
-		} else if status == "running" && call.Function.Name == "send_message" {
+			result = asJSON(toolReceipt{Status: "not_executed"})
+		} else if run.Status == "running" && call.Function.Name == "send_message" {
 			// 新现场到达后只补交已发送的事实，不能为了拿回回执而执行旧稿。
-			receipt, err := e.Store.interruptedSendReceipt(messageIDForRun(id))
+			receipt, err := e.Store.interruptedSendReceipt(messageIDForRun(run.ID))
 			if err != nil {
 				return nil, err
 			}
+			run.Status, run.Result = "unconfirmed", ""
 			if receipt.MessageID != "" {
-				result = asJSON(map[string]any{"tool_run_id": id, "status": "succeeded", "result": receipt})
-			} else {
-				result = asJSON(map[string]string{"status": "unconfirmed", "tool_run_id": id})
+				run.Status, run.Result = "succeeded", asJSON(receipt)
 			}
-		} else if status == "running" {
+			result = asJSON(run.receipt())
+		} else if run.Status == "running" {
 			var body string
-			messageErr := e.Store.db.QueryRow(`SELECT body FROM messages WHERE id=?`, messageIDForRun(id)).Scan(&body)
+			messageErr := e.Store.db.QueryRow(`SELECT body FROM messages WHERE id=?`, messageIDForRun(run.ID)).Scan(&body)
 			if messageErr == nil {
-				result = asJSON(map[string]string{"status": "succeeded", "message": body})
+				result = asJSON(map[string]string{"status": "succeeded", "message": body, "tool_run_id": run.ID, "started_at": run.CreatedAt})
 			} else {
-				result = asJSON(map[string]string{"status": "unconfirmed", "tool_run_id": id})
+				result = asJSON(toolReceipt{ID: run.ID, Status: "unconfirmed", StartedAt: run.CreatedAt})
 			}
 		} else {
-			result = fmt.Sprintf(`{"tool_run_id":%q,"status":%q,"result":%s}`, id, status, result)
+			result = asJSON(run.receipt())
 		}
 		messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
 	}

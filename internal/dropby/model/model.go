@@ -139,10 +139,10 @@ type SteeringCall interface {
 }
 
 type SteeringHooks struct {
-	Reserve      func(inputTokens int) (SteeringCall, error)
-	Connection   func(attempt int, err error)
-	SendUpdate   func(body string, err error) string
-	FinishUpdate func(id string, accepted bool)
+	Reserve         func(inputTokens int) (SteeringCall, error)
+	BeginConnection func(attempt int) func(error)
+	SendUpdate      func(body string, err error) string
+	FinishUpdate    func(id string, accepted bool)
 }
 
 // OutputSchema 描述调用方实际消费的 JSON。各接入点将同一份定义装入各自的原生字段。

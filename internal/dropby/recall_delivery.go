@@ -14,10 +14,9 @@ const recallPreviewChars = 3200
 // 同批先交付短结果，余下原文平分可用篇幅；明确索取的内容不参与默认分配。
 func presentRecallBatch(calls []ToolCall, messages []ChatMessage) {
 	type pending struct {
-		index int
-		id    string
-		raw   json.RawMessage
-		size  int
+		index   int
+		receipt toolReceipt
+		size    int
 	}
 	var items []pending
 	for i, call := range calls {
@@ -28,15 +27,11 @@ func presentRecallBatch(calls []ToolCall, messages []ChatMessage) {
 		if json.Unmarshal([]byte(call.Function.Arguments), &q) != nil || q.Full || (q.ID != "" && (q.Length > 0 || q.SourceBodies)) {
 			continue
 		}
-		var receipt struct {
-			ID     string `json:"tool_run_id"`
-			Status string
-			Result json.RawMessage
-		}
+		var receipt toolReceipt
 		if json.Unmarshal([]byte(messages[i].Content), &receipt) != nil || receipt.Status != "succeeded" || receipt.ID == "" || len(receipt.Result) == 0 {
 			continue
 		}
-		items = append(items, pending{i, receipt.ID, receipt.Result, utf8.RuneCount(receipt.Result)})
+		items = append(items, pending{i, receipt, utf8.RuneCount(receipt.Result)})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].size < items[j].size })
 	left := recallPreviewChars
@@ -47,11 +42,12 @@ func presentRecallBatch(calls []ToolCall, messages []ChatMessage) {
 			continue
 		}
 		left -= share
-		page := recallPreview(item.raw, share)
+		page := recallPreview(item.receipt.Result, share)
 		page["preview"] = true
 		page["result_chars"] = item.size
 		page["note"] = "仅展示部分原文。可按 tool_run_id 用 read_tool_result 定位或分段读取此次完整结果。"
-		messages[item.index].Content = asJSON(map[string]any{"tool_run_id": item.id, "status": "succeeded", "result": page})
+		item.receipt.Result = json.RawMessage(asJSON(page))
+		messages[item.index].Content = asJSON(item.receipt)
 	}
 }
 

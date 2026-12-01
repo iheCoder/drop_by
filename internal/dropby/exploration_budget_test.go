@@ -889,7 +889,21 @@ func TestBudgetRecoveryLetsMemberReconsiderUnsentSearch(t *testing.T) {
 							sentReceipt = strings.Contains(msg.Content, "succeeded")
 						}
 						if msg.Role == "tool" && msg.ToolCallID == oldSearch.ID {
-							unsentReceipt = strings.Contains(msg.Content, "not_sent") && strings.Contains(msg.Content, "上次额度不足")
+							// 恢复后的输入应带上原搜索被拒的时间和事实，由成员形成下一步选择。
+							var receipt struct {
+								StartedAt string `json:"started_at"`
+								Result    struct {
+									Status   string
+									Error    string
+									FailedAt string `json:"failed_at"`
+								}
+							}
+							var started, failed string
+							err := s.db.QueryRow(`SELECT created_at,json_extract(result,'$.failed_at') FROM tool_runs WHERE work_id=? AND call_id=?`, work.ID, oldSearch.ID).Scan(&started, &failed)
+							unsentReceipt = err == nil && json.Unmarshal([]byte(msg.Content), &receipt) == nil &&
+								started != "" && receipt.StartedAt == started && failed != "" && receipt.Result.FailedAt == failed &&
+								receipt.Result.Status == "not_sent" && strings.Contains(receipt.Result.Error, "额度") &&
+								!strings.Contains(msg.Content, "重新决定")
 						}
 						newMessage = newMessage || (msg.Role == "user" && strings.Contains(msg.Content, "那辆车我已找到，暂不需要"))
 						if sceneFields(msg) != nil {

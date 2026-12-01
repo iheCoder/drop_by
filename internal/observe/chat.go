@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -71,6 +72,29 @@ func (c chatReader) read(ctx context.Context, path string, target any) error {
 }
 
 var errChatMissing = errors.New("聊天不存在")
+
+// 图片仍由聊天服务按消息和位置提供。测光只在查看原图时转发字节。
+func (c chatReader) image(w http.ResponseWriter, r *http.Request) {
+	path := "/api/chat-images/" + url.PathEscape(r.PathValue("message")) + "/" + url.PathEscape(r.PathValue("position"))
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		http.Error(w, "原图地址无效", http.StatusBadGateway)
+		return
+	}
+	res, err := c.client.Do(req)
+	if err != nil {
+		http.Error(w, "读不到聊天原图", http.StatusBadGateway)
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		http.Error(w, "读不到聊天原图", res.StatusCode)
+		return
+	}
+	w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.Copy(w, res.Body)
+}
 
 func (c chatReader) catalog(w http.ResponseWriter, r *http.Request) {
 	var data struct {

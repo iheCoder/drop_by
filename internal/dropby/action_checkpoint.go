@@ -129,6 +129,7 @@ func (s *Store) initWindowColumns() error {
 		{"action_checkpoints", "window_pressure", "'{}'"},
 		{"action_checkpoints", "memory_picks", "'[]'"},
 		{"working_contexts", "window_pressure", "'{}'"},
+		{"tool_runs", "reread_at", "''"},
 	} {
 		var exists bool
 		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", col.table, col.name).Scan(&exists); err != nil {

@@ -9,22 +9,33 @@ import (
 // 只有工具已经存下完整结果时才能用回读入口。状态说的是执行结果，
 // delivery 说的是模型收到多少，二者不能混用，否则会把已发送当成待发送。
 func toolResultReference(content, delivery string) string {
-	var receipt struct {
-		ID     string          `json:"tool_run_id"`
-		Status string          `json:"status"`
-		Result json.RawMessage `json:"result"`
-	}
+	var receipt toolReceipt
 	if json.Unmarshal([]byte(content), &receipt) != nil || receipt.ID == "" || len(receipt.Result) == 0 {
 		return content
 	}
-	if encoded := toolRunReference(receipt.ID, receipt.Status, delivery); len(encoded) < len(content) {
+	if encoded := receipt.reference(delivery); len(encoded) < len(content) {
 		return encoded
 	}
 	return content
 }
 
-func toolRunReference(id, status, delivery string) string {
-	ref := map[string]string{"tool_run_id": id, "status": status, "delivery": delivery}
+func (receipt toolReceipt) reference(delivery string) string {
+	ref := map[string]string{"tool_run_id": receipt.ID, "status": receipt.Status, "delivery": delivery}
+	if receipt.StartedAt != "" {
+		ref["started_at"] = receipt.StartedAt
+	}
+	if receipt.RereadAt != "" {
+		ref["reread_at"] = receipt.RereadAt
+	}
+	// 正文换成回读入口，原本可见的错误时间仍属于这项操作。
+	if receipt.Status == "failed" || receipt.Status == "cancelled" {
+		var failure struct {
+			FailedAt string `json:"failed_at"`
+		}
+		if json.Unmarshal(receipt.Result, &failure) == nil && failure.FailedAt != "" {
+			ref["failed_at"] = failure.FailedAt
+		}
+	}
 	if delivery == "deferred" {
 		ref["detail"] = "本次全文超出可用窗口，尚未交付。用 read_tool_result 按此 ID 选择 query、offset 和较小的 length 分段读。"
 	}
@@ -101,7 +112,7 @@ func deferLargestSource(window []ChatMessage, canReadHistory, canReadResults boo
 					if run.ID == "" {
 						continue
 					}
-					ref := toolRunReference(run.ID, run.Status, "deferred")
+					ref := run.receipt().reference("deferred")
 					consider(len(run.Result)-len(ref), func() {
 						org.ToolRuns[j].Result = ref
 						commit()

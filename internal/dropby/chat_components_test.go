@@ -2,17 +2,23 @@ package dropby
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"drop_by/internal/dropby/model/gemini"
 	"drop_by/internal/dropby/model/openai"
+	"drop_by/internal/observe"
 )
 
 func requestChat(t *testing.T, h http.Handler, method, path, body string, want int) *httptest.ResponseRecorder {
@@ -102,6 +108,17 @@ func TestChatImageUploadAndProviderInputs(t *testing.T) {
 				t.Fatalf("trace redaction failed: %s", raw)
 			}
 		}
+		// 两套计数协议的包裹不同；正式生成、计数和按引用查看的都应是同一张图。
+		for _, counter := range []struct {
+			body  []byte
+			build func([]byte) ([]byte, error)
+		}{{open, ai.CountBody}, {g, (&gemini.Client{}).CountBody}} {
+			body, err := counter.build(counter.body)
+			trace := modelTraceInput(body)
+			if err != nil || !bytes.Contains(body, []byte(png64)) || strings.Contains(trace, png64) || !strings.Contains(trace, "/api/chat-images/"+saved.ID+"/0") {
+				t.Fatalf("计数快照与上游图片不一致: %v", err)
+			}
+		}
 		if bytes.Contains([]byte(asJSON(input)), []byte(png64)) {
 			t.Fatal("image copied into saved working context")
 		}
@@ -129,11 +146,45 @@ func TestChatImageUploadAndProviderInputs(t *testing.T) {
 	cfg := testConfig()
 	cfg.setModelEndpoint(upstream.URL)
 	model := &HTTPModel{Config: cfg, Store: s, Client: upstream.Client()}
-	output, err := model.Complete(t.Context(), appendDeliveredMessages(nil, list), nil, false)
+	pathDB := filepath.Join(t.TempDir(), "observe.sqlite")
+	log, err := observe.OpenLog(pathDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go log.Serve()
+	run := log.BeginRun(observe.Run{WorkID: "image-check"})
+	output, err := model.Complete(observe.WithTrace(t.Context(), log, run), appendDeliveredMessages(nil, list), nil, false)
+	log.Close()
 	if err != nil || output.Content != "看到图片了" {
 		t.Fatalf("实际传输失败：%+v %v", output, err)
 	}
-
+	db, err := observe.OpenRead(pathDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	steps, err := observe.ListSteps(db, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, step := range steps {
+		if step.Kind != "model" && step.Name != "input_tokens" {
+			continue
+		}
+		input, _, err := observe.Snapshot(db, step.ID)
+		if err != nil || strings.Contains(input, png64) || !strings.Contains(input, "/api/chat-images/"+saved.ID+"/0") {
+			t.Fatalf("快照重复原图或缺引用 %s: %v", step.ID, err)
+		}
+		seen[step.Kind] = true
+	}
+	if !seen["model"] || !seen["request"] {
+		t.Fatal("缺少计数或正式生成快照", seen)
+	}
+	ref := requestChat(t, h, "GET", "/api/chat-images/"+saved.ID+"/0", "", 200)
+	if !bytes.Equal(ref.Body.Bytes(), pixels.Bytes()) {
+		t.Fatal("快照引用未返回原图")
+	}
 }
 
 func TestChatCardsKeepQuestionBehaviorAndOneEntryPerActor(t *testing.T) {
@@ -168,7 +219,12 @@ func TestChatCardsKeepQuestionBehaviorAndOneEntryPerActor(t *testing.T) {
 	if !bytes.Contains(voted.Body.Bytes(), []byte(`"actor_id":"user","option":0`)) || !bytes.Contains(voted.Body.Bytes(), []byte("只在选完后出现")) {
 		t.Fatal(voted.Body.String())
 	}
-	requestChat(t, h, "PUT", path+"/messages/poll/card-entry", `{"option":1}`, 200)
+	requestChat(t, h, "PUT", path+"/messages/poll/card-entry", `{"option":0}`, 200)
+	requestChat(t, h, "PUT", path+"/messages/poll/card-entry", `{"option":1}`, 409)
+	other := 1
+	if _, err := e.Tools.chatCard(t.Context(), c, m, w, "vote-again", cardArgs{MessageID: "poll", Option: &other}); !errors.Is(err, errVoteLocked) {
+		t.Fatalf("成员的已提交选票被覆盖: %v", err)
+	}
 	requestChat(t, h, "PUT", path+"/messages/chain/card-entry", `{"entry":"一份新主意"}`, 200)
 	list, err := s.Messages(c.ID, 0, 20)
 	if err != nil {
@@ -184,8 +240,91 @@ func TestChatCardsKeepQuestionBehaviorAndOneEntryPerActor(t *testing.T) {
 		t.Fatal("card participation closed an unrelated existing question")
 	}
 	after := requestChat(t, h, "GET", path, "", 200)
-	if bytes.Count(after.Body.Bytes(), []byte(`"actor_id":"user","option":`)) != 1 || !bytes.Contains(after.Body.Bytes(), []byte(`"actor_id":"user","option":1`)) ||
+	if bytes.Count(after.Body.Bytes(), []byte(`"actor_id":"user","option":`)) != 1 || !bytes.Contains(after.Body.Bytes(), []byte(`"actor_id":"user","option":0`)) ||
 		!bytes.Contains(after.Body.Bytes(), []byte("一份新主意")) || !bytes.Contains(after.Body.Bytes(), []byte("这里是答案")) {
 		t.Fatal(after.Body.String())
+	}
+}
+
+// 首次取完 60 条后又有人发消息。旧页仍从之前的序号往前读，恰好剩 60 条
+// 时即可结束。老卡在首屏范围外，也只返回当前用户有权看见的最新选项。
+func TestHistoryCursorAndHistoricalPoll(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	work := addWork(t, s, c, m, "chat")
+	cardID := "msg_history_poll"
+	_, err := e.Tools.chatCard(t.Context(), c, m, work, cardID, cardArgs{Kind: "poll", Text: "历史投票", Options: []string{"甲", "乙"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
+		for i := 1; i < 120; i++ {
+			if err := publishMessage(tx, Message{ID: fmt.Sprintf("msg_history_%d", i), ConversationID: c.ID, AuthorID: m.ID, Body: "一条聊天记录", CreatedAt: now()}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/conversations/" + c.ID
+	page := func(before int64) chatMessagePage {
+		t.Helper()
+		body := requestChat(t, h, "GET", fmt.Sprintf("%s/messages?before=%d", path, before), "", 200).Body.Bytes()
+		var fields map[string]json.RawMessage
+		var page chatMessagePage
+		if err := json.Unmarshal(body, &fields); err != nil || len(fields) != 2 {
+			t.Fatal("历史页包含多余字段", err)
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	head := page(0)
+	if len(head.Messages) != 60 || !head.HasEarlier {
+		t.Fatal("第一页的边界错误")
+	}
+	if err := s.AddUserMessage(userMessage(c, "翻页期间的新消息"), testConfig().ExploreInterval); err != nil {
+		t.Fatal(err)
+	}
+	history := page(head.Messages[0].Seq)
+	if len(history.Messages) != 60 || history.HasEarlier || history.Messages[0].ID != cardID {
+		t.Fatal("已有 60 条的末页未完整返回")
+	}
+	last := int64(0)
+	for _, msg := range append(history.Messages, head.Messages...) {
+		if msg.Seq <= last {
+			t.Fatal("分页重复或乱序", msg.ID)
+		}
+		last = msg.Seq
+	}
+	zero := 0
+	if _, err := e.Tools.chatCard(t.Context(), c, m, work, "vote", cardArgs{MessageID: cardID, Option: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	readCard := func() ChatCard {
+		t.Helper()
+		res := requestChat(t, h, "GET", fmt.Sprintf("%s?activity=paged&cards_from=%d", path, history.Messages[0].Seq), "", 200)
+		var data struct {
+			Cards map[string]ChatCard `json:"historical_cards"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		v, ok := data.Cards[cardID]
+		if !ok {
+			t.Fatal("遗漏已加载的旧卡")
+		}
+		return v
+	}
+	if len(readCard().Entries) != 0 {
+		t.Fatal("投票前透露了别人的选项")
+	}
+	requestChat(t, h, "PUT", path+"/messages/"+cardID+"/card-entry", `{"option":1}`, 200)
+	if len(readCard().Entries) != 2 {
+		t.Fatal("旧卡没有同时交付两人的选项")
 	}
 }

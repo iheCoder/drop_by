@@ -50,7 +50,7 @@ func (s *Store) lockTool(ctx context.Context, work, member, call string) (func()
 // 只在首次执行时发号，真实碰撞才延长新号，已发出的引用无需改变。
 func (s *Store) beginToolRun(run *ToolRun) (bool, error) {
 	if run.CallID != "" {
-		err := s.db.QueryRow(`SELECT id,status,result FROM tool_runs WHERE work_id=? AND member_id=? AND call_id=? AND call_id<>''`, run.WorkID, run.MemberID, run.CallID).Scan(&run.ID, &run.Status, &run.Result)
+		err := s.db.QueryRow(`SELECT id,status,result,created_at,reread_at FROM tool_runs WHERE work_id=? AND member_id=? AND call_id=? AND call_id<>''`, run.WorkID, run.MemberID, run.CallID).Scan(&run.ID, &run.Status, &run.Result, &run.CreatedAt, &run.RereadAt)
 		if err == nil {
 			return true, nil
 		}

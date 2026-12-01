@@ -140,8 +140,8 @@ func ListRunPage(db *sql.DB, f RunFilter) (RunPage, error) {
 		return RunPage{}, err
 	}
 	if f.Work != "" {
-		out, err := db.Query(`SELECT target_conversation_id, count(*) FROM steps s JOIN runs r ON r.id=s.run_id
- WHERE r.work_id=? AND s.kind='message' AND s.name='send_message' AND s.status IN ('sent','reused')
+		out, err := db.Query(`SELECT target_conversation_id, count(DISTINCT s.business_id) FROM steps s JOIN runs r ON r.id=s.run_id
+ WHERE r.work_id=? AND s.kind='message' AND s.name='send_message' AND s.status IN ('sent','reused') AND s.business_id<>''
  GROUP BY target_conversation_id ORDER BY count(*) DESC`, f.Work)
 		if err != nil {
 			return RunPage{}, err
@@ -270,9 +270,16 @@ func ListSteps(db *sql.DB, runID string) ([]StepView, error) {
 }
 
 func Snapshot(db *sql.DB, stepID string) (input, output string, err error) {
-	err = db.QueryRow(`SELECT input,output FROM snapshots WHERE step_id=?`, stepID).Scan(&input, &output)
+	var storedInput, storedOutput any
+	err = db.QueryRow(`SELECT input,output FROM snapshots WHERE step_id=?`, stepID).Scan(&storedInput, &storedOutput)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", os.ErrNotExist
+	}
+	if err == nil {
+		input, err = unpackSnapshot(storedInput)
+	}
+	if err == nil {
+		output, err = unpackSnapshot(storedOutput)
 	}
 	return input, output, err
 }

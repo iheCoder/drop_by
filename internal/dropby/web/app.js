@@ -258,16 +258,30 @@ async function openRoom(id) {
 }
 async function loadConversation(id, preserve, signal) {
   const sequence = ++loadSequence;
-  const data = await api(`/api/conversations/${id}?activity=paged`, {signal});
+  const oldestCard = preserve && roomData?.conversation.id === id && messages.find(m => m.card);
+  const data = await api(`/api/conversations/${id}?activity=paged${oldestCard ? '&cards_from=' + oldestCard.seq : ''}`, {signal});
   if (sequence !== loadSequence || selected !== id) return;
   const changedRoom = roomData?.conversation.id !== id;
-  roomData = data;
   if (changedRoom || !preserve) { messages = data.messages; hasEarlier = data.has_earlier; }
   else {
+    // 离线期间若新增超过一整页，最新页和已加载历史可能没有交集。沿原序号
+    // 向前读到衔接处，避免在界面中间留下一段点“更早”也找不回来的空白。
+    const newest = messages.at(-1)?.seq;
+    let page = data;
+    const incoming = [...page.messages];
+    while (newest && page.has_earlier && page.messages[0]?.seq > newest) {
+      page = await fetchMessagePage(id, page.messages[0].seq, signal);
+      if (sequence !== loadSequence || selected !== id) return;
+      incoming.push(...page.messages);
+    }
     const combined = new Map(messages.map(m => [m.id, m]));
-    for (const m of data.messages) combined.set(m.id, m);
+    for (const [id, card] of Object.entries(data.historical_cards || {})) {
+      if (combined.has(id)) combined.get(id).card = card;
+    }
+    for (const m of incoming) combined.set(m.id, m);
     messages = [...combined.values()].filter(m => !m.id.startsWith('budget_')).sort((a, b) => a.seq - b.seq);
   }
+  roomData = data;
   const c = data.conversation;
   $('chat-header').dataset.kind=c.kind;
   $('welcome').hidden = true; $('chat-body').hidden = false; $('composer-wrap').hidden = false;
@@ -349,15 +363,28 @@ function updateLatestButton() {
   $('latest-messages').hidden = !away || !messages.length;
   if (!away && selected && !document.hidden && body.getClientRects().length) { seen[selected] = messages.at(-1)?.seq || 0; localStorage.setItem('dropby-seen', JSON.stringify(seen)); }
 }
+function fetchMessagePage(room, before, signal) {
+  return api(`/api/conversations/${room}/messages?before=${before}`, {signal});
+}
+
+async function loadEarlierMessages(room) {
+  const before = messages[0]?.seq, sequence = loadSequence;
+  if (!before || !hasEarlier) return false;
+  const page = await fetchMessagePage(room, before);
+  if (room !== selected) return false;
+  // 上翻和跳引用可以同时请求同一页。只有仍处在该页边界的响应能推进游标。
+  if (messages[0]?.seq !== before) return true;
+  messages = [...page.messages, ...messages];
+  hasEarlier = page.has_earlier;
+  if (sequence !== loadSequence && page.messages.some(m => m.card)) scheduleRefresh();
+  return page.messages.length > 0;
+}
+
 async function jumpToMessage(id) {
   const room = selected;
   // 引用可能在当前页之外；沿已有历史分页找到原消息，才能准确回到当时的交流。
   while (!messages.some(m => m.id === id) && hasEarlier) {
-    const data = await api(`/api/conversations/${room}?activity=paged&before=${messages[0]?.seq || 0}`);
-    if (room !== selected) return;
-    if (!data.messages.length) break;
-    const combined = new Map([...data.messages, ...messages].map(m => [m.id,m]));
-    messages = [...combined.values()].sort((a,b) => a.seq-b.seq); hasEarlier = data.has_earlier;
+    if (!await loadEarlierMessages(room)) break;
   }
   if (room !== selected) return;
   closePanel(); renderMessages(false); $('earlier').hidden = !hasEarlier;
@@ -837,9 +864,8 @@ $('earlier').onclick = async () => {
   const button = $('earlier'); button.disabled = true;
   try {
     const room = selected, height = $('chat-body').scrollHeight, top = $('chat-body').scrollTop;
-    const data = await api(`/api/conversations/${room}?activity=paged&before=${messages[0]?.seq || 0}`); if (room !== selected) return;
-    const combined = new Map([...data.messages,...messages].map(m => [m.id,m])); messages = [...combined.values()].sort((a,b) => a.seq-b.seq);
-    hasEarlier = data.has_earlier; renderMessages(false); $('chat-body').scrollTop = top + $('chat-body').scrollHeight - height; button.hidden = !hasEarlier;
+    await loadEarlierMessages(room); if (room !== selected) return;
+    renderMessages(false); $('chat-body').scrollTop = top + $('chat-body').scrollHeight - height; button.hidden = !hasEarlier;
   } catch (error) { toast(error.message); } finally { button.disabled = false; }
 };
 async function requestNotifications() {

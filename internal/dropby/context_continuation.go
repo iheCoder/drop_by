@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"drop_by/internal/dropby/model"
+	"drop_by/internal/dropby/upstream"
 )
 
 // completeModel 让一次工具循环继续使用压缩后的上下文。普通 Model（包括测试替身）
@@ -35,12 +36,13 @@ func (m *modelCall) countResponseInput(ctx context.Context, raw []byte) (int, er
 	attempt := 0
 	err = retryRequest(ctx, func() error {
 		attempt++
+		previous = beginPreparationRequest(ctx, attempt, previous, "input_tokens", "输入计数", payload)
 		value, response, err := counter.Count(ctx, payload)
 		count = value
-		previous = noteInputCount(ctx, attempt, previous, string(payload), scrub(response, m.apiKey), err)
+		finishPreparationRequest(ctx, previous, response, err, m.apiKey)
 		return err
 	})
-	return count, classifyRouteFailure(err, modelResult{})
+	return count, classifyRouteFailure(upstream.BeforeGeneration(err), modelResult{})
 }
 
 // 在本次选中的模型上处理容量。提前压缩只面向持续的成员工作窗口；
@@ -362,7 +364,7 @@ func (m *modelCall) compactHistory(ctx context.Context, history []ChatMessage, d
 		count = min(count, upper)
 	}
 	reserve := m.reserveMicros(count, m.maxOutputTokens)
-	stepID := beginCompact(ctx, string(compactBody))
+	stepID := beginCompact(ctx, modelTraceInput(compactBody))
 	var call usageReservation
 	settled := false
 	var actual int64
