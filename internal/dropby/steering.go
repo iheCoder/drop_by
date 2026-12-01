@@ -43,6 +43,13 @@ func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *
 		var human []model.Update
 		for _, msg := range all {
 			if msg.AuthorID == "user" {
+				// Text-only steering must not acknowledge an image it did not deliver.
+				if len(msg.Images) > 0 {
+					break
+				}
+				if msg.ReplyTo != "" && e.Store.messageHasImages(msg.ConversationID, msg.ReplyTo) {
+					break
+				}
 				human = append(human, model.Update{ID: msg.ID, Data: json.RawMessage(asJSON(msg))})
 			}
 		}

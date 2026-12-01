@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -46,7 +47,16 @@ func (m *Client) Build(messages []model.ChatMessage, cacheEnd int, defs []model.
 			input = append(input, map[string]any{"type": "function_call_output", "call_id": msg.ToolCallID, "output": msg.Content})
 			continue
 		}
-		input = append(input, map[string]any{"role": msg.Role, "content": msg.Content})
+		var content any = msg.Content
+		if msg.Role == "user" && len(msg.Images) > 0 {
+			parts := []map[string]any{{"type": "input_text", "text": msg.Content}}
+			for _, im := range msg.Images {
+				parts = append(parts, map[string]any{"type": "input_text", "text": im.Label},
+					map[string]any{"type": "input_image", "image_url": "data:" + im.MIME + ";base64," + base64.StdEncoding.EncodeToString(im.Data)})
+			}
+			content = parts
+		}
+		input = append(input, map[string]any{"role": msg.Role, "content": content})
 	}
 	// 复制要组合的映射，避免并发调用改动启动时加载的原生参数。
 	body := map[string]any{"model": m.Model, "max_output_tokens": m.MaxOutputTokens, "store": false, "include": []string{"reasoning.encrypted_content"}}
@@ -108,6 +118,10 @@ func markResponseCache(raw any, ttl string) {
 	marker := map[string]string{"mode": "explicit"}
 	if ttl != "" {
 		marker["ttl"] = ttl
+	}
+	if parts, ok := item[field].([]map[string]any); ok {
+		parts[0]["prompt_cache_breakpoint"] = marker
+		return
 	}
 	item[field] = []map[string]any{{"type": "input_text", "text": item[field], "prompt_cache_breakpoint": marker}}
 }

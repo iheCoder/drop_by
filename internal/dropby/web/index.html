@@ -10,9 +10,11 @@
   <link rel="stylesheet" href="/im.css">
   <link rel="stylesheet" href="/glass.css">
   <link rel="stylesheet" href="/usage.css">
+  <link rel="stylesheet" href="/chat-components.css">
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/chat-components.js" defer></script>
   <script src="/activity.js" defer></script>
   <script src="/im.js" defer></script>
   <script src="/usage.js" defer></script>
@@ -63,9 +65,11 @@
         <form id="composer" class="composer">
           <div id="reply-preview" class="reply-preview" hidden></div>
           <div id="mention-options" class="mention-options" hidden></div>
+          <div id="image-draft" class="image-draft" aria-label="待发送的图片" hidden></div>
+          <input type="file" id="image-file" accept="image/png,image/jpeg" multiple hidden>
           <label class="sr-only" for="message-input">写消息</label>
           <textarea id="message-input" rows="1" maxlength="8000" placeholder="说点什么…" spellcheck="false"></textarea>
-          <div class="composer-bottom"><button class="icon-button mention-trigger" type="button" id="mention-trigger" aria-label="提及一位朋友" title="提及朋友"><svg class="icon"><use href="/icons.svg#at-sign"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon"><use href="/icons.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon"><use href="/icons.svg#arrow-up"/></svg></button></div>
+          <div class="composer-bottom"><button class="icon-button mention-trigger" type="button" id="mention-trigger" aria-label="提及一位朋友" title="提及朋友"><svg class="icon"><use href="/icons.svg#at-sign"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片" title="添加图片"><svg class="icon"><use href="/icons.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon"><use href="/icons.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon"><use href="/icons.svg#arrow-up"/></svg></button></div>
         </form>
       </footer>
     </main>
@@ -85,5 +89,6 @@
   </div>
   <dialog id="crop-dialog" class="crop-dialog" aria-labelledby="crop-title"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="chat-image-viewer" aria-label="图片预览"><button type="button" id="image-viewer-close" class="icon-button" aria-label="关闭图片"><svg class="icon"><use href="/icons.svg#x"/></svg></button><img id="viewed-chat-image" alt=""></dialog>
 </body>
 </html>

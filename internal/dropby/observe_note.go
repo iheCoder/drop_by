@@ -98,7 +98,7 @@ func (m *modelCall) beginModelAttempt(ctx context.Context, input string, attempt
 	tr.Write(observe.Step{
 		ID: id, CallID: tr.Call(), ParentID: parent, RetryOf: retryOf,
 		Kind: "model", Name: m.Model, Attempt: attempt, Status: "started",
-		Input: input, Summary: m.Provider + " / " + m.Model,
+		Input: modelTraceInput([]byte(input)), Summary: m.Provider + " / " + m.Model,
 	})
 	return id
 }

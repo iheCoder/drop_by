@@ -43,10 +43,20 @@ func (m *modelCall) hardInputLimit() int {
 }
 
 func (m *modelCall) buildWindow(messages []ChatMessage, defs []ToolDefinition, jsonOutput bool, reminder float64) ([]byte, error) {
+	return m.encodeWindow(messages, defs, jsonOutput, reminder, true)
+}
+func (m *modelCall) encodeWindow(messages []ChatMessage, defs []ToolDefinition, jsonOutput bool, reminder float64, hydrate bool) ([]byte, error) {
 	ordered, boundary := memberRequestMessages(messages)
 	if reminder > 0 {
 		// 另建请求尾部，不能写入历史、缓存边界或随后要压缩的材料。
 		ordered = append(ordered[:len(ordered):len(ordered)], ChatMessage{Role: "user", Content: fmt.Sprintf("当前工作窗口已占可用输入容量的 %.1f%%。请判断现在使用 organize_context，能否为后续对话省下输入开销，或减少无关内容的干扰。", reminder)})
+	}
+	if hydrate {
+		var err error
+		ordered, err = m.Store.attachVision(ordered)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return m.backend.Build(ordered, boundary, defs, jsonOutput, m.outputSchema)
 }
@@ -60,19 +70,32 @@ func (m *modelCall) measureWindow(ctx context.Context, messages []ChatMessage, d
 		return req, fmt.Errorf("%w：上下文容量配置不足以预留本次输出", ErrContextCapacity)
 	}
 	encode := func(input []ChatMessage) ([]byte, error) { return m.buildWindow(input, defs, jsonOutput, req.reminder) }
+	estimate := func(input []ChatMessage) ([]byte, error) {
+		return m.encodeWindow(input, defs, jsonOutput, req.reminder, false)
+	}
 	var err error
 	req.raw, err = encode(messages)
 	if err != nil {
 		return req, err
 	}
+	imageCount := visionInputCount(req.raw)
 	count := func() (int, error) {
+		if imageCount > 0 && m.TokenCounting == "local" {
+			n, err := m.backend.Estimate(messages, estimate)
+			// Local mode uses a separate approximate allowance for visual tokens, never Base64 byte length.
+			return n + imageCount*2048, err
+		}
 		if m.TokenCounting == "local" {
 			return m.backend.Estimate(messages, encode)
 		}
 		return m.countResponseInput(ctx, req.raw)
 	}
 	if !exact {
-		req.tokens, err = m.backend.Estimate(messages, encode)
+		if imageCount > 0 {
+			req.tokens, err = count()
+		} else {
+			req.tokens, err = m.backend.Estimate(messages, estimate)
+		}
 		if err != nil {
 			return req, err
 		}
@@ -80,7 +103,7 @@ func (m *modelCall) measureWindow(ctx context.Context, messages []ChatMessage, d
 			return req, nil
 		}
 	}
-	if exact || m.TokenCounting != "local" {
+	if exact || (m.TokenCounting != "local" && imageCount == 0) {
 		req.tokens, err = count()
 	}
 	if err != nil {

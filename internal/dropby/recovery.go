@@ -90,8 +90,7 @@ func (s *Store) personalMessages(member string, after int64, since string) ([]Me
 	}
 	result := []Message{}
 	for _, id := range ids {
-		var m Message
-		err = s.db.QueryRow(`SELECT seq,id,conversation_id,author_id,body,created_at FROM messages WHERE id=?`, id).Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.CreatedAt)
+		m, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM messages m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=?`, id))
 		if err != nil {
 			return nil, err
 		}

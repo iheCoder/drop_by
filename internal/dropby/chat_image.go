@@ -1,0 +1,127 @@
+package dropby
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+)
+
+const maxChatImageBytes = 8 << 20
+const maxChatMessageBytes = 24 << 20
+
+type ChatImage struct {
+	Name   string `json:"name"`
+	MIME   string `json:"mime"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+type incomingChatMessage struct {
+	Body      string      `json:"body"`
+	ReplyTo   string      `json:"reply_to"`
+	Mentions  []string    `json:"mentions"`
+	Images    []ChatImage `json:"-"`
+	imageData [][]byte
+}
+
+func readIncomingChatMessage(w http.ResponseWriter, r *http.Request, msg *incomingChatMessage) bool {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data;") {
+		return readBody(w, r, msg)
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxChatMessageBytes+(128<<10))
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "无法读取附件，单条消息最多可发送 24 MB 图片"})
+		return false
+	}
+	defer r.MultipartForm.RemoveAll()
+	if err := json.Unmarshal([]byte(r.FormValue("message")), msg); err != nil {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "消息内容无效"})
+		return false
+	}
+	for _, file := range r.MultipartForm.File["images"] {
+		if file.Size > maxChatImageBytes {
+			respond(w, http.StatusBadRequest, map[string]string{"error": "单张图片最大 8 MB"})
+			return false
+		}
+		f, err := file.Open()
+		if err != nil {
+			respond(w, http.StatusBadRequest, map[string]string{"error": "无法打开图片附件"})
+			return false
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, maxChatImageBytes+1))
+		f.Close()
+		cfg, format, decodeErr := image.DecodeConfig(bytes.NewReader(raw))
+		mime := map[string]string{"png": "image/png", "jpeg": "image/jpeg"}[format]
+		// 当前看图链路只处理静态图片；保留支持的原文件，不允许 SVG 或 HTML 伪装成附件。
+		if err != nil || decodeErr != nil || len(raw) > maxChatImageBytes || mime == "" || cfg.Width <= 0 || cfg.Height <= 0 {
+			respond(w, http.StatusBadRequest, map[string]string{"error": "请上传最多 8 MB 的 PNG 或 JPEG 图片"})
+			return false
+		}
+		msg.Images = append(msg.Images, ChatImage{filepath.Base(file.Filename), mime, cfg.Width, cfg.Height})
+		msg.imageData = append(msg.imageData, raw)
+	}
+	return true
+}
+
+func insertChatImages(tx *sql.Tx, m Message) error {
+	if len(m.Images) != len(m.imageData) {
+		return fmt.Errorf("图片附件数据不完整")
+	}
+	for i, im := range m.Images {
+		if _, err := tx.Exec(`INSERT INTO message_images(message_id,position,name,mime,width,height,data) VALUES(?,?,?,?,?,?,?)`, m.ID, i, im.Name, im.MIME, im.Width, im.Height, m.imageData[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *API) messageImage(w http.ResponseWriter, r *http.Request) {
+	var mime string
+	var data []byte
+	err := a.engine.Store.db.QueryRow(`SELECT i.mime,i.data FROM message_images i JOIN messages m ON m.id=i.message_id WHERE m.conversation_id=? AND m.id=? AND i.position=?`, r.PathValue("id"), r.PathValue("message"), r.PathValue("position")).Scan(&mime, &data)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(data)
+}
+
+func (s *Store) chatImageData(message Message) ([][]byte, error) {
+	rows, err := s.db.Query(`SELECT i.data FROM message_images i JOIN messages m ON m.id=i.message_id WHERE m.id=? AND m.conversation_id=? ORDER BY i.position`, message.ID, message.ConversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var data [][]byte
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		data = append(data, raw)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(data) != len(message.Images) {
+		return nil, fmt.Errorf("图片附件与消息记录不一致")
+	}
+	return data, nil
+}
+
+func (s *Store) messageHasImages(room, id string) bool {
+	var exists bool
+	_ = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM message_images i JOIN messages m ON m.id=i.message_id WHERE m.conversation_id=? AND m.id=?)`, room, id).Scan(&exists)
+	return exists
+}

@@ -50,6 +50,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/activity/{work}", a.activityRecord)
 	mux.HandleFunc("PATCH /api/conversations/{id}/coordinator", a.coordinator)
 	mux.HandleFunc("POST /api/conversations/{id}/messages", a.sendMessage)
+	mux.HandleFunc("GET /api/conversations/{id}/messages/{message}/images/{position}", a.messageImage)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/reaction", a.messageReaction)
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
@@ -84,13 +85,17 @@ func localOnly(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if r.Method != "GET" && r.Method != "HEAD" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		contentType := r.Header.Get("Content-Type")
+		roomPath, isRoom := strings.CutPrefix(r.URL.Path, "/api/conversations/")
+		parts := strings.Split(roomPath, "/")
+		imageUpload := r.Method == "POST" && isRoom && len(parts) == 2 && parts[0] != "" && parts[1] == "messages" && strings.HasPrefix(contentType, "multipart/form-data;")
+		if r.Method != "GET" && r.Method != "HEAD" && !strings.HasPrefix(contentType, "application/json") && !imageUpload {
 			http.Error(w, "需要 JSON 请求", http.StatusUnsupportedMediaType)
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
@@ -590,17 +595,13 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		respond(w, 404, map[string]string{"error": "聊天不存在"})
 		return
 	}
-	var in struct {
-		Body     string   `json:"body"`
-		ReplyTo  string   `json:"reply_to"`
-		Mentions []string `json:"mentions"`
-	}
-	if !readBody(w, r, &in) {
+	var in incomingChatMessage
+	if !readIncomingChatMessage(w, r, &in) {
 		return
 	}
 	in.Body = strings.TrimSpace(in.Body)
-	if in.Body == "" || len([]rune(in.Body)) > 8000 {
-		respond(w, 400, map[string]string{"error": "消息需要 1 到 8000 个字"})
+	if (in.Body == "" && len(in.Images) == 0) || len([]rune(in.Body)) > 8000 {
+		respond(w, 400, map[string]string{"error": "请输入消息或添加图片，正文最多 8000 字"})
 		return
 	}
 	for _, id := range in.Mentions {
@@ -609,7 +610,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now()}
+	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, imageData: in.imageData}
 	if err = a.engine.Submit(m); err != nil {
 		a.fail(w, err)
 		return

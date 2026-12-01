@@ -91,7 +91,16 @@ func (m *Client) history(messages []model.ChatMessage) ([]any, []json.RawMessage
 			flushResults()
 			appendText("user", "先前的工具结果（"+msg.ToolCallID+"）："+msg.Content)
 		case "user":
-			appendText("user", msg.Content)
+			if len(msg.Images) == 0 {
+				appendText("user", msg.Content)
+			} else {
+				parts := []json.RawMessage{textPart(msg.Content)}
+				for _, im := range msg.Images {
+					part, _ := json.Marshal(map[string]any{"inlineData": map[string]any{"mimeType": im.MIME, "data": im.Data}})
+					parts = append(parts, textPart(im.Label), part)
+				}
+				turns = append(turns, content{Role: "user", Parts: parts})
+			}
 			for _, text := range model.LegacyUserText(msg.ResponseItems) {
 				appendText("user", text)
 			}

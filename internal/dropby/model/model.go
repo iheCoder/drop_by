@@ -12,7 +12,13 @@ import (
 // ErrInputTooLarge 表示生成服务明确拒绝了请求的输入容量。
 var ErrInputTooLarge = errors.New("供应商输入容量超限")
 
+type InputImage struct {
+	Label, MIME string
+	Data        []byte
+}
+
 type ChatMessage struct {
+	Images          []InputImage      `json:"-"`
 	ResponseItems   []json.RawMessage `json:"response_items,omitempty"` // 原生项目仅由相容的模型接入复用。
 	NativeSource    string            `json:"native_source,omitempty"`
 	OutputTokens    int               `json:"output_tokens,omitempty"` // 服务商报告的输出量；加密推理不能按 Base64 字节当作输入 token。
