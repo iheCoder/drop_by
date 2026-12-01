@@ -20,6 +20,8 @@ type InputImage struct {
 type ChatMessage struct {
 	Images          []InputImage      `json:"-"`
 	ResponseItems   []json.RawMessage `json:"response_items,omitempty"` // 原生项目仅由相容的模型接入复用。
+	ToolChange      *ToolChange       `json:"tool_change,omitempty"`    // 本地记录声明发生的位置，不作为聊天正文发送。
+	LoadedTools     []string          `json:"loaded_tools,omitempty"`   // 原生发现结果的索引；重建窗口时只恢复实际展开过的能力。
 	NativeSource    string            `json:"native_source,omitempty"`
 	OutputTokens    int               `json:"output_tokens,omitempty"` // 服务商报告的输出量；加密推理不能按 Base64 字节当作输入 token。
 	Role            string            `json:"role"`
@@ -28,6 +30,12 @@ type ChatMessage struct {
 	ToolCallID      string            `json:"tool_call_id,omitempty"`
 	PendingDelivery bool              `json:"pending_delivery,omitempty"` // 已进入断点、尚未交给正常生成的原话或工具回执。
 }
+
+// 声明在模型输入里有确定的位置，但本身并不是一段新的聊天或一次工具执行。
+func (m ChatMessage) IsToolDeclaration() bool {
+	return m.ToolChange != nil || (m.Role == "developer" && len(m.LoadedTools) > 0)
+}
+
 type ToolCall struct {
 	// 供应商省略可选 ID 时，ID 仅用于本地执行与断点恢复；原生回执应省略它。
 	// 老记录没有此标记，继续原样回传其已有的供应商 ID。
@@ -42,6 +50,24 @@ type ToolCall struct {
 type ToolDefinition struct {
 	Type     string       `json:"type"`
 	Function ToolFunction `json:"function"`
+	// 支持原生发现的接入点只先展示分组简介，其他接入点仍可直接声明完整函数。
+	Discovery *ToolGroup `json:"-"`
+}
+type ToolGroup struct{ Name, Description string }
+
+// 第一次记录可直接调用的函数，此后只记录增改和撤回。随现有窗口、断点一起保存，
+// 因而重试时能把原生追加放回同一位置，也不必每次在库里保存一份完整目录。
+type ToolChange struct {
+	Initial bool           `json:"initial,omitempty"`
+	Added   []DeclaredTool `json:"added,omitempty"`
+	Removed []string       `json:"removed,omitempty"`
+	// 待发现目录只存有变化的版本摘要。空值表示已撤回，未展开的参数不会借此进入模型输入。
+	Deferred map[string]string `json:"deferred,omitempty"`
+}
+
+type DeclaredTool struct {
+	Name       string          `json:"name"`
+	Definition json.RawMessage `json:"definition"` // 此次实际声明的快照，后续修改参数不会改写旧版。
 }
 type ToolFunction struct {
 	Name        string `json:"name"`
@@ -139,6 +165,10 @@ type InputCounter interface {
 type CompactionSession interface {
 	CompactBody([]byte) ([]byte, error)
 	Compact(context.Context, []byte) (Result, error)
+}
+
+type ToolHistorySession interface {
+	PrepareToolHistory([]ChatMessage, []ToolDefinition) ([]ChatMessage, error)
 }
 
 // 插话和长缓存取决于接入点。只有支持这些能力的会话才实现相应的接口。

@@ -24,6 +24,7 @@ func (m *HTTPModel) newModelCall(route modelRoute) (*modelCall, error) {
 			APIKey: route.apiKey, Model: route.Model,
 			Options: route.Options, MaxOutputTokens: route.maxOutputTokens, Price: price,
 			CacheBreakpoints: route.cacheEnabled(), AllowLegacyHistory: route.Provider == defaultModelProvider,
+			ToolDiscovery: route.toolDiscoveryEnabled(),
 		}
 		return &modelCall{HTTPModel: m, modelRoute: route, backend: backend, reserveMicros: price.ReserveMicros}, nil
 	case gemini.Protocol:

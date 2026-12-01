@@ -43,6 +43,8 @@ models:
       # 由接入点的实际能力决定。复制此条目连接其他 Responses 服务时可分别关闭。
       mid_turn_steering: true
       cache_breakpoints: true
+      # 官方地址默认启用原生工具发现和追加；其他 Responses 接入点可按实际支持开启。
+      # tool_discovery: true
 
     # 可选接入点。同一协议可用 Google 直连或支持 Gemini 原生 API 的中转站。
     # Gemini:

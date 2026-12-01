@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"drop_by/internal/dropby/model"
 )
 
 type Toolbox struct {
@@ -32,6 +34,19 @@ func definition(name, desc string, properties map[string]any, required ...string
 	return ToolDefinition{Type: "function", Function: ToolFunction{Name: name, Description: desc, Parameters: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}}}
 }
 func textField(desc string) any { return map[string]string{"type": "string", "description": desc} }
+
+// 简介只用来发现能力。分组按这位成员实际拥有的函数组成，例如研究暂停时
+// “后续工作”仍可介绍取消安排，但不会宣称此时能安排新的研究。
+var deferredMemberTools = map[string]*model.ToolGroup{
+	"apply_instruction":    {Name: "member_settings", Description: "落实真人对人物、群聊开关、工作和分工的明确要求"},
+	"set_wakeup_rhythm":    {Name: "member_settings", Description: "调整长期自主活动的作息"},
+	"schedule_followup":    {Name: "future_work", Description: "预约稍后回访"},
+	"schedule_exploration": {Name: "future_work", Description: "安排后台研究或制作"},
+	"cancel_work":          {Name: "future_work", Description: "取消自己的工作安排"},
+	"ask_question":         {Name: "chat_extras", Description: "发可自由作答的选择题"},
+	"chat_card":            {Name: "chat_extras", Description: "发起或参与投票、接龙、猜谜揭晓等互动卡片"},
+	"save_artifact":        {Name: "saved_works", Description: "保存或修改可打开的 Markdown 或 HTML 作品"},
+}
 
 func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition {
 	defs := []ToolDefinition{instructionDefinition(), wakeRhythmDefinition(),
@@ -112,9 +127,13 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}
 	}
 	defs = append(defs, definition("read_conversation", "查看自己所在聊天的信息和最近消息。", map[string]any{"conversation_id": textField("conversations 中的聊天 ID")}, "conversation_id"))
+	scene := actionScene(c.Kind == "personal", w.Kind)
 	for i := range defs {
 		props := defs[i].Function.Parameters.(map[string]any)["properties"].(map[string]any)
 		name := defs[i].Function.Name
+		if name != "save_artifact" || scene == sceneChat {
+			defs[i].Discovery = deferredMemberTools[name]
+		}
 		if name == "read_work" || name == "read_tool_result" || name == "remember" || name == "ask_question" {
 			props["conversation_id"] = textField("可选，自己参与的聊天 ID；省略使用当前场景")
 		}

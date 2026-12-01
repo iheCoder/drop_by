@@ -254,7 +254,7 @@ func TestReplyPoolActualRequestsAndSettlement(t *testing.T) {
 }
 
 func TestPoolFallbackAcrossProtocolsKeepsToolReceipt(t *testing.T) {
-	// 顺序池先由 Responses 调一次工具，第二步被明确拒绝后才转到 Gemini。
+	// 顺序池先由 Responses 找到互动卡片并读取群聊，第二步被明确拒绝后才转到 Gemini。
 	// 用测光的只读接口回看三次请求，同一个工具回执应在新协议里可见而且只执行过一次。
 	s, room, member := fixture(t)
 	var openCalls, geminiCalls atomic.Int32
@@ -262,7 +262,7 @@ func TestPoolFallbackAcrossProtocolsKeepsToolReceipt(t *testing.T) {
 		switch r.URL.Path {
 		case "/responses":
 			if openCalls.Add(1) == 1 {
-				fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"read-once","name":"read_conversation","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, asJSON(map[string]string{"conversation_id": room.ID}))
+				fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server"},{"type":"tool_search_output","id":"hosted-discovery","execution":"server","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","call_id":"read-once","name":"read_conversation","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, asJSON(map[string]string{"conversation_id": room.ID}))
 			} else {
 				w.WriteHeader(429)
 				io.WriteString(w, `{"error":{"code":"rate_limit_exceeded"}}`)
@@ -272,6 +272,9 @@ func TestPoolFallbackAcrossProtocolsKeepsToolReceipt(t *testing.T) {
 			body, err := io.ReadAll(r.Body)
 			if err != nil || r.Header.Get("x-goog-api-key") != "fake-native" || !strings.Contains(string(body), "先前的工具结果（read-once）") || !strings.Contains(string(body), `"maxOutputTokens":512`) {
 				t.Error("跨协议的回执或原生参数丢失", err)
+			}
+			if strings.Contains(string(body), "hosted-discovery") || strings.Contains(string(body), "tool_search") || !strings.Contains(string(body), `"name":"chat_card"`) {
+				t.Error("切换供应商后，工具没有按 Gemini 原生目录重建")
 			}
 			io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"{}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":10,"totalTokenCount":110}}`)
 		default:
@@ -283,7 +286,7 @@ func TestPoolFallbackAcrossProtocolsKeepsToolReceipt(t *testing.T) {
 	raw := fmt.Sprintf(`
 models:
   providers:
-    first: {protocol: openai_responses, base_url: %s, api_key: fake-first}
+    first: {protocol: openai_responses, base_url: %s, api_key: fake-first, tool_discovery: true}
     backup: {protocol: gemini_generate_content, base_url: %s, api_key: fake-native}
   scenes:
     chat:

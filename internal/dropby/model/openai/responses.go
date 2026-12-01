@@ -24,6 +24,7 @@ type Client struct {
 	MaxOutputTokens                  int
 	CacheBreakpoints                 bool
 	AllowLegacyHistory               bool
+	ToolDiscovery                    bool
 	cache                            *cacheRequest
 }
 
@@ -31,12 +32,27 @@ type Client struct {
 // store=false + 加密推理项目让服务不依赖供应商保存会话；原始推理不显示给用户。
 func (m *Client) Build(messages []model.ChatMessage, cacheEnd int, defs []model.ToolDefinition, jsonOutput bool, schema *model.OutputSchema) ([]byte, error) {
 	messages = m.responsesHistory(messages, &cacheEnd)
+	tools := m.layoutTools(messages, defs)
 	input := []any{}
 	shortEnd := -1
 	for i, msg := range messages {
+		if msg.IsToolDeclaration() {
+			if additions := tools.additions[i]; len(additions) > 0 {
+				input = append(input, map[string]any{"type": "additional_tools", "role": "developer", "tools": additions})
+			}
+			if len(msg.ResponseItems) == 0 {
+				continue
+			}
+		}
 		if len(msg.ResponseItems) > 0 {
 			for _, item := range msg.ResponseItems {
-				input = append(input, item)
+				replay, err := tools.replayItem(item, m.ToolDiscovery, i)
+				if err != nil {
+					return nil, err
+				}
+				if replay != nil {
+					input = append(input, replay)
+				}
 			}
 			continue
 		}
@@ -64,12 +80,8 @@ func (m *Client) Build(messages []model.ChatMessage, cacheEnd int, defs []model.
 	if include, ok := m.Options["include"].([]any); ok && !slices.Contains(include, "reasoning.encrypted_content") {
 		body["include"] = append(slices.Clone(include), "reasoning.encrypted_content")
 	}
-	if len(defs) > 0 {
-		tools := []any{}
-		for _, d := range defs {
-			tools = append(tools, map[string]any{"type": "function", "name": d.Function.Name, "description": d.Function.Description, "parameters": d.Function.Parameters, "strict": false})
-		}
-		body["tools"] = tools
+	if len(tools.top) > 0 {
+		body["tools"] = tools.top
 	}
 	if jsonOutput {
 		format := map[string]any{"type": "json_object"}
@@ -168,6 +180,7 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 			Type, Name, Arguments, Phase string
 			CallID                       string `json:"call_id"`
 			Content                      []struct{ Type, Text string }
+			Tools                        []json.RawMessage
 		}
 		if err = json.Unmarshal(rawItem, &item); err != nil {
 			result.DecodeError = fmt.Errorf("模型输出项目解析失败：%w", err)
@@ -194,6 +207,19 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 			call.Function.Name = item.Name
 			call.Function.Arguments = item.Arguments
 			msg.ToolCalls = append(msg.ToolCalls, call)
+		case "tool_search_output":
+			// 托管搜索已在服务端完成，不能交给本地执行。原始项目完整保存，
+			// 另记实际展开的函数名，独立压缩或成员整理后据此恢复。
+			_, _, err = selectFunctions(item.Tools, "", func(_, name string) bool {
+				if !slices.Contains(msg.LoadedTools, name) {
+					msg.LoadedTools = append(msg.LoadedTools, name)
+				}
+				return true
+			})
+			if err != nil {
+				result.DecodeError = err
+				return result, nil
+			}
 		}
 	}
 	msg.Content = unphasedText

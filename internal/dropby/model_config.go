@@ -58,6 +58,7 @@ type modelProvider struct {
 	TokenCounting    string  `yaml:"token_counting"`
 	MidTurnSteering  *bool   `yaml:"mid_turn_steering"`
 	CacheBreakpoints *bool   `yaml:"cache_breakpoints"`
+	ToolDiscovery    *bool   `yaml:"tool_discovery"`
 	apiKey           string
 }
 
@@ -97,6 +98,17 @@ func (cfg modelConfig) ready(scene modelScene) bool {
 
 func (p modelProvider) steeringEnabled() bool { return p.MidTurnSteering != nil && *p.MidTurnSteering }
 func (p modelProvider) cacheEnabled() bool    { return p.CacheBreakpoints != nil && *p.CacheBreakpoints }
+
+// 官方 Responses 支持托管搜索和按位置追加。兼容网关可以在验证原生支持后单独开启。
+func (p modelProvider) toolDiscoveryEnabled() bool {
+	if p.Protocol != responsesProtocol {
+		return false
+	}
+	if p.ToolDiscovery != nil {
+		return *p.ToolDiscovery
+	}
+	return p.BaseURL == "https://api.openai.com/v1"
+}
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 

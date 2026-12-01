@@ -39,7 +39,7 @@ func testConfig() Config {
 	enabled := true
 	models := modelConfig{
 		Providers: map[string]modelProvider{
-			"OpenAI": {Protocol: responsesProtocol, BaseURL: "http://localhost", apiKey: "test-only", CacheBreakpoints: &enabled},
+			"OpenAI": {Protocol: responsesProtocol, BaseURL: "http://localhost", apiKey: "test-only", CacheBreakpoints: &enabled, ToolDiscovery: &enabled},
 		},
 		Scenes: make(map[modelScene]modelSettings),
 	}

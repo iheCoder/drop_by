@@ -236,6 +236,10 @@ func completedHistory(history []ChatMessage) []ChatMessage {
 	for _, item := range history {
 		var outcome map[string]json.RawMessage
 		if item.Role == "assistant" && len(item.ToolCalls) == 0 && json.Unmarshal([]byte(item.Content), &outcome) == nil && outcome["outcome"] != nil {
+			if len(item.LoadedTools) > 0 {
+				// 最终决定可以退出窗口；同一次响应里已发现的能力仍可直接使用。
+				result = append(result, ChatMessage{Role: "developer", NativeSource: item.NativeSource, LoadedTools: item.LoadedTools})
+			}
 			continue
 		}
 		if cause, originals := splitActionCause(item, known); cause != nil {
@@ -245,6 +249,54 @@ func completedHistory(history []ChatMessage) []ChatMessage {
 		result = append(result, item)
 	}
 	return distinctMessageSources(result)
+}
+
+// 新窗口没有供应商的搜索记录。按原接入点归集实际发现，跳过现有窗口仍携带
+// 的项目和已经撤回的能力。Gemini 继续使用自己的完整声明，不消费这些开发者记录。
+func restoreDiscoveredTools(history, retained []ChatMessage, defs []ToolDefinition) []ChatMessage {
+	available := map[string]bool{}
+	for _, def := range defs {
+		if def.Discovery != nil {
+			available[def.Function.Name] = true
+		}
+	}
+	type key struct{ source, name string }
+	seen := map[key]bool{}
+	skipWithdrawn := func(msg ChatMessage) {
+		if msg.ToolChange != nil {
+			for name, version := range msg.ToolChange.Deferred {
+				if version == "" {
+					seen[key{msg.NativeSource, name}] = true
+				}
+			}
+		}
+	}
+	for _, msg := range retained {
+		skipWithdrawn(msg)
+		for _, name := range msg.LoadedTools {
+			seen[key{msg.NativeSource, name}] = true
+		}
+	}
+	var result []ChatMessage
+	sourceIndex := map[string]int{}
+	for _, msg := range slices.Backward(history) {
+		for _, name := range msg.LoadedTools {
+			id := key{msg.NativeSource, name}
+			if seen[id] || !available[name] {
+				continue
+			}
+			seen[id] = true
+			i, ok := sourceIndex[msg.NativeSource]
+			if !ok {
+				i = len(result)
+				sourceIndex[msg.NativeSource] = i
+				result = append(result, ChatMessage{Role: "developer", NativeSource: msg.NativeSource})
+			}
+			result[i].LoadedTools = append(result[i].LoadedTools, name)
+		}
+		skipWithdrawn(msg)
+	}
+	return result
 }
 
 // 任务说明只在行动期间有效，其中的触发原话和引用则与普通聊天一样续接。

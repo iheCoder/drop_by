@@ -47,6 +47,13 @@ func (m *modelCall) countResponseInput(ctx context.Context, raw []byte) (int, er
 // 其他一次性请求继续使用已有的硬上限恢复，非原生接入点沿用来源回读。
 func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, defs []ToolDefinition, jsonOutput bool) (windowRequest, error) {
 	measure := func(window []ChatMessage, exact bool) (windowRequest, error) {
+		if loader, ok := m.backend.(model.ToolHistorySession); ok {
+			var err error
+			window, err = loader.PrepareToolHistory(window, defs)
+			if err != nil {
+				return windowRequest{}, err
+			}
+		}
 		return m.measureWindow(ctx, window, defs, jsonOutput, exact)
 	}
 	pending := m.pressure != nil && m.pressure.PendingBefore > 0
@@ -55,6 +62,7 @@ func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, d
 	if err != nil {
 		return full, err
 	}
+	messages = full.messages
 	limit := m.hardInputLimit()
 	// 上次压缩的原生候选若还超硬限，先走分段回读，再以选定的完整请求结算。
 	if !pending || full.tokens <= limit {
@@ -144,11 +152,13 @@ func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, d
 				return before, err
 			}
 		}
-		item, err := m.compactHistory(ctx, material, before.tokens)
+		item, err := m.compactHistory(ctx, material, defs, before.tokens)
 		if err != nil {
 			return windowRequest{}, err
 		}
-		window := slices.Concat(core, []ChatMessage{item}, next)
+		// 独立压缩返回的摘要不恢复工具。直接能力由新窗口声明，按需能力
+		// 只恢复刚被压走且当前仍可用的那些；还在待交付批次中的发现照常回放。
+		window := slices.Concat(core, []ChatMessage{item}, restoreDiscoveredTools(material, next, defs), next)
 		// 原生调用已经完成。成员断点先保存返回值与待核对标志；若计数请求
 		// 失败，恢复只补做计数。核对结果和连续次数由 observeWindow 同时提交。
 		if m.pressure != nil {
@@ -242,6 +252,10 @@ func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, d
 // 只比较送入原生压缩的已读材料。时间、最新现场或待交付项的变化不值得
 // 为同一份历史再调用一次；新读过的聊天或工具结果自然形成不同指纹。
 func historyFingerprint(history []ChatMessage) string {
+	// 恢复声明会从“待补回的名字”变为原生定义，同一份已读材料不应为此再次付费压缩。
+	if slices.ContainsFunc(history, ChatMessage.IsToolDeclaration) {
+		history = slices.DeleteFunc(slices.Clone(history), ChatMessage.IsToolDeclaration)
+	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(asJSON(history))))
 }
 
@@ -252,6 +266,9 @@ func splitCompactionWindow(messages []ChatMessage) (core, history, next []ChatMe
 	var live, transcript []ChatMessage
 	for _, item := range messages {
 		switch {
+		case item.IsToolDeclaration():
+			// 声明属于它原先出现的位置，不是应挪到人格前缀的开发者指令。
+			transcript = append(transcript, item)
 		case item.Role == "system" || item.Role == "developer":
 			core = append(core, item)
 		case item.Role == "user" && len(item.ResponseItems) == 0 && strings.HasPrefix(item.Content, organizedContextPrefix):
@@ -276,6 +293,11 @@ func splitCompactionWindow(messages []ChatMessage) (core, history, next []ChatMe
 		}
 	}
 	history, goal := retainActionSource(transcript[:boundary], live)
+	// 只有本地声明时没有可供摘要的对话。继续保留原来的位置，尤其是首次
+	// 生成前容量已满时，不为一个空的聊天窗口调用独立压缩接口。
+	if !slices.ContainsFunc(history, func(m ChatMessage) bool { return !m.IsToolDeclaration() }) {
+		return core, nil, slices.Concat(history, goal, transcript[boundary:], live)
+	}
 	return core, history, slices.Concat(goal, transcript[boundary:], live)
 }
 
@@ -319,23 +341,24 @@ func retainActionSource(history, live []ChatMessage) ([]ChatMessage, []ChatMessa
 
 // 原生压缩只接收历史，使用供应商默认的推理续接。应用拥有的最新现场留在
 // 外面，原生返回项按原顺序整体回传，包括供应商保留的用户消息。
-func (m *modelCall) compactHistory(ctx context.Context, history []ChatMessage, count int) (msg ChatMessage, err error) {
-	encoded, err := m.responseBody(history, nil, false)
-	if err != nil {
-		return ChatMessage{}, err
-	}
+func (m *modelCall) compactHistory(ctx context.Context, history []ChatMessage, defs []ToolDefinition, count int) (msg ChatMessage, err error) {
 	compactor, ok := m.backend.(model.CompactionSession)
 	if !ok {
 		return ChatMessage{}, fmt.Errorf("%w：当前接入点未提供原生压缩", ErrContextCapacity)
 	}
-	compactBody, err := compactor.CompactBody(encoded)
+	encode := func(input []ChatMessage) ([]byte, error) {
+		raw, err := m.responseBody(input, defs, false)
+		if err != nil {
+			return nil, err
+		}
+		return compactor.CompactBody(raw)
+	}
+	compactBody, err := encode(history)
 	if err != nil {
 		return ChatMessage{}, err
 	}
 	// 预留只针对发给压缩的旧输入。
-	if upper, err := m.backend.Estimate(history, func(input []ChatMessage) ([]byte, error) {
-		return m.responseBody(input, nil, false)
-	}); err == nil {
+	if upper, err := m.backend.Estimate(history, encode); err == nil {
 		count = min(count, upper)
 	}
 	reserve := m.reserveMicros(count, m.maxOutputTokens)

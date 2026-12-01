@@ -878,7 +878,6 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				currentSystem = memberSystem(m, instruction)
 				messages[0] = currentSystem
 				updateAfterTools = currentInput.Content
-				defs = e.Tools.Definitions(m, c, w)
 			}
 			if call.Function.Name == personalFocusTool {
 				focusCalled = true
@@ -898,6 +897,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				}
 			}
 		}
+		// 落实指令、取消工作或结束职责都可能改变下一步可用的能力。
+		// 等整批回执配对完，再按现有权限重新声明。
+		defs = e.Tools.Definitions(m, c, w)
 		// 重放旧调用只复用回执。下一次模型请求和整理后的便笺窗口都以库里本人的最新关注为准。
 		if focusCalled {
 			focus, err := e.Store.personalActivity(m.ID)
@@ -959,6 +961,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			if chatAction.Content != "" {
 				messages = append(messages, chatAction)
 			}
+			messages = append(messages, restoreDiscoveredTools(deliveredBeforeOrganization, nil, defs)...)
 		}
 
 		if updateAfterTools != "" {
