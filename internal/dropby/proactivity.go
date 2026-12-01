@@ -52,6 +52,8 @@ func (s *Store) initProactivity() error {
 	for _, col := range []struct{ table, name, definition string }{
 		{"work", "root_id", "TEXT NOT NULL DEFAULT ''"},
 		{"work", "autonomous", "INTEGER NOT NULL DEFAULT 0"},
+		{"work", "context_sources", "TEXT NOT NULL DEFAULT '[]'"},
+		{"work", "original_source_id", "TEXT"}, // NULL 表示这项工作还没有被改约过。
 		{"conversations", "idle_rounds", "INTEGER NOT NULL DEFAULT 0"},
 		{"usage", "autonomous_cost_micros", "INTEGER NOT NULL DEFAULT 0"},
 		{"usage", "unsettled_micros", "INTEGER NOT NULL DEFAULT 0"},
@@ -126,7 +128,7 @@ func (s *Store) ScheduleExploration() error {
 }
 
 // 明确的后续只预约一次重新考虑的机会，不预约必须发送的消息。
-func (s *Store) ScheduleFollowup(c Conversation, m Member, source Work, instruction, reason string, due time.Time) (any, error) {
+func (s *Store) ScheduleFollowup(c Conversation, m Member, source Work, instruction, reason string, due time.Time, materials ...workSourceRef) (any, error) {
 	if c.ResearchPaused {
 		return nil, fmt.Errorf("自主后续已暂停")
 	}
@@ -134,6 +136,7 @@ func (s *Store) ScheduleFollowup(c Conversation, m Member, source Work, instruct
 		return nil, fmt.Errorf("后续需要具体关注和实际来由")
 	}
 	w := Work{ID: s.ids.New("work"), ParentID: source.ID, RootID: rootOf(source), ConversationID: c.ID, MemberID: m.ID, Kind: "revisit", Autonomous: autonomousWork(source), Instruction: instruction, Reason: reason, SourceID: source.SourceID, Status: "pending", DueAt: due.UnixMilli(), CreatedAt: now()}
+	w.ContextSources = materials
 	err := s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		// 不同调用可以预约不同观察时点；同一次调用恢复由工具入口保护。
 		return insertWork(tx, w)

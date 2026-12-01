@@ -18,6 +18,8 @@ func (s *Store) initMemories() error {
 CREATE TABLE IF NOT EXISTS memory_versions(
  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  revision INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(memory_id,revision));
+CREATE TABLE IF NOT EXISTS exploration_memory_picks(
+ pick INTEGER PRIMARY KEY AUTOINCREMENT, memory_id TEXT NOT NULL UNIQUE REFERENCES memories(id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(member_id,conversation_id);`)
 	return err
 }
@@ -136,12 +138,13 @@ func (s *Store) readMemory(member, room, id string, revision *int, includeBodies
 }
 
 type memoryWrite struct {
-	ID         string    `json:"id"`
-	Revision   *int      `json:"revision"`
-	Scope      string    `json:"scope"`
-	Body       string    `json:"body"`
-	SubjectIDs *[]string `json:"subject_ids"`
-	SourceIDs  []string  `json:"source_ids"`
+	ID              string    `json:"id"`
+	Revision        *int      `json:"revision"`
+	Scope           string    `json:"scope"`
+	Body            string    `json:"body"`
+	SubjectIDs      *[]string `json:"subject_ids"`
+	SourceIDs       []string  `json:"source_ids"`
+	NextExploration *bool     `json:"next_exploration"`
 }
 
 func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work, args memoryWrite) (any, error) {
@@ -225,6 +228,12 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO memory_versions VALUES(?,?,?)`, next.ID, next.Revision, asJSON(next))
+		if err == nil && args.NextExploration != nil {
+			if *args.NextExploration {
+				return selectExplorationMemory(tx, m.ID, next.ID)
+			}
+			_, err = tx.Exec(`DELETE FROM exploration_memory_picks WHERE memory_id=?`, next.ID)
+		}
 		return err
 	})
 	if err != nil {

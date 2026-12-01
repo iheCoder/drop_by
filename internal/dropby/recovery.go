@@ -66,35 +66,3 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 	presentRecallBatch(last.ToolCalls, messages[start:])
 	return messages, nil
 }
-
-// 个人行动没有默认房间，但仍能收到自己参与聊天的新话；只取本次行动开始后
-// 或已经实际读到的位置之后的消息，旧历史继续按需检索。
-func (s *Store) personalMessages(member string, after int64, since string) ([]Message, error) {
-	rows, err := s.db.Query(`SELECT id FROM messages WHERE seq>? AND (?<>0 OR created_at>=?) AND conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?) ORDER BY seq`, after, after, since, member)
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	result := []Message{}
-	for _, id := range ids {
-		m, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM messages m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=?`, id))
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, m)
-	}
-	return result, nil
-}

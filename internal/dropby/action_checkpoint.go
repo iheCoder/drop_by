@@ -17,14 +17,15 @@ type actionCheckpoint struct {
 	ProfileRevision int
 	Seen            int64
 	Messages        []ChatMessage
+	MemoryPicks     []int64 // 首次响应落盘前仍待交付的选择；不传给模型。
 	RouteOrder      []string
 	Pressure        windowPressure
 }
 
 func (s *Store) loadAction(work, member string) (actionCheckpoint, error) {
 	var cp actionCheckpoint
-	var raw, routes, pressure string
-	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw, &routes, &pressure)
+	var raw, routes, pressure, picks string
+	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure,memory_picks FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw, &routes, &pressure, &picks)
 	if err != nil {
 		return cp, err
 	}
@@ -32,6 +33,9 @@ func (s *Store) loadAction(work, member string) (actionCheckpoint, error) {
 		return cp, err
 	}
 	if err = json.Unmarshal([]byte(routes), &cp.RouteOrder); err != nil {
+		return cp, err
+	}
+	if err = json.Unmarshal([]byte(picks), &cp.MemoryPicks); err != nil {
 		return cp, err
 	}
 	err = json.Unmarshal([]byte(raw), &cp.Messages)
@@ -62,19 +66,30 @@ func (s *Store) saveAction(cp actionCheckpoint) error {
 }
 
 func (cp actionCheckpoint) write(exec func(string, ...any) (sql.Result, error)) error {
-	_, err := exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages,route_order=excluded.route_order,window_pressure=excluded.window_pressure", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages), asJSON(cp.RouteOrder), asJSON(cp.Pressure))
+	_, err := exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure,memory_picks) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages,route_order=excluded.route_order,window_pressure=excluded.window_pressure,memory_picks=excluded.memory_picks", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages), asJSON(cp.RouteOrder), asJSON(cp.Pressure), asJSON(cp.MemoryPicks))
 	return err
 }
 
 // 同一成员的未完行动可能交错。提醒和连续次数属于会话，不能等行动
 // 成功才发布，否则报错后的另一项新工作会从旧次数重新开始。
-func (s *Store) saveWindowAction(cp actionCheckpoint, room string, previous *windowPressure) error {
-	if cp.WorkID == "" || (cp.Pressure.Consecutive == previous.Consecutive && cp.Pressure.LastReminder == previous.LastReminder) {
+func (s *Store) saveWindowAction(cp actionCheckpoint, room string, previous *windowPressure, delivered ...int64) error {
+	pressureChanged := cp.Pressure.Consecutive != previous.Consecutive || cp.Pressure.LastReminder != previous.LastReminder
+	if cp.WorkID == "" || (!pressureChanged && len(delivered) == 0) {
 		return s.saveAction(cp)
 	}
 	err := s.Guard("", 0, func(tx *sql.Tx) error {
 		if err := cp.write(tx.Exec); err != nil {
 			return err
+		}
+		// 首次成功响应与交付确认在同一事务。失败、让位、重启都不会吞掉记忆；
+		// 重新选择同一笔记有新的 pick，不会被较早的确认误删。
+		if len(delivered) > 0 {
+			if _, err := tx.Exec(`DELETE FROM exploration_memory_picks WHERE pick IN (SELECT value FROM json_each(?))`, asJSON(delivered)); err != nil {
+				return err
+			}
+		}
+		if !pressureChanged {
+			return nil
 		}
 		// 尚无已完成窗口时只创建空记录。这里不能抢先发布未完行动的正文。
 		_, err := tx.Exec(`INSERT INTO working_contexts(conversation_id,member_id,seen,messages,window_pressure)
@@ -112,6 +127,7 @@ func (s *Store) initWindowColumns() error {
 	for _, col := range []struct{ table, name, fallback string }{
 		{"action_checkpoints", "route_order", "'[]'"},
 		{"action_checkpoints", "window_pressure", "'{}'"},
+		{"action_checkpoints", "memory_picks", "'[]'"},
 		{"working_contexts", "window_pressure", "'{}'"},
 	} {
 		var exists bool

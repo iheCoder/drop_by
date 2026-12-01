@@ -55,9 +55,10 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}, "body"),
 		definition("read_domain_profile", "按 self.domain_names 中的名称读取本人的领域画像全文和版本。", map[string]any{"domain": textField("要读取的领域名称")}, "domain"),
 		definition("organize_context", "用新便笺和选中的记录替换当前工作窗口。只选留与眼下话题或任务强相关、还需直接使用的记录。结合你的人格、相关领域画像和当前状态回看这段经历，你以后还想记得什么？用自己的话记下在意的具体之处，旁边附上能找回相关原文的来源。其余移出窗口。", map[string]any{
-			"note":              textField("概括和对应的来源索引写在一起，不只留 ID。可为空。"),
-			"keep_message_ids":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "措辞会影响理解时保留原话，可选本人参与聊天中的消息 ID"},
-			"keep_tool_run_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "仍需在窗口中使用的工具结果 ID，可以选一次分段读取的结果"},
+			"note":                        textField("概括和对应的来源索引写在一起，不只留 ID。可为空。"),
+			"keep_message_ids":            map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "措辞会影响理解时保留原话，可选本人参与聊天中的消息 ID"},
+			"keep_tool_run_ids":           map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "仍需在窗口中使用的工具结果 ID，可以选一次分段读取的结果"},
+			"next_exploration_memory_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "下次自己有空时还想记起哪些经历？可选已有的本人记忆 ID，无需重写。"},
 		}, "note"),
 		definition("send_message", "可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
 			"conversation_id": textField("目的聊天 ID，普通聊天省略则发在当前聊天"),
@@ -70,10 +71,11 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		recallDefinition(),
 		definition("remember", "保存个人经历或想法。更新用原 id 和 revision；body 为空时删除。", map[string]any{
 			"id": textField("更新已有笔记的 ID；新建省略"), "revision": map[string]any{"type": "integer", "minimum": 0, "description": "更新/删除时填写读到的 revision；发生冲突先重新读取"},
-			"scope":       map[string]any{"type": "string", "enum": []string{"conversation", "member"}, "description": "新建默认 conversation，更新默认沿用；member 属于本人，conversation 标明来源场景"},
-			"body":        textField("以自己的视角记下经历、想法或以后想怎么做"),
-			"subject_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关人的真实 ID，不限当前聊天成员"},
-			"source_ids":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关消息或行动 ID；可引用失败和旧笔记，来源状态如实保留；省略时绑定本次触发"},
+			"scope":            map[string]any{"type": "string", "enum": []string{"conversation", "member"}, "description": "新建默认 conversation，更新默认沿用；member 属于本人，conversation 标明来源场景"},
+			"body":             textField("以自己的视角记下经历、想法或以后想怎么做"),
+			"next_exploration": map[string]any{"type": "boolean", "description": "如果你希望下次自己有空时还能想起这段经历，可以把它留给那次活动。true 带上，false 撤回这次选择，省略沿用原选择。"},
+			"subject_ids":      map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关人的真实 ID，不限当前聊天成员"},
+			"source_ids":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关消息或行动 ID；可引用失败和旧笔记，来源状态如实保留；省略时绑定本次触发"},
 		}, "body"),
 		definition("read_work", "查看当前聊天的实际工作状态与结果。提供 id 读完整工作；省略 id 列出未完工作，可按 member_id 筛选、offset 翻页。可用 conversation_id 选择本人参与的其他聊天。", map[string]any{"id": textField("实际工作ID"), "member_id": textField("可选，浏览某位成员的未完工作"), "offset": map[string]any{"type": "integer", "minimum": 0}}),
 		// 本地成果创作是基本能力，旧成员不必重新配置工具才能生成网页。
@@ -146,6 +148,9 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		case "read_tool_result", "read_conversation", "read_work":
 			props["limit"] = map[string]any{"type": "integer", "minimum": 1, "description": "列表条数；省略使用默认值"}
 		}
+		if name == "read_work" {
+			props["conversation_id"] = textField("省略看当前场景；填本人参与的聊天 ID 看该聊天，显式填空字符串看自己的个人活动和安排")
+		}
 		switch name {
 		case "read_tool_result":
 			props["length"] = map[string]any{"type": "integer", "minimum": 1, "description": "正文读取字符数；省略默认 5000"}
@@ -157,6 +162,15 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}
 		if name == "schedule_exploration" {
 			props["due_at"] = textField("绝对预约时间，RFC3339，含时区；与 delay_seconds 二选一")
+		}
+		if name == "schedule_exploration" || name == "schedule_followup" || name == "delegate_work" {
+			props["context_sources"] = map[string]any{
+				"type": "array", "description": "如果接手的人需要知道前面为什么这样约、已经查到了哪里，可以附上当时的对话或已有结果。",
+				"items": map[string]any{"type": "object", "properties": map[string]any{
+					"id":      textField("相关消息、作品、工作或工具记录 ID"),
+					"version": map[string]any{"type": "integer", "minimum": 1, "description": "作品版本，省略则选定现在能看到的最新版"},
+				}, "required": []string{"id"}},
+			}
 		}
 
 	}
@@ -216,6 +230,12 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	// 同一条模型 tool_call 的重放复用已有结果；新的调用 ID 是成员的新行动，
 	// 不按相似文本去重。执行中断且结果不明时禁止盲目重放写操作。
 	run := ToolRun{WorkID: w.ID, MemberID: m.ID, CallID: call.ID, ConversationID: c.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: now()}
+	if args, ok := canonical.(map[string]any); ok && run.Name == "read_work" {
+		if room, explicit := args["conversation_id"].(string); explicit && room == "" {
+			// 在群里查自己的个人事项，回执也归本人。发起它的聊天工作仍可通过 WorkID 追溯。
+			run.ConversationID = ""
+		}
+	}
 	// 同一模型调用可能正由另一个协程执行。先等它交付回执，再走相同的恢复判断。
 	if call.ID != "" {
 		release, err := t.Store.lockTool(ctx, w.ID, m.ID, call.ID)
@@ -254,6 +274,9 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		receiptSaved = err == nil
 	default:
 		result, err = t.performRun(ctx, c, m, w, call, run.ID)
+		if organized, ok := result.(organizedContext); ok && err == nil && len(organized.NextExplorationMemoryIDs) > 0 {
+			receiptSaved = true // 选择和成功回执已一起落盘，故障重放不会再次排入。
+		}
 	}
 	status := "succeeded"
 	if err != nil {
@@ -301,38 +324,39 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 
 func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, runID string) (any, error) {
 	var args struct {
-		Message        string       `json:"message"` // send_private 的单条正文。
-		Messages       []string     `json:"messages"`
-		ConversationID string       `json:"conversation_id"`
-		ReplyTo        string       `json:"reply_to"`
-		Evidence       []string     `json:"evidence"`
-		ID             string       `json:"id"`
-		Scope          string       `json:"scope"`
-		Body           string       `json:"body"`
-		Domain         string       `json:"domain"`
-		Query          string       `json:"query"`
-		ArgumentsPath  *string      `json:"arguments_path"`
-		URL            string       `json:"url"`
-		Title          string       `json:"title"`
-		Content        string       `json:"content"`
-		Format         string       `json:"format"`
-		Instruction    string       `json:"instruction"`
-		Reason         string       `json:"reason"`
-		DelaySeconds   int          `json:"delay_seconds"`
-		Notify         bool         `json:"notify"`
-		Offset         int          `json:"offset"`
-		Text           string       `json:"text"`
-		Options        []string     `json:"options"`
-		MemberID       string       `json:"member_id"`
-		DueAt          string       `json:"due_at"`
-		Coordinate     bool         `json:"coordinate"`
-		Limit          int          `json:"limit"`
-		Length         int          `json:"length"`
-		Refresh        bool         `json:"refresh"`
-		Enabled        *bool        `json:"enabled"`
-		Timezone       string       `json:"timezone"`
-		SetWindows     []wakeWindow `json:"set_windows"`
-		RemoveWindows  []wakeWindow `json:"remove_windows"`
+		Message        string          `json:"message"` // send_private 的单条正文。
+		Messages       []string        `json:"messages"`
+		ConversationID string          `json:"conversation_id"`
+		ReplyTo        string          `json:"reply_to"`
+		Evidence       []string        `json:"evidence"`
+		ID             string          `json:"id"`
+		Scope          string          `json:"scope"`
+		Body           string          `json:"body"`
+		Domain         string          `json:"domain"`
+		Query          string          `json:"query"`
+		ArgumentsPath  *string         `json:"arguments_path"`
+		URL            string          `json:"url"`
+		Title          string          `json:"title"`
+		Content        string          `json:"content"`
+		Format         string          `json:"format"`
+		Instruction    string          `json:"instruction"`
+		Reason         string          `json:"reason"`
+		DelaySeconds   int             `json:"delay_seconds"`
+		Notify         bool            `json:"notify"`
+		Offset         int             `json:"offset"`
+		Text           string          `json:"text"`
+		Options        []string        `json:"options"`
+		MemberID       string          `json:"member_id"`
+		DueAt          string          `json:"due_at"`
+		Coordinate     bool            `json:"coordinate"`
+		ContextSources []workSourceRef `json:"context_sources"`
+		Limit          int             `json:"limit"`
+		Length         int             `json:"length"`
+		Refresh        bool            `json:"refresh"`
+		Enabled        *bool           `json:"enabled"`
+		Timezone       string          `json:"timezone"`
+		SetWindows     []wakeWindow    `json:"set_windows"`
+		RemoveWindows  []wakeWindow    `json:"remove_windows"`
 	}
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return nil, fmt.Errorf("工具参数格式不正确")
@@ -360,6 +384,16 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		}
 	}
 
+	if len(args.ContextSources) > 0 && (call.Function.Name == "schedule_exploration" || call.Function.Name == "schedule_followup" || call.Function.Name == "delegate_work") {
+		recipient := m.ID
+		if call.Function.Name == "delegate_work" {
+			recipient = args.MemberID
+		}
+		args.ContextSources, err = t.Store.selectWorkSources(ctx, m.ID, recipient, args.ContextSources)
+		if err != nil {
+			return nil, err
+		}
+	}
 	switch call.Function.Name {
 	case "apply_instruction":
 		return t.applyInstruction(ctx, c, m, w, call, runID)
@@ -382,7 +416,22 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 	case "group_chat":
 		return groupChatGuidance, nil
 	case "organize_context":
-		return t.Store.organizeContext(c, m, call.Function.Arguments)
+		organized, err := t.Store.organizeContext(c, m, call.Function.Arguments)
+		if err == nil && len(organized.NextExplorationMemoryIDs) > 0 {
+			err = t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
+				for _, id := range organized.NextExplorationMemoryIDs {
+					if err := selectExplorationMemory(tx, m.ID, id); err != nil {
+						return err
+					}
+				}
+				if runID != "" {
+					_, err := tx.Exec(`UPDATE tool_runs SET status='succeeded',result=? WHERE id=?`, asJSON(organized), runID)
+					return err
+				}
+				return nil
+			})
+		}
+		return organized, err
 	case "send_message":
 		return t.sendMessage(ctx, c, m, w, messageIDForRun(runID), args.ConversationID, args.Messages, args.ReplyTo, args.Evidence, args.Notify)
 	case "read_conversation":
@@ -405,7 +454,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		if err != nil {
 			return nil, err
 		}
-		return t.Store.ScheduleFollowup(c, m, w, args.Instruction, args.Reason, due)
+		return t.Store.ScheduleFollowup(c, m, w, args.Instruction, args.Reason, due, args.ContextSources...)
 	case "set_wakeup_rhythm":
 		return t.Store.UpdateWakeRhythm(m.ID, wakePatch{Enabled: args.Enabled, Timezone: args.Timezone, Set: args.SetWindows, Remove: args.RemoveWindows})
 	case "close_responsibility":
@@ -513,20 +562,33 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		}
 		return t.remember(ctx, c, m, w, memory)
 	case "read_work":
+		// 区分省略（当前聊天）与明确选择自己的个人空间。这样成员可以在接到
+		// 真人指示的房间找到被打断的那项工作，无须把所有待办放进每次开场。
+		var selection struct {
+			Room *string `json:"conversation_id"`
+		}
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &selection); err != nil {
+			return nil, err
+		}
+		personal := selection.Room != nil && *selection.Room == ""
+		roomID := c.ID
+		if personal {
+			roomID = ""
+		}
 		if args.ID != "" {
-			w, err := t.Store.ReadWork(c.ID, args.ID)
-			if err == nil && c.ID == "" && w.MemberID != m.ID {
+			w, err := t.Store.ReadWork(roomID, args.ID)
+			if err == nil && roomID == "" && w.MemberID != m.ID {
 				return nil, fmt.Errorf("这不是你的个人行动")
 			}
 			return roleWork(w), err
 		}
-		jobs, err := t.Store.OpenWork(c.ID)
+		jobs, err := t.Store.OpenWork(roomID, personal)
 		if err != nil {
 			return nil, err
 		}
 		filtered := jobs[:0]
 		for _, job := range jobs {
-			if (c.ID != "" || job.MemberID == m.ID) && (args.MemberID == "" || args.MemberID == job.MemberID) {
+			if (roomID != "" || job.MemberID == m.ID) && (args.MemberID == "" || args.MemberID == job.MemberID) {
 				filtered = append(filtered, job)
 			}
 		}
@@ -544,7 +606,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		}
 		return map[string]any{"work": page, "next_offset": end, "has_more": end < len(filtered)}, nil
 	case "delegate_work":
-		assigned, err := t.Store.DelegateWork(c, m, w, args.MemberID, args.Instruction, args.Reason, args.Coordinate)
+		assigned, err := t.Store.delegateWork(c, m, w, args.MemberID, args.Instruction, args.Reason, args.ContextSources, args.Coordinate)
 		return map[string]any{"work_id": assigned.ID, "work": assigned}, err
 	case "save_artifact":
 		return t.saveArtifact(ctx, c, m, w, Artifact{ID: args.ID, Title: args.Title, Content: args.Content, Format: args.Format})
@@ -559,7 +621,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 				return nil, err
 			}
 		}
-		return t.Schedule(ctx, c, m, w, args.Instruction, args.Reason, due)
+		return t.Schedule(ctx, c, m, w, args.Instruction, args.Reason, due, args.ContextSources...)
 
 	case "send_private":
 		if strings.TrimSpace(args.Message) == "" {
@@ -589,7 +651,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 	return nil, fmt.Errorf("未知工具")
 }
 
-func (t *Toolbox) Schedule(ctx context.Context, c Conversation, m Member, source Work, instruction, reason string, due time.Time) (any, error) {
+func (t *Toolbox) Schedule(ctx context.Context, c Conversation, m Member, source Work, instruction, reason string, due time.Time, materials ...workSourceRef) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -600,6 +662,7 @@ func (t *Toolbox) Schedule(ctx context.Context, c Conversation, m Member, source
 		return nil, fmt.Errorf("后台行动需要具体内容")
 	}
 	w := Work{ID: t.Store.ids.New("work"), ParentID: source.ID, ConversationID: c.ID, MemberID: m.ID, RootID: rootOf(source), Autonomous: autonomousWork(source), Kind: "research", Instruction: instruction, Reason: reason, SourceID: source.SourceID, Status: "pending", DueAt: due.UnixMilli(), CreatedAt: now()}
+	w.ContextSources = materials
 	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		return insertWork(tx, w)
 	})

@@ -1,11 +1,14 @@
 package dropby
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+
+	"drop_by/internal/dropby/model"
 )
 
 // 工作上下文属于一个成员在一个场景中的连续理解；断点属于某次未完行动。
@@ -31,20 +34,54 @@ func (s *Store) loadWorkingContext(room, member string) (workingContext, error) 
 	}
 	err = json.Unmarshal([]byte(raw), &result.Messages)
 	result.Messages = completedHistory(restoreSceneOrder(result.Messages))
+	if room == "" {
+		result.Messages = personalHistory(result.Messages)
+	}
 	return result, err
+}
+
+// 旧版把各房间的增量交付在个人窗口。压缩服务有时还把同批原话作为普通消息
+// 附在压缩结果旁边。只认程序当时写下的原话容器，便笺、主动读取和加密项都照旧续接。
+func personalHistory(history []ChatMessage) []ChatMessage {
+	automatic := func(text string) bool {
+		msg := ChatMessage{Role: "user", Content: text}
+		_, _, delivered := messageBlock(msg)
+		return delivered || strings.HasPrefix(text, archivedChatPrefix)
+	}
+	kept := make([]ChatMessage, 0, len(history))
+	for _, msg := range refreshScene(history) {
+		if msg.Role == "user" {
+			if len(msg.ResponseItems) == 0 && automatic(msg.Content) {
+				continue
+			}
+			if len(msg.ResponseItems) > 0 {
+				msg.ResponseItems = slices.DeleteFunc(slices.Clone(msg.ResponseItems), func(raw json.RawMessage) bool {
+					texts := model.LegacyUserText([]json.RawMessage{raw})
+					return len(texts) == 1 && automatic(texts[0])
+				})
+				if len(msg.ResponseItems) == 0 && msg.Content == "" {
+					continue
+				}
+			}
+		}
+		kept = append(kept, msg)
+	}
+	return kept
 }
 
 // 整理内容由本人撰写，程序只校验原文归属并取回选中的完整记录。
 // 不设置摘要长度、保留条数或固定栏目，不把整理升级为长期人格记忆。
 type organizedContext struct {
-	Note     string    `json:"note"`
-	Messages []Message `json:"messages"`
-	ToolRuns []ToolRun `json:"tool_runs"`
+	Note                     string    `json:"note"`
+	Messages                 []Message `json:"messages"`
+	ToolRuns                 []ToolRun `json:"tool_runs"`
+	NextExplorationMemoryIDs []string  `json:"next_exploration_memory_ids,omitempty"`
 }
 
 const actionCausePrefix = "本次行动的来由："
 const organizedContextPrefix = "你为自己留下的续接上下文："
 const organizedReceiptsPrefix = "整理同批已执行的行动回执："
+const archivedChatPrefix = "已读聊天来源，可用 recall 按聊天和消息 ID 回读："
 
 type organizedReceipt struct {
 	Name   string `json:"name"`
@@ -54,15 +91,17 @@ type organizedReceipt struct {
 
 func (s *Store) organizeContext(c Conversation, m Member, raw string) (organizedContext, error) {
 	var args struct {
-		Note       string   `json:"note"`
-		MessageIDs []string `json:"keep_message_ids"`
-		ToolIDs    []string `json:"keep_tool_run_ids"`
+		Note                     string   `json:"note"`
+		MessageIDs               []string `json:"keep_message_ids"`
+		ToolIDs                  []string `json:"keep_tool_run_ids"`
+		NextExplorationMemoryIDs []string `json:"next_exploration_memory_ids"`
 	}
 	result := organizedContext{}
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		return result, err
 	}
 	result.Note = args.Note
+	result.NextExplorationMemoryIDs = uniqueMemoryIDs(args.NextExplorationMemoryIDs)
 	for _, id := range args.MessageIDs {
 		message := Message{ConversationID: c.ID}
 		if err := s.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)`, id, m.ID).Scan(&message.ConversationID, &message.Seq, &message.ID, &message.AuthorID, &message.Body, &message.ReplyTo, &message.CreatedAt); err != nil {
@@ -146,7 +185,7 @@ func withScene(history []ChatMessage, scene ChatMessage) []ChatMessage {
 
 // 行动的原始来由属于一次性交付的经历，不是每次更新现场都要重申的指令。
 // 已在本批新消息里的触发原话不重复附带；旧任务仍可首次交付其真实来由。
-func (e *Engine) actionInput(c Conversation, w Work, delivered []Message, history []ChatMessage, seenBefore int64) (ChatMessage, error) {
+func (e *Engine) actionInput(ctx context.Context, c Conversation, w Work, delivered []Message, history []ChatMessage, seenBefore int64) (ChatMessage, error) {
 	trigger := roleWork(w)
 	input := map[string]any{}
 	known := contextMessages(history)
@@ -156,9 +195,18 @@ func (e *Engine) actionInput(c Conversation, w Work, delivered []Message, histor
 			trigger.Instruction = ""
 		}
 	}
-	if w.SourceID != "" && c.ID != "" {
+	// 用户改约时，当前要求与最初问题各有名字。已经在本轮原话里的正文只出现一次。
+	for _, ref := range []struct{ id, field, quote string }{
+		{w.SourceID, "trigger_message", "quoted_message"},
+		{w.OriginalSourceID, "original_task_message", "original_task_quote"},
+	} {
+		if ref.id == "" || (c.ID == "" && !directedWork(w)) || (ref.field == "original_task_message" && ref.id == w.SourceID) {
+			continue
+		}
 		var source Message
-		err := e.Store.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND conversation_id=?`, w.SourceID, c.ID).Scan(&source.ConversationID, &source.Seq, &source.ID, &source.AuthorID, &source.Body, &source.ReplyTo, &source.CreatedAt)
+		err := e.Store.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND
+			(conversation_id=? OR (?='' AND conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)))`,
+			ref.id, c.ID, c.ID, w.MemberID).Scan(&source.ConversationID, &source.Seq, &source.ID, &source.AuthorID, &source.Body, &source.ReplyTo, &source.CreatedAt)
 		if err != nil && err != sql.ErrNoRows {
 			return ChatMessage{}, err
 		}
@@ -167,25 +215,100 @@ func (e *Engine) actionInput(c Conversation, w Work, delivered []Message, histor
 			// 也不再强行带回；新到期的研究/预约仍可交付一次其任务来源。
 			alreadyFollowed := w.Kind == "followup" && source.Seq <= seenBefore
 			if body, ok := known[source.ID]; !alreadyFollowed && (!ok || body != source.Body) {
-				input["trigger_message"] = source
+				input[ref.field] = source
+				known[source.ID] = source.Body
 			}
-			if trigger.Instruction == source.Body {
+			if ref.id == w.SourceID && trigger.Instruction == source.Body {
 				trigger.Instruction = ""
 			}
 			if _, ok := known[source.ReplyTo]; source.ReplyTo != "" && !ok && !alreadyFollowed {
 				var quoted Message
-				err := e.Store.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND conversation_id=?`, source.ReplyTo, c.ID).Scan(&quoted.ConversationID, &quoted.Seq, &quoted.ID, &quoted.AuthorID, &quoted.Body, &quoted.ReplyTo, &quoted.CreatedAt)
+				err := e.Store.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND conversation_id=?`, source.ReplyTo, source.ConversationID).Scan(&quoted.ConversationID, &quoted.Seq, &quoted.ID, &quoted.AuthorID, &quoted.Body, &quoted.ReplyTo, &quoted.CreatedAt)
 				if err != nil && err != sql.ErrNoRows {
 					return ChatMessage{}, err
 				}
 				if err == nil {
-					input["quoted_message"] = quoted
+					input[ref.quote] = quoted
+					known[quoted.ID] = quoted.Body
 				}
 			}
 		}
 	}
+	if len(w.ContextSources) > 0 {
+		// 便笺里明确选下的工具原件已经有完整正文。委托保留它的出处就够了。
+		keptRuns := map[string]bool{}
+		for _, item := range history {
+			raw, ok := strings.CutPrefix(item.Content, organizedContextPrefix)
+			if !ok || item.Role != "user" {
+				continue
+			}
+			var selected struct {
+				ToolRuns []struct{ ID string } `json:"tool_runs"`
+			}
+			if json.Unmarshal([]byte(raw), &selected) == nil {
+				for _, run := range selected.ToolRuns {
+					keptRuns[run.ID] = true
+				}
+			}
+		}
+		var materials []workMaterial
+		for _, ref := range w.ContextSources {
+			item, err := e.Store.workMaterial(ctx, w.MemberID, ref)
+			if err == sql.ErrNoRows {
+				// 过去选中的材料后来失去访问权限时，任务仍可按当前有效交代继续。
+				item = workMaterial{workSourceRef: ref, Status: "当前无法读取原件"}
+			} else if err != nil {
+				return ChatMessage{}, err
+			}
+			if body, visible := known[ref.ID]; (item.Kind == "message" && visible && strings.HasPrefix(body, item.Preview)) || (item.Kind == "tool" && keptRuns[ref.ID]) {
+				item.Preview = ""
+			}
+			materials = append(materials, item)
+		}
+		input["context_sources"] = materials
+		trigger.ContextSources = nil
+	}
 	input["trigger"] = trigger
 	return ChatMessage{Role: "user", Content: actionCausePrefix + asJSON(input)}, nil
+}
+
+// 正在执行的委托可能在让位期间被改约。只替换它的开场，保留已经读过的
+// 对话和工具进度；末尾待消费的模型响应仍在末尾，避免重复执行写入。
+func (e *Engine) refreshTaskOpening(ctx context.Context, c Conversation, w Work, history []ChatMessage, arrived []Message) ([]ChatMessage, bool, error) {
+	kept := make([]ChatMessage, 0, len(history)+1)
+	known := contextMessages(history)
+	var old Work
+	for _, msg := range history {
+		fields, originals := splitActionCause(msg, known)
+		var prior Work
+		if fields != nil && json.Unmarshal(fields["trigger"], &prior) == nil && prior.ID == w.ID {
+			old = prior
+			if old.Instruction == "" {
+				var source Message
+				if json.Unmarshal(fields["trigger_message"], &source) == nil {
+					old.Instruction = source.Body
+				}
+			}
+			kept = appendDeliveredMessages(kept, originals)
+			continue
+		}
+		kept = append(kept, msg)
+	}
+	oldInstruction := old.Instruction
+	if oldInstruction == "" {
+		oldInstruction = known[old.SourceID]
+	}
+	changed := old.ID == "" || old.SourceID != w.SourceID || oldInstruction != w.Instruction
+	cause, err := e.actionInput(ctx, c, w, arrived, kept, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	cause.PendingDelivery = true
+	at := len(kept)
+	if at > 0 && kept[at-1].Role == "assistant" {
+		at--
+	}
+	return slices.Insert(kept, at, cause), changed, nil
 }
 
 // 整理期间，真人刚触发的这次交流仍在进行。把实际请求和已发送的
@@ -309,6 +432,11 @@ func splitActionCause(item ChatMessage, known map[string]string) (map[string]jso
 	if json.Unmarshal([]byte(strings.TrimPrefix(item.Content, actionCausePrefix)), &cause) != nil || cause == nil {
 		return nil, nil
 	}
+	// 单独为当前委托补的原话随委托收尾；成员主动选入便笺的原话有独立载体。
+	var task Work
+	if json.Unmarshal(cause["trigger"], &task) == nil && directedWork(task) {
+		return cause, nil
+	}
 	var sources []Message
 	for _, field := range []string{"quoted_message", "trigger_message"} {
 		if raw, exists := cause[field]; exists {
@@ -412,6 +540,12 @@ func contextMessages(history []ChatMessage) map[string]string {
 	known := sentContextMessages(history)
 	for _, item := range history {
 		_, batch, ok := messageBlock(item)
+		if raw, organized := strings.CutPrefix(item.Content, organizedContextPrefix); item.Role == "user" && organized {
+			var selected struct{ Messages []Message }
+			if json.Unmarshal([]byte(raw), &selected) == nil {
+				batch, ok = selected.Messages, true
+			}
+		}
 		if ok {
 			for _, message := range batch {
 				known[message.ID] = message.Body

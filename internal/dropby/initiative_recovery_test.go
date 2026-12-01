@@ -208,31 +208,58 @@ func TestFailedMemberReceivesNewPeerMessage(t *testing.T) {
 	}
 }
 
-// 个人行动在恢复后读到停止指示，成员通过已有共享写入终止本人的行动；
-// 同批的旧发送不会执行，已经保存的成果不删除。
+// 真人取消从其发话的私聊进入。被打断的个人工作已有一条待执行的发送，
+// 在私聊查到并停止该工作后，恢复不能执行旧发送，也不能再请求模型。
 func TestPersonalStopInstructionPreventsSameBatchPublication(t *testing.T) {
 	s, c, m := fixture(t)
 	p, _ := s.personalConversation(m.ID)
 	w := addWork(t, s, p, m, "explore")
 	s.Claim(w.ID)
+	draft := toolCall("send_message", map[string]any{"messages": []string{"不该发出的旧成果"}})
+	cp := actionCheckpoint{ID: newID("msg"), WorkID: w.ID, MemberID: m.ID, Messages: []ChatMessage{
+		{Role: "system", Content: "成员自己的活动"},
+		{Role: "assistant", ToolCalls: []ToolCall{draft}},
+	}}
+	if err := s.saveAction(cp); err != nil {
+		t.Fatal(err)
+	}
 	msg := userMessage(c, "我让你停下来，这件事不做了")
-	s.AddUserMessage(msg, time.Hour)
+	if err := s.AddUserMessage(msg, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var calls int
 	e := NewEngine(s, modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
-		if !strings.Contains(asJSON(ms), msg.Body) {
-			t.Fatal("个人行动没看到停止指示")
+		calls++
+		switch calls {
+		case 1:
+			if !strings.Contains(asJSON(ms), msg.Body) {
+				t.Fatal("私聊没收到真人指示")
+			}
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_work", map[string]string{"conversation_id": ""})}}, nil
+		case 2:
+			if !strings.Contains(ms[len(ms)-1].Content, w.ID) {
+				t.Fatal("在私聊找不到本人的个人行动")
+			}
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{
+				toolCall("apply_instruction", map[string]any{"source_id": msg.ID, "stop_ids": []string{w.ID}}),
+			}}, nil
+		case 3:
+			return jsonReply(Outcome{}), nil
+		default:
+			t.Fatal("已取消的个人工作仍发起了模型请求")
 		}
-		return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{
-			toolCall("apply_instruction", map[string]any{"conversation_id": c.ID, "source_id": msg.ID, "stop_ids": []string{w.ID}}),
-			toolCall("send_message", map[string]any{"conversation_id": c.ID, "messages": []string{"不该发出的旧成果"}}),
-		}}, nil
+		return ChatMessage{}, nil
 	}), testConfig())
-	if _, err := e.memberAction(context.Background(), p, m, w); err != nil {
+	if err := e.process(t.Context(), latestChatWork(t, s, c.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.memberAction(t.Context(), p, m, w); err != nil {
 		t.Fatal(err)
 	}
 	var status string
 	s.db.QueryRow(`SELECT status FROM work WHERE id=?`, w.ID).Scan(&status)
 	msgs, _ := s.Messages(c.ID, 0, -1)
-	if status != "stopped" || len(msgs) != 1 {
-		t.Fatal(status, msgs)
+	if status != "stopped" || len(msgs) != 1 || calls != 3 {
+		t.Fatal(status, msgs, calls)
 	}
 }

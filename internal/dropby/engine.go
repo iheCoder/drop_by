@@ -272,7 +272,7 @@ func (e *Engine) reconsiderAfterStale(w Work) (bool, string, error) {
 
 type Control struct {
 	receiptID             string
-	personalWorkID        string
+	personalMemberID      string
 	ResponsibilityChanges []ResponsibilityChange `json:"responsibility_changes"`
 	RelatedWorkID         string                 `json:"related_work_id"`
 	PreferenceUpdates     []PreferenceUpdate     `json:"preference_updates"`
@@ -374,19 +374,22 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 		for status, ids := range map[string][]string{"stopped": control.StopIDs, "done": control.CompleteIDs, "pending": control.ResumeIDs} {
 			for _, id := range ids {
 				if status == "stopped" || status == "done" {
-					if id == control.personalWorkID && id != "" {
-						if err := stopWorkFamily(tx, "", id); err != nil {
-							return err
-						}
-						continue
+					room := c.ID
+					var personal bool
+					if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM work WHERE id=? AND conversation_id IS NULL AND member_id=nullif(?,''))`, id, control.personalMemberID).Scan(&personal); err != nil {
+						return err
 					}
-					if err := stopWorkFamily(tx, c.ID, id); err != nil {
+					if personal {
+						room = ""
+					}
+					if err := stopWorkFamily(tx, room, id); err != nil {
 						return err
 					}
 					continue
 				}
 				if _, err := tx.Exec(`UPDATE work SET status=?,due_at=?,attempts=CASE WHEN ?='pending' THEN 0 ELSE attempts END,
 root_id=CASE WHEN ?='pending' THEN ? ELSE root_id END,
+original_source_id=coalesce(original_source_id,source_id),
 source_id=CASE WHEN ?='pending' THEN ? ELSE source_id END,
 autonomous=CASE WHEN ?='pending' THEN CASE WHEN kind='revisit' THEN 1 ELSE 0 END ELSE autonomous END
 WHERE id=? AND conversation_id=? AND kind IN ('research','revisit')`, status, time.Now().UnixMilli(), status, status, w.ID, status, w.SourceID, status, id, c.ID); err != nil {
@@ -398,7 +401,8 @@ WHERE id=? AND conversation_id=? AND kind IN ('research','revisit')`, status, ti
 			if strings.TrimSpace(update.Instruction) == "" {
 				continue
 			}
-			if _, err := tx.Exec(`UPDATE work SET instruction=?,source_id=? WHERE id=? AND conversation_id=? AND kind IN ('research','revisit') AND status IN ('pending','running','waiting_budget','paused')`, update.Instruction, w.SourceID, update.ID, c.ID); err != nil {
+			// 最新要求负责指路，第一次交代的原话仍是背景。多次改约只保留同一个起点。
+			if _, err := tx.Exec(`UPDATE work SET instruction=?,original_source_id=coalesce(original_source_id,source_id),source_id=? WHERE id=? AND (conversation_id=? OR (conversation_id IS NULL AND member_id=nullif(?,''))) AND kind IN ('research','revisit') AND status IN ('pending','running','waiting_budget','paused')`, update.Instruction, w.SourceID, update.ID, c.ID, control.personalMemberID); err != nil {
 				return err
 			}
 		}
@@ -487,13 +491,9 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 		if err != nil {
 			return nil, err
 		}
-		after := int64(0)
-		if len(afterSeq) > 0 {
-			after = afterSeq[0]
-		}
-		fresh, err := e.Store.personalMessages(m.ID, after, w.CreatedAt)
-		input["latest_messages"] = fresh
-		return input, err
+		// 房间的新发言由该房间自己的聊天行动接收。成员仍可从名单中选择去看或发言。
+		input["latest_messages"] = []Message{}
+		return input, nil
 	}
 	c.Avatar = "" // 人物和目标留在上下文，图片留在界面与资料接口。
 	start, err := e.Store.contextStart(c.ID, m.ID)
@@ -558,6 +558,7 @@ func explicitStop(body string) (discussion, research bool) {
 
 type Outcome struct {
 	seen           int64
+	roomRevision   int64
 	ConversationID string   `json:"conversation_id,omitempty"`
 	Message        string   `json:"message"`
 	Outcome        string   `json:"outcome"`
@@ -616,7 +617,6 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	}
 	ctx = context.WithValue(ctx, modelSceneKey{}, scene)
 	ctx = withUsageCall(ctx, workUsage(purpose, m.ID, c, w))
-	ctx = context.WithValue(ctx, personalSinceKey{}, w.CreatedAt)
 	if c.Kind == "personal" && w.Kind == "explore" && w.ID != "" {
 		ctx = e.withMemberCache(ctx, m.ID, c.ID, w.ID)
 	} else if c.Kind == "direct" && purpose == "chat" {
@@ -637,6 +637,14 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	cp, loadErr := e.Store.loadAction(w.ID, m.ID)
 	if loadErr != nil && !errors.Is(loadErr, sql.ErrNoRows) {
 		return Outcome{}, loadErr
+	}
+	// 调度取到工作后，成员可能还在等前一场聊天结束。首次开工和断点恢复
+	// 都在拿到成员执行权后读当前交代，避免用排队时的旧方向开始。
+	if w.ID != "" && directedWork(w) {
+		w, err = e.Store.ReadWork(c.ID, w.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
 	}
 	window, err := e.Store.loadWorkingContext(c.ID, m.ID)
 	if err != nil {
@@ -680,11 +688,19 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	var updateAfterTools string
 	if loadErr == nil {
 		messages = refreshScene(restoreSceneOrder(cp.Messages))
+		var taskChanged bool
+		if directedWork(w) {
+			arrived, _ := input["latest_messages"].([]Message)
+			messages, taskChanged, err = e.refreshTaskOpening(ctx, c, w, messages, arrived)
+			if err != nil {
+				return Outcome{}, err
+			}
+		}
 		if len(messages) > 0 && messages[0].Role == "system" {
 			messages[0] = currentSystem
 		}
 		// 预算恢复也重新判断。保留已经发生的事实，不把未发送的旧工具当作新请求。
-		if w.BudgetRequired > 0 || seen > cp.Seen || cp.Revision != c.Revision || cp.ProfileRevision != m.ProfileRevision {
+		if taskChanged || w.BudgetRequired > 0 || seen > cp.Seen || cp.Revision != c.Revision || cp.ProfileRevision != m.ProfileRevision {
 			messages, err = e.resumeReceipts(messages, w, m)
 			if err != nil {
 				return Outcome{}, err
@@ -709,13 +725,19 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		// 行动来由只在新行动交付一次；恢复与整理都沿用成员已有的理解。
 		arrived, _ := input["latest_messages"].([]Message)
-		cause, err := e.actionInput(c, w, arrived, messages, window.Seen)
+		cause, err := e.actionInput(ctx, c, w, arrived, messages, window.Seen)
 		if err != nil {
 			return Outcome{}, err
 		}
 		cause.PendingDelivery = true
 		messages = append(messages, cause)
 		cp = actionCheckpoint{ID: e.Store.ids.New("msg"), WorkID: w.ID, MemberID: m.ID, Seen: seen, Pressure: window.Pressure}
+	}
+	if c.ID == "" && w.Kind == "explore" && w.ID != "" && (loadErr != nil || len(cp.MemoryPicks) != 0) {
+		cp.MemoryPicks, err = e.Store.addExplorationMemories(m.ID, messages, cp.MemoryPicks)
+		if err != nil {
+			return Outcome{}, err
+		}
 	}
 	// 共享的两个数以本会话的最新值为准，未完成压缩及其材料指纹属于具体断点。
 	cp.Pressure.Consecutive, cp.Pressure.LastReminder = window.Pressure.Consecutive, window.Pressure.LastReminder
@@ -788,7 +810,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			}
 			messages = append(messages, r)
 			cp.Messages, cp.Seen = messages, seen
-			err = persist()
+			delivered := cp.MemoryPicks
+			cp.MemoryPicks = nil
+			err = e.Store.saveWindowAction(cp, c.ID, &window.Pressure, delivered...)
 		}
 		if err != nil {
 			return Outcome{}, err
@@ -825,6 +849,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				}
 			}
 			out.seen = seen
+			out.roomRevision = c.Revision
 			if c.ID != "" {
 				if err = e.Store.recordObservation(c, m.ID, seen, out.State, out.StateSourceIDs); err != nil {
 					return out, err
@@ -841,6 +866,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		batchStart := len(messages) - 1
 		var focusCalled bool
+		var taskUpdated bool
 		var organization *organizedContext
 		var organizationReceipt organizedReceipt
 		for _, call := range r.ToolCalls {
@@ -866,6 +892,14 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				}
 				m = updated
 				cp.ProfileRevision = m.ProfileRevision
+				if directedWork(w) {
+					current, readErr := e.Store.ReadWork(c.ID, w.ID)
+					if readErr != nil {
+						return Outcome{}, readErr
+					}
+					taskUpdated = taskUpdated || current.Instruction != w.Instruction || current.SourceID != w.SourceID
+					w = current
+				}
 				fresh, readErr := e.contextFor(c, m, w, seen)
 				if readErr != nil {
 					return Outcome{}, readErr
@@ -890,6 +924,8 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				}
 				if parseJSON(result, &receipt) == nil && receipt.Status == "succeeded" {
 					organization = &receipt.Result
+					// 选择已经和工具回执一起入库。日常便笺不用反复提示“下次带上”。
+					organization.NextExplorationMemoryIDs = nil
 					// 回执确认这次替换已执行。便笺正文只交付一份。
 					organizationReceipt = organizedReceipt{Name: call.Function.Name, CallID: call.ID, Result: asJSON(map[string]string{
 						"tool_run_id": receipt.ID, "status": receipt.Status, "work_id": w.ID,
@@ -923,13 +959,20 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		deliveredBeforeOrganization := messages
 		// 一批工具全部执行并配对后才能切换窗口；同时调用的发言或保存结果不能丢失。
 		if organization != nil {
-			// 整理只覆盖模型已经看过的窗口。不重新查询记忆、资料或行动来由。
+			// 整理替换成员已经看过的窗口。仍在办的具体委托另行保留交代和选中的原件。
 			fresh := make(map[string]any, len(input))
 			for key, value := range input {
 				fresh[key] = value
 			}
 			fresh["latest_messages"], fresh["new_message_ids"] = []Message{}, []string{}
-			chatAction, err := e.Store.organizedChatAction(w, m.ID, organization.Messages)
+			kept := ChatMessage{Role: "user", Content: organizedContextPrefix + asJSON(organization), PendingDelivery: true}
+			var chatAction ChatMessage
+			if directedWork(w) {
+				chatAction, err = e.actionInput(ctx, c, w, organization.Messages, []ChatMessage{kept}, seen)
+				chatAction.PendingDelivery = true
+			} else {
+				chatAction, err = e.Store.organizedChatAction(w, m.ID, organization.Messages)
+			}
 			if err != nil {
 				return Outcome{}, err
 			}
@@ -956,7 +999,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 					receipts = append(receipts, organizedReceipt{Name: call.Function.Name, CallID: call.ID, Result: item.Content})
 				}
 			}
-			messages = []ChatMessage{currentSystem, {Role: "user", Content: asJSON(fresh)}, {Role: "user", Content: organizedContextPrefix + asJSON(organization), PendingDelivery: true}}
+			messages = []ChatMessage{currentSystem, {Role: "user", Content: asJSON(fresh)}, kept}
 			messages = append(messages, ChatMessage{Role: "user", Content: organizedReceiptsPrefix + asJSON(receipts), PendingDelivery: true})
 			if chatAction.Content != "" {
 				messages = append(messages, chatAction)
@@ -968,15 +1011,15 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			messages = withScene(messages, ChatMessage{Role: "user", Content: updateAfterTools, PendingDelivery: true})
 			updateAfterTools = ""
 		}
-		// 普通消息在下一次模型请求前增量交付，不撤回本轮已形成的工具调用或发言。
-		{
-			var arrived []Message
-			var readErr error
-			if c.ID == "" {
-				arrived, readErr = e.Store.personalMessages(m.ID, seen, w.CreatedAt)
-			} else {
-				arrived, readErr = e.Store.messagesAfter(c.ID, seen, 0, -1)
+		if taskUpdated && organization == nil {
+			messages, _, err = e.refreshTaskOpening(ctx, c, w, messages, nil)
+			if err != nil {
+				return Outcome{}, err
 			}
+		}
+		// 普通消息在下一次模型请求前增量交付，不撤回本轮已形成的工具调用或发言。
+		if c.ID != "" {
+			arrived, readErr := e.Store.messagesAfter(c.ID, seen, 0, -1)
 			if readErr != nil {
 				return Outcome{}, readErr
 			}

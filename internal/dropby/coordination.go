@@ -68,8 +68,12 @@ WHERE conversation_id=? AND substr(id,1,13)='coordination_' AND status IN ('pend
 // DelegateWork 安排一项可检查结果的真实行动，不生成同伴的台词，也不直接转交
 // 任何人的私有记忆。成员自己执行 research，仍可根据新情境说明不适合或不必继续。
 func (s *Store) DelegateWork(c Conversation, coordinator Member, source Work, memberID, instruction, reason string, organize ...bool) (Work, error) {
+	return s.delegateWork(c, coordinator, source, memberID, instruction, reason, nil, len(organize) > 0 && organize[0])
+}
+
+func (s *Store) delegateWork(c Conversation, coordinator Member, source Work, memberID, instruction, reason string, materials []workSourceRef, organize bool) (Work, error) {
 	w := Work{ID: s.ids.New("work"), ConversationID: c.ID, MemberID: memberID,
-		Kind: "research", AssignedBy: coordinator.ID, Instruction: strings.TrimSpace(instruction),
+		Kind: "research", AssignedBy: coordinator.ID, Instruction: strings.TrimSpace(instruction), ContextSources: materials,
 		Reason: strings.TrimSpace(reason), Status: "pending", DueAt: time.Now().UnixMilli(), CreatedAt: now()}
 	if w.Instruction == "" || w.Reason == "" {
 		return w, fmt.Errorf("委托需要具体任务、预期结果，以及选择这位同伴的理由")
@@ -112,7 +116,7 @@ func (s *Store) DelegateWork(c Conversation, coordinator Member, source Work, me
 		if err := insertWork(tx, w); err != nil {
 			return err
 		}
-		if len(organize) > 0 && organize[0] {
+		if organize {
 			// 这是原委托内的子事项组织权；不是把对方升为整个群的长期负责人。
 			_, err := tx.Exec(`INSERT INTO responsibilities(id,conversation_id,member_id,scope_id,body,source_id) VALUES(?,?,?,?,?,?)`, s.ids.New("responsibility"), c.ID, memberID, w.ID, "受 "+coordinator.Name+" 委托组织这项工作："+w.Instruction, w.SourceID)
 			return err
@@ -185,8 +189,9 @@ func (s *Store) ReadWork(room, id string) (Work, error) {
 
 // 活跃工作不能因为创建得早就被最近 50 条已完成记录挤掉。调用者按需给出
 // 简短索引，详情仍用 ReadWork 读取，而不是把每项任务全文塞进所有上下文。
-func (s *Store) OpenWork(room string) ([]Work, error) {
-	rows, err := s.db.Query(`SELECT `+workColumns+` FROM work WHERE coalesce(conversation_id,'')=? AND status IN ('pending','running','waiting_budget','paused') AND kind IN ('research','revisit') ORDER BY due_at,created_at`, room)
+func (s *Store) OpenWork(room string, personal ...bool) ([]Work, error) {
+	includeExploration := room == "" && len(personal) > 0 && personal[0]
+	rows, err := s.db.Query(`SELECT `+workColumns+` FROM work WHERE coalesce(conversation_id,'')=? AND status IN ('pending','running','waiting_budget','paused') AND (kind IN ('research','revisit') OR (? AND kind='explore')) ORDER BY due_at,created_at`, room, includeExploration)
 	if err != nil {
 		return nil, err
 	}

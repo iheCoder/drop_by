@@ -58,7 +58,7 @@ func TestTopicWindowRetainsIdentityGoalsAndRetrievableHistory(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		s.SystemMessage(c.ID, newID("later"), "最近另一段闲聊")
 	}
-	cause, err := e.actionInput(c, Work{SourceID: old.ID, Kind: "revisit"}, nil, nil, 0)
+	cause, err := e.actionInput(t.Context(), c, Work{SourceID: old.ID, Kind: "revisit"}, nil, nil, 0)
 	if err != nil || !strings.Contains(cause.Content, old.ID) || !strings.Contains(cause.Content, "不要催促") {
 		t.Fatalf("新到期任务没有交付一次原始来由：%v", err)
 	}

@@ -21,6 +21,9 @@ func TestOrganizedWindowSurvivesFailureAndNextAction(t *testing.T) {
 	}
 	w := addWork(t, s, c, m, "research")
 	w.SourceID, w.Instruction = old.ID, "旧研究的行动来由"
+	if _, err := s.db.Exec(`UPDATE work SET source_id=?,instruction=? WHERE id=?`, w.SourceID, w.Instruction, w.ID); err != nil {
+		t.Fatal(err)
+	}
 	box := &Toolbox{Store: s, Hub: NewHub()}
 	saveTestExperience(t, box, c, m, w, memoryWrite{Body: "旧综艺触发原话的匹配记忆"})
 	state := "本轮休息的旧状态"
@@ -33,12 +36,21 @@ func TestOrganizedWindowSurvivesFailureAndNextAction(t *testing.T) {
 	note := "只保留我和同伴还没有达成共识，接着聊近况。"
 	failure := errors.New("模拟整理后的网络故障")
 	calls := 0
-	assertClean := func(ms []ChatMessage) {
+	assertClean := func(ms []ChatMessage, active bool) {
 		t.Helper()
 		raw := asJSON(ms)
-		for _, text := range []string{old.Body, w.Instruction, "旧资料正文", "old_material", state, "匹配记忆"} {
+		for _, text := range []string{"旧资料正文", "old_material", state, "匹配记忆"} {
 			if strings.Contains(raw, text) {
 				t.Errorf("背景重新注入: %s", text)
+			}
+		}
+		wantCount := 0
+		if active {
+			wantCount = 1
+		}
+		for _, text := range []string{old.Body, w.Instruction} {
+			if strings.Count(raw, text) != wantCount {
+				t.Errorf("委托存续期间应保留一次真实交代，收尾后应退出: %q active=%v", text, active)
 			}
 		}
 		if !strings.Contains(raw, note) {
@@ -59,7 +71,7 @@ func TestOrganizedWindowSurvivesFailureAndNextAction(t *testing.T) {
 			}
 			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("organize_context", map[string]string{"note": note})}}, nil
 		}
-		assertClean(ms)
+		assertClean(ms, true)
 		return ChatMessage{}, failure
 	}), testConfig())
 	if _, err := e.memberAction(context.Background(), c, m, w); !errors.Is(err, failure) {
@@ -69,10 +81,10 @@ func TestOrganizedWindowSurvivesFailureAndNextAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertClean(cp.Messages)
-	// 模拟新 Engine 从同一断点恢复：不重新交付该行动的旧来由。
+	assertClean(cp.Messages, true)
+	// 模拟新 Engine 从同一断点恢复：当前委托仍在，其他已整理掉的背景不会回流。
 	resumed := NewEngine(s, modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
-		assertClean(ms)
+		assertClean(ms, true)
 		return jsonReply(Outcome{Outcome: "本轮休息的最终决定", State: &state}), nil
 	}), testConfig())
 	if _, err := resumed.memberAction(context.Background(), c, m, w); err != nil {
@@ -82,7 +94,7 @@ func TestOrganizedWindowSurvivesFailureAndNextAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertClean(saved.Messages)
+	assertClean(saved.Messages, false)
 	if strings.Contains(asJSON(saved.Messages), "本轮休息的最终决定") {
 		t.Fatal("运行决定进入续接窗口")
 	}
@@ -102,7 +114,7 @@ func TestOrganizedWindowSurvivesFailureAndNextAction(t *testing.T) {
 	next.SourceID = old.ID
 	next.Instruction = old.Body
 	nextEngine := NewEngine(s, modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
-		assertClean(ms)
+		assertClean(ms, false)
 		raw := asJSON(ms)
 		if strings.Count(raw, nextMessage.Body) != 1 || strings.Contains(raw, "本轮休息的最终决定") {
 			t.Fatal("新消息重复/遗漏，或旧休息决定回流")

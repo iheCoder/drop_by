@@ -8,7 +8,6 @@ import (
 )
 
 type steeringKey struct{}
-type personalSinceKey struct{}
 type steeringInput = model.SteeringInput
 
 // 只将真人追加内容送入 steering。事件只是唤醒提示，SQLite 才是可靠来源，
@@ -26,20 +25,14 @@ func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *
 			}
 		}
 	}
-	if !enabled {
+	// 个人空间没有当前聊天室。真人发言走对应房间的唤醒，可在现有工具批次结束后让位。
+	if !enabled || c.ID == "" {
 		return completeModel(ctx, e.Model, messages, defs, true)
 	}
 	events, unsubscribe := e.Hub.Subscribe()
 	defer unsubscribe()
 	input := &steeringInput{Applied: map[string]bool{}, Events: events, Room: c.ID, Read: func() ([]model.Update, error) {
-		var all []Message
-		var err error
-		if c.ID == "" {
-			since, _ := ctx.Value(personalSinceKey{}).(string)
-			all, err = e.Store.personalMessages(c.MemberIDs[0], *seen, since)
-		} else {
-			all, err = e.Store.messagesAfter(c.ID, *seen, 0, -1)
-		}
+		all, err := e.Store.messagesAfter(c.ID, *seen, 0, -1)
 		var human []model.Update
 		for _, msg := range all {
 			if msg.AuthorID == "user" {
@@ -57,14 +50,7 @@ func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *
 	}}
 	reply, err := completeModel(context.WithValue(ctx, steeringKey{}, input), e.Model, messages, defs, true)
 	if err == nil {
-		var arrived []Message
-		var readErr error
-		if c.ID == "" {
-			since, _ := ctx.Value(personalSinceKey{}).(string)
-			arrived, readErr = e.Store.personalMessages(c.MemberIDs[0], *seen, since)
-		} else {
-			arrived, readErr = e.Store.messagesAfter(c.ID, *seen, 0, -1)
-		}
+		arrived, readErr := e.Store.messagesAfter(c.ID, *seen, 0, -1)
 		if readErr != nil {
 			return reply, readErr
 		}

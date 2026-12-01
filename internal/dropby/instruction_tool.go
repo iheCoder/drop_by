@@ -64,9 +64,8 @@ func (t *Toolbox) applyInstruction(ctx context.Context, c Conversation, m Member
 	}
 	source.ConversationID, source.SourceID = c.ID, args.SourceID
 	args.Control.receiptID = runID
-	if w.ConversationID == "" {
-		args.Control.personalWorkID = w.ID
-	}
+	// 私聊或群聊负责接收真人指令，成员在这里也能停止本人让位的个人工作。
+	args.Control.personalMemberID = m.ID
 	args.Control.Guidance = c.Guidance // 普通理解不再汇总成公共 guidance。
 	e := &Engine{Store: t.Store, Model: t.Model}
 	if err = e.applyControl(ctx, c, source, args.Control); err != nil {

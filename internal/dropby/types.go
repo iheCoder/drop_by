@@ -96,10 +96,12 @@ type Memory struct {
 // Work 是可以真正执行和恢复的工作，不代表兴趣的生命周期。
 // chat/explore 是一次事件触发的交流机会；research 是已安排的后台行动。
 type Work struct {
-	Display        *ActivitySummary `json:"display,omitempty"` // 仅 HTTP 展示派生，不写入数据库或模型上下文。
-	BudgetRequired int64            `json:"-"`
-	ParentID       string           `json:"parent_id,omitempty"`
-	FirstSpeakers  []string         `json:"first_speakers,omitempty"`
+	Display          *ActivitySummary `json:"display,omitempty"` // 仅 HTTP 展示派生，不写入数据库或模型上下文。
+	BudgetRequired   int64            `json:"-"`
+	ParentID         string           `json:"parent_id,omitempty"`
+	ContextSources   []workSourceRef  `json:"context_sources,omitempty"`
+	OriginalSourceID string           `json:"original_source_id,omitempty"` // 改约后仍能定位最初那次交代。
+	FirstSpeakers    []string         `json:"first_speakers,omitempty"`
 	// 真实委托者用于任务回报；空串仍表示成员自行安排的行动。
 	AssignedBy     string `json:"assigned_by,omitempty"`
 	Autonomous     bool   `json:"autonomous,omitempty"` // 工作来源。自主探索及其续接计入探索额度，不表示单人配额。
