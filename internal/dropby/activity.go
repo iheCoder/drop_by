@@ -124,7 +124,7 @@ var actionTitles = map[string]string{
 	"schedule_exploration": "安排探索", "schedule_followup": "留个后续", personalFocusTool: "更新近期关注", "set_wakeup_rhythm": "调整自主活动", "ask_question": "提出问题",
 	"send_message": "发送消息", "read_conversation": "看看聊天近况", "send_private": "发起私聊", "recall": "回顾",
 	"read_work": "查看进展", "read_tool_result": "核对材料",
-	"read_domain_profile": "查看领域画像",
+	"read_domain_profile": "查看领域画像", readUserContextTool: "回想对你的了解",
 }
 
 func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {

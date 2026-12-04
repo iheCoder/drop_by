@@ -61,6 +61,9 @@ func recallPreview(raw json.RawMessage, budget int) map[string]any {
 	var result map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &result)
 	page := map[string]any{}
+	if stamp := result["user_context_snapshot"]; stamp != nil {
+		page["user_context_snapshot"] = stamp
+	}
 	for _, key := range []string{"rows", "records"} {
 		var rows []json.RawMessage
 		if json.Unmarshal(result[key], &rows) != nil {
@@ -79,6 +82,16 @@ func recallPreview(raw json.RawMessage, budget int) map[string]any {
 					if key == "rows" && json.Unmarshal(row, &cells) == nil && len(cells) == 1 {
 						// 常见的 SELECT body：展示字段文字，保留正常的一行一列结构。
 						shown = append(shown, json.RawMessage(asJSON([]string{recallTextExcerpt(cells[0], budget)})))
+					} else if key == "records" {
+						var r recallRecord
+						if json.Unmarshal(row, &r) == nil && r.Context != nil {
+							// 保留版本与时态才能在下一次行动撤出过期的命中。
+							// 只截正文片段，避免把截了一半的私聊来源放进无归属的摘录。
+							data := recallUnderstandingExcerpt(*r.Context, r.Match, budget)
+							shown = append(shown, json.RawMessage(asJSON(recallRecord{Kind: recallContextKind, ID: r.ID, Revision: r.Revision, Context: &data})))
+						} else {
+							page["row_excerpt"] = recallTextExcerpt(row, budget)
+						}
 					} else {
 						page["row_excerpt"] = recallTextExcerpt(row, budget)
 					}
@@ -99,6 +112,13 @@ func recallPreview(raw json.RawMessage, budget int) map[string]any {
 			page["has_more"] = len(shown) < len(rows) || string(result["has_more"]) == "true"
 		}
 		return page
+	}
+	if raw := result[recallContextKind]; raw != nil {
+		var u UserUnderstanding
+		if json.Unmarshal(raw, &u) == nil {
+			page[recallContextKind] = recallUnderstandingExcerpt(u, u.Body, budget)
+			return page
+		}
 	}
 	// 对单篇作品、消息或记忆优先展示正文。其余元信息、记忆来源保留在原快照。
 	for _, key := range []string{"artifact", "message", "memory"} {
