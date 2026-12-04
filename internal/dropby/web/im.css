@@ -177,3 +177,21 @@
   .artifact-preview-note { font-size:11px; margin-top:9px; }.artifact-footer { margin-top:14px; }
   .markdown pre { padding:11px; }.markdown th,.markdown td { padding:6px 8px; }
 }
+
+/* 理解和依据分别按需展开。长消息保留换行，并在手机上换行。 */
+.memory-entry { margin-bottom:22px; }
+.user-memory { padding-bottom:16px; }
+.user-memory small,.memory-facts dt,.memory-back { color:var(--muted); font-size:12px; }
+.user-memory h2 { font-size:14px; margin:22px 0 8px; }
+.user-memory p { font-size:14px; line-height:1.75; }
+.memory-back { padding-left:0; margin-bottom:16px; }
+.memory-actions { display:flex; justify-content:flex-end; margin-bottom:10px; }
+.memory-row { width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 12px; align-items:center; padding:14px 2px; text-align:left; border-bottom:1px solid var(--line); }
+.memory-row small,.memory-row-body { grid-column:1; }
+.memory-row .icon { grid-column:2; grid-row:1 / span 2; width:16px; height:16px; color:var(--muted); }
+.memory-row-body,.memory-body,.memory-facts dd,.user-memory blockquote div { white-space:pre-wrap; overflow-wrap:anywhere; }
+.memory-row-body { font-size:14px; line-height:1.6; }
+.memory-facts { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 14px; align-items:baseline; }
+.memory-facts dd { margin:0; font-size:13px; line-height:1.6; }
+.user-memory blockquote { margin:14px 0; padding-left:12px; border-left:2px solid var(--line); font-size:13px; line-height:1.7; }
+.memory-share { display:flex; align-items:center; gap:8px; margin:16px 0; font-size:13px; }

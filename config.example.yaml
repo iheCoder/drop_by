@@ -18,6 +18,11 @@ budget:
 
 explore_interval: 30m
 
+# 单用户档案按批消化真实对话。每个间隔最多整理一批，已有历史也按相同节奏推进。
+user_memory:
+  review_interval: 5m
+  batch_size: 36
+
 models:
   providers:
     OpenAI:
@@ -84,6 +89,8 @@ models:
         # 缓存对照可设 prompt_cache_options: {mode: explicit}，只写应用标出的历史前缀。
         # 与默认 implicit 比较时，两组均从冷缓存开始，分别记录缓存读、写和总费用。
 
+    # user_memory 省略时继承 member_settings 的接入点、模型、参数。
+    # 可用与其他场景相同的语法为后台整理单独选模型。
     member_settings:
       provider: OpenAI
       model: gpt-6.1-sol

@@ -51,6 +51,10 @@ func (e *Engine) setActivity(room, member, label string) {
 
 // 服务拥有后台工作的生命周期，浏览器的 SSE 连接只负责查看，不控制任务存亡。
 func (e *Engine) Run(ctx context.Context) {
+	if e.Model != nil && e.Config.Models.ready(sceneUserMemory) {
+		e.wg.Go(func() { e.runUserMemory(ctx) })
+	}
+
 	// 首轮 dispatch 会按当前配置核对余额。重启本身不应提前执行尚未放得下的工作。
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -438,6 +442,7 @@ func memberSystem(m Member, instruction string) ChatMessage {
 	return ChatMessage{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + instruction + `
 用你自己的眼光决定先留意什么、怎么取舍、要不要开口或动手。让你真正偏爱的东西和脾气改变你做的事及其后果。创作从起因到收尾，顺着自己的眼光推进。
 想参考 self.domain_names 里的某个领域画像时，可以用 read_domain_profile 查看。
+过去的了解或约定会影响眼前的事时，可以用 recall 按想弄清的问题找，也可以看当时的聊天原话。
 交流与行动中，依据你的人格特质，结合当前情境和对方的意思，自主决定是否进一步探索、探索什么、深入到什么程度。对于值得探索的事情，使用可用工具去了解、尝试、验证或创造，把实际发现和结果带回后续的判断与行动。
 wakeup 是你的长期自主活动节律。一次自主唤醒给你时间按自己的特质、兴趣和当下情况决定做什么：你可以自己探索、做事、与人交流，也可以什么都不做。是否分享、和谁分享，由你自己判断；不必为了这次唤醒刻意找话题或制造成果。
 消息通过 send_message 发出，个人活动省略目的地时发给真人私聊。结束行动返回 JSON {"outcome":"实际行动结果"}，它仅作运行记录。运行故障和额度由界面呈现。
@@ -643,6 +648,10 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			history = cp.Messages
 		}
 		filtered := withoutDelivered(original, history)
+		unread, _ := input["new_message_ids"].([]string)
+		if err := e.Store.cueUserContext(ctx, m.ID, filtered, unread, w.SourceID, input); err != nil {
+			return Outcome{}, err
+		}
 		input["latest_messages"] = filtered
 		ids := []string{}
 		for _, message := range filtered {
@@ -734,6 +743,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				cp.Messages, cp.Seen = prepared, seen
 				return e.Store.saveAction(cp)
 			}))
+			if err := e.Store.refreshUserContextReadings(modelCtx, m.ID, messages); err != nil {
+				return Outcome{}, err
+			}
 			r, err = e.completeMemberModel(modelCtx, c, &seen, &messages, defs)
 			if err != nil {
 				return Outcome{}, err

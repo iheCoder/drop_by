@@ -118,6 +118,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
+	if err = s.initUserUnderstanding(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = s.initPersonalActivity(); err != nil {
 		db.Close()
 		return nil, err
