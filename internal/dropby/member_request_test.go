@@ -56,6 +56,8 @@ func TestMemberRequestsKeepDeliveredHistoryAcrossActions(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
+		// 测试端需要接收完整工具声明与小说正文，才能核对跨轮交付。
+		conn.SetReadLimit(-1)
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		var request wireRequest
