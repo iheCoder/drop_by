@@ -11,9 +11,12 @@
   <link rel="stylesheet" href="/glass.css">
   <link rel="stylesheet" href="/usage.css">
   <link rel="stylesheet" href="/chat-components.css">
+  <link rel="stylesheet" href="/artifact-reader.css">
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/card-motion.js" defer></script>
+  <script src="/artifact-reader.js" defer></script>
   <script src="/chat-components.js" defer></script>
   <script src="/activity.js" defer></script>
   <script src="/im.js" defer></script>
@@ -58,11 +61,12 @@
         <div class="history-top"><button class="quiet" id="earlier" hidden>查看更早的消息</button></div>
         <div id="messages" class="messages" role="log" aria-label="聊天记录" aria-live="off"></div>
       </div>
-      <button id="latest-messages" class="latest-messages" hidden><svg class="icon"><use href="/icons.svg#arrow-down"/></svg><span>回到最新消息</span></button>
+      <div class="latest-anchor"><button id="latest-messages" class="latest-messages" hidden><svg class="icon"><use href="/icons.svg#arrow-down"/></svg><span>回到最新消息</span></button></div>
 
       <footer id="composer-wrap" class="composer-wrap" hidden>
         <div id="activity" class="activity" aria-live="polite" hidden></div>
         <form id="composer" class="composer">
+          <div id="artifact-quote-draft" class="reply-preview" hidden></div>
           <div id="reply-preview" class="reply-preview" hidden></div>
           <div id="mention-options" class="mention-options" hidden></div>
           <div id="image-draft" class="image-draft" aria-label="待发送的图片" hidden></div>
@@ -77,6 +81,7 @@
     <aside id="inspector" class="inspector" aria-labelledby="panel-title" hidden>
       <div class="panel-heading"><div class="panel-title-group"><button id="panel-back" type="button" class="icon-button" data-action="activity-back" aria-label="返回动态" title="返回动态" hidden><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button><h2 id="panel-title" tabindex="-1"></h2></div><button class="icon-button" data-action="close-panel" aria-label="关闭详情"><svg class="icon"><use href="/icons.svg#x"/></svg></button></div>
       <div id="panel-content" class="panel-content"></div>
+      <footer id="artifact-reading-actions" hidden><span id="reading-selection" role="status"></span><div><button class="secondary" type="button" data-action="pick-artifact-quote" aria-pressed="false">选句聊聊</button><button class="primary" type="button" data-action="continue-artifact">聊这篇</button></div></footer>
     </aside>
   </div>
   <div id="person-popover" class="person-popover" popover="auto" role="dialog" aria-label="朋友资料"></div>

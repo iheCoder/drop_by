@@ -287,6 +287,7 @@ document.addEventListener('click',event=>{
     case 'artifact-version': renderArtifact(Number(target.dataset.index)); $('version-trigger')?.focus(); break;
     case 'expand-artifact': {
       const expanded=document.querySelector('.app').classList.toggle('artifact-expanded');
+      syncReaderBackground();
       target.setAttribute('aria-pressed',String(expanded)); target.setAttribute('aria-label',expanded?'还原预览宽度':'展开预览');
       break;
     }

@@ -89,6 +89,17 @@ type organizedReceipt struct {
 	Result string `json:"result"`
 }
 
+// 选回旧消息或恢复行动时，连同真人引用的作品原句一起交付；附件、表情等仍按原路径读取。
+func (s *Store) contextSourceMessage(where string, args ...any) (Message, error) {
+	var msg Message
+	var quote []byte
+	err := s.db.QueryRow(`SELECT m.conversation_id,m.seq,m.id,m.author_id,m.body,m.reply_to,m.created_at,`+artifactQuoteColumn+` FROM messages m WHERE `+where, args...).Scan(&msg.ConversationID, &msg.Seq, &msg.ID, &msg.AuthorID, &msg.Body, &msg.ReplyTo, &msg.CreatedAt, &quote)
+	if err == nil && len(quote) > 0 {
+		err = json.Unmarshal(quote, &msg.ArtifactQuote)
+	}
+	return msg, err
+}
+
 func (s *Store) organizeContext(c Conversation, m Member, raw string) (organizedContext, error) {
 	var args struct {
 		Note                     string   `json:"note"`
@@ -103,8 +114,8 @@ func (s *Store) organizeContext(c Conversation, m Member, raw string) (organized
 	result.Note = args.Note
 	result.NextExplorationMemoryIDs = uniqueMemoryIDs(args.NextExplorationMemoryIDs)
 	for _, id := range args.MessageIDs {
-		message := Message{ConversationID: c.ID}
-		if err := s.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)`, id, m.ID).Scan(&message.ConversationID, &message.Seq, &message.ID, &message.AuthorID, &message.Body, &message.ReplyTo, &message.CreatedAt); err != nil {
+		message, err := s.contextSourceMessage("m.id=? AND m.conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)", id, m.ID)
+		if err != nil {
 			return result, fmt.Errorf("找不到本人参与聊天中的消息：%s", id)
 		}
 		result.Messages = append(result.Messages, message)
@@ -203,10 +214,7 @@ func (e *Engine) actionInput(ctx context.Context, c Conversation, w Work, delive
 		if ref.id == "" || (c.ID == "" && !directedWork(w)) || (ref.field == "original_task_message" && ref.id == w.SourceID) {
 			continue
 		}
-		var source Message
-		err := e.Store.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND
-			(conversation_id=? OR (?='' AND conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)))`,
-			ref.id, c.ID, c.ID, w.MemberID).Scan(&source.ConversationID, &source.Seq, &source.ID, &source.AuthorID, &source.Body, &source.ReplyTo, &source.CreatedAt)
+		source, err := e.Store.contextSourceMessage("m.id=? AND (m.conversation_id=? OR (?='' AND m.conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)))", ref.id, c.ID, c.ID, w.MemberID)
 		if err != nil && err != sql.ErrNoRows {
 			return ChatMessage{}, err
 		}
@@ -222,8 +230,7 @@ func (e *Engine) actionInput(ctx context.Context, c Conversation, w Work, delive
 				trigger.Instruction = ""
 			}
 			if _, ok := known[source.ReplyTo]; source.ReplyTo != "" && !ok && !alreadyFollowed {
-				var quoted Message
-				err := e.Store.db.QueryRow(`SELECT conversation_id,seq,id,author_id,body,reply_to,created_at FROM messages WHERE id=? AND conversation_id=?`, source.ReplyTo, source.ConversationID).Scan(&quoted.ConversationID, &quoted.Seq, &quoted.ID, &quoted.AuthorID, &quoted.Body, &quoted.ReplyTo, &quoted.CreatedAt)
+				quoted, err := e.Store.contextSourceMessage("m.id=? AND m.conversation_id=?", source.ReplyTo, source.ConversationID)
 				if err != nil && err != sql.ErrNoRows {
 					return ChatMessage{}, err
 				}

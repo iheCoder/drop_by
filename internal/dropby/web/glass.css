@@ -84,7 +84,9 @@ button { transition:background .15s,box-shadow .15s,color .15s; }
 .send:disabled { background:#afd2d5; color:#fff; }
 .composer:focus-within { border-color:#c0dfe1; box-shadow:0 7px 25px rgb(49 82 93 / 10%); }
 .activity { padding-left:14px; }.work-notice { padding-left:14px; }
-.latest-messages { bottom:110px; }
+/* 提示悬在输入区上缘；草稿里加入引文、图片或多行文字时仍能点到所有操作。 */
+.latest-anchor { position:relative; flex:0 0 0; height:0; }
+.latest-anchor .latest-messages { bottom:8px; white-space:nowrap; }
 .service-banner { background:rgb(255 244 215 / 92%); }
 
 /* 编辑是短暂操作，不切掉聊天。原生 dialog 负责焦点圈定和 Escape。 */

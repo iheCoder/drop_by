@@ -211,3 +211,42 @@ func TestArtifactMigrationRetainsLegacyMarkdown(t *testing.T) {
 		t.Fatalf("迁移修改了原稿或把历史 HTML 当作新网页: %+v %v", versions, err)
 	}
 }
+
+func TestChatQuoteKeepsTheSelectedArtifactVersionAndPassage(t *testing.T) {
+	// 同一段文字在第一版出现两次，且作品后来已有第二版。聊天原文和成员回读都应保留
+	// 用户选的旧版、第二处位置和当时的摘录；单独引用整篇也能作为一条消息发送。
+	s, c, m := fixture(t)
+	for i, title := range []string{"原来的标题", "后来的标题"} {
+		_, err := s.db.Exec(`INSERT INTO artifacts(id,version,conversation_id,member_id,title,content,source_id,created_at) VALUES('paper',?,?,?,?,?,'',?)`, i+1, c.ID, m.ID, title, "🍊原句，原句", now())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	path := "/api/conversations/" + c.ID + "/messages"
+	want := ArtifactQuote{ArtifactID: "paper", Version: 1, Title: "原来的标题", Text: "原句", Start: 5}
+	input := want
+	input.Title = "客户端不知道原来的标题"
+	requestChat(t, h, "POST", path, asJSON(map[string]any{"body": "我想聊后面这一句。", "artifact_quote": input}), 201)
+	requestChat(t, h, "POST", path, `{"artifact_quote":{"artifact_id":"paper","version":2}}`, 201)
+	requestChat(t, h, "POST", path, `{"artifact_quote":{"artifact_id":"paper","version":3}}`, 400)
+
+	list, err := s.Messages(c.ID, 0, 10)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("已保存的消息: %+v, %v", list, err)
+	}
+	if list[0].ArtifactQuote == nil || *list[0].ArtifactQuote != want || list[0].Body != "我想聊后面这一句。" {
+		t.Fatalf("原文引用被改写: %+v", list[0])
+	}
+	if list[1].Body != "" || list[1].ArtifactQuote == nil || *list[1].ArtifactQuote != (ArtifactQuote{ArtifactID: "paper", Version: 2, Title: "后来的标题"}) {
+		t.Fatalf("整篇引用丢失: %+v", list[1])
+	}
+	original, err := s.readMessage(c.ID, list[0].ID, 0, 0)
+	if err != nil || !strings.Contains(asJSON(original), asJSON(want)) {
+		t.Fatalf("回读原话未包含摘录: %v, %v", original, err)
+	}
+	ctx, err := s.organizeContext(c, m, asJSON(map[string]any{"keep_message_ids": []string{list[0].ID}}))
+	if err != nil || len(ctx.Messages) != 1 || ctx.Messages[0].ArtifactQuote == nil || *ctx.Messages[0].ArtifactQuote != want {
+		t.Fatalf("成员选回的消息丢失原文引用: %+v, %v", ctx, err)
+	}
+}

@@ -650,7 +650,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Body = strings.TrimSpace(in.Body)
-	if (in.Body == "" && len(in.Images) == 0) || len([]rune(in.Body)) > 8000 {
+	if (in.Body == "" && len(in.Images) == 0 && in.ArtifactQuote == nil) || len([]rune(in.Body)) > 8000 {
 		respond(w, 400, map[string]string{"error": "请输入消息或添加图片，正文最多 8000 字"})
 		return
 	}
@@ -660,7 +660,20 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, imageData: in.imageData}
+	// 人在阅读器里选定具体版本才会带上引用。标题以该版原件为准，
+	// 摘录是人实际选择的文字，与评论、图片和消息回复一起进入同一事务。
+	if q := in.ArtifactQuote; q != nil {
+		err := a.engine.Store.db.QueryRow(`SELECT title FROM artifacts WHERE id=? AND version=?`, q.ArtifactID, q.Version).Scan(&q.Title)
+		if err == sql.ErrNoRows {
+			respond(w, 400, map[string]string{"error": "引用的成果版本不存在"})
+			return
+		}
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+	}
+	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
 	if err = a.engine.Submit(m); err != nil {
 		a.fail(w, err)
 		return

@@ -25,11 +25,12 @@ type ChatImage struct {
 }
 
 type incomingChatMessage struct {
-	Body      string      `json:"body"`
-	ReplyTo   string      `json:"reply_to"`
-	Mentions  []string    `json:"mentions"`
-	Images    []ChatImage `json:"-"`
-	imageData [][]byte
+	Body          string         `json:"body"`
+	ReplyTo       string         `json:"reply_to"`
+	Mentions      []string       `json:"mentions"`
+	ArtifactQuote *ArtifactQuote `json:"artifact_quote,omitempty"`
+	Images        []ChatImage    `json:"-"`
+	imageData     [][]byte
 }
 
 func readIncomingChatMessage(w http.ResponseWriter, r *http.Request, msg *incomingChatMessage) bool {

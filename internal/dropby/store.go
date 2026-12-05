@@ -84,6 +84,7 @@ CREATE INDEX IF NOT EXISTS messages_room_seq ON messages(conversation_id,seq);
 CREATE TABLE IF NOT EXISTS message_images(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
  position INTEGER NOT NULL,name TEXT NOT NULL,mime TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(message_id,position));
 CREATE TABLE IF NOT EXISTS message_cards(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,card TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS message_artifact_quotes(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,quote TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS message_reactions(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
  emoji TEXT NOT NULL, actor_id TEXT NOT NULL, PRIMARY KEY(message_id,emoji,actor_id));
 CREATE TABLE IF NOT EXISTS message_questions(message_id TEXT PRIMARY KEY REFERENCES messages(id), question TEXT NOT NULL,
@@ -329,7 +330,7 @@ func (s *Store) Conversations() ([]Conversation, error) {
 		if e != nil {
 			return nil, e
 		}
-		e = s.db.QueryRow(`SELECT CASE WHEN body='' AND EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE body END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
+		e = s.db.QueryRow(`SELECT CASE WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
@@ -383,13 +384,20 @@ func (s *Store) messagesAfter(room string, after, before int64, limit int) ([]Me
 }
 
 // 列表和按 ID 回读共用消息解码，保留引用、问题和原始作者信息。
-const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)), COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),'')`
+const artifactQuoteColumn = `(SELECT quote FROM message_artifact_quotes WHERE message_id=m.id)`
+const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)), COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn
 
 func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	var m Message
 	var mentions, evidence, question, images, card string
-	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &card); e != nil {
+	var quote []byte
+	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &card, &quote); e != nil {
 		return m, e
+	}
+	if len(quote) > 0 {
+		if err := json.Unmarshal(quote, &m.ArtifactQuote); err != nil {
+			return m, err
+		}
 	}
 	json.Unmarshal([]byte(mentions), &m.Mentions)
 	json.Unmarshal([]byte(evidence), &m.Evidence)
@@ -423,6 +431,11 @@ func insertMessage(tx *sql.Tx, m Message) error {
 	}
 	if e = insertChatImages(tx, m); e != nil {
 		return e
+	}
+	if m.ArtifactQuote != nil {
+		if _, e = tx.Exec(`INSERT INTO message_artifact_quotes(message_id,quote) VALUES(?,?)`, m.ID, asJSON(m.ArtifactQuote)); e != nil {
+			return e
+		}
 	}
 	if m.Question != nil {
 		if _, e = tx.Exec(`INSERT INTO message_questions(message_id,question,status) VALUES(?,?,'open')`, m.ID, asJSON(m.Question)); e != nil {

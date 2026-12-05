@@ -66,10 +66,11 @@ type Message struct {
 	Notify         bool     `json:"notify"`
 	CreatedAt      string   `json:"created_at"`
 	// 可选问题是聊天消息的一部分；问题关闭后正文仍留在原位置，不能变成弹窗或必答表单。
-	Question       *Question   `json:"question,omitempty"`
-	QuestionStatus string      `json:"question_status,omitempty"`
-	Images         []ChatImage `json:"images,omitempty"`
-	Card           *ChatCard   `json:"card,omitempty"`
+	Question       *Question      `json:"question,omitempty"`
+	QuestionStatus string         `json:"question_status,omitempty"`
+	Images         []ChatImage    `json:"images,omitempty"`
+	Card           *ChatCard      `json:"card,omitempty"`
+	ArtifactQuote  *ArtifactQuote `json:"artifact_quote,omitempty"`
 	imageData      [][]byte
 	cardForViewer  *ChatCard
 	// 仅从这条公开消息的真实工具引用派生；保存作品本身不等于向群里分享。
@@ -162,6 +163,16 @@ type Artifact struct {
 	Version        int    `json:"version"`
 	SourceID       string `json:"source_id"`
 	CreatedAt      string `json:"created_at"`
+}
+
+// 引用和用户自己写的话分别保存。Start 是该版渲染正文中的 DOM 文本偏移（UTF-16），
+// 用于区分同一版本里重复出现的原句；只引用整篇作品时 Text 为空。
+type ArtifactQuote struct {
+	ArtifactID string `json:"artifact_id"`
+	Version    int    `json:"version"`
+	Title      string `json:"title"`
+	Text       string `json:"text,omitempty"`
+	Start      int    `json:"start,omitempty"`
 }
 
 var (

@@ -14,36 +14,65 @@
 .image-draft-item { position: relative; flex: 0 0 64px; height: 56px; }
 .image-draft-item img { display: block; width: 100%; height: 100%; object-fit: cover; border: 1px solid var(--line); border-radius: 9px; }
 .image-draft-item button { position: absolute; right: 3px; top: 3px; display: grid; place-items: center; width: 24px; height: 24px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 50%; padding: 3px; }
-.image-draft-item .icon, .poll-option small .icon { width: 14px; height: 14px; }
-.chat-card, .chat-reveal { margin-top: 11px; border-top: 1px solid var(--line); padding-top: 9px; }
-.card-caption { font-size: 11px; color: var(--muted); }
-.chat-card .question-options { margin-top: 7px; }
-.poll-option small { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.chain-items { padding-inline-start: 1.4em; margin: 6px 0 9px; }
-.chain-items li { padding: 5px 0; overflow-wrap: anywhere; }
-.chain-items b { color: var(--muted); margin-right: .55em; font-size: 12px; }
-.chain-form { display: flex; gap: 7px; margin-top: 8px; }
-.chain-form input { min-width: 0; width: 100%; flex: 1 1 8rem; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
-.chain-form button { white-space: nowrap; }
-.chat-reveal summary { display: flex; align-items: center; justify-content: space-between; min-height: 32px; gap: 15px; cursor: pointer; color: #375d9b; }
-.chat-reveal summary .icon { width: 14px; height: 14px; }
-.chat-reveal[open] summary .icon { transform: rotate(90deg); }
-.reveal-content { padding-top: 5px; }
-.message-bubble .question-option { border-color: var(--line); background: var(--surface); color: var(--ink); border-radius: 10px; font-size: 14px; min-height: 40px; }
-.message-bubble .question-option:hover { border-color: #98c0c2; background: #eef8f8; }
-.message-bubble .poll-option { background: linear-gradient(90deg, var(--blue-soft) var(--vote-share), var(--surface) var(--vote-share)); }
-.message-bubble .poll-choice { justify-content: flex-start; cursor: pointer; }
-.poll-choice input { accent-color: var(--blue-hover); }
-.poll-choice:has(:checked) { border-color: var(--blue-hover); }
-.poll-submit { margin-top: 8px; }
-.poll-form fieldset { min-width: 0; padding: 0; border: 0; margin-inline: 0; }
-.message-bubble .poll-option { display: block; cursor: default; }
-.message-bubble .poll-option:hover { border-color: var(--line); background: linear-gradient(90deg, var(--blue-soft) var(--vote-share), var(--surface) var(--vote-share)); }
-.poll-option > div { display: flex; align-items: center; gap: 6px; }
-.poll-option small { margin-left: auto; white-space: nowrap; }
-.poll-option p { margin: 2px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.chat-reveal summary { color: var(--blue-hover); }
-.chat-image .icon, .question-option > .icon { flex: none; }
-@media (max-width:760px) { .message-bubble .question-option { min-height: 44px; } }
+.image-draft-item .icon { width:14px; height:14px; }
 .user-message .message-bubble.media-only { padding: 4px; border-color: var(--line); background: rgb(255 255 255 / 70%); }
 .media-only .chat-image { border-radius: 14px 4px 14px 14px; }
+
+.chat-card,.chat-reveal { margin-top:11px; border-top:1px solid var(--line); padding-top:10px; }
+.card-caption { font-size:12px; line-height:1.55; color:var(--muted); }
+.poll-form { width:clamp(224px,32vw,380px); max-width:100%; }
+.poll-form fieldset { min-width:0; padding:0; border:0; margin:8px 0 0; }
+.poll-row { display:flex; align-items:center; gap:9px; padding:8px 12px; position:relative; isolation:isolate; overflow:hidden; cursor:pointer; border:1px solid #d4e2df; border-radius:10px; min-height:44px; line-height:1.45; background:#fbfdfb; }
+.poll-row:has(:focus-visible) { outline:2px solid var(--blue-hover); outline-offset:2px; }
+.poll-row:has(:checked) { border-color:#80aaa4; }
+.poll-row input { position:absolute; width:1px; height:1px; opacity:0; }
+.poll-dot { width:17px; height:17px; flex:none; display:grid; place-items:center; border-radius:50%; border:1.5px solid #9aaba6; }
+.poll-dot .icon { width:12px; height:12px; opacity:0; }
+.poll-row input:checked + .poll-dot { color:white; background:var(--blue-hover); border-color:var(--blue-hover); }
+.poll-row input:checked + .poll-dot .icon { opacity:1; }
+.poll-label { min-width:0; overflow-wrap:anywhere; font-size:14px; }
+.vote-foot { min-height:35px; margin-top:9px; display:flex; align-items:center; }
+.vote-foot .primary,.chain-form .primary { min-height:34px; font-size:13px; padding:5px 14px; border-radius:9px; }
+.poll-results .card-caption { margin-bottom:5px; }
+.result-option { border-radius:10px; }
+.result-option.own-choice,.result-option:has([aria-expanded=true]) { background:#edf6f6; }
+.result-row { width:100%; min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 11px; color:var(--ink); background:transparent; border:0; border-radius:inherit; text-align:start; }
+.result-row small { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; font-size:13px; font-variant-numeric:tabular-nums; color:var(--blue-hover); }
+.result-row.empty small { color:var(--muted); }
+.result-row .icon { width:13px; height:13px; transition:transform .18s; }
+.result-row[aria-expanded=true] .icon { transform:rotate(180deg); }
+.voter-fold { display:grid; grid-template-rows:1fr; transition:grid-template-rows .2s ease; }
+.voter-fold[inert] { grid-template-rows:0fr; }
+.voter-fold > div { min-height:0; overflow:hidden; }
+ul.inline-voters { display:flex; flex-wrap:wrap; align-content:flex-start; gap:7px 12px; padding:0 11px 10px; list-style:none; margin:0; max-height:min(11rem,32dvh); overflow:auto; overscroll-behavior:contain; }
+.inline-voters li { display:flex; align-items:center; gap:5px; max-width:100%; overflow-wrap:anywhere; font-size:13px; line-height:1.4; }
+.inline-voters .avatar.small { width:23px; height:23px; flex-basis:23px; }
+.poll-reveal:not(:empty),.reveal-content { margin-top:9px; padding:9px 12px; border-radius:10px; background:#edf4ee; }
+.chain-items { list-style:none; margin:5px 0; padding:0; }
+.chain-items li { display:flex; align-items:baseline; gap:9px; line-height:1.6; padding:7px 0; border-bottom:1px solid var(--line); }
+.chain-name { color:var(--muted); font-size:12px; }
+.chain-text { flex:1; overflow-wrap:anywhere; font-size:14px; }
+.chain-action,.reveal-toggle { display:inline-flex; min-height:38px; align-items:center; gap:7px; padding:3px 0; color:var(--blue-hover); font-size:13px; font-weight:550; }
+.chain-action .icon,.reveal-toggle .icon,.quick-answers .icon { width:15px; height:15px; flex:none; }
+.chain-action { white-space:nowrap; }
+.chain-form { flex:1; min-width:0; margin-top:5px; }
+.chain-form label { display:flex; align-items:center; gap:8px; }
+.chain-form label > span { flex:none; color:var(--muted); font-size:12px; }
+.chain-form input { min-width:0; width:100%; flex:1; padding:8px 10px; border:1px solid #93b5ac; border-radius:9px; background:var(--surface); font-size:14px; }
+.chain-form > div { display:flex; align-items:center; gap:4px; margin-top:6px; }
+.reveal-toggle { width:100%; justify-content:space-between; }
+.reveal-toggle .icon { transition:transform .22s; }
+.reveal-toggle[aria-expanded=true] .icon { transform:rotate(180deg); }
+.reveal-fold { display:grid; grid-template-rows:0fr; transition:grid-template-rows .25s ease; }
+.reveal-fold[aria-hidden=false] { grid-template-rows:1fr; }
+.reveal-fold > div { min-height:0; overflow:hidden; }
+.quick-answers { flex-direction:row; flex-wrap:wrap; gap:7px; }
+.message-bubble .quick-answers button { justify-content:flex-start; border:1px solid #cbdedc; border-radius:14px; background:#f4faf9; color:var(--blue-hover); font-size:14px; padding:7px 12px; min-height:38px; }
+.quick-answers .icon { opacity:.75; }
+#chat-image-viewer img { height:auto; }
+@media (prefers-reduced-motion:reduce) { .voter-fold,.result-row .icon,.reveal-fold,.reveal-toggle .icon { transition:none; } }
+@media (max-width:760px) {
+  .poll-form { width:100%; min-width:min(210px,100%); }
+  .poll-row { padding:8px; gap:6px; }
+  .chain-action,.reveal-toggle,.vote-foot .primary,.chain-form .primary,.message-bubble .quick-answers button { min-height:44px; }
+}

@@ -102,7 +102,7 @@ async function cropAvatar(file, request) {
 let outsidePanelPress = null;
 document.addEventListener('pointerdown',e=>{
   outsidePanelPress = e.button===0 && !$('inspector').hidden && !$('inspector').contains(e.target)
-    && $('workspace-page').hidden && !$('crop-dialog').open
+    && $('workspace-page').hidden && !$('crop-dialog').open && !$('chat-image-viewer').open
     ? {request:panelRequest,pointer:e.pointerId} : null;
 });
 document.addEventListener('pointerup',e=>{
@@ -110,7 +110,7 @@ document.addEventListener('pointerup',e=>{
   if(press && press.pointer===e.pointerId && press.request===panelRequest && !$('inspector').contains(e.target)) {
     // 不抢走用户正准备点击的输入框或按钮的焦点。
     const restore=$('inspector').contains(document.activeElement);
-    closePanel(restore);
+    dismissPanel(restore);
   }
 });
 document.addEventListener('pointercancel',()=>{outsidePanelPress=null;});
@@ -141,8 +141,8 @@ document.addEventListener('click',e=>{
   }
   if(action==='close-person')closeTransient(true);
   if(action==='full-profile')fullProfile(target.dataset.id);
-  if(action==='rail-chats' || action==='rail-people') {
-    closeTransient(); sideTab=action==='rail-chats'?'chats':'people';renderSidebar();
+  if(['rail-chats','rail-people'].includes(action)) {
+    closeTransient(); sideTab=action.slice(5);renderSidebar();
     if(innerWidth<=760) {$('sidebar').classList.add('open');$('mobile-nav').setAttribute('aria-expanded','true');}
   }
 });
