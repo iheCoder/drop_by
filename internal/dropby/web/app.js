@@ -236,7 +236,7 @@ function renderSidebar() {
 function renderWelcome() {
   $('welcome').hidden = false; $('chat-body').hidden = true; $('composer-wrap').hidden = true; $('show-artifacts').hidden = true; $('show-activity').hidden = true;
   $('room-title').textContent = '有空，来坐坐'; $('room-subtitle').textContent = '从认识一位朋友开始';
-  $('header-members').innerHTML = ''; $('header-avatar').innerHTML = ''; $('room-details').disabled = true;
+  renderHeaderPeople(null); delete $('chat-header').dataset.kind; $('room-details').disabled = true;
   $('welcome-action').innerHTML = state.members.length ? `邀请朋友，开一个群 ${icon('plus')}` : `认识第一位朋友 ${icon('plus')}`;
 }
 
@@ -247,6 +247,11 @@ function rememberDraft() {
 function sizeComposer() {
   const input = $('message-input'); input.style.height = 'auto';
   input.style.height = `${Math.min(160, input.scrollHeight)}px`;
+  // 群里人多时把提及名单留在输入区上方，名单自身滚动。
+  if (!$('mention-options').hidden) {
+    const room = $('composer').getBoundingClientRect().top - $('chat-header').getBoundingClientRect().bottom - 10;
+    $('mention-options').style.maxHeight = Math.max(40, room) + 'px';
+  }
   $('send').disabled = sending || (!input.value.trim() && !imageDraft.length && !artifactQuoteDraft);
 }
 async function openRoom(id) {
@@ -290,11 +295,10 @@ async function loadConversation(id, preserve, signal) {
   $('chat-header').dataset.kind=c.kind;
   $('welcome').hidden = true; $('chat-body').hidden = false; $('composer-wrap').hidden = false;
   $('room-title').textContent = c.name; $('room-details').disabled = false;
-  $('header-avatar').innerHTML = c.kind === 'direct' ? avatar(member(c.member_ids[0])) : groupAvatar(c);
-  $('room-subtitle').textContent = c.kind === 'direct' ? '私聊 · AI 朋友' : `${c.member_ids.length + 1} 位成员 · 点击查看大家`;
-  if (c.discussion_paused) $('room-subtitle').textContent += ' · 讨论已暂停';
-  if (c.research_paused) $('room-subtitle').textContent += ' · 研究已停止';
-  $('header-members').innerHTML = c.member_ids.map(id => `<button data-action="profile" data-id="${id}" aria-label="查看 ${escapeHTML(authorName(id))}">${avatar(member(id), true)}</button>`).join('');
+  renderHeaderPeople(c);
+  const paused = [c.discussion_paused && '讨论已暂停', c.research_paused && '研究已停止'].filter(Boolean);
+  $('chat-header').classList.toggle('room-paused', paused.length > 0);
+  $('room-subtitle').textContent = [c.kind === 'direct' ? '私聊 · AI 朋友' : '', ...paused].filter(Boolean).join(' · ');
   $('show-artifacts').hidden = false; $('artifact-count').textContent = data.artifacts.length || '';
   $('message-input').placeholder = data.messages.some(m => m.question && m.question_status === 'open') ? '写下你的回答，或者聊点别的…' : '说点什么…';
   $('earlier').hidden = !hasEarlier;
@@ -361,7 +365,7 @@ function renderMessages(scrollToBottom) {
     const quote = m.reply_to ? `<button class="quote" data-action="jump-message" data-id="${m.reply_to}" aria-label="查看引用的消息"><strong>${escapeHTML(quoted ? authorName(quoted.author_id) : '较早的消息')}</strong><span>${escapeHTML(quoted ? (quoted.body || (quoted.images?.length ? '[图片]' : '')).slice(0,100) : '点击查看这段交流')}</span></button>` : '';
     const q = m.question, open = q && m.question_status === 'open' && m.seq > lastHumanSeq;
     const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${open ? `<div class="question-options quick-answers">${q.options.map((option,i) => `<button class="question-option" data-action="answer-question" data-id="${m.id}" data-option="${i}"><span>${escapeHTML(option)}</span>${icon('message-circle')}</button>`).join('')}</div><span class="question-hint">点一句直接回复，也可以自己写。</span></span>` : m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
-    return `${divider}<article class="message ${isUser ? 'user-message' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${quote}${artifactQuoteButton(m)}${imageGallery(m)}${m.body ? richText(m.body) : ''}${question}${interactiveCard(m)}</div>${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
+    return `${divider}<article class="message ${isUser ? 'user-message' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${m.body ? richText(m.body) : ''}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
   }).join('') : `<div class="empty-chat"><div class="empty-avatars">${roomData.conversation.member_ids.map(id => avatar(member(id))).join('')}</div><strong>${roomData.conversation.kind === 'direct' ? `和 ${escapeHTML(authorName(roomData.conversation.member_ids[0]))} 打个招呼` : '人到齐了，随便聊聊'}</strong><p>一个念头、一件小事、一个好奇的问题。<br>从哪里开始，都可以。</p></div>`;
   for (const [id,top] of listOffsets) if ($(id)) $(id).scrollTop = top;
   if (voteFocus) $(voteFocus)?.focus({preventScroll:true});
@@ -403,7 +407,8 @@ async function jumpToMessage(id) {
     if (!await loadEarlierMessages(room)) break;
   }
   if (room !== selected) return;
-  closePanel(); renderMessages(false); $('earlier').hidden = !hasEarlier;
+  if (panelView.startsWith('artifact:')) closePanel();
+  renderMessages(false); $('earlier').hidden = !hasEarlier;
   const target = $(`message-${id}`);
   if (!target) { toast('这条引用暂时无法找到。'); return; }
   target.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
@@ -423,6 +428,14 @@ function showMentions() {
   $('mention-options').hidden = !choices.length;
 }
 
+function syncPanelButtons() {
+  $('header-members').querySelector('.roster-more')?.setAttribute('aria-expanded', String(panelView === 'room'));
+  $('show-activity').setAttribute('aria-expanded', String(panelView.startsWith('activity')));
+  $('show-artifacts').setAttribute('aria-expanded', String(panelView.startsWith('artifact')));
+  const directProfile = roomData?.conversation.kind === 'direct' && $('person-popover').matches(':popover-open') && personID === roomData.conversation.member_ids[0];
+  $('room-details').setAttribute('aria-expanded', String(panelView === 'room' || directProfile));
+}
+
 // 详情是聊天旁的一个页面，不再用遮罩和模态弹窗打断交流。
 function showPanel(title, description, body, view = '') {
   disposeActivity();
@@ -431,7 +444,7 @@ function showPanel(title, description, body, view = '') {
   const opening=$('inspector').hidden;
   if (opening) panelInvoker=document.activeElement;
   closeWorkspace(false);
-  panelRequest++; panelView=view;
+  panelRequest++; panelView=view; syncPanelButtons();
   $('artifact-reading-actions').hidden = true;
   if (!view.startsWith('artifact:')) readerOrigin = null;
   const app=document.querySelector('.app');
@@ -452,7 +465,7 @@ function closePanel(restoreFocus = false) {
   disposeActivity();
   $('panel-back').hidden = true;
   $('inspector').hidden=true; $('panel-content').replaceChildren(); document.querySelector('.app').classList.remove('panel-open','artifact-open','artifact-expanded');
-  panelRequest++; panelView=''; avatarRequest++; avatarLoading=false; syncReaderBackground();
+  panelRequest++; panelView=''; syncPanelButtons(); avatarRequest++; avatarLoading=false; syncReaderBackground();
   if(restoreFocus) (panelInvoker?.isConnected && panelInvoker.getClientRects().length ? panelInvoker : $('message-input')).focus();
 }
 
@@ -611,6 +624,7 @@ function roomDetails(scroll = true) {
   const roles=(c.responsibilities || []).map(r=>`<div class="responsibility"><strong>${escapeHTML(authorName(r.member_id))}<small>${r.scope_id ? '这件事' : '长期约定'}</small></strong><p>${escapeHTML(r.body)}</p>${r.source_id ? `<button class="quiet" data-action="jump-message" data-id="${r.source_id}">回到这次约定 ${icon('arrow-up')}</button>` : ''}</div>`).join('');
   showPanel('聊天详情', '', `<div class="room-details-head">${groupAvatar(c)}<h3>${escapeHTML(c.name)}</h3><p>${c.member_ids.length+1} 位成员</p></div><button class="secondary full-width" data-action="edit-group">${icon('pencil')}编辑群资料与成员</button><h3 class="section-label">群成员</h3><div class="person-button own-member">${avatar(state.profile)}<span class="person-copy"><span class="person-name">${escapeHTML(authorName('user'))}</span><span class="person-note">我</span></span></div>${people}<h3 class="section-label">在这里的约定</h3>${roles || '<p class="empty-note">还没有特别的分工。需要一起做事时，在聊天里告诉大家就好。</p>'}<p class="profile-caption">例如「@小舟，这次你帮我们安排一下」。约定会留在这里，平时大家仍按自己的方式聊天。</p><div class="panel-nav"><button data-action="activity">${icon('activity')}成员动态${icon('chevron-right')}</button><button data-action="artifacts">${icon('notebook')}聊天成果${icon('chevron-right')}</button></div>`, 'room');
   $('panel-content').dataset.roomSignature=signature;
+  renderMemberPresence();
   if (!scroll) $('panel-content').scrollTop=top;
 }
 // 工具清单只展示当前真正可用的能力；不让未接通的网页服务看起来已经可用。
@@ -627,6 +641,7 @@ document.addEventListener('click', async event => {
   try {
     if (action === 'open-room') await openRoom(id);
     if (action === 'profile') profile(id, button);
+    if (action === 'room-members') panelView === 'room' ? dismissPanel() : roomDetails();
     if (action === 'edit-profile') editProfile(id);
     if (action === 'add-domain-profile') {
       const form = button.form;
@@ -836,8 +851,9 @@ $('mention-trigger').onclick = () => {
 $('new-member').onclick = () => startChat();
 $('welcome-action').onclick = () => state.members.length ? startGroup() : newMember();
 $('panel-content').addEventListener('scroll', () => activityScrolled(), {passive:true});
-$('show-artifacts').onclick = () => showArtifacts(); $('show-activity').onclick = () => showActivity();
-$('room-details').onclick = () => roomDetails();
+$('show-artifacts').onclick = () => panelView.startsWith('artifact') ? dismissPanel() : showArtifacts();
+$('show-activity').onclick = () => panelView.startsWith('activity') ? dismissPanel() : showActivity();
+$('room-details').onclick = () => panelView === 'room' ? dismissPanel() : roomDetails();
 $('close-sidebar').onclick = () => { $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); };
 $('chats-tab').onclick = () => { sideTab = 'chats'; renderSidebar(); };
 $('people-tab').onclick = () => { sideTab = 'people'; renderSidebar(); };
@@ -847,7 +863,7 @@ for (const tab of sidebarTabs) tab.addEventListener('keydown', event => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   event.preventDefault(); const next = sidebarTabs[1 - sidebarTabs.indexOf(tab)]; next.click(); next.focus();
 });
-$('mobile-nav').onclick = () => { const open = $('sidebar').classList.toggle('open'); $('mobile-nav').setAttribute('aria-expanded',String(open)); };
+$('mobile-nav').onclick = () => { if (panelView) closePanel(); const open = $('sidebar').classList.toggle('open'); $('mobile-nav').setAttribute('aria-expanded',String(open)); };
 $('latest-messages').onclick = () => { $('chat-body').scrollTop = $('chat-body').scrollHeight; updateLatestButton(); };
 $('chat-body').addEventListener('scroll',updateLatestButton,{passive:true});
 $('earlier').onclick = async () => {

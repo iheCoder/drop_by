@@ -30,8 +30,9 @@ function profile(id, trigger=document.activeElement) {
   closeWorkspace(false); closeTransient();
   personID=id; personAnchor=trigger;
   const status=memberIntroduction(m);
-  pop.innerHTML=`<button class="icon-button floating-close" data-action="close-person" aria-label="关闭朋友资料">${icon('x')}</button><div class="person-card"><div class="person-portrait">${avatar(m)}</div><div class="person-card-copy"><h2>${escapeHTML(m.name)} <small>AI 朋友</small></h2><p class="person-introduction">${escapeHTML(status)}</p><div class="person-card-actions"><button class="primary" data-action="direct" data-id="${m.id}">${icon('message-circle')}发消息</button><button class="secondary" data-action="edit-profile" data-id="${m.id}">${icon('pencil')}编辑资料</button></div><button class="profile-more" data-action="full-profile" data-id="${m.id}">查看完整资料 ${icon('chevron-right')}</button></div></div>`;
-  pop.showPopover(); positionFloating(pop,trigger);
+  pop.innerHTML=`<button class="icon-button floating-close" data-action="close-person" aria-label="关闭朋友资料">${icon('x')}</button><div class="person-card"><div class="person-portrait"></div><div class="person-card-copy"><h2><span class="person-card-name">${escapeHTML(m.name)}</span> <small>AI 朋友<span class="open-profile-state"></span></small></h2><p class="person-introduction">${escapeHTML(status)}</p><div class="person-card-actions"><button class="primary" data-action="direct" data-id="${m.id}">${icon('message-circle')}发消息</button><button class="secondary" data-action="edit-profile" data-id="${m.id}">${icon('pencil')}编辑资料</button></div><button class="profile-more" data-action="full-profile" data-id="${m.id}">查看完整资料 ${icon('chevron-right')}</button></div></div>`;
+  setPortraitMarkup(pop.querySelector('.person-portrait'), avatar(m));
+  pop.showPopover(); renderMemberPresence(); positionFloating(pop,trigger);
   // 键盘触发者可以顺着 Tab 进入卡片；鼠标用户不被强制跳焦点。
   if(trigger?.matches(':focus-visible')) pop.querySelector('[data-action=direct]').focus();
 }
@@ -41,8 +42,9 @@ function refreshPersonCard() {
   if(!pop?.matches(':popover-open'))return;
   const m=member(personID); if(!m){closeTransient();return;}
   pop.querySelector('.person-introduction').textContent=memberIntroduction(m);
-  pop.querySelector('.person-card h2').innerHTML=`${escapeHTML(m.name)} <small>AI 朋友</small>`;
-  pop.querySelector('.person-portrait').innerHTML=avatar(m);
+  pop.querySelector('.person-card-name').textContent=m.name;
+  setPortraitMarkup(pop.querySelector('.person-portrait'), avatar(m));
+  renderMemberPresence();
   if(!personAnchor?.isConnected) personAnchor=[...document.querySelectorAll(`[data-action="profile"][data-id="${CSS.escape(personID)}"]`)].find(el=>el.getClientRects().length);
   positionFloating(pop,personAnchor);
 }
@@ -101,7 +103,7 @@ async function cropAvatar(file, request) {
 // 在 pointerdown 记录旧面板，避免开启面板的同一次点击把新面板关掉。
 let outsidePanelPress = null;
 document.addEventListener('pointerdown',e=>{
-  outsidePanelPress = e.button===0 && !$('inspector').hidden && !$('inspector').contains(e.target)
+  outsidePanelPress = e.button===0 && panelView.startsWith('artifact:') && !$('inspector').hidden && !$('inspector').contains(e.target)
     && $('workspace-page').hidden && !$('crop-dialog').open && !$('chat-image-viewer').open
     ? {request:panelRequest,pointer:e.pointerId} : null;
 });
@@ -142,7 +144,7 @@ document.addEventListener('click',e=>{
   if(action==='close-person')closeTransient(true);
   if(action==='full-profile')fullProfile(target.dataset.id);
   if(['rail-chats','rail-people'].includes(action)) {
-    closeTransient(); sideTab=action.slice(5);renderSidebar();
+    closeTransient(); if (panelView) closePanel(); sideTab=action.slice(5);renderSidebar();
     if(innerWidth<=760) {$('sidebar').classList.add('open');$('mobile-nav').setAttribute('aria-expanded','true');}
   }
 });
@@ -163,6 +165,17 @@ const chatObserver=new ResizeObserver(()=>{
   });
 });
 chatObserver.observe($('main'));
+// 部分移动浏览器只缩小可视窗口。键盘出现时用实际可见高度排版，双指缩放仍交给浏览器。
+function fitChatViewport() {
+  const viewport = window.visualViewport;
+  const height = viewport && innerWidth <= 760 && Math.abs(viewport.scale - 1) < .01 && viewport.height < innerHeight - 1
+    ? viewport.height + 'px' : '';
+  document.documentElement.style.setProperty('--chat-viewport-height', height);
+}
+window.visualViewport?.addEventListener('resize', fitChatViewport);
+fitChatViewport();
+new ResizeObserver(renderMemberPresence).observe($('chat-header'));
+$('person-popover').addEventListener('toggle', syncPanelButtons);
 window.addEventListener('resize',()=>{
   if(innerWidth>760){$('sidebar').classList.remove('open');$('mobile-nav').setAttribute('aria-expanded','false');}
 });
@@ -179,7 +192,8 @@ $('chat-body').addEventListener('scroll',()=>{
 const stream = new EventSource('/api/events');
 stream.addEventListener('ready', () => { $('connection-dot').className = 'ready'; $('connection-label').textContent = '已连接'; scheduleRefresh(); refreshReactions(); });
 stream.addEventListener('change',scheduleRefresh);
+stream.addEventListener('presence', event => receivePresence(JSON.parse(event.data)));
 stream.addEventListener('reactions',event=>refreshReactions(JSON.parse(event.data).conversation_id));
-stream.onerror = () => { $('connection-dot').className = ''; $('connection-label').textContent = '正在重连'; };
+stream.onerror = () => { receivePresence([]); $('connection-dot').className = ''; $('connection-label').textContent = '正在重连'; };
 syncMessages();
 setInterval(() => syncMessages(true), messageCheckInterval);

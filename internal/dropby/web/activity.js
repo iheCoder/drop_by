@@ -25,9 +25,7 @@ try {
   for (const id of JSON.parse(localStorage.getItem('dropby-read-reply-notices') || '[]')) readReplyNotices.add(id);
 } catch { /* The next notice can still be acknowledged in this page. */ }
 function renderActivity() {
-  const active = (state.activities || []).filter(a => a.conversation_id === selected);
-  $('activity').hidden = !active.length;
-  $('activity').innerHTML = active.map(a => `<button data-action="activity"><span class="activity-dot"></span>${escapeHTML(authorName(a.member_id))} · ${escapeHTML(a.label)}</button>`).join('');
+  renderMemberPresence();
   $('work-count').textContent = roomData.plans?.length || '';
   const title = activityPanelName();
   $('show-activity').title = title;
@@ -95,6 +93,7 @@ function activityFacts(entry) {
       const excerpt = document.createElement('div');
       excerpt.innerHTML = richText(text);
       text = excerpt.textContent.trim();
+      return `<span class="activity-fact excerpt-fact"><span class="sr-only">${escapeHTML(f.label)}</span><span class="activity-excerpt" title="${escapeHTML(text)}">${escapeHTML(text)}</span>${more ? `<small>${escapeHTML(more)}</small>` : ''}</span>`;
     }
     return `<span class="activity-fact"><span>${escapeHTML(f.label)}</span><span title="${escapeHTML(text)}">${escapeHTML(text)}</span>${more ? `<small>${escapeHTML(more)}</small>` : ''}</span>`;
   }).join('');
@@ -127,8 +126,17 @@ function refreshActivityOverview() {
 }
 function showActivity() {
   if (!roomData) return;
-  showPanel(activityPanelName(), '', `<div class="activity-view" id="activity-overview"><div id="activity-wake"></div><h3 class="section-label">当前状态</h3><div id="activity-people"></div><h3 class="section-label">后续安排</h3><div id="activity-plans"></div><h3 class="section-label">最近行动</h3><div id="activity-rows"></div><p id="activity-page-status" class="activity-empty" role="status"></p><div id="activity-end" aria-hidden="true"></div></div>`, 'activity');
+  // 有几百条历史行动时，也要能从同一位置直接看到关注和后续安排。
+  showPanel(activityPanelName(), '', `<div class="activity-view" id="activity-overview">
+    <div class="activity-overview-heading"><h3 class="section-label">最近行动</h3><button type="button" class="quiet" id="activity-context-toggle" aria-expanded="false" aria-controls="activity-context">状态与安排 ${icon('chevron-down')}</button></div>
+    <div id="activity-context" hidden><h3 class="section-label">当前状态</h3><div id="activity-people"></div><h3 class="section-label">后续安排</h3><div id="activity-plans"></div><div id="activity-wake"></div></div>
+    <div id="activity-rows"></div><p id="activity-page-status" class="activity-empty" role="status"></p><div id="activity-end" aria-hidden="true"></div></div>`, 'activity');
   const overview = $('activity-overview');
+  const toggle = $('activity-context-toggle'), context = $('activity-context');
+  toggle.onclick = () => {
+    context.hidden = !context.hidden;
+    toggle.setAttribute('aria-expanded', String(!context.hidden));
+  };
   activityFeed = {room:selected, overview, rows:$('activity-rows'), status:$('activity-page-status'), end:$('activity-end'), next:'', loaded:false, loading:false, seen:new Set(), top:0};
   const feed = activityFeed;
   feed.observer = new IntersectionObserver(entries=>{
@@ -245,7 +253,7 @@ async function openActivityRecord(work, actor, invoker) {
     }).join('');
     detail.innerHTML = `${activityMember(d.member_id)}<p class="detail-meta">${activityMeta(d)}</p><h3 class="detail-title${d.failed ? ' activity-failure' : ''}">${escapeHTML(d.title)}</h3>${activityFacts(d)}
       ${d.source ? `<section class="detail-part"><h4>${d.reply_reference ? '回复的消息' : '从这条消息开始'}</h4>${activityQuote(d.source)}${sourceLink(d.source.id)}</section>` : ''}
-      ${d.messages?.length ? `<section class="detail-part"><h4>发出的消息</h4>${d.messages.map(activityQuote).join('')}</section>` : ''}
+      ${d.messages?.length ? `<section class="detail-part"><h4>发出的消息</h4>${d.messages.map(m => activityQuote(m) + sourceLink(m.id)).join('')}</section>` : ''}
       ${activitySources(d.tools)}
       ${d.work || trace || tools ? `<details class="technical-record activity-technical"><summary>技术细节</summary>${trace}${tools}${d.work ? technicalJSON({work:d.work,failure_reason:d.failure_reason}) : ''}</details>` : ''}`;
   } catch (error) {

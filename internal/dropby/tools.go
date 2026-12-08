@@ -15,13 +15,33 @@ import (
 	"drop_by/internal/dropby/model"
 )
 
+var toolActivityLabels = map[string]string{
+	personalFocusTool:      "正在更新近期关注",
+	"organize_context":     "正在整理思路",
+	"search":               "正在搜索网页",
+	"read_page":            "正在阅读网页",
+	"save_artifact":        "正在保存成果",
+	"remember":             "正在整理经历",
+	"schedule_exploration": "正在安排后续探索",
+	"schedule_followup":    "正在记下之后想继续的事",
+	"set_wakeup_rhythm":    "正在调整自己的活动节律",
+	"cancel_work":          "正在取消已不需要的安排",
+	"chat_card":            "正在处理互动卡片",
+	"ask_question":         "正在提出一个问题",
+	"recall":               "正在回顾",
+	"read_tool_result":     "正在核对已有材料",
+	"read_work":            "正在查看实际进展",
+	"delegate_work":        "正在和同伴分工",
+	"close_responsibility": "正在整理已完成的分工",
+}
+
 type Toolbox struct {
 	webCache webResultCache
 	Store    *Store
 	Model    Model
 	Config   Config
 	Hub      *Hub
-	Activity func(string, string, string)
+	Activity func(Activity) func()
 }
 
 const groupChatGuidance = "默认从你的人格和相关领域画像出发，带来群里还没说过的东西：提出不同的观点或做法；即使结论一致，也可以给出你自己的判断依据、案例或观察；也可以顺着话题引出有意思的联想。只有没有新内容可带来时，才用简短认同、表情回应，或不回复。"
@@ -257,9 +277,16 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		noteBlockedTool(ctx, run.Name, call.Function.Arguments, "结果不明，没有重放")
 		return "", errUncertainTool
 	}
-	if t.Activity != nil && call.Function.Name != reactionTool {
-		labels := map[string]string{personalFocusTool: "正在更新近期关注", "organize_context": "正在整理思路", "search": "正在搜索网页", "read_page": "正在阅读网页", "save_artifact": "正在保存成果", "remember": "正在整理经历", "schedule_exploration": "正在安排后续探索", "schedule_followup": "正在记下之后想继续的事", "set_wakeup_rhythm": "正在调整自己的活动节律", "cancel_work": "正在取消已不需要的安排", "chat_card": "正在处理互动卡片", "ask_question": "正在提出一个问题", "send_message": "正在发送消息", "read_conversation": "正在看聊天近况", "send_private": "正在准备私聊", "recall": "正在回顾", "read_tool_result": "正在核对已有材料", "read_work": "正在查看实际进展", "delegate_work": "正在和同伴分工", "close_responsibility": "正在整理已完成的分工"}
-		t.Activity(c.ID, m.ID, labels[call.Function.Name])
+	// 指向特定会话的读、写在目标实际解析后报告。个人探索调用工具时，群头仍显示探索。
+	if t.Activity != nil && c.ID != "" && run.Name != reactionTool && run.Name != "send_message" && run.Name != "send_private" && run.Name != "read_conversation" {
+		kind, label := "tools", toolActivityLabels[run.Name]
+		if run.Name == "organize_context" {
+			kind = "think"
+		}
+		if label == "" {
+			label = "正在使用工具"
+		}
+		defer t.Activity(Activity{ConversationID: c.ID, MemberID: m.ID, Kind: kind, Label: label})()
 	}
 	toolStep := beginTool(ctx, run.ID, call.Function.Name, call.Function.Arguments, existed)
 	var result any
@@ -443,6 +470,9 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		room, err := t.Store.accessibleConversation(m.ID, args.ConversationID)
 		if err != nil {
 			return nil, err
+		}
+		if t.Activity != nil {
+			defer t.Activity(Activity{ConversationID: room.ID, MemberID: m.ID, Kind: "read", Label: "正在看聊天近况"})()
 		}
 		room.Avatar = ""
 		limit := args.Limit
@@ -638,6 +668,9 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		direct, err := t.Store.CreateConversation(m.Name, "direct", []string{m.ID}, t.Config.ExploreInterval)
 		if err != nil {
 			return nil, err
+		}
+		if t.Activity != nil {
+			defer t.Activity(Activity{ConversationID: direct.ID, MemberID: m.ID, Kind: "reply", Label: "正在发送消息"})()
 		}
 		message := Message{workID: w.ID, ID: t.Store.ids.New("msg"), ConversationID: direct.ID, AuthorID: m.ID, Body: args.Message, Notify: args.Notify, CreatedAt: now()}
 		err = t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {

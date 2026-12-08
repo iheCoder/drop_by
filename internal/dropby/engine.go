@@ -26,7 +26,7 @@ type Engine struct {
 	Observe     *observe.Log
 	mu          sync.Mutex
 	running     map[string]context.CancelFunc
-	activities  map[string]Activity
+	activities  map[*Activity]struct{}
 	wg          sync.WaitGroup
 	memberGates sync.Map
 	wakeReviews sync.Map
@@ -39,23 +39,39 @@ type Engine struct {
 func NewEngine(s *Store, m Model, c Config) *Engine {
 	e := &Engine{
 		Store: s, Model: m, Config: c, Hub: NewHub(),
-		running: map[string]context.CancelFunc{}, activities: map[string]Activity{},
+		running: map[string]context.CancelFunc{}, activities: map[*Activity]struct{}{},
 		shuffleGroup: rand.Shuffle, drawGroupWait: rand.IntN, drawGroupModel: rand.Float64,
 	}
-	e.Tools = &Toolbox{Store: s, Model: m, Config: c, Hub: e.Hub, Activity: e.setActivity}
+	e.Tools = &Toolbox{Store: s, Model: m, Config: c, Hub: e.Hub, Activity: e.beginActivity}
 	return e
 }
 
-func (e *Engine) setActivity(room, member, label string) {
+// 每次实际执行拥有自己的活动记录。点名可以打断一个尚在读群聊的判断；
+// 老判断的收尾只删除自己的记录，不会擦掉同一成员随后开始的思考或回复。
+func (e *Engine) beginActivity(activity Activity) func() {
 	e.mu.Lock()
-	key := room + ":" + member
-	if label == "" {
-		delete(e.activities, key)
-	} else {
-		e.activities[key] = Activity{room, member, label}
-	}
+	e.activities[&activity] = struct{}{}
 	e.mu.Unlock()
-	e.Hub.Publish(room)
+	e.Hub.publish(e.Hub.presence, "")
+	return func() {
+		e.mu.Lock()
+		_, present := e.activities[&activity]
+		delete(e.activities, &activity)
+		e.mu.Unlock()
+		if present {
+			e.Hub.publish(e.Hub.presence, "")
+		}
+	}
+}
+
+func (e *Engine) currentActivities() []Activity {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	active := make([]Activity, 0, len(e.activities))
+	for a := range e.activities {
+		active = append(active, *a)
+	}
+	return active
 }
 
 // 服务拥有后台工作的生命周期，浏览器的 SSE 连接只负责查看，不控制任务存亡。
@@ -631,8 +647,16 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		return Outcome{}, err
 	}
 	noteActor(ctx, m.ID, c.ID)
-	e.setActivity(c.ID, m.ID, observationLabel(c, w))
-	defer e.setActivity(c.ID, m.ID, "")
+	// 个人活动只对外显示探索本身。它途中查了什么属于自己的现场。
+	personal := c.Kind == "personal"
+	arrival := Activity{MemberID: m.ID, ConversationID: c.ID, Kind: "read", Label: observationLabel(c, w)}
+	if personal {
+		arrival.Kind, arrival.Label = "explore", "正在自由探索"
+	} else if w.Kind == "research" || w.Kind == "revisit" {
+		arrival.Kind, arrival.Label = "think", "正在整理思路"
+	}
+	finishArrival := e.beginActivity(arrival)
+	defer finishArrival()
 	// 优先恢复未完调用；新行动接续本人的工作窗口，不借用其他成员的理解。
 	cp, loadErr := e.Store.loadAction(w.ID, m.ID)
 	if loadErr != nil && !errors.Is(loadErr, sql.ErrNoRows) {
@@ -756,6 +780,10 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		ctx = context.WithValue(ctx, replyPoolKey{}, pool)
 	}
 	defs := e.Tools.Definitions(m, c, w)
+	// 上下文已经读完。接下来是否用工具、发送消息或安静结束，仍由成员自己选择。
+	if !personal {
+		finishArrival()
+	}
 	for {
 		if w.ID != "" {
 			var status string
@@ -769,11 +797,6 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		if err := ctx.Err(); err != nil {
 			return Outcome{}, err
-		}
-		if w.Kind == "research" {
-			e.setActivity(c.ID, m.ID, "正在整理研究材料")
-		} else {
-			e.setActivity(c.ID, m.ID, observationLabel(c, w))
 		}
 		messages = distinctMessageSources(messages)
 		cp.Messages = messages
@@ -801,7 +824,12 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				return nil
 			}))
 			modelCtx = context.WithValue(modelCtx, windowPressureKey{}, &cp.Pressure)
-			r, err = e.completeMemberModel(modelCtx, c, &seen, &messages, defs)
+			r, err = func() (ChatMessage, error) {
+				if !personal {
+					defer e.beginActivity(Activity{ConversationID: c.ID, MemberID: m.ID, Kind: "think", Label: "正在思考"})()
+				}
+				return e.completeMemberModel(modelCtx, c, &seen, &messages, defs)
+			}()
 			if err != nil {
 				return Outcome{}, err
 			}
@@ -1050,10 +1078,11 @@ type Hub struct {
 	mu          sync.Mutex
 	subscribers map[chan string]struct{}
 	reactions   map[chan string]struct{}
+	presence    map[chan string]struct{}
 }
 
 func NewHub() *Hub {
-	return &Hub{subscribers: map[chan string]struct{}{}, reactions: map[chan string]struct{}{}}
+	return &Hub{subscribers: map[chan string]struct{}{}, reactions: map[chan string]struct{}{}, presence: map[chan string]struct{}{}}
 }
 func (h *Hub) Subscribe() (chan string, func()) {
 	return h.subscribe(h.subscribers)

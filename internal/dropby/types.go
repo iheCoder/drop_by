@@ -139,6 +139,7 @@ type ToolRun struct {
 // Activity 是进程此刻真实执行的动作；Participation 是可回看的一次参与判断。
 // 判断记录解释这次为何参与或安静，不把成员的性格固化成活跃度分数。
 type Activity struct {
+	Kind           string `json:"kind"`
 	ConversationID string `json:"conversation_id"`
 	MemberID       string `json:"member_id"`
 	Label          string `json:"label"`

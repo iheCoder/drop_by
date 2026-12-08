@@ -153,14 +153,10 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	}
 	a.engine.mu.Lock()
 	active := []string{}
-	activities := []Activity{}
 	for id := range a.engine.running {
 		if !strings.HasPrefix(id, "member:") {
 			active = append(active, id)
 		}
-	}
-	for _, activity := range a.engine.activities {
-		activities = append(activities, activity)
 	}
 	a.engine.mu.Unlock()
 	profile, err := a.engine.Store.UserProfile()
@@ -183,7 +179,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	respond(w, 200, map[string]any{"profile": profile, "personal_focus": focus, "budget_blocked": blocked, "members": members, "conversations": rooms, "active_rooms": active, "activities": activities, "usage": usage, "model_ready": a.engine.Config.ModelReady(), "search_ready": a.engine.Config.SearchKey != "", "model": a.engine.Config.Models.Scenes[sceneResearch].Model, "chat_model": a.engine.Config.ChatModelName(), "weekly_budget_micros": limit, "budget_source": source, "weekly_budget_options": weeklyBudgetStops(), "explore_interval_minutes": int(a.engine.Config.ExploreInterval.Minutes()), "reaction_palette": reactionPalette})
+	respond(w, 200, map[string]any{"profile": profile, "personal_focus": focus, "budget_blocked": blocked, "members": members, "conversations": rooms, "active_rooms": active, "activities": a.engine.currentActivities(), "usage": usage, "model_ready": a.engine.Config.ModelReady(), "search_ready": a.engine.Config.SearchKey != "", "model": a.engine.Config.Models.Scenes[sceneResearch].Model, "chat_model": a.engine.Config.ChatModelName(), "weekly_budget_micros": limit, "budget_source": source, "weekly_budget_options": weeklyBudgetStops(), "explore_interval_minutes": int(a.engine.Config.ExploreInterval.Minutes()), "reaction_palette": reactionPalette})
 }
 func (a *API) questions(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -726,7 +722,12 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	defer closeStream()
 	reactions, closeReactions := a.engine.Hub.SubscribeReactions()
 	defer closeReactions()
+	// 活动更新不触发聊天重载或群聊调度。新连接和丢失中间通知的慢客户端都读取完整当前状态。
+	presence, closePresence := a.engine.Hub.subscribe(a.engine.Hub.presence)
+	defer closePresence()
+	writePresence := func() { fmt.Fprintf(w, "event: presence\ndata: %s\n\n", asJSON(a.engine.currentActivities())) }
 	io.WriteString(w, "retry: 2000\nevent: ready\ndata: {}\n\n")
+	writePresence()
 	flusher.Flush()
 	heartbeat := time.NewTicker(20 * time.Second)
 	defer heartbeat.Stop()
@@ -736,6 +737,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case room := <-stream:
 			fmt.Fprintf(w, "event: change\ndata: %s\n\n", asJSON(map[string]string{"conversation_id": room}))
+			flusher.Flush()
+		case <-presence:
+			writePresence()
 			flusher.Flush()
 		case room := <-reactions:
 			fmt.Fprintf(w, "event: reactions\ndata: %s\n\n", asJSON(map[string]string{"conversation_id": room}))

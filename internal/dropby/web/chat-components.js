@@ -14,6 +14,12 @@ function imageGallery(message) {
   }).join('')}</div>`;
 }
 
+// 类型和参与人数放在同一行，题目仍使用发起人的消息原文。
+function cardHeading(kind, count) {
+  const label = kind === 'poll' ? '投票' : '接龙';
+  return `<div class="island-card-head"><svg class="card-mark" viewBox="0 0 24 24" aria-hidden="true"><use href="/island-material.svg#${kind}"/></svg><strong>${label}</strong>${count == null ? '' : `<small>${count} 人参与</small>`}</div>`;
+}
+
 function interactiveCard(message) {
   const card = message.card;
   if (!card) return '';
@@ -26,16 +32,17 @@ function interactiveCard(message) {
     const own = entries.find(e => e.actor_id === 'user');
     if (own) return pollResult(message,own.option);
     const choice = pollDrafts.get(message.id), busy = savingCardEntries.has(message.id);
-    return `<form class="chat-card poll-form" data-card-id="${id}" aria-label="投票"><div class="card-caption">投完再看大家的选择</div>
+    return `<form class="chat-card poll-form" data-card-id="${id}" aria-label="投票">${cardHeading('poll')}<div class="card-caption">投完再看大家的选择</div>
       <fieldset class="question-options" aria-label="投票选项" ${busy ? 'disabled' : ''}>${card.options.map((option,i) =>
         `<label class="poll-row"><input type="radio" name="option" value="${i}" ${choice === i ? 'checked' : ''}><span class="poll-dot" aria-hidden="true">${icon('check')}</span><span class="poll-label">${escapeHTML(option)}</span></label>`).join('')}</fieldset><div class="vote-foot"><button type="submit" class="primary poll-submit" ${busy || choice == null ? 'disabled' : ''}>投票</button></div></form>`;
   }
   if (card.kind === 'chain') {
     const editing = chainDrafts.has(message.id), own = entries.find(e => e.actor_id === 'user');
     const form = editing ? `<form class="chain-form" data-card-id="${id}"><label><span>我的一条</span><input name="entry" aria-label="接龙内容" value="${escapeHTML(chainDrafts.get(message.id))}" autocomplete="off" required></label><div><button type="submit" class="primary" ${savingCardEntries.has(message.id) ? 'disabled' : ''}>${own ? '保存' : '加入'}</button><button type="button" class="quiet" data-chain="cancel">取消</button></div></form>` : '';
-    return `<section class="chat-card chain-card" data-card-id="${id}"><div class="card-caption">接龙 · ${entries.length} 人参与</div><ul class="chain-items">${entries.map(e => {
+    return `<section class="chat-card chain-card" data-card-id="${id}">${cardHeading('chain',entries.length)}<ul class="chain-items">${entries.map(e => {
       const mine = e.actor_id === 'user';
-      return `<li>${mine && editing ? form : `<span class="chain-name">${escapeHTML(mine ? '你' : authorName(e.actor_id))}</span><span class="chain-text">${escapeHTML(e.text)}</span>${mine ? '<button type="button" class="chain-action" data-chain="edit">改一下</button>' : ''}`}</li>`;
+      const person = mine ? state.profile : member(e.actor_id);
+      return `<li><span class="chain-portrait" aria-hidden="true">${avatar(person,true)}</span>${mine && editing ? form : `<span class="chain-name">${escapeHTML(mine ? '你' : authorName(e.actor_id))}</span><span class="chain-text">${escapeHTML(e.text)}</span>${mine ? '<button type="button" class="chain-action" data-chain="edit">改一下</button>' : ''}`}</li>`;
     }).join('')}</ul>${own ? '' : editing ? form : `<button type="button" class="chain-action" data-chain="edit">${icon('plus')}我也接一条</button>`}</section>`;
   }
   return '';
@@ -57,7 +64,7 @@ function pollResult(message,ownChoice) {
     const open = openVoteLists.has(listID);
     return `<div class="result-option${i === ownChoice ? ' own-choice' : ''}"><button type="button" id="${escapeHTML(listID)}-toggle" class="result-row" data-vote-option="${i}" aria-expanded="${open}" aria-controls="${escapeHTML(listID)}">${label}${i === ownChoice ? '<span class="sr-only">你投了此项</span>' : ''}<small>${votes.length} 票 ${icon('chevron-down')}</small></button><div class="voter-fold" ${open ? '' : 'inert'}><div><ul id="${escapeHTML(listID)}" class="inline-voters" aria-label="${escapeHTML(option)}的投票人">${open ? voterNames(votes) : ''}</ul></div></div></div>`;
   }).join('');
-  return `<section class="chat-card poll-form poll-results" data-card-id="${escapeHTML(message.id)}" aria-label="投票结果"><div class="card-caption">投票 · ${entries.length} 人参与</div>${rows}${reveal ? `<div class="poll-reveal">${richText(reveal)}</div>` : ''}</section>`;
+  return `<section class="chat-card poll-form poll-results" data-card-id="${escapeHTML(message.id)}" aria-label="投票结果">${cardHeading('poll',entries.length)}${rows}${reveal ? `<div class="poll-reveal">${richText(reveal)}</div>` : ''}</section>`;
 }
 $('messages').addEventListener('click',event => {
   const button = event.target.closest('[data-vote-option]');

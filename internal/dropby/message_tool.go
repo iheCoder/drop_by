@@ -41,6 +41,10 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 		return nil, fmt.Errorf("目标聊天已暂停发言")
 	}
 
+	// 只有目标已经确定才通知该聊天。跨群或从个人探索发出的消息也归到实际目的地。
+	if t.Activity != nil {
+		defer t.Activity(Activity{ConversationID: destination.ID, MemberID: m.ID, Kind: "reply", Label: "正在发送消息"})()
+	}
 	// 首条沿用旧 ID，后续气泡以同一调用内的位置区分。同文也可以是两条独立消息。
 	ids := make([]string, len(bodies))
 	reused := make([]bool, len(bodies))

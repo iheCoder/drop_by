@@ -22,6 +22,8 @@ func (e *Engine) groupInterest(ctx context.Context, c Conversation, m Member, w 
 	ctx = context.WithValue(branchObservation(ctx), modelSceneKey{}, sceneQuickDecision)
 	ctx = withUsageCall(ctx, workUsage(string(sceneQuickDecision), m.ID, c, w))
 	noteActor(ctx, m.ID, c.ID)
+	// 这是判断本人是否接话的真实阅读，即使最后选择旁听也会正常收起。
+	defer e.beginActivity(Activity{ConversationID: c.ID, MemberID: m.ID, Kind: "read", Label: "正在读群里的新消息"})()
 	response, err := e.Model.Complete(ctx, []ChatMessage{
 		{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n结合近期群聊，判断你自己想不想接其他人的新消息。只返回 JSON 对象 {\"join\":true} 或 {\"join\":false}。"},
 		{Role: "user", Content: asJSON(input), PendingDelivery: true},
