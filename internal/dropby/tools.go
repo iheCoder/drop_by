@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -167,6 +168,9 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		switch name {
 		case "read_tool_result", "read_conversation", "read_work":
 			props["limit"] = map[string]any{"type": "integer", "minimum": 1, "description": "列表条数；省略使用默认值"}
+		}
+		if name == "read_conversation" {
+			props["after_message_id"] = textField("只看这个聊天里某条消息之后的新发言。用上次看到的最后一条消息 ID 接着读；省略则看最近消息。")
 		}
 		if name == "read_work" {
 			props["conversation_id"] = textField("省略看当前场景；填本人参与的聊天 ID 看该聊天，显式填空字符串看自己的个人活动和安排")
@@ -359,6 +363,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		Message        string          `json:"message"` // send_private 的单条正文。
 		Messages       []string        `json:"messages"`
 		ConversationID string          `json:"conversation_id"`
+		AfterMessageID string          `json:"after_message_id"`
 		ReplyTo        string          `json:"reply_to"`
 		Evidence       []string        `json:"evidence"`
 		ID             string          `json:"id"`
@@ -478,6 +483,37 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		limit := args.Limit
 		if limit == 0 {
 			limit = 16
+		}
+		if args.AfterMessageID != "" {
+			var seq int64
+			err := t.Store.db.QueryRowContext(ctx, `SELECT seq FROM messages WHERE conversation_id=? AND id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_')`, room.ID, args.AfterMessageID).Scan(&seq)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("在这个聊天找不到起点消息 %s，请核对消息 ID", args.AfterMessageID)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if limit < 1 {
+				return nil, fmt.Errorf("limit 必须大于零")
+			}
+			// 多取一条只用来判断是否还有下一页。成员下次从实际交付的末条继续读。
+			fetch := limit
+			if fetch < math.MaxInt {
+				fetch++
+			}
+			messages, err := t.Store.chatMessagePage(room.ID, seq, math.MaxInt64, fetch, true)
+			if err != nil {
+				return nil, err
+			}
+			more := len(messages) > limit
+			if more {
+				messages = messages[:limit]
+			}
+			page := map[string]any{"messages": messages, "has_more": more}
+			if len(messages) == 0 {
+				page["summary"] = "这条之后没有新消息"
+			}
+			return page, nil
 		}
 		messages, err := t.Store.Messages(room.ID, 0, limit)
 		if err != nil {

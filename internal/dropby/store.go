@@ -359,7 +359,16 @@ func (s *Store) messagesAfter(room string, after, before int64, limit int) ([]Me
 	if before <= 0 {
 		before = 1 << 62
 	}
-	rows, e := s.db.Query(`SELECT `+chatMessageColumns+` FROM (SELECT * FROM messages WHERE conversation_id=? AND seq>? AND seq<? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT ?) m LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY m.seq`, room, after, before, limit)
+	return s.chatMessagePage(room, after, before, limit, false)
+}
+
+// 最近消息从末尾取；按成员给出的起点续读时从最早的新增开始取，避免漏掉中间的发言。
+func (s *Store) chatMessagePage(room string, after, before int64, limit int, forward bool) ([]Message, error) {
+	order := "DESC"
+	if forward {
+		order = "ASC"
+	}
+	rows, e := s.db.Query(`SELECT `+chatMessageColumns+` FROM (SELECT * FROM messages WHERE conversation_id=? AND seq>? AND seq<? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq `+order+` LIMIT ?) m LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY m.seq`, room, after, before, limit)
 	if e != nil {
 		return nil, e
 	}

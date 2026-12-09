@@ -511,3 +511,65 @@ func TestPersonalFocusReplayAndOmittedBody(t *testing.T) {
 		t.Fatal("旧回执或无效输入改写了最新关注", got, err)
 	}
 }
+
+// 同一场活动可以先查增量，再主动重读最近消息。用不同消息正文检查每一页真的连续。
+func TestReadConversationAfterMessage(t *testing.T) {
+	s, room, member := fixture(t)
+	engine := NewEngine(s, nil, testConfig())
+	work := addWork(t, s, room, member, "explore")
+	publish := func(body string) Message {
+		msg := userMessage(room, body)
+		if err := s.Publish(msg, room.Revision); err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	read := func(after string, limit int, more bool, want ...Message) {
+		t.Helper()
+		args := map[string]any{"conversation_id": room.ID, "limit": limit}
+		if after != "" {
+			args["after_message_id"] = after
+		}
+		raw := openingTool(t, engine, room, member, work, toolCall("read_conversation", args))
+		var page struct {
+			Messages []Message
+			More     bool `json:"has_more"`
+			Summary  string
+		}
+		if err := json.Unmarshal(raw, &page); err != nil || page.More != more || len(page.Messages) != len(want) {
+			t.Fatalf("返回页与预期不符: %s", raw)
+		}
+		if len(want) == 0 && page.Summary != "这条之后没有新消息" {
+			t.Fatalf("空页缺少说明: %s", raw)
+		}
+		for i, msg := range want {
+			if page.Messages[i].ID != msg.ID || page.Messages[i].Body != msg.Body {
+				t.Fatalf("第 %d 条消息与原文不符: %s", i, raw)
+			}
+		}
+	}
+	start := publish("最后一次看到的消息")
+	read(start.ID, 2, false)
+	first := publish("新增一")
+	second := publish("新增二")
+	third := publish("新增三")
+	read(start.ID, 2, true, first, second)
+	read(second.ID, 2, false, third)
+	read("", 2, false, second, third)
+
+	// 另一个房间的真实 ID 不能冒充此群的已读位置。
+	direct, err := s.CreateConversation(member.Name, "direct", []string{member.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := userMessage(direct, "另一段聊天")
+	if err := s.Publish(other, direct.Revision); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := engine.Tools.Execute(t.Context(), room, member, work, toolCall("read_conversation", map[string]string{
+		"conversation_id": room.ID, "after_message_id": other.ID,
+	}))
+	if err != nil || !strings.Contains(raw, "在这个聊天找不到起点消息") {
+		t.Fatalf("错误起点应返回明确失败: %s %v", raw, err)
+	}
+}
