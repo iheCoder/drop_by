@@ -744,6 +744,11 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	} else {
 		if len(window.Messages) > 0 {
 			messages = refreshScene(window.Messages)
+			// 只在另一场自由探索开场时收起已经交付的网页。已有断点从上面的分支
+			// 直接恢复，即使是部署前开始的活动，也继续看到它当时正在读的全文。
+			if personal && w.Kind == "explore" && w.ID != "" {
+				e.Store.referencePreviousWebResults(ctx, w, messages)
+			}
 			if messages[0].Role == "system" {
 				messages[0] = currentSystem
 			} else {

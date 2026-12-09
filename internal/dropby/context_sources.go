@@ -20,6 +20,10 @@ func toolResultReference(content, delivery string) string {
 }
 
 func (receipt toolReceipt) reference(delivery string) string {
+	return asJSON(receipt.referenceFields(delivery))
+}
+
+func (receipt toolReceipt) referenceFields(delivery string) map[string]string {
 	ref := map[string]string{"tool_run_id": receipt.ID, "status": receipt.Status, "delivery": delivery}
 	if receipt.StartedAt != "" {
 		ref["started_at"] = receipt.StartedAt
@@ -39,7 +43,7 @@ func (receipt toolReceipt) reference(delivery string) string {
 	if delivery == "deferred" {
 		ref["detail"] = "本次全文超出可用窗口，尚未交付。用 read_tool_result 按此 ID 选择 query、offset 和较小的 length 分段读。"
 	}
-	return asJSON(ref)
+	return ref
 }
 
 func readOrganizedReceipts(item ChatMessage) []organizedReceipt {
