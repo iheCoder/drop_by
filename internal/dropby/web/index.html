@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/artifact-reader.css">
   <link rel="stylesheet" href="/islands.css">
   <link rel="stylesheet" href="/portrait-motion.css">
+  <link rel="stylesheet" href="/chat-cards.css">
   <script src="/presence.js" defer></script>
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
@@ -26,9 +27,12 @@
   <script src="/usage.js" defer></script>
   <script src="/reactions.js" defer></script>
   <script src="/message-menu.js" defer></script>
+  <script src="/relay.js" defer></script>
+  <script src="/card-composer.js" defer></script>
   <script src="/glass.js" defer></script>
 </head>
 <body>
+  <svg id="island-paints" width="0" height="0" aria-hidden="true" focusable="false"></svg>
   <a class="skip-link" href="#message-input">跳到聊天输入框</a>
   <div class="app">
     <nav class="app-rail" aria-label="主导航"><a class="rail-brand" href="/" aria-label="drop_by 首页">d.</a><div class="rail-navigation"><button class="rail-button active" data-action="rail-chats" aria-label="聊天" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="/icons.svg#message-circle"/></svg><svg class="nav-fill" aria-hidden="true" viewBox="0 0 28 28"><use href="/island-material.svg#nav-chat"/></svg></button><button class="rail-button" data-action="rail-people" aria-label="朋友" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#users"/></svg><svg class="nav-fill" aria-hidden="true" viewBox="0 0 28 28"><use href="/island-material.svg#nav-people"/></svg></button><button id="new-member" class="rail-button" aria-label="发起聊天" title="发起聊天"><svg class="icon"><use href="/icons.svg#plus"/></svg></button></div>      <button id="my-profile" class="my-profile" aria-label="打开个人中心"><span id="my-avatar"></span><span class="person-copy"><strong id="my-name">你</strong><small>个人中心</small></span><svg class="icon"><use href="/icons.svg#chevron-right"/></svg></button>
@@ -78,7 +82,8 @@
           <input type="file" id="image-file" accept="image/png,image/jpeg" multiple hidden>
           <label class="sr-only" for="message-input">写消息</label>
           <textarea id="message-input" rows="1" maxlength="8000" placeholder="说点什么…" spellcheck="false"></textarea>
-          <div class="composer-bottom"><button class="icon-button mention-trigger" type="button" id="mention-trigger" aria-label="提及一位朋友" title="提及朋友"><svg class="icon"><use href="/island-material.svg#island-at-sign"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片" title="添加图片"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
+          <div class="composer-bottom"><button class="icon-button" type="button" id="open-cards" aria-label="发起互动" title="发起互动" aria-expanded="false" aria-controls="card-picker"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><use href="/island-material.svg#deck"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片" title="添加图片"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
+          <div id="card-picker" role="group" aria-label="选择互动类型" hidden></div>
         </form>
       </footer>
     </main>

@@ -121,7 +121,7 @@ func (e *Engine) Submit(m Message) error {
 		return err
 	}
 	// 只有明确停止立即取消执行；普通补充留给成员接续，不浪费已开始的推理。
-	if discussion, research := explicitStop(m.Body); discussion || research {
+	if discussion, research := explicitStop(m); discussion || research {
 		if cancel := e.running[m.ConversationID]; cancel != nil {
 			cancel()
 		}
@@ -562,8 +562,12 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 	return map[string]any{"time": now(), "local_time": time.Now().Format(time.RFC3339), "self": memberIdentity(m), "wakeup": rhythm.contextValue(time.Now()), "people": people, "conversation": c, "latest_messages": messages, "context_start_seq": start, "trigger": map[string]string{"id": w.ID, "kind": w.Kind}, "seen_through_seq": seen, "new_message_ids": unread, "personal_focus": PersonalActivity{Body: focus.Body, UpdatedAt: focus.UpdatedAt}}, nil
 }
 
-func explicitStop(body string) (discussion, research bool) {
-	switch strings.Trim(body, " \n\t。！!，,.?") {
+func explicitStop(m Message) (discussion, research bool) {
+	// 卡片题目可能正好是“暂停讨论”。只有普通发言可以直接发出停止指令。
+	if m.Card != nil {
+		return false, false
+	}
+	switch strings.Trim(m.Body, " \n\t。！!，,.?") {
 	case "先别聊", "别聊了", "暂停讨论":
 		return true, false
 	case "不用研究", "不用研究了", "停止研究":

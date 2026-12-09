@@ -15,9 +15,11 @@ function imageGallery(message) {
 }
 
 // 类型和参与人数放在同一行，题目仍使用发起人的消息原文。
-function cardHeading(kind, count) {
-  const label = kind === 'poll' ? '投票' : '接龙';
-  return `<div class="island-card-head"><svg class="card-mark" viewBox="0 0 24 24" aria-hidden="true"><use href="/island-material.svg#${kind}"/></svg><strong>${label}</strong>${count == null ? '' : `<small>${count} 人参与</small>`}</div>`;
+function cardGlyph(kind) {
+  return `<svg class="paper-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="/island-material.svg#${kind}"/></svg>`;
+}
+function pollHeading(count) {
+  return `<div class="island-card-head"><svg class="card-mark" viewBox="0 0 24 24" aria-hidden="true"><use href="/island-material.svg#poll"/></svg><strong>投票</strong>${count == null ? '' : `<small>${count} 人参与</small>`}</div>`;
 }
 
 function interactiveCard(message) {
@@ -32,19 +34,11 @@ function interactiveCard(message) {
     const own = entries.find(e => e.actor_id === 'user');
     if (own) return pollResult(message,own.option);
     const choice = pollDrafts.get(message.id), busy = savingCardEntries.has(message.id);
-    return `<form class="chat-card poll-form" data-card-id="${id}" aria-label="投票">${cardHeading('poll')}<div class="card-caption">投完再看大家的选择</div>
+    return `<form class="chat-card poll-form" data-card-id="${id}" aria-label="投票">${pollHeading()}<div class="card-caption">投完再看大家的选择</div>
       <fieldset class="question-options" aria-label="投票选项" ${busy ? 'disabled' : ''}>${card.options.map((option,i) =>
         `<label class="poll-row"><input type="radio" name="option" value="${i}" ${choice === i ? 'checked' : ''}><span class="poll-dot" aria-hidden="true">${icon('check')}</span><span class="poll-label">${escapeHTML(option)}</span></label>`).join('')}</fieldset><div class="vote-foot"><button type="submit" class="primary poll-submit" ${busy || choice == null ? 'disabled' : ''}>投票</button></div></form>`;
   }
-  if (card.kind === 'chain') {
-    const editing = chainDrafts.has(message.id), own = entries.find(e => e.actor_id === 'user');
-    const form = editing ? `<form class="chain-form" data-card-id="${id}"><label><span>我的一条</span><input name="entry" aria-label="接龙内容" value="${escapeHTML(chainDrafts.get(message.id))}" autocomplete="off" required></label><div><button type="submit" class="primary" ${savingCardEntries.has(message.id) ? 'disabled' : ''}>${own ? '保存' : '加入'}</button><button type="button" class="quiet" data-chain="cancel">取消</button></div></form>` : '';
-    return `<section class="chat-card chain-card" data-card-id="${id}">${cardHeading('chain',entries.length)}<ul class="chain-items">${entries.map(e => {
-      const mine = e.actor_id === 'user';
-      const person = mine ? state.profile : member(e.actor_id);
-      return `<li><span class="chain-portrait" aria-hidden="true">${avatar(person,true)}</span>${mine && editing ? form : `<span class="chain-name">${escapeHTML(mine ? '你' : authorName(e.actor_id))}</span><span class="chain-text">${escapeHTML(e.text)}</span>${mine ? '<button type="button" class="chain-action" data-chain="edit">改一下</button>' : ''}`}</li>`;
-    }).join('')}</ul>${own ? '' : editing ? form : `<button type="button" class="chain-action" data-chain="edit">${icon('plus')}我也接一条</button>`}</section>`;
-  }
+  if (card.kind === 'chain') return relayCard(message);
   return '';
 }
 // 聊天里用绝对票数表示结果。展开哪一项，就在那一项下呈现成员的聊天头像。
@@ -64,7 +58,7 @@ function pollResult(message,ownChoice) {
     const open = openVoteLists.has(listID);
     return `<div class="result-option${i === ownChoice ? ' own-choice' : ''}"><button type="button" id="${escapeHTML(listID)}-toggle" class="result-row" data-vote-option="${i}" aria-expanded="${open}" aria-controls="${escapeHTML(listID)}">${label}${i === ownChoice ? '<span class="sr-only">你投了此项</span>' : ''}<small>${votes.length} 票 ${icon('chevron-down')}</small></button><div class="voter-fold" ${open ? '' : 'inert'}><div><ul id="${escapeHTML(listID)}" class="inline-voters" aria-label="${escapeHTML(option)}的投票人">${open ? voterNames(votes) : ''}</ul></div></div></div>`;
   }).join('');
-  return `<section class="chat-card poll-form poll-results" data-card-id="${escapeHTML(message.id)}" aria-label="投票结果">${cardHeading('poll',entries.length)}${rows}${reveal ? `<div class="poll-reveal">${richText(reveal)}</div>` : ''}</section>`;
+  return `<section class="chat-card poll-form poll-results" data-card-id="${escapeHTML(message.id)}" aria-label="投票结果">${pollHeading(entries.length)}${rows}${reveal ? `<div class="poll-reveal">${richText(reveal)}</div>` : ''}</section>`;
 }
 $('messages').addEventListener('click',event => {
   const button = event.target.closest('[data-vote-option]');
@@ -72,7 +66,7 @@ $('messages').addEventListener('click',event => {
   const list = $(button.getAttribute('aria-controls')), open = !openVoteLists.has(list.id);
   if (open) {
     const id = button.closest('.poll-results').dataset.cardId, card = messages.find(m => m.id === id)?.card;
-    if (!card) return;
+    if (!card?.entries) return;
     list.innerHTML = voterNames(card.entries.filter(e => e.option === Number(button.dataset.voteOption)));
     openVoteLists.add(list.id); list.scrollTop = 0;
   } else openVoteLists.delete(list.id);
@@ -134,14 +128,6 @@ $('image-viewer-close').onclick = closeChatPhoto;
 lightbox.addEventListener('cancel', event => { event.preventDefault(); closeChatPhoto(); });
 lightbox.addEventListener('click', event => { if (event.target === lightbox) closeChatPhoto(); });
 
-function redrawChain(message,focus) {
-  const card = $('message-' + message.id)?.querySelector('.chain-card');
-  if (!card) return;
-  card.outerHTML = interactiveCard(message);
-  const target = $('message-' + message.id).querySelector(focus);
-  target?.focus({preventScroll:true});
-  if (target?.matches('input')) target.setSelectionRange(target.value.length,target.value.length);
-}
 async function submitCardEntry(id, input) {
   if (savingCardEntries.has(id)) return;
   const room = selected;
@@ -149,10 +135,16 @@ async function submitCardEntry(id, input) {
   try {
     const card = await api(`/api/conversations/${room}/messages/${id}/card-entry`,{method:'PUT',body:JSON.stringify(input)});
     if (input.option != null) pollDrafts.delete(id);
-    if (input.entry != null && chainDrafts.get(id) === input.entry) chainDrafts.delete(id);
+    if (input.entry != null) {
+      chainDrafts.delete(id);
+      writingRelays.delete(id);
+    }
     if (room !== selected) return;
     const message = messages.find(m => m.id === id);
     if (!message) return;
+    // 投票或接写的回执已经确认写入。忽略在写入前发出的会话读取，
+    // 否则慢到的旧快照会盖掉刚展开的名单。随后再读一次最新的全会话。
+    loadSequence++;
     message.card = card;
     const form = $('message-' + id)?.querySelector('.poll-form');
     if (form) {
@@ -160,15 +152,19 @@ async function submitCardEntry(id, input) {
       form.outerHTML = interactiveCard(message);
       if (restoreFocus) $('message-' + id).querySelector('.own-choice button')?.focus({preventScroll:true});
     }
-    else redrawChain(message,chainDrafts.has(id) ? '.chain-form input' : '[data-chain="edit"]');
+    else finishRelayEntry(message);
+    scheduleRefresh();
   } catch (e) { toast(e.message); scheduleRefresh(); }
   finally {
     savingCardEntries.delete(id);
     const root = $('message-' + id);
     const poll = root?.querySelector('.poll-form:not(.poll-results)');
     if (poll) { poll.querySelector('fieldset').disabled = false; poll.querySelector('.poll-submit').disabled = !pollDrafts.has(id); }
-    const save = root?.querySelector('.chain-form [type="submit"]');
-    if (save) save.disabled = false;
+    const editor = root?.querySelector('.relay-write');
+    if (editor) {
+      editor.elements.entry.readOnly = false;
+      editor.querySelector('[type=submit]').disabled = !editor.elements.entry.value.trim();
+    }
   }
 }
 $('messages').addEventListener('click',event => {
@@ -181,14 +177,6 @@ $('messages').addEventListener('click',event => {
     toggle.setAttribute('aria-expanded',String(open)); toggle.querySelector('span').textContent = open ? '收起' : '揭开看看';
     const answer = $('reveal-' + id); answer.inert = !open; answer.setAttribute('aria-hidden',String(!open)); return;
   }
-  const button = event.target.closest('[data-chain]');
-  if (!button) return;
-  const id = button.closest('.chain-card').dataset.cardId, message = messages.find(m => m.id === id);
-  if (savingCardEntries.has(id)) return;
-  if (button.dataset.chain === 'edit') {
-    const own = message.card.entries?.find(e => e.actor_id === 'user');
-    chainDrafts.set(id,own?.text || ''); redrawChain(message,'.chain-form input');
-  } else { chainDrafts.delete(id); redrawChain(message,'[data-chain="edit"]'); }
 });
 $('messages').addEventListener('change',event => {
   const form = event.target.closest('.poll-form');
@@ -196,22 +184,13 @@ $('messages').addEventListener('change',event => {
   pollDrafts.set(form.dataset.cardId,Number(event.target.value));
   form.querySelector('.poll-submit').disabled = savingCardEntries.has(form.dataset.cardId);
 });
-$('messages').addEventListener('input',event => {
-  const form = event.target.closest('.chain-form');
-  if (form) chainDrafts.set(form.dataset.cardId,event.target.value);
-});
 $('messages').addEventListener('submit',event => {
   const form = event.target;
-  if (!form.matches('.poll-form,.chain-form')) return;
+  if (!form.matches('.poll-form')) return;
   event.preventDefault();
-  if (form.matches('.poll-form')) {
-    const choice = form.querySelector('input:checked');
-    if (choice) {
-      form.querySelector('fieldset').disabled = true; form.querySelector('.poll-submit').disabled = true;
-      void submitCardEntry(form.dataset.cardId,{option:Number(choice.value)});
-    }
-  } else if (form.elements.entry.value.trim()) {
-    form.querySelector('[type="submit"]').disabled = true;
-    void submitCardEntry(form.dataset.cardId,{entry:form.elements.entry.value});
+  const choice = form.querySelector('input:checked');
+  if (choice) {
+    form.querySelector('fieldset').disabled = true; form.querySelector('.poll-submit').disabled = true;
+    void submitCardEntry(form.dataset.cardId,{option:Number(choice.value)});
   }
 });

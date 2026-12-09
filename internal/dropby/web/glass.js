@@ -171,9 +171,22 @@ function fitChatViewport() {
   const height = viewport && innerWidth <= 760 && Math.abs(viewport.scale - 1) < .01 && viewport.height < innerHeight - 1
     ? viewport.height + 'px' : '';
   document.documentElement.style.setProperty('--chat-viewport-height', height);
+  // 键盘缩短可读区域后，接龙的确认动作要和正在写的那一行一起露出来。
+  const editing = document.activeElement.closest?.('.relay-line.is-writing');
+  if (editing && innerWidth <= 760) requestAnimationFrame(() => editing.scrollIntoView({block:'nearest'}));
 }
 window.visualViewport?.addEventListener('resize', fitChatViewport);
 fitChatViewport();
+// WebKit 在当前页面查找外部图标的渐变。挂载图标库自己的调色板，让各引擎用同一组色阶。
+// 调色板到达前，图标使用 SVG 声明的备用色，按钮和卡片仍有完整轮廓。
+async function mountIslandPaints() {
+  const response = await fetch('/island-material.svg');
+  if (!response.ok) return;
+  const sprite = new DOMParser().parseFromString(await response.text(), 'image/svg+xml');
+  const palette = sprite.querySelector('defs');
+  if (palette) $('island-paints').replaceChildren(document.importNode(palette, true));
+}
+mountIslandPaints().catch(error => console.warn('未载入图标渐变', error));
 new ResizeObserver(renderMemberPresence).observe($('chat-header'));
 $('person-popover').addEventListener('toggle', syncPanelButtons);
 window.addEventListener('resize',()=>{

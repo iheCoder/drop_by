@@ -1,0 +1,171 @@
+/* 发起入口在输入栏内展开；下沿只占自己所需高度，消息仍可滚动。 */
+#island-paints { position:absolute; pointer-events:none; }
+#open-cards svg, .paper-glyph { display:block; flex:none; }
+#open-cards[aria-expanded=true] { background:#e2edeb; color:#284e4e; }
+.paper-glyph { width:23px; height:23px; }
+#composer:has(#card-picker:not([hidden])) { border-radius:17px; }
+#card-picker { display:flex; align-items:center; grid-column:1/-1; gap:6px; margin:3px 4px 0 0; padding:5px 0 0; border-top:1px solid #e0e9e9; }
+#card-picker button {
+  display:inline-flex; justify-content:center; align-items:center; gap:7px; min-height:36px;
+  padding:3px 13px; border-radius:9px; background:transparent; color:#354f55; font-size:13px; font-weight:550; line-height:1.3;
+}
+#card-picker button:is(:hover,:focus-visible) { background:#eaf3f1; }
+#card-picker .paper-glyph { width:21px; height:21px; }
+
+.relay-sheet, #card-editor {
+  --accent:#32695e; --ink:#253f41; --sub:#516c69; --rule:#d8e5df; --wash:#edf5f0;
+  color:var(--ink); text-align:start; min-width:0; overflow-wrap:anywhere;
+}
+.ink-button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; background:var(--accent); border:0; color:white;
+  border-radius:9px; min-height:34px; padding:4px 12px; font:inherit; font-size:13px; font-weight:560;
+}
+.ink-button .icon { width:15px; height:15px; }
+.ink-button:hover:enabled { filter:brightness(.93); }
+.ink-button:disabled { background:#e1eae5; color:#637770; cursor:default; }
+:is(.relay-sheet,#card-editor,#card-picker) button:focus-visible { outline:2px solid #417776; outline-offset:-2px; }
+.relay-write textarea, #card-editor :is(input,textarea) {
+  display:block; min-width:0; width:100%; resize:none; box-sizing:border-box; padding:0; margin:0; border:0; border-radius:0; outline:none;
+  background:transparent; color:var(--ink); font:inherit; font-size:15px; font-weight:470; line-height:1.6; box-shadow:none; caret-color:var(--accent);
+}
+.relay-write textarea::placeholder, #card-editor :is(input,textarea)::placeholder { color:#627c77; opacity:1; font-weight:400; }
+
+/* 原消息就是接龙名单。头像和下一条之间的细线给出顺序，行尾保留原编号。 */
+:root .message-content:has(.relay-sheet) { width:400px; }
+:root .message-bubble:has(.relay-sheet) {
+  display:block; width:100%; padding:0; border-radius:6px 18px 18px; background:#fff; border:1px solid #ccddd6;
+  box-shadow:0 3px 0 -1.5px #f4f8f5,0 4px 0 -1.5px #d5e2dc; overflow:hidden;
+}
+:root .user-message .message-bubble:has(.relay-sheet) { border-radius:18px 6px 18px 18px; }
+.relay-sheet { background:linear-gradient(143deg,#f2f8f3 0%,#fbfdfb 105px,#fff 180px); }
+.paper-mast { min-height:39px; display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 17px; padding-top:6px; color:var(--accent); }
+.paper-mast > span { display:inline-flex; align-items:center; gap:7px; font-size:12px; font-weight:650; letter-spacing:.07em; }
+.paper-mast small { font-size:11px; font-weight:500; color:var(--sub); font-variant-numeric:tabular-nums; }
+.relay-title { margin:3px 18px 6px; line-height:1.45; }
+:root .relay-title .markdown { max-width:none; font:inherit; font-size:18px; line-height:1.5; letter-spacing:-.018em; font-weight:620; color:var(--ink); text-wrap:pretty; }
+.relay-title .markdown > :first-child { margin-top:0; }
+.relay-title .markdown > :last-child { margin-bottom:0; }
+.relay-roster, .relay-pending { display:block; list-style:none; padding:0; margin:0 18px; }
+.relay-roster { position:relative; margin-bottom:5px; }
+.relay-roster:empty { display:none; }
+.relay-roster:not(:empty):not(.is-expanded)::before { content:""; position:absolute; width:1px; left:12px; top:19px; bottom:20px; background:#d3e4da; pointer-events:none; }
+.relay-roster.is-expanded { max-height:min(320px,40dvh); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.relay-line { display:block; position:relative; padding:6px 0 9px; margin:0; min-width:0; }
+.relay-line-body { min-width:0; padding-inline-start:36px; }
+.relay-signature { display:flex; position:relative; align-items:center; justify-content:flex-start; gap:6px; min-height:25px; }
+.folio-number { margin-left:auto; color:#627a71; text-align:right; font:430 11px/20px "SFMono-Regular",ui-monospace,monospace; font-variant-numeric:tabular-nums; letter-spacing:.035em; }
+.relay-byline { display:inline-flex; align-items:center; color:#4b6460; font-size:12px; font-weight:550; line-height:1.25; }
+.relay-byline > .avatar { position:absolute; top:0; left:-36px; width:25px; height:25px; border-radius:50%; box-shadow:0 0 0 3px #fdfefd; }
+.relay-byline .avatar svg { width:17px; height:17px; }
+.relay-sheet .relay-line p { margin:0; color:#263d3f; font-size:14px; font-weight:400; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.relay-pencil, .tiny-action { display:inline-grid; place-items:center; color:var(--sub); border-radius:6px; min-width:27px; min-height:25px; }
+.relay-pencil { margin-left:2px; }
+.relay-pencil .icon, .tiny-action .icon { width:14px; height:14px; }
+.relay-pencil:hover, .tiny-action:hover { background:var(--wash); }
+.relay-earlier, .relay-earlier-mine { display:flex; align-items:center; gap:5px; color:var(--sub); padding:7px 0; margin:0 18px; font-size:12px; }
+.relay-earlier .icon, .relay-earlier-mine .icon { width:13px; height:13px; }
+.relay-earlier[aria-expanded=true] .icon { transform:rotate(180deg); }
+.relay-next { display:flex; align-items:center; gap:11px; width:100%; min-height:45px; padding:7px 18px; background:#edf5f0; border-top:1px solid #d8e6df; color:var(--accent); text-align:start; }
+.relay-add-mark { display:grid; place-items:center; flex:0 0 25px; height:25px; border:1px dashed #9fbdad; border-radius:50%; background:#f6faf7; }
+.relay-add-mark .icon { width:14px; height:14px; }
+.relay-next strong { font-size:13px; font-weight:600; }
+.relay-next .next-place { margin-left:auto; font-size:11px; font-weight:450; color:#506f60; }
+.relay-next > .icon { margin-left:-6px; width:12px; height:12px; color:#678575; }
+.relay-next:is(:hover,:focus-visible) { background:#e1eee6; }
+.relay-pending { margin:0; padding:0 18px; background:#f1f7f3; border-top:1px solid #d6e4da; }
+.relay-pending .relay-line { padding:9px 0 10px; }
+.relay-pending .avatar { box-shadow:0 0 0 2px #f0f7f3; }
+.relay-roster .is-writing { background:#f3f8f5; }
+.relay-write { margin-top:4px; text-align:start; }
+.relay-write textarea { min-height:27px; padding:1px 0 3px; max-height:16dvh; border-bottom:1px solid #97bca9; }
+.relay-write textarea:focus { box-shadow:0 1px var(--accent); }
+.relay-write-tools { display:flex; align-items:center; justify-content:flex-end; gap:7px; margin-top:6px; }
+.relay-write-tools > button:first-child { min-height:31px; padding:3px 9px; color:var(--sub); font-size:12px; }
+
+/* 桌面编辑页借用详情栏；窄屏切进同一张编辑页，聊天草稿继续留在原输入区。 */
+:root .app.panel-open:not(.artifact-open) .inspector:has(#card-editor) { background:linear-gradient(142deg,#f3f8f4,#fdfefd 45%); color:#283f41; }
+#inspector:has(#card-editor) > .panel-heading { display:none; }
+:root .app.panel-open:not(.artifact-open) .panel-content:has(#card-editor) { display:flex; height:100%; padding:0; overflow:hidden; }
+#card-editor { width:100%; display:flex; flex-direction:column; height:100%; min-height:0; margin:0; }
+#card-editor[data-kind=poll] { --accent:#3e627e; --wash:#edf3f7; --rule:#d7e2e9; }
+#card-editor[data-kind=reveal] { --accent:#736142; --wash:#f8f5ec; --rule:#e9e1d2; }
+.write-nav { display:flex; flex:none; align-items:center; justify-content:space-between; gap:8px; min-height:54px; padding:7px 15px 7px 10px; }
+.write-nav [data-compose=back] { display:inline-flex; align-items:center; gap:4px; min-height:38px; padding:0 7px; color:var(--sub); font-size:13px; border-radius:9px; }
+.write-nav [data-compose=back]:hover { background:var(--wash); }
+.write-nav .icon { width:17px; height:17px; }
+.write-nav .ink-button { padding:5px 11px 5px 14px; min-height:32px; border-radius:10px; }
+.write-nav .ink-button:disabled { color:#60736a; background:#e0e9e3; opacity:1; }
+.to-room { display:flex; align-items:center; gap:5px; min-width:0; margin-top:4px; font-size:12px; color:#516764; }
+.to-room > .avatar { width:21px; height:21px; flex-basis:21px; }
+.to-room .group-portrait { width:25px; height:21px; flex:0 0 25px; }
+.to-room .group-portrait .avatar { width:17px; height:17px; border-width:1px; }
+.to-room .group-portrait .avatar svg { width:12px; height:12px; }
+.write-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:25px 22px; }
+.write-mast { display:flex; align-items:center; gap:13px; margin:0 0 26px; padding-bottom:21px; border-bottom:1px solid var(--rule); }
+.work-symbol { display:grid; place-items:center; width:49px; height:54px; flex:0 0 49px; }
+.work-symbol .paper-glyph { width:44px; height:44px; }
+#editor-title { margin:0; font-size:24px; letter-spacing:-.055em; line-height:1.3; color:var(--ink); font-weight:620; }
+.subject-rule { display:block; padding-bottom:10px; border-bottom:1px solid var(--rule); }
+.subject-rule > span, .entry-label { color:var(--sub); font-size:12px; font-weight:560; }
+.subject-rule > span { display:block; margin-bottom:5px; }
+#card-editor [name=titleText] { max-height:24dvh; padding:2px 0 4px; line-height:1.52; font-size:21px; font-weight:570; letter-spacing:-.025em; }
+.subject-rule:focus-within, .option-rule:focus-within, .answer-leaf:focus-within { border-color:var(--accent); }
+.first-entry { margin-top:21px; }
+.entry-label { display:flex; align-items:center; gap:8px; margin-bottom:7px; }
+.entry-label small { color:#657b73; font-weight:400; font-size:11px; }
+.first-entry .relay-signature { margin-left:36px; }
+#card-editor .first-entry textarea { width:calc(100% - 36px); margin-left:36px; padding:3px 0 6px; border-bottom:1px solid var(--rule); max-height:24dvh; }
+#card-editor .first-entry textarea:focus { box-shadow:0 1px var(--accent); }
+.option-rules { margin-top:7px; }
+.option-rule { display:flex; align-items:center; gap:9px; min-height:42px; border-bottom:1px solid var(--rule); }
+.option-dot { width:13px; height:13px; flex:none; border:1.3px solid #8da8b8; border-radius:50%; }
+#card-editor .option-rule input { flex:1; padding:7px 0; }
+.add-option { display:inline-flex; align-items:center; gap:6px; min-height:38px; padding:4px 0; font-size:13px; color:var(--accent); }
+.add-option .icon { width:14px; height:14px; }
+.answer-leaf { display:block; margin-top:18px; padding:12px 13px 10px; background:var(--wash); border:1px dashed #d0c5af; border-radius:10px; }
+.answer-leaf > span { display:flex; align-items:center; gap:6px; margin-bottom:6px; font-size:12px; color:var(--accent); }
+.answer-leaf .paper-glyph { width:20px; height:20px; }
+.answer-leaf textarea { max-height:24dvh; }
+.draft-error { margin:8px 0 0; color:#963d2c; font-size:12px; }
+.draft-error:empty { display:none; }
+
+/* 点击封口揭晓时，谜面留在原处。 */
+:root .message-bubble:has(.chat-reveal) { background:linear-gradient(150deg,#faf7ee,#fff 130px); border-color:#ded7c6; color:#3c403a; }
+:root .message-bubble:has(.chat-reveal) > .markdown { color:#3c403a; }
+:root .message-bubble:has(.chat-reveal) > .markdown * { color:inherit; }
+.reveal-caption { display:flex; align-items:center; gap:7px; color:#766447; font-size:12px; font-weight:600; margin-bottom:6px; }
+.reveal-caption .paper-glyph { width:21px; height:21px; }
+:root .message-bubble .chat-reveal { margin-top:9px; padding:0; border:0; }
+:root .message-bubble .reveal-toggle { color:#705f40; border-top:1px dashed #d6cbb7; width:100%; margin-top:5px; min-height:38px; }
+:root .message-bubble .reveal-content { background:#f7f4ea; color:#424637; border-color:#ccc3ad; }
+
+@media (min-width:761px) and (max-width:1150px) {
+  .write-scroll { padding-inline:15px; }
+}
+@media (max-width:760px) {
+  :root .app.panel-open:not(.artifact-open):has(#card-editor) { display:flex; padding-bottom:0; }
+  :root .app:has(#card-editor) #main { display:none; }
+  :root .app.panel-open:not(.artifact-open) .inspector:has(#card-editor) { display:flex; position:relative; flex:1; inset:auto; width:100%; height:100%; border-radius:20px 20px 0 0; }
+  .write-scroll { padding:22px 22px 18px; }
+  .write-nav { min-height:48px; padding-block:5px; border-bottom:1px solid var(--rule); }
+  .write-nav .ink-button { min-height:36px; }
+  .relay-sheet .relay-write textarea, #card-editor .option-rule input, #card-editor :is([name=first],[name=answer]) { font-size:16px; }
+  .relay-title, .paper-mast, .relay-roster { margin-inline:13px; }
+  .relay-pending, .relay-next { padding-inline:13px; }
+  .relay-pencil { min-width:36px; min-height:28px; }
+  .relay-earlier { min-height:40px; }
+  .relay-write-tools button { min-height:38px; }
+  #card-picker button { min-height:42px; flex:1; padding-inline:4px; }
+}
+@media (max-height:580px) {
+  .write-mast { margin-bottom:13px; padding-bottom:12px; }
+  .write-scroll { padding-top:12px; }
+  .first-entry { margin-top:10px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #card-picker:not([hidden]), #card-editor { animation:page-ink .16s ease-out; }
+  .relay-pending, .relay-line.just-added { animation:entry-ink .65s ease-out; }
+  .paper-delivered .message-bubble { animation:page-ink .2s ease-out; }
+  @keyframes page-ink { from { opacity:.55; transform:translateY(3px); } to { opacity:1; transform:none; } }
+  @keyframes entry-ink { from { background-color:#d9eddf; } }
+}

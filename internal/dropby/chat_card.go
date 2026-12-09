@@ -68,29 +68,13 @@ func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work
 		return card, err
 	}
 	text := strings.TrimSpace(args.Text)
-	card := &ChatCard{Kind: args.Kind}
-	if text == "" {
-		return nil, fmt.Errorf("卡片缺少题目或说明")
-	}
-	switch card.Kind {
-	case "poll":
-		if err := validateQuestion(Question{Text: text, Options: args.Options}); err != nil {
-			return nil, err
-		}
-		card.Options = args.Options
-		card.Reveal = strings.TrimSpace(args.Reveal)
-	case "chain":
-	case "reveal":
-		card.Reveal = strings.TrimSpace(args.Reveal)
-		if card.Reveal == "" {
-			return nil, fmt.Errorf("还没有可揭晓的内容")
-		}
-	default:
-		return nil, fmt.Errorf("请选择投票、接龙或揭晓")
+	card, err := newChatCard(args.Kind, text, args.Options, args.Reveal)
+	if err != nil {
+		return nil, err
 	}
 	msg := Message{ID: id, ConversationID: c.ID, AuthorID: m.ID, Body: text, Card: card, CreatedAt: now(), workID: w.ID}
 	var exists bool
-	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
+	err = t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -111,6 +95,31 @@ func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work
 		t.Hub.Publish(c.ID)
 	}
 	return map[string]string{"message_id": id, "kind": card.Kind}, err
+}
+
+// 角色工具和真人输入栏创建同一种消息，题目、选项与揭晓内容沿用同一套规则。
+func newChatCard(kind, text string, options []string, reveal string) (*ChatCard, error) {
+	card := &ChatCard{Kind: kind}
+	if text == "" {
+		return nil, fmt.Errorf("卡片缺少题目或说明")
+	}
+	switch card.Kind {
+	case "poll":
+		if err := validateQuestion(Question{Text: text, Options: options}); err != nil {
+			return nil, err
+		}
+		card.Options = options
+		card.Reveal = strings.TrimSpace(reveal)
+	case "chain":
+	case "reveal":
+		card.Reveal = strings.TrimSpace(reveal)
+		if card.Reveal == "" {
+			return nil, fmt.Errorf("还没有可揭晓的内容")
+		}
+	default:
+		return nil, fmt.Errorf("请选择投票、接龙或揭晓")
+	}
+	return card, nil
 }
 
 func insertChatCard(tx *sql.Tx, m Message) error {

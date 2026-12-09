@@ -670,6 +670,17 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
+	if draft := in.Card; draft != nil {
+		m.Card, err = newChatCard(draft.Kind, m.Body, draft.Options, draft.Reveal)
+		if err != nil {
+			respond(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if entry := strings.TrimSpace(draft.FirstEntry); draft.Kind == "chain" && entry != "" {
+			m.Card.Entries = []CardEntry{{ActorID: m.AuthorID, Text: entry}}
+		}
+	}
+	// 标题、卡片、首条接龙和唤醒成员的工作一起提交；中途失败不会发出空卡。
 	if err = a.engine.Submit(m); err != nil {
 		a.fail(w, err)
 		return

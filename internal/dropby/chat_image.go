@@ -24,12 +24,21 @@ type ChatImage struct {
 	Height int    `json:"height"`
 }
 
+// 发起者只填写卡片内容；若要先接一条，由服务端用本条消息的作者署名。
+type incomingChatCard struct {
+	Kind       string   `json:"kind"`
+	Options    []string `json:"options"`
+	Reveal     string   `json:"reveal"`
+	FirstEntry string   `json:"first_entry"`
+}
+
 type incomingChatMessage struct {
-	Body          string         `json:"body"`
-	ReplyTo       string         `json:"reply_to"`
-	Mentions      []string       `json:"mentions"`
-	ArtifactQuote *ArtifactQuote `json:"artifact_quote,omitempty"`
-	Images        []ChatImage    `json:"-"`
+	Card          *incomingChatCard `json:"card,omitempty"`
+	Body          string            `json:"body"`
+	ReplyTo       string            `json:"reply_to"`
+	Mentions      []string          `json:"mentions"`
+	ArtifactQuote *ArtifactQuote    `json:"artifact_quote,omitempty"`
+	Images        []ChatImage       `json:"-"`
 	imageData     [][]byte
 }
 

@@ -255,6 +255,7 @@ function sizeComposer() {
   $('send').disabled = sending || (!input.value.trim() && !imageDraft.length && !artifactQuoteDraft);
 }
 async function openRoom(id) {
+  showCardPicker(false);
   closeTransient();
   closeWorkspace(false);
   if (id !== selected) {
@@ -339,6 +340,8 @@ function renderMessages(scrollToBottom) {
   const signature = JSON.stringify([today.toDateString(), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
   // SSE 也会报告后台活动。聊天内容没变时保留 DOM 和键盘焦点，避免打断正在点选的问题。
   if (signature === renderedMessages && !scrollToBottom) { syncLoadedReactions(); return; }
+  // 输入法选词靠浏览器持有原编辑行；等这一段上屏再刷新，才能保住候选词。
+  if (!scrollToBottom && $('messages').querySelector('.relay-write textarea[data-composing]')) return;
   renderedMessages = signature;
   let lastDate = '';
   const lastHumanSeq = Math.max(0, ...messages.filter(m => m.author_id === 'user').map(m => m.seq));
@@ -348,8 +351,7 @@ function renderMessages(scrollToBottom) {
   // 新消息触发重绘时保留正在浏览的投票名单和键盘焦点。
   const listOffsets = [...$('messages').querySelectorAll('.voter-fold:not([inert]) ul')].map(el => [el.id,el.scrollTop]);
   const voteFocus = document.activeElement.closest?.('[data-vote-option],.inline-voters')?.id;
-  const chainInput = document.activeElement.closest?.('.chain-form input');
-  const editing = chainInput && {id:chainInput.form.dataset.cardId, start:chainInput.selectionStart, end:chainInput.selectionEnd};
+  const relayPosition = rememberRelayPosition();
   $('messages').innerHTML = messages.length ? messages.map(m => {
     // 隐藏的旧预算记录不占用当天的分隔线。
     if (m.author_id === 'system' && m.id.startsWith('budget_')) return '';
@@ -365,17 +367,16 @@ function renderMessages(scrollToBottom) {
     const quote = m.reply_to ? `<button class="quote" data-action="jump-message" data-id="${m.reply_to}" aria-label="查看引用的消息"><strong>${escapeHTML(quoted ? authorName(quoted.author_id) : '较早的消息')}</strong><span>${escapeHTML(quoted ? (quoted.body || (quoted.images?.length ? '[图片]' : '')).slice(0,100) : '点击查看这段交流')}</span></button>` : '';
     const q = m.question, open = q && m.question_status === 'open' && m.seq > lastHumanSeq;
     const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${open ? `<div class="question-options quick-answers">${q.options.map((option,i) => `<button class="question-option" data-action="answer-question" data-id="${m.id}" data-option="${i}"><span>${escapeHTML(option)}</span>${icon('message-circle')}</button>`).join('')}</div><span class="question-hint">点一句直接回复，也可以自己写。</span></span>` : m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
-    return `${divider}<article class="message ${isUser ? 'user-message' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${m.body ? richText(m.body) : ''}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
+    const prose = m.body && m.card?.kind !== 'chain' ? richText(m.body) : '';
+    const caption = m.card?.kind === 'reveal' ? '<div class="reveal-caption">'+cardGlyph('reveal')+'揭晓</div>' : '';
+    return `${divider}<article class="message ${isUser ? 'user-message' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
   }).join('') : `<div class="empty-chat"><div class="empty-avatars">${roomData.conversation.member_ids.map(id => avatar(member(id))).join('')}</div><strong>${roomData.conversation.kind === 'direct' ? `和 ${escapeHTML(authorName(roomData.conversation.member_ids[0]))} 打个招呼` : '人到齐了，随便聊聊'}</strong><p>一个念头、一件小事、一个好奇的问题。<br>从哪里开始，都可以。</p></div>`;
   for (const [id,top] of listOffsets) if ($(id)) $(id).scrollTop = top;
   if (voteFocus) $(voteFocus)?.focus({preventScroll:true});
   observeArtifactCards();
-  if (editing) {
-    const input = $('message-' + editing.id)?.querySelector('.chain-form input');
-    input?.focus({preventScroll:true}); input?.setSelectionRange(editing.start, editing.end);
-  }
   syncLoadedReactions();
-  if (scrollToBottom || (nearBottom && !editing)) body.scrollTop = body.scrollHeight; else body.scrollTop = previousTop;
+  if (scrollToBottom || (nearBottom && !relayPosition.selection)) body.scrollTop = body.scrollHeight; else body.scrollTop = previousTop;
+  restoreRelayPosition(relayPosition);
   updateLatestButton();
 }
 function updateLatestButton() {
@@ -421,7 +422,7 @@ function renderReply() {
   $('reply-preview').innerHTML = replyTo ? `<span>接 ${escapeHTML(authorName(replyTo.author_id))} 的话：${escapeHTML((replyTo.body || (replyTo.images?.length ? '[图片]' : '')).slice(0, 140))}</span><button class="icon-button" data-action="clear-reply" aria-label="取消引用">${icon('x')}</button>` : '';
 }
 function showMentions() {
-  const text = $('message-input').value.slice(0, $('message-input').selectionStart), match = text.match(/@([^\s@]{0,24})$/);
+  const text = $('message-input').value.slice(0, $('message-input').selectionStart), match = text.match(/[@＠]([^\s@＠]{0,24})$/);
   if (!match || !roomData) { $('mention-options').hidden = true; return; }
   const choices = roomData.conversation.member_ids.map(member).filter(m => m.name.includes(match[1]));
   $('mention-options').innerHTML = choices.map(m => `<button type="button" data-action="mention" data-id="${m.id}">${avatar(m, true)}${escapeHTML(m.name)}</button>`).join('');
@@ -457,6 +458,7 @@ function showPanel(title, description, body, view = '') {
   if (opening) $('panel-title').focus({preventScroll:true});
 }
 function dismissPanel(restoreFocus = true) {
+  if (panelView.startsWith('compose:')) return closeCardEditor();
   if (panelView.startsWith('artifact:')) return leaveArtifact(false, restoreFocus);
   closePanel(restoreFocus);
 }
@@ -705,7 +707,7 @@ document.addEventListener('click', async event => {
     }
     if (action === 'mention') {
       const input = $('message-input'), caret = input.selectionStart;
-      const prefix = input.value.slice(0,caret).replace(/@[^\s@]{0,24}$/, `@${authorName(id)} `);
+      const prefix = input.value.slice(0,caret).replace(/[@＠][^\s@＠]{0,24}$/, `@${authorName(id)} `);
       input.value = prefix + input.value.slice(caret); input.focus(); input.setSelectionRange(prefix.length,prefix.length); $('mention-options').hidden = true; sizeComposer();
     }
     if (action === 'direct') { button.disabled = true; await openDirect(id); }
@@ -811,7 +813,7 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
   const id = selected, original = $('message-input').value;
   const mentions = roomData.conversation.member_ids.filter(memberID => {
     const name = authorName(memberID).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(^|\\s)@${name}(?=$|\\s|[，。！？：:,!?])`).test(body);
+    return new RegExp(`(^|\\s)[@＠]${name}(?=$|\\s|[，。！？：:,!?])`).test(body);
   });
   sending = true; sizeComposer();
   try {
@@ -844,10 +846,6 @@ $('message-input').addEventListener('keydown', event => {
   }
 });
 $('message-input').addEventListener('input', () => { showMentions(); sizeComposer(); rememberDraft(); });
-$('mention-trigger').onclick = () => {
-  const input = $('message-input'); input.value += (input.value && !/\s$/.test(input.value) ? ' ' : '') + '@';
-  input.focus(); input.setSelectionRange(input.value.length,input.value.length); showMentions(); sizeComposer();
-};
 $('new-member').onclick = () => startChat();
 $('welcome-action').onclick = () => state.members.length ? startGroup() : newMember();
 $('panel-content').addEventListener('scroll', () => activityScrolled(), {passive:true});

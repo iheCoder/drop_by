@@ -246,6 +246,82 @@ func TestChatCardsKeepQuestionBehaviorAndOneEntryPerActor(t *testing.T) {
 	}
 }
 
+func TestUserPublishesCardsAndMembersParticipate(t *testing.T) {
+	s, group, member := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	direct, err := s.CreateConversation(member.Name, "direct", []string{member.ID}, e.Config.ExploreInterval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/conversations/" + group.ID
+	publish := func(room Conversation, body string) Message {
+		t.Helper()
+		reply := requestChat(t, h, "POST", "/api/conversations/"+room.ID+"/messages", body, 201)
+		var message Message
+		if err := json.Unmarshal(reply.Body.Bytes(), &message); err != nil || message.ID == "" || message.AuthorID != "user" || message.ConversationID != room.ID || message.Card == nil {
+			t.Fatalf("发起卡片的回执错误: %s", reply.Body)
+		}
+		var queued int
+		if err := s.db.QueryRow(`SELECT count(*) FROM work WHERE source_id=? AND conversation_id=? AND kind='chat' AND status='pending'`, message.ID, room.ID).Scan(&queued); err != nil || queued != 1 {
+			t.Fatalf("卡片应和真人发言一样进入本会话的接话流程: %d, %v", queued, err)
+		}
+		return message
+	}
+	// 真人先接第一条，角色从同一条聊天原文读到邀请并接在后面。之后真人改写，
+	// 再从历史接口取回，两人的作者身份、顺序和消息 ID 都应保留。
+	chain := publish(group, `{"body":"暂停讨论","card":{"kind":"chain","first_entry":" 第一首 "}}`)
+	room, err := s.Conversation(group.ID)
+	if err != nil || room.DiscussionPaused {
+		t.Fatal("接龙题目触发了停止讨论", err)
+	}
+	history, err := s.Messages(group.ID, 0, 10)
+	if err != nil || len(history) != 1 {
+		t.Fatal("角色无法读到发起的接龙", err)
+	}
+	payload := asJSON(appendDeliveredMessages(nil, history))
+	if !strings.Contains(payload, chain.ID) || !strings.Contains(payload, "第一首") {
+		t.Fatal("交付角色的原文缺少卡片或第一条")
+	}
+	work := addWork(t, s, group, member, "chat")
+	if _, err := e.Tools.chatCard(t.Context(), group, member, work, "join", cardArgs{MessageID: chain.ID, Entry: "第二首"}); err != nil {
+		t.Fatal(err)
+	}
+	requestChat(t, h, "PUT", path+"/messages/"+chain.ID+"/card-entry", `{"entry":"改过的第一首"}`, 200)
+	var page chatMessagePage
+	if err := json.Unmarshal(requestChat(t, h, "GET", path+"/messages", "", 200).Body.Bytes(), &page); err != nil || len(page.Messages) != 1 || page.Messages[0].ID != chain.ID || page.Messages[0].Card == nil {
+		t.Fatal("参与卡片后读回的原消息错误", err)
+	}
+	entries := page.Messages[0].Card.Entries
+	if len(entries) != 2 || entries[0].ActorID != "user" || entries[0].Text != "改过的第一首" || entries[1].ActorID != member.ID || entries[1].Text != "第二首" {
+		t.Fatalf("原位修改破坏了接龙名单: %+v", entries)
+	}
+
+	// 发起投票不会自动投给自己；角色先投，真人交卷后才能看到两人的选择。
+	poll := publish(group, `{"body":"去哪儿？","card":{"kind":"poll","options":["山上","海边"]}}`)
+	choice := 1
+	if _, err := e.Tools.chatCard(t.Context(), group, member, work, "vote", cardArgs{MessageID: poll.ID, Option: &choice}); err != nil {
+		t.Fatal(err)
+	}
+	if data := requestChat(t, h, "GET", path, "", 200).Body.Bytes(); bytes.Contains(data, []byte(`"option":1`)) {
+		t.Fatal("发起人未投时提前看到了票数")
+	}
+	var result ChatCard
+	if err := json.Unmarshal(requestChat(t, h, "PUT", path+"/messages/"+poll.ID+"/card-entry", `{"option":0}`, 200).Body.Bytes(), &result); err != nil || len(result.Entries) != 2 {
+		t.Fatal("缺少角色或真人选票", err)
+	}
+	reveal := publish(direct, `{"body":"猜地点","card":{"kind":"reveal","reveal":"旧书店"}}`)
+	if reveal.Card.Reveal != "旧书店" {
+		t.Fatal("私聊揭晓内容缺失")
+	}
+	// 无效卡片整体退回，聊天里只留下前面真正发出的两条消息。
+	requestChat(t, h, "POST", path+"/messages", `{"body":"重复选项","card":{"kind":"poll","options":["同一个","同一个"]}}`, 400)
+	requestChat(t, h, "POST", path+"/messages", `{"body":"空揭晓","card":{"kind":"reveal"}}`, 400)
+	if list, err := s.Messages(group.ID, 0, 10); err != nil || len(list) != 2 {
+		t.Fatal("无效发起在聊天留下了消息", err)
+	}
+}
+
 // 首次取完 60 条后又有人发消息。旧页仍从之前的序号往前读，恰好剩 60 条
 // 时即可结束。老卡在首屏范围外，也只返回当前用户有权看见的最新选项。
 func TestHistoryCursorAndHistoricalPoll(t *testing.T) {
