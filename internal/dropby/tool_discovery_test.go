@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -14,6 +15,9 @@ import (
 
 	"drop_by/internal/dropby/model/gemini"
 	"drop_by/internal/dropby/model/openai"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
 type discoveryWireTool struct {
@@ -27,6 +31,97 @@ type discoveryRequest struct {
 	Store bool
 	Input []json.RawMessage
 	Tools []discoveryWireTool
+}
+
+// 回放元旦投票故障中实际收到的 WebSocket 完成事件。样本保留三项输出的原始结构，
+// 替换现场 ID、选项和用量。真人发起投票后，成员必须能投进同一张卡，下一轮还能收到回执。
+func TestHostedToolSearchRecordsMemberVote(t *testing.T) {
+	s, room, member := fixture(t)
+	event, err := os.ReadFile("testdata/openai-hosted-poll.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		var req discoveryRequest
+		if err := wsjson.Read(r.Context(), conn, &req); err != nil {
+			t.Error(err)
+			return
+		}
+		reply := event
+		switch calls.Add(1) {
+		case 1:
+			if !strings.Contains(asJSON(req.Input), "msg_example_poll") {
+				t.Error("成员没有收到这张投票")
+			}
+		case 2:
+			// 搜索记录原样交还给供应商，实际投票则单独配对本地回执。
+			var sawSearch, sawReceipt bool
+			for _, raw := range req.Input {
+				var item struct {
+					Type      string
+					CallID    string `json:"call_id"`
+					Arguments json.RawMessage
+				}
+				if err := json.Unmarshal(raw, &item); err != nil {
+					t.Error(err)
+					return
+				}
+				switch item.Type {
+				case "tool_search_call":
+					sawSearch = string(item.Arguments) == `{"paths":["chat_extras"]}`
+				case "function_call_output":
+					sawReceipt = item.CallID == "cast_vote"
+				}
+			}
+			if !sawSearch || !sawReceipt {
+				t.Error("下一次请求缺少原始搜索记录或对应的投票回执", sawSearch, sawReceipt)
+			}
+			reply = []byte(`{"type":"response.completed","response":{"id":"done","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"已投票\"}"}]}],"usage":{"input_tokens":80,"output_tokens":10}}}`)
+		default:
+			t.Error("投票后出现意外的额外模型请求")
+			return
+		}
+		if err := conn.Write(r.Context(), websocket.MessageText, reply); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	cfg := testConfig()
+	cfg.setModelEndpoint(server.URL)
+	cfg.setSteering(true)
+	e := NewEngine(s, &HTTPModel{Store: s, Config: cfg, Client: server.Client()}, cfg)
+	poll := mentionedMessage(room, member, "假期去哪儿？")
+	poll.ID = "msg_example_poll"
+	poll.Card = &ChatCard{Kind: "poll", Options: []string{"山上", "海边"}}
+	if err := e.Submit(poll); err != nil {
+		t.Fatal(err)
+	}
+	work := latestChatWork(t, s, room.ID)
+	if err := e.process(t.Context(), work); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.ToolRuns(room.ID, work.ID)
+	if err != nil || calls.Load() != 2 || len(runs) != 1 || runs[0].Name != "chat_card" || runs[0].Status != "succeeded" {
+		t.Fatal("预期只有一次成功的本地投票", runs, calls.Load(), err)
+	}
+	// 发起人提交自己的票后，从正式接口读到两张票及各自的归属和选项。
+	result := requestChat(t, NewHandler(e), "PUT", "/api/conversations/"+room.ID+"/messages/"+poll.ID+"/card-entry", `{"option":0}`, 200)
+	var card ChatCard
+	if err := json.Unmarshal(result.Body.Bytes(), &card); err != nil || len(card.Entries) != 2 {
+		t.Fatal("投票结果缺少选票", card, err)
+	}
+	memberVote, userVote := card.Entries[0], card.Entries[1]
+	if memberVote.ActorID != member.ID || memberVote.Option == nil || *memberVote.Option != 1 ||
+		userVote.ActorID != "user" || userVote.Option == nil || *userVote.Option != 0 {
+		t.Fatal("预期成员投海边，发起人投山上", card.Entries)
+	}
 }
 
 // 一次完整成员行动包含托管发现、本地写入、断点恢复和成员自己整理窗口。
@@ -77,7 +172,7 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 				!slices.Equal(deferred, []string{"apply_instruction", "ask_question", "cancel_work", "chat_card", "save_artifact", "schedule_exploration", "schedule_followup", "set_wakeup_rhythm"}) {
 				t.Error("首个群聊请求的直接工具与目录不符", direct, deferred)
 			}
-			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server"},{"type":"tool_search_output","execution":"server","id":"search1","provider_extra":"recover-me","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","namespace":"chat_extras","call_id":"card-once","name":"chat_card","arguments":%q}],"usage":{"input_tokens":200,"output_tokens":30}}`, asJSON(map[string]string{"kind": "reveal", "text": "猜一猜", "reveal": "原始答案"}))
+			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server","arguments":{"paths":["chat_extras"]}},{"type":"tool_search_output","execution":"server","id":"search1","provider_extra":"recover-me","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","namespace":"chat_extras","call_id":"card-once","name":"chat_card","arguments":%q}],"usage":{"input_tokens":200,"output_tokens":30}}`, asJSON(map[string]string{"kind": "reveal", "text": "猜一猜", "reveal": "原始答案"}))
 		case 2, 3:
 			for _, want := range []string{"recover-me", `"namespace":"chat_extras"`, `"type":"function_call_output"`, `"call_id":"card-once"`, "message_id"} {
 				if !strings.Contains(input, want) {
@@ -104,8 +199,8 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 	cfg := testConfig()
 	cfg.setModelEndpoint(server.URL)
 	engine := func() *Engine { return NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg) }
-	if _, err := engine().memberAction(t.Context(), room, member, work); err == nil {
-		t.Fatal("应保留已发卡片的中断现场")
+	if _, err := engine().memberAction(t.Context(), room, member, work); err == nil || !strings.Contains(err.Error(), "synthetic interruption") {
+		t.Fatal("应在发卡成功后的第二次请求遇到预设中断", err)
 	}
 	cp, err := s.loadAction(work.ID, member.ID)
 	if err != nil || !strings.Contains(asJSON(cp.Messages), "recover-me") {

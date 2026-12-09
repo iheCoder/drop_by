@@ -81,10 +81,19 @@ func TestToolChangesKeepPrefixAndReplayPosition(t *testing.T) {
 func TestReplayedDiscoveryHonorsCurrentTools(t *testing.T) {
 	client := &Client{Model: "gpt-6.1-terra", ToolDiscovery: true}
 	raw := json.RawMessage(`{"type":"tool_search_output","id":"ts1","execution":"server","provider_extra":{"v":1},"tools":[{"type":"namespace","name":"future_work","group_extra":true,"tools":[{"type":"function","name":"cancel_work","extra":"preserve"},{"type":"function","name":"schedule_followup"}]}]}`)
-	items := []json.RawMessage{json.RawMessage(`{"type":"tool_search_call","execution":"server"}`), raw, json.RawMessage(`{"type":"function_call","call_id":"c1","namespace":"future_work","name":"cancel_work","arguments":"{}"}`)}
+	search := json.RawMessage(`{"type":"tool_search_call","execution":"server","arguments":{"paths":["future_work"]}}`)
+	items := []json.RawMessage{
+		search, raw,
+		json.RawMessage(`{"type":"function_call","call_id":"c1","namespace":"future_work","name":"cancel_work","arguments":"{\"id\":\"later\"}"}`),
+		json.RawMessage(`{"type":"message","content":[{"type":"output_text","text":"取消这次安排"}]}`),
+	}
 	response, err := client.decodeResponse(responseEnvelope{Output: items})
 	if err != nil || response.DecodeError != nil || !slices.Equal(response.Message.LoadedTools, []string{"cancel_work", "schedule_followup"}) || len(response.Message.ToolCalls) != 1 {
 		t.Fatal("搜索和实际调用没有分清", response, err)
+	}
+	call := response.Message.ToolCalls[0]
+	if call.ID != "c1" || call.Function.Name != "cancel_work" || call.Function.Arguments != `{"id":"later"}` || response.Message.Content != "取消这次安排" {
+		t.Fatal("同一回复里的函数参数或消息丢失", response.Message)
 	}
 	history := []model.ChatMessage{response.Message, {Role: "tool", ToolCallID: "c1", Content: "mock-receipt"}}
 	defs := []model.ToolDefinition{{Function: model.ToolFunction{Name: "cancel_work"}, Discovery: &model.ToolGroup{Name: "future_work", Description: "取消安排"}}}
@@ -97,7 +106,7 @@ func TestReplayedDiscoveryHonorsCurrentTools(t *testing.T) {
 		return string(wire)
 	}
 	wire := check()
-	for _, wanted := range []string{"provider_extra", "group_extra", "preserve", "mock-receipt", `"call_id":"c1"`} {
+	for _, wanted := range []string{string(search), "provider_extra", "group_extra", "preserve", "mock-receipt", `"call_id":"c1"`} {
 		if !strings.Contains(wire, wanted) {
 			t.Fatal("回放丢失原生扩展或调用事实", wanted)
 		}
@@ -109,6 +118,25 @@ func TestReplayedDiscoveryHonorsCurrentTools(t *testing.T) {
 	wire = check()
 	if strings.Contains(wire, "tool_search") || strings.Contains(wire, `"namespace"`) || !strings.Contains(wire, "mock-receipt") {
 		t.Fatal("关闭原生发现后未按普通函数协议续接", wire)
+	}
+}
+
+// 对象参数可以出现在托管搜索里。若真正要执行的函数也返回对象，仍应报告解析失败，
+// 保留已经产生的用量，避免把同一回复的一部分误交给本地执行。
+func TestFunctionCallWithNonStringArgumentsFails(t *testing.T) {
+	client := &Client{}
+	response, err := client.decodeResponse(responseEnvelope{
+		Output: []json.RawMessage{
+			json.RawMessage(`{"type":"function_call","name":"send_message","call_id":"valid","arguments":"{}"}`),
+			json.RawMessage(`{"type":"function_call","name":"chat_card","call_id":"invalid","arguments":{"option":1}}`),
+		},
+		Usage: json.RawMessage(`{"input_tokens":100,"output_tokens":20}`),
+	})
+	if err != nil || response.DecodeError == nil || !strings.Contains(response.DecodeError.Error(), "arguments") || len(response.Message.ToolCalls) != 0 {
+		t.Fatal("错误的函数调用应阻止这批工具执行", response, err)
+	}
+	if !response.HasUsage || response.Usage.InputTokens != 100 || response.Usage.OutputTokens != 20 {
+		t.Fatal("解析错误丢失了模型返回的用量", response.Usage)
 	}
 }
 

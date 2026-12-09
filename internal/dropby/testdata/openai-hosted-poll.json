@@ -1,0 +1,134 @@
+{
+  "type": "response.completed",
+  "response": {
+    "id": "poll_response",
+    "status": "completed",
+    "output": [
+      {
+        "type": "tool_search_call",
+        "id": "search_poll",
+        "call_id": null,
+        "execution": "server",
+        "arguments": {
+          "paths": [
+            "chat_extras"
+          ]
+        },
+        "status": "completed"
+      },
+      {
+        "type": "tool_search_output",
+        "id": "found_cards",
+        "call_id": null,
+        "execution": "server",
+        "tools": [
+          {
+            "type": "namespace",
+            "name": "chat_extras",
+            "description": "发起或参与投票、接龙、猜谜揭晓等互动卡片、发可自由作答的选择题",
+            "tools": [
+              {
+                "type": "function",
+                "name": "chat_card",
+                "description": "在聊天中发起投票、接龙，或发布点击后揭晓的内容。普通闲聊不用发卡。要参与已有卡，填写 message_id 和自己的 option（从 0 开始）或 entry。要了解当前接龙或自己投票后的结果，可只填 message_id。",
+                "parameters": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "entry": {
+                      "description": "自己想补充的一项接龙内容",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "poll",
+                        "chain",
+                        "reveal"
+                      ],
+                      "type": "string"
+                    },
+                    "message_id": {
+                      "description": "已发布卡片的消息 ID；新建时省略",
+                      "type": "string"
+                    },
+                    "option": {
+                      "description": "提交自己的最终选项，每人一票",
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "options": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "reveal": {
+                      "description": "揭晓卡点开后显示的内容；投票可选填，投完才显示。支持 Markdown",
+                      "type": "string"
+                    },
+                    "text": {
+                      "description": "新卡片的简短问题、邀请或描述",
+                      "type": "string"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "output_schema": null,
+                "strict": false,
+                "defer_loading": true
+              },
+              {
+                "type": "function",
+                "name": "ask_question",
+                "description": "在聊天里发布一个可自由回答的选择题。用户也可以直接聊别的；调用成功即已发布。",
+                "parameters": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "conversation_id": {
+                      "description": "可选，自己参与的聊天 ID；省略使用当前场景",
+                      "type": "string"
+                    },
+                    "options": {
+                      "description": "可选答案",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "text": {
+                      "description": "一个简短自然的问题",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "options"
+                  ],
+                  "type": "object"
+                },
+                "output_schema": null,
+                "strict": false,
+                "defer_loading": true
+              }
+            ]
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "function_call",
+        "id": "vote_item",
+        "call_id": "cast_vote",
+        "namespace": "chat_extras",
+        "name": "chat_card",
+        "arguments": "{\"message_id\":\"msg_example_poll\",\"option\":1}",
+        "status": "completed"
+      }
+    ],
+    "usage": {
+      "input_tokens": 100,
+      "output_tokens": 20
+    }
+  }
+}

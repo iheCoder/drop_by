@@ -165,7 +165,6 @@ type responseEnvelope struct {
 }
 
 func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
-	var err error
 	result := model.Result{ID: out.ID, CacheDiagnostic: out.CacheDiagnostic}
 	m.applyEnvelopeUsage(&result, out, m.cache)
 	if out.Status == "failed" {
@@ -176,18 +175,23 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 	finalText, unphasedText := "", ""
 	hasFinal := false
 	for _, rawItem := range out.Output {
-		var item struct {
-			Type, Name, Arguments, Phase string
-			CallID                       string `json:"call_id"`
-			Content                      []struct{ Type, Text string }
-			Tools                        []json.RawMessage
-		}
-		if err = json.Unmarshal(rawItem, &item); err != nil {
+		// 不同项目里的同名字段可以有不同格式。例如托管搜索用对象表示 arguments，
+		// 只有本地函数调用才需要把它读成字符串。其他原生项目仍在 ResponseItems 里完整回放。
+		var header struct{ Type string }
+		if err := json.Unmarshal(rawItem, &header); err != nil {
 			result.DecodeError = fmt.Errorf("模型输出项目解析失败：%w", err)
 			return result, nil
 		}
-		switch item.Type {
+		var err error
+		switch header.Type {
 		case "message":
+			var item struct {
+				Phase   string
+				Content []struct{ Type, Text string }
+			}
+			if err = json.Unmarshal(rawItem, &item); err != nil {
+				break
+			}
 			// 新模型可能同时返回 commentary 与 final_answer。中间说明不是
 			// 业务 JSON，不能拼接成最终答案；原始项目仍完整保留用于下一轮续接。
 			if item.Phase == "final_answer" {
@@ -203,6 +207,13 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 				}
 			}
 		case "function_call":
+			var item struct {
+				CallID          string `json:"call_id"`
+				Name, Arguments string
+			}
+			if err = json.Unmarshal(rawItem, &item); err != nil {
+				break
+			}
 			call := model.ToolCall{ID: item.CallID, Type: "function"}
 			call.Function.Name = item.Name
 			call.Function.Arguments = item.Arguments
@@ -210,6 +221,10 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 		case "tool_search_output":
 			// 托管搜索已在服务端完成，不能交给本地执行。原始项目完整保存，
 			// 另记实际展开的函数名，独立压缩或成员整理后据此恢复。
+			var item struct{ Tools []json.RawMessage }
+			if err = json.Unmarshal(rawItem, &item); err != nil {
+				break
+			}
 			_, _, err = selectFunctions(item.Tools, "", func(_, name string) bool {
 				if !slices.Contains(msg.LoadedTools, name) {
 					msg.LoadedTools = append(msg.LoadedTools, name)
@@ -220,6 +235,10 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 				result.DecodeError = err
 				return result, nil
 			}
+		}
+		if err != nil {
+			result.DecodeError = fmt.Errorf("模型输出项目解析失败（%s）：%w", header.Type, err)
+			return result, nil
 		}
 	}
 	msg.Content = unphasedText

@@ -262,7 +262,7 @@ func TestPoolFallbackAcrossProtocolsKeepsToolReceipt(t *testing.T) {
 		switch r.URL.Path {
 		case "/responses":
 			if openCalls.Add(1) == 1 {
-				fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server"},{"type":"tool_search_output","id":"hosted-discovery","execution":"server","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","call_id":"read-once","name":"read_conversation","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, asJSON(map[string]string{"conversation_id": room.ID}))
+				fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server","arguments":{"paths":["chat_extras"]}},{"type":"tool_search_output","id":"hosted-discovery","execution":"server","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","call_id":"read-once","name":"read_conversation","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, asJSON(map[string]string{"conversation_id": room.ID}))
 			} else {
 				w.WriteHeader(429)
 				io.WriteString(w, `{"error":{"code":"rate_limit_exceeded"}}`)
