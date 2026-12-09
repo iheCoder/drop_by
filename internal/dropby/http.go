@@ -45,6 +45,8 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("POST /api/member-questions", a.questions)
 	mux.HandleFunc("POST /api/members", a.createMember)
 	mux.HandleFunc("PATCH /api/members/{id}", a.updateMember)
+	mux.HandleFunc("GET /api/members/{id}/memories", a.memberMemories)
+	mux.HandleFunc("GET /api/members/{id}/memories/{memory}", a.memberMemory)
 	mux.HandleFunc("GET /api/members/{id}/profile-history", a.profileHistory)
 	mux.HandleFunc("POST /api/members/{id}/question", a.memberQuestion)
 	mux.HandleFunc("POST /api/members/{id}/preferences", a.preferences)
