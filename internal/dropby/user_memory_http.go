@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -41,7 +40,7 @@ func (a *API) userUnderstandingSources(w http.ResponseWriter, r *http.Request) {
 	// 即使本人分享了结论，成员的阅读工具仍沿其自己的可见范围取证。
 	sources := []Message{}
 	for _, id := range item.SourceIDs {
-		row := tx.QueryRowContext(ctx, `SELECT `+chatMessageColumns+` FROM messages m
+		row := tx.QueryRowContext(ctx, `SELECT `+chatMessageColumns+` FROM user_memory_messages m
 			LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=?`, id)
 		msg, err := scanChatMessage(row)
 		if err != nil {
@@ -105,12 +104,10 @@ func (a *API) editUserUnderstanding(w http.ResponseWriter, r *http.Request) {
 		a.userUnderstandingError(w, err)
 		return
 	}
-	// 单改分享时，未发送的字段继续使用原文、原期限；改写正文后，调用者
-	// 可以随新事实提供新期限。写事务再检查 revision，防止后台整理在两次操作间覆盖修改。
+	// 表单未发送的字段沿用原值，显式提交空期限才清除。写事务会再次核对版本。
 	timing := UserUnderstandingTiming{TimeScope: current.TimeScope, ValidUntil: current.ValidUntil}
-	if in.Body != nil && strings.TrimSpace(*in.Body) != current.Body {
+	if in.Body != nil {
 		current.Body = *in.Body
-		timing = UserUnderstandingTiming{}
 	}
 	if in.Shared != nil {
 		current.Shared = *in.Shared

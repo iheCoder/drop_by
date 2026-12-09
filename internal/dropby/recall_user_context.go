@@ -64,7 +64,7 @@ func (s *Store) openRecallUnderstanding(ctx context.Context, member string, r re
 	// 并在取原话时再次按聊天参与关系约束。间接依据可按 based_on 中的 ID 继续打开。
 	messages := []Message{}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+chatMessageColumns+` FROM json_each(?) j
-		JOIN messages m ON m.id=j.value JOIN participants p ON p.conversation_id=m.conversation_id AND p.member_id=?
+		JOIN user_memory_messages m ON m.id=j.value JOIN participants p ON p.conversation_id=m.conversation_id AND p.member_id=?
 		LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY j.key`, asJSON(u.SourceIDs), member)
 	if err != nil {
 		return nil, err

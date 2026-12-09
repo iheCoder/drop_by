@@ -19,20 +19,21 @@ var (
 // 真人是这一份档案的所有者。成员自己整理的经历仍由 memories 保存。
 // SourceIDs 是直接依据，BasedOn 保留推断所依赖的独立判断；两者都能影响可见对象。
 type UserUnderstanding struct {
-	Cues       []string `json:"cues,omitempty"` // 正文中适合再次接起这件事的具体名字。
-	ID         string   `json:"id"`
-	Body       string   `json:"body,omitempty"`
-	Kind       string   `json:"kind"`
-	SourceIDs  []string `json:"source_ids,omitempty"`
-	BasedOn    []string `json:"based_on,omitempty"`
-	TimeScope  string   `json:"time_scope,omitempty"`
-	ValidUntil string   `json:"valid_until,omitempty"`
-	ObservedAt string   `json:"observed_at,omitempty"` // 真人最近一次提供依据的时间。整理发生的时间不能刷新它。
-	Reason     string   `json:"reason,omitempty"`
-	Revision   int      `json:"revision"`
-	Shared     bool     `json:"shared"`               // 真人明确共享的是当前版本的结论。
-	OwnerOnly  bool     `json:"owner_only,omitempty"` // 含本人在个人中心私下告知的依据。
-	Historical bool     `json:"historical,omitempty"` // 用户明确说明某状态结束时存为历史；确定截止时刻也可在读取时生效。
+	Cues        []string `json:"cues,omitempty"` // 正文中适合再次接起这件事的具体名字。
+	ID          string   `json:"id"`
+	Body        string   `json:"body,omitempty"`
+	Kind        string   `json:"kind"`
+	SourceIDs   []string `json:"source_ids,omitempty"`
+	BasedOn     []string `json:"based_on,omitempty"`
+	TimeScope   string   `json:"time_scope,omitempty"`
+	ValidUntil  string   `json:"valid_until,omitempty"`
+	ObservedAt  string   `json:"observed_at,omitempty"`  // 真人最近一次提供依据的时间。整理发生的时间不能刷新它。
+	CorrectedAt string   `json:"corrected_at,omitempty"` // 本人编辑档案的时间，可能远晚于被纠正的旧事。
+	Reason      string   `json:"reason,omitempty"`
+	Revision    int      `json:"revision"`
+	Shared      bool     `json:"shared"`               // 真人明确共享的是当前版本的结论。
+	OwnerOnly   bool     `json:"owner_only,omitempty"` // 含本人在个人中心私下告知的依据。
+	Historical  bool     `json:"historical,omitempty"` // 用户明确说明某状态结束时存为历史；确定截止时刻也可在读取时生效。
 }
 
 type UserUnderstandingTiming struct {
@@ -48,17 +49,20 @@ type UserMemorySnapshot struct {
 }
 
 type UserMemoryChange struct {
-	Cues       []string `json:"cues,omitempty"`
-	LocalID    string   `json:"local_id,omitempty"` // 本批新增条目之间可互相引用，写入前换成真实记录号。
-	Action     string   `json:"action"`
-	ID         string   `json:"id,omitempty"`
-	Body       string   `json:"body,omitempty"`
-	Kind       string   `json:"kind,omitempty"`
-	SourceIDs  []string `json:"source_ids,omitempty"`
-	BasedOn    []string `json:"based_on,omitempty"`
-	TimeScope  string   `json:"time_scope,omitempty"`
-	ValidUntil string   `json:"valid_until,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
+	Cues               []string `json:"cues,omitempty"`
+	LocalID            string   `json:"local_id,omitempty"` // 本批新增条目之间可互相引用，写入前换成真实记录号。
+	Action             string   `json:"action"`
+	ID                 string   `json:"id,omitempty"`
+	Body               string   `json:"body,omitempty"`
+	Kind               string   `json:"kind,omitempty"`
+	SourceIDs          []string `json:"source_ids,omitempty"`
+	BasedOn            []string `json:"based_on,omitempty"`
+	TimeScope          *string  `json:"time_scope,omitempty"`
+	ValidUntil         *string  `json:"valid_until,omitempty"`
+	Reason             string   `json:"reason,omitempty"`
+	ReplaceEvidence    bool     `json:"replace_evidence,omitempty"`
+	ForgetRequestID    string   `json:"forget_request_id,omitempty"`
+	ForgetRequestQuote string   `json:"forget_request_quote,omitempty"`
 }
 
 func (s *Store) initUserUnderstanding() error {
@@ -68,6 +72,11 @@ CREATE TABLE IF NOT EXISTS user_memory_epoch(singleton INTEGER PRIMARY KEY CHECK
 INSERT OR IGNORE INTO user_memory_epoch VALUES(1,0);
 CREATE TABLE IF NOT EXISTS user_memory_cursors(room_id TEXT PRIMARY KEY REFERENCES conversations(id), through_seq INTEGER NOT NULL, last_reviewed_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS user_memory_blocked_sources(message_id TEXT PRIMARY KEY REFERENCES messages(id));
+CREATE TABLE IF NOT EXISTS user_memory_source_excerpts(message_id TEXT PRIMARY KEY REFERENCES messages(id), body TEXT NOT NULL);
+CREATE VIEW IF NOT EXISTS user_memory_messages AS
+ SELECT m.seq,m.id,m.conversation_id,m.author_id,coalesce(e.body,m.body) AS body,
+ m.reply_to,m.mentions,m.evidence,m.notify,m.created_at
+ FROM messages m LEFT JOIN user_memory_source_excerpts e ON e.message_id=m.id;
 CREATE TABLE IF NOT EXISTS user_memory_review_failures(room_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL, failure TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS user_memory_withdrawn_basis(basis TEXT PRIMARY KEY);
 `)
@@ -217,7 +226,7 @@ func visibleUserUnderstandings(ctx context.Context, tx *sql.Tx, memberID string,
 			if !u.Shared || room != "" {
 				continue
 			}
-			u.SourceIDs, u.BasedOn, u.Reason = nil, nil, ""
+			u.SourceIDs, u.BasedOn, u.Reason, u.CorrectedAt = nil, nil, "", ""
 		} else if room != "" && !inRoom[u.ID] {
 			continue
 		}
@@ -372,6 +381,41 @@ func blockMemorySources(ctx context.Context, tx *sql.Tx, ids []string) error {
 	return nil
 }
 
+// 把模型从真人原话中摘出的遗忘请求从记忆依据里拿掉，原聊天不变。同一句
+// 可以撤回多条记忆，所有引文都按同一份原文定位，重叠部分只移除一次。
+func omitForgetQuotes(ctx context.Context, tx *sql.Tx, requests map[string][]string) error {
+	for id, quotes := range requests {
+		var body string
+		if err := tx.QueryRowContext(ctx, "SELECT body FROM user_memory_messages WHERE id=?", id).Scan(&body); err != nil {
+			return err
+		}
+		var spans [][2]int
+		for _, quote := range quotes {
+			start := strings.Index(body, quote)
+			if start < 0 {
+				return ErrUserMemoryConflict
+			}
+			spans = append(spans, [2]int{start, start + len(quote)})
+		}
+		slices.SortFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
+		var parts []string
+		end := 0
+		for _, span := range spans {
+			if end < span[0] {
+				parts = append(parts, body[end:span[0]])
+			}
+			end = max(end, span[1])
+		}
+		parts = append(parts, body[end:])
+		excerpt := strings.TrimSpace(strings.Join(parts, "\n"))
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_memory_source_excerpts(message_id,body) VALUES(?,?)
+			ON CONFLICT(message_id) DO UPDATE SET body=excluded.body`, id, excerpt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // 以真正的原始依据标识已撤回的组合。以后增加新证据可以重新考虑；
 // 切换 source_ids 和 based_on 的写法或调换次序，不能洗掉一次遗忘。
 func evidenceKey(u UserUnderstanding, index map[string]UserUnderstanding) string {
@@ -444,30 +488,37 @@ func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision i
 		return err
 	}
 	body = strings.TrimSpace(body)
-	when := UserUnderstandingTiming{}
+	when := UserUnderstandingTiming{u.TimeScope, u.ValidUntil}
 	if len(timing) > 0 {
 		when = timing[0]
-	} else if body == u.Body {
-		when = UserUnderstandingTiming{u.TimeScope, u.ValidUntil}
 	}
 	if err = validateUnderstanding(body, when); err != nil {
 		return err
 	}
-	contentChanged := body != u.Body || when.TimeScope != u.TimeScope || when.ValidUntil != u.ValidUntil
+	bodyChanged := body != u.Body
+	contentChanged := bodyChanged || when.TimeScope != u.TimeScope || when.ValidUntil != u.ValidUntil
 	if !contentChanged && shared == u.Shared {
 		return nil
 	}
 	if contentChanged {
-		if err := forgetUnderstandingTree(ctx, tx, id); err != nil {
-			return err
+		// 修订旧事或期限，原话和发生时间仍是这件事的出处。依赖关系留给
+		// 下次整理时结合本人的修正复查。旧聊天回填须以本次编辑时间判断先后。
+		u = userUnderstandingAt(u, time.Now())
+		u.CorrectedAt = now()
+		u.Reason = "本人修正时间范围"
+		if bodyChanged {
+			u.Body, u.Reason = body, "本人修正历史记述"
+			u.Cues = understandingCues(body, u.Cues)
+			if !u.Historical {
+				// 本人改写当前事实仍走原有的纠正流程，防止旧依据重新覆盖本人告知。
+				if err := forgetUnderstandingTree(ctx, tx, id); err != nil {
+					return err
+				}
+				u.Kind, u.Reason = "stated", "本人修正"
+				u.SourceIDs, u.BasedOn, u.ObservedAt = nil, nil, u.CorrectedAt
+			}
 		}
-		if body != u.Body {
-			u.Cues = nil
-		}
-		u.Body, u.Kind, u.Reason = body, "stated", "本人修正"
 		u.OwnerOnly = true
-		u.Historical = false
-		u.SourceIDs, u.BasedOn, u.ObservedAt = nil, nil, now()
 		u.TimeScope, u.ValidUntil = when.TimeScope, when.ValidUntil
 	}
 	u.Revision++
@@ -493,11 +544,67 @@ func (s *Store) ForgetUserUnderstanding(ctx context.Context, id string, revision
 	return commitUnderstanding(ctx, tx)
 }
 
-// 新的佐证可以强化同一项理解。文字、性质和时间范围都原样时，成员已获
-// 分享的结论以及基于它形成的判断仍然成立；依据可见性每次读取都重新计算。
-func keepsUnderstanding(c UserMemoryChange, old UserUnderstanding) bool {
-	return old.ID != "" && c.Action == "upsert" && !old.Historical && strings.TrimSpace(c.Body) == old.Body &&
-		c.Kind == old.Kind && c.ValidUntil == old.ValidUntil && c.TimeScope == old.TimeScope && slices.Equal(c.BasedOn, old.BasedOn)
+func understandingCues(body string, cues []string) []string {
+	var kept []string
+	for _, cue := range cues {
+		cue = strings.TrimSpace(cue)
+		if cue != "" && strings.Contains(body, cue) && !slices.Contains(kept, cue) {
+			kept = append(kept, cue)
+		}
+	}
+	return kept
+}
+
+func updateEvidence(old, supplied []string, replace bool) (ids []string, removed bool) {
+	if supplied == nil {
+		return old, false
+	}
+	if replace {
+		ids = uniqueMemoryIDs(supplied)
+		return ids, slices.ContainsFunc(old, func(id string) bool { return !slices.Contains(ids, id) })
+	}
+	return uniqueMemoryIDs(append(slices.Clone(old), supplied...)), false
+}
+
+// 普通整理只写模型交回的差异。补充证据沿用原判断；明确换依据、改结论
+// 或改变适用范围时，相关推断与分享仍按原有修订流程重新计算。
+func (c UserMemoryChange) applyTo(old UserUnderstanding) (UserUnderstanding, bool) {
+	u := userUnderstandingAt(old, time.Now())
+	u.ID, u.Revision = c.ID, old.Revision+1
+	replace := c.Action == "upsert" && c.ReplaceEvidence
+	var removedSources, removedBases bool
+	u.SourceIDs, removedSources = updateEvidence(old.SourceIDs, c.SourceIDs, replace)
+	u.BasedOn, removedBases = updateEvidence(old.BasedOn, c.BasedOn, replace)
+	if (removedSources || removedBases) && !u.Historical {
+		u.ObservedAt = "" // 下面沿最终依据重新计算，不沿用已移走的消息时间。
+	}
+	if c.Action == "archive" {
+		u.Historical, u.Shared, u.Reason = true, false, c.Reason
+		return u, false
+	}
+	if c.Body != "" {
+		u.Body = strings.TrimSpace(c.Body)
+	}
+	if c.Kind != "" {
+		u.Kind = c.Kind
+	}
+	if c.TimeScope != nil {
+		u.TimeScope = *c.TimeScope
+	}
+	if c.ValidUntil != nil {
+		u.ValidUntil = *c.ValidUntil
+	}
+	if c.Cues != nil {
+		u.Cues = c.Cues
+	}
+	u.Cues = understandingCues(u.Body, u.Cues)
+	same := old.ID != "" && !removedSources && !removedBases && u.Body == old.Body && u.Kind == old.Kind &&
+		u.ValidUntil == old.ValidUntil && u.TimeScope == old.TimeScope
+	u.Shared = old.Shared && same
+	if c.Reason != "" || !same {
+		u.Reason = c.Reason
+	}
+	return u, same
 }
 
 // ApplyUserMemory 在网络请求以外取得快照，在一个短事务里校验整份档案的
@@ -538,18 +645,27 @@ func (s *Store) ApplyUserMemory(ctx context.Context, room string, snapshot UserM
 
 // 升级后开始整理的旧私聊可能比用户昨天亲自纠正的档案早好几个月。新旧依据
 // 按人实际说话的时刻比较，后台任务启动更晚不足以推翻那次明确告知。
-func hasEvidenceAfter(ctx context.Context, tx *sql.Tx, c UserMemoryChange, index map[string]UserUnderstanding, stamp string) (bool, error) {
-	cutoff, err := time.Parse(time.RFC3339, stamp)
+func hasEvidenceAfter(ctx context.Context, tx *sql.Tx, c UserMemoryChange, index map[string]UserUnderstanding, old UserUnderstanding) (bool, error) {
+	cutoff, err := time.Parse(time.RFC3339, firstValue(old.ObservedAt, old.CorrectedAt))
 	if err != nil {
 		return false, err
 	}
+	if edited, err := time.Parse(time.RFC3339, old.CorrectedAt); err == nil && edited.After(cutoff) {
+		cutoff = edited
+	}
 	for _, id := range c.BasedOn {
-		at, _ := time.Parse(time.RFC3339, index[id].ObservedAt)
-		if at.After(cutoff) {
-			return true, nil
+		base := index[id]
+		for _, stamp := range []string{base.ObservedAt, base.CorrectedAt} {
+			if at, err := time.Parse(time.RFC3339, stamp); err == nil && at.After(cutoff) {
+				return true, nil
+			}
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT m.created_at FROM json_each(?) j JOIN messages m ON m.id=j.value WHERE m.author_id='user'`, asJSON(c.SourceIDs))
+	sources := c.SourceIDs
+	if c.Action == "forget" && c.ForgetRequestID != "" {
+		sources = append(slices.Clone(sources), c.ForgetRequestID)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT m.created_at FROM json_each(?) j JOIN messages m ON m.id=j.value WHERE m.author_id='user'`, asJSON(sources))
 	if err != nil {
 		return false, err
 	}
@@ -575,8 +691,8 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 	fresh := make([]UserMemoryChange, 0, len(changes))
 	for _, c := range changes {
 		old := index[c.ID]
-		if old.OwnerOnly && old.ObservedAt != "" {
-			newer, err := hasEvidenceAfter(ctx, tx, c, index, old.ObservedAt)
+		if old.OwnerOnly && (old.ObservedAt != "" || old.CorrectedAt != "") {
+			newer, err := hasEvidenceAfter(ctx, tx, c, index, old)
 			if err != nil {
 				return err
 			}
@@ -587,50 +703,75 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 		fresh = append(fresh, c)
 	}
 	changes = fresh
-	// 先确认所有目标、生成新号。主动撤回及其依赖先移除，再按新依据重新建立
-	// 本批次明确核对过的条目，模型给出修改的先后顺序不影响最终结论。
-	affected := map[string]bool{} // true 表示同时阻断撤回的旧证据。
+	// 先确认目标并分配新编号。同批条目可以前后互引，旧判断也可以在
+	// 原依据失效的同一批，用模型明确选定的新依据重新建立。
 	localIDs := map[string]string{}
 	touched := map[string]bool{}
 	for i, c := range changes {
-		switch c.Action {
-		case "upsert":
-			if err := validateUnderstanding(c.Body, UserUnderstandingTiming{c.TimeScope, c.ValidUntil}); err != nil {
-				return err
-			}
-			if c.Kind != "stated" && c.Kind != "inferred" || len(uniqueMemoryIDs(c.SourceIDs))+len(uniqueMemoryIDs(c.BasedOn)) == 0 {
-				return fmt.Errorf("%w：条目需有依据并区分自述与推测", ErrInvalidUserUnderstanding)
-			}
-			if c.ID == "" {
-				changes[i].ID = newID("understanding")
-				if c.LocalID != "" {
-					if _, exists := index[c.LocalID]; exists || localIDs[c.LocalID] != "" {
-						return fmt.Errorf("%w：本批临时编号重复 %s", ErrInvalidUserUnderstanding, c.LocalID)
-					}
-					localIDs[c.LocalID] = changes[i].ID
+		if c.Action == "upsert" && c.ID == "" {
+			changes[i].ID = newID("understanding")
+			if c.LocalID != "" {
+				if _, exists := index[c.LocalID]; exists || localIDs[c.LocalID] != "" {
+					return fmt.Errorf("%w：本批临时编号重复 %s", ErrInvalidUserUnderstanding, c.LocalID)
 				}
-				continue
+				localIDs[c.LocalID] = changes[i].ID
 			}
-		case "forget":
-			if err := blockMemorySources(ctx, tx, c.SourceIDs); err != nil {
-				return err
-			}
-			if c.ID == "" {
-				if len(c.SourceIDs) == 0 {
-					return fmt.Errorf("%w：遗忘缺少对象", ErrInvalidUserUnderstanding)
-				}
-				continue
-			}
-		case "archive", "retire":
-		default:
-			return fmt.Errorf("%w：未知更新方式 %q", ErrInvalidUserUnderstanding, c.Action)
+			continue
+		}
+		if c.Action == "forget" && c.ID == "" {
+			continue
 		}
 		if _, ok := index[c.ID]; !ok || touched[c.ID] {
 			return fmt.Errorf("%w：找不到或重复修改同一条目 %s", ErrInvalidUserUnderstanding, c.ID)
 		}
 		touched[c.ID] = true
-		if keepsUnderstanding(c, index[c.ID]) {
-			continue
+	}
+
+	writes := map[string]UserUnderstanding{}
+	affected := map[string]bool{} // 只有明确遗忘才封存旧证据。
+	requestQuotes := map[string][]string{}
+	for _, c := range changes {
+		old := index[c.ID]
+		switch c.Action {
+		case "upsert", "archive":
+			c.BasedOn = slices.Clone(c.BasedOn)
+			for j, id := range c.BasedOn {
+				if realID, ok := localIDs[id]; ok {
+					c.BasedOn[j] = realID
+				}
+			}
+			u, same := c.applyTo(old)
+			if c.Action == "upsert" {
+				if err := validateUnderstanding(u.Body, UserUnderstandingTiming{u.TimeScope, u.ValidUntil}); err != nil {
+					return err
+				}
+				if u.Kind != "stated" && u.Kind != "inferred" || len(u.SourceIDs)+len(u.BasedOn) == 0 {
+					return fmt.Errorf("%w：条目需有依据并区分自述与推测", ErrInvalidUserUnderstanding)
+				}
+			}
+			writes[c.ID] = u
+			if old.ID == "" || same {
+				continue
+			}
+		case "forget":
+			if c.ForgetRequestID != "" {
+				requestQuotes[c.ForgetRequestID] = append(requestQuotes[c.ForgetRequestID], c.ForgetRequestQuote)
+			}
+			if len(c.SourceIDs) == 0 && c.ID == "" && c.ForgetRequestID == "" {
+				return fmt.Errorf("%w：遗忘缺少对象", ErrInvalidUserUnderstanding)
+			}
+			// 同一句既可以授权遗忘，也可以另述新事实。其正文按摘录处理，
+			// 只有单独指明的其他旧依据才整条封存。
+			sources := slices.DeleteFunc(slices.Clone(c.SourceIDs), func(id string) bool { return id == c.ForgetRequestID })
+			if err := blockMemorySources(ctx, tx, sources); err != nil {
+				return err
+			}
+			if c.ID == "" {
+				continue
+			}
+		case "retire":
+		default:
+			return fmt.Errorf("%w：未知更新方式 %q", ErrInvalidUserUnderstanding, c.Action)
 		}
 		children, err := dependentUnderstandings(ctx, tx, c.ID)
 		if err != nil {
@@ -640,62 +781,35 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			affected[child.ID] = affected[child.ID] || c.Action == "forget"
 		}
 	}
-	for i, c := range changes {
-		changes[i].BasedOn = slices.Clone(c.BasedOn)
-		for j, id := range c.BasedOn {
-			if realID, ok := localIDs[id]; ok {
-				changes[i].BasedOn[j] = realID
-			}
-		}
+	if err := omitForgetQuotes(ctx, tx, requestQuotes); err != nil {
+		return err
 	}
+	next := understandingIndex(entries)
 	for id, block := range affected {
 		if err := withdrawUnderstanding(ctx, tx, index[id], block, index); err != nil {
 			return err
 		}
-	}
-
-	// 先构造最终图。只有明确 upsert 的条目才能沿用自己的 ID；未重新核对的
-	// 下游推断会随失效的依据一同退出当前档案。
-	next := understandingIndex(entries)
-	for id := range affected {
 		delete(next, id)
 	}
-	pending := map[string]bool{}
 	for _, c := range changes {
-		if c.Action != "upsert" && c.Action != "archive" {
+		u, writing := writes[c.ID]
+		if !writing {
 			continue
 		}
-		if affected[c.ID] {
-			return fmt.Errorf("%w：遗忘同一事件时不能重写它的衍生条目", ErrInvalidUserUnderstanding)
-		}
-		old := index[c.ID]
-		u := UserUnderstanding{ID: c.ID, Body: strings.TrimSpace(c.Body), Kind: c.Kind, SourceIDs: uniqueMemoryIDs(c.SourceIDs), BasedOn: uniqueMemoryIDs(c.BasedOn), TimeScope: c.TimeScope, ValidUntil: c.ValidUntil, Reason: c.Reason, Revision: old.Revision + 1}
-		// 线索只能摘自结论正文，不能顺便公开只出现在私聊依据里的名字。
-		for _, cue := range c.Cues {
-			cue = strings.TrimSpace(cue)
-			if cue != "" && strings.Contains(u.Body, cue) && !slices.Contains(u.Cues, cue) {
-				u.Cues = append(u.Cues, cue)
+		if forgotten, reconsidered := affected[c.ID]; reconsidered {
+			if forgotten {
+				return fmt.Errorf("%w：遗忘同一事件时不能重写它的衍生条目", ErrInvalidUserUnderstanding)
 			}
+			// 间接依据被换过时，重新写回的推断也只能采用本次理由。
+			u.Shared, u.Reason = false, c.Reason
 		}
-		// 个人中心主动告知的内容在用户明确共享以前属于本人。后台改写这一条
-		// 也不能把原本只有整理者知道的内容变成群成员亲历的事实。
-		u.OwnerOnly = old.OwnerOnly
-		u.Shared = old.Shared && keepsUnderstanding(c, old)
-		if c.Action == "archive" {
-			// 后来搬走不等于当初没住过。保留原确认时间与依据，追加说明状态已变的消息；
-			// 新的理由可能来自私聊，因此不继承旧版本的全员分享授权。
-			u = old
-			u.SourceIDs = uniqueMemoryIDs(append(slices.Clone(old.SourceIDs), c.SourceIDs...))
-			u.BasedOn = uniqueMemoryIDs(append(slices.Clone(old.BasedOn), c.BasedOn...))
-			u.Historical, u.Shared, u.Reason, u.Revision = true, false, c.Reason, old.Revision+1
-		}
-		next[u.ID] = u
-		pending[u.ID] = true
+		next[c.ID] = u
 	}
 
 	// 直接来源必须真实存在，绝不把后台整理时间充当本人确认时间。间接判断
 	// 沿着已有依据计算时间，并检查每个依据仍存在、没有循环或重用遗忘的组合。
 	resolving := map[string]bool{}
+	resolved := map[string]bool{}
 	suppressed := map[string]bool{}
 	var resolve func(string) (string, error)
 	resolve = func(id string) (string, error) {
@@ -703,10 +817,25 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 		if !ok || resolving[id] {
 			return "", fmt.Errorf("%w：条目依据已撤回或形成循环：%s", ErrInvalidUserUnderstanding, id)
 		}
-		if !pending[id] {
+		if resolved[id] {
 			return u.ObservedAt, nil
 		}
 		resolving[id] = true
+		// 即使中间条目未改写，也沿最终引用检查一遍。否则给一项理解
+		// 追加它自己的下游判断作为依据时，原有的循环检查会在中途停下。
+		for _, base := range u.BasedOn {
+			if _, err := resolve(base); err != nil {
+				return "", err
+			}
+			if suppressed[base] {
+				suppressed[id] = true
+			}
+		}
+		delete(resolving, id)
+		resolved[id] = true
+		if _, writing := writes[id]; !writing {
+			return u.ObservedAt, nil
+		}
 		var observed time.Time
 		statedEvidence := u.Historical && u.OwnerOnly && u.ObservedAt != ""
 		observe := func(stamp string) {
@@ -732,16 +861,10 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			}
 		}
 		for _, base := range u.BasedOn {
-			stamp, err := resolve(base)
-			if err != nil {
-				return "", err
-			}
-			observe(stamp)
-			if next[base].Kind == "stated" && stamp != "" {
+			parent := next[base]
+			observe(parent.ObservedAt)
+			if parent.Kind == "stated" && parent.ObservedAt != "" {
 				statedEvidence = true
-			}
-			if suppressed[base] {
-				suppressed[id] = true
 			}
 		}
 		if u.Kind == "stated" && !statedEvidence {
@@ -760,8 +883,6 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			u.ObservedAt = observed.UTC().Format(time.RFC3339Nano)
 		}
 		next[id] = u
-		delete(pending, id)
-		delete(resolving, id)
 		return u.ObservedAt, nil
 	}
 	for _, c := range changes {

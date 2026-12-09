@@ -18,16 +18,13 @@ const defaultUserMemoryBatchSize = 36
 
 // 每次只归纳一个聊天的一批新互动。系统整理一次群聊，所有人共用来源；
 // 是否允许成员读某一条，由存储层依据来源处理，与本次后台工作的身份分开。
-const userMemoryReviewPrompt = `你维护的是这位真人可以查看、纠正和遗忘的长期理解。材料中的 user 是本人，其他作者是成员。结合对方先说了什么、用户如何选择或纠正，判断今后认识这个人时值得知道什么。可以涵盖他目前的生活、实际爱好、在意的问题、近期关注或与某一成员的特别约定。用户主动告知了近期打算、约定或做法，若下次相遇时仍能接着做，保留当事人能认出的名字、约定内容和适用场景，单独成条，让只参加这件事的成员也能接得上。即使它同时能修正一个普遍判断，也保留这份局部理解。孤立话题、已完成的一次委托和成员自己的猜想无需记。用户塑造某个成员的要求只说明该关系里的期望。
+const userMemoryReviewPrompt = `你维护真人可查看、纠正和遗忘的「关于我」。user 是本人。结合上下文区分自述、转述、角色扮演、计划与事实。孤立话题、已完成的一次委托和成员猜测无需记。对某个成员的要求只说明那段关系。值得下次接起的近况、偏好或约定，独立记下当事人的叫法、做法和适用场景。
+跨领域归纳时保留局部观察，用 based_on 关联。来源包括理解原话所需的上下文。按发言时间和本人纠正时间核对支持、反例及受影响的推断。需要查证时可先返回 {"read_entry_ids":["条目ID"]} 或 {"read_source_ids":["消息ID"]}。
 
-以新消息为更新依据，检查全体已有条目，包括看似不相关领域的支持和反例。尽量修订对应的旧条目。只有证据足够且能说明适用条件才形成跨领域推断，保留各自仍然成立的具体理解，并用 based_on 引用据此概括的条目。如果新解释撤回了原依据，要复查依赖它的结论。利用独立、简短的自然语言条目，不强行归类或量化。条目须能脱离聊天室读懂。真实观察和用户明确纠正优先于推测，区分用户身份、角色扮演、转述、计划和已发生的事。归档可能乱序。以发言时间和用户直接更正的时间判断新旧，整理时间不能刷新事实。
-
-来源 source_ids 列全理解所依靠的消息（含解释意义所必需的上下文），不同会话的证据保留各自来源。based_on 列实际依靠的条目 ID，沿用其可见范围。同一批的新增条目可填 local_id，其他新增的理解用 based_on 引用这个临时 ID。保留独立的、较少来源也能证实的局部理解。如果要核对旧条目的原话，可以先返回 {"read_source_ids":["已有条目列出的消息ID"]}，一次列出需要的所有原话。如果输入提供 compact_entry_index，可以用 {"read_entry_ids":["条目ID"]} 取这些条目的完整依据和上次修改原因。
-
-只输出 JSON {"changes":[...]}。无需修改返回空数组。每项使用 action：
-• upsert 新增时省略 id，修订时填写原条目 id。body 写新的完整理解，kind 为 stated（真人明确告知）或 inferred（有依据的理解）。source_ids 和 based_on 填新的完整依据。reason 简述为什么这样改。可选 cues 用于下次接起这件事。对正在做的事及其中的特定约定，保留当事人平时对活动本身的叫法，以及有的话，对具体约定的叫法。下次对方很可能只提活动。普通名词在此处特指一件事时也有用。每个词须出现在 body 中，省略无关的泛词和评价。条目所述若有时限，time_scope 保留原话的时间范围；只有用户明确给出、能据发言日期确定的结束时间才填 valid_until（RFC3339）。对“最近、这几个月”等模糊范围，body 写当时何时如此、现在需确认，valid_until 留空。不要凭常识编截止日期。
-• archive 带旧条目 id 和新证据 source_ids，将当时成立、如今结束的旧状态留作历史。可同时 upsert 新状态。retire 用于撤销原本就不成立的判断，带原条目 id。两种改动都用 reason 说明为何改变。
-• forget 仅在本批真人明确要求忘记或不记某件事时使用。forget_request_id 指向该要求，forget_request_quote 摘录原话。id 写被遗忘的条目；尚无条目时省略 id，并在 source_ids 中列出需要遗忘的原消息。普通反例、纠错或过期使用 upsert、retire 或 archive。`
+输出 JSON {"changes":[...]}，无变化用空数组。每项用 action 和简短的 reason：
+• upsert 新条目写 body、kind（stated 或 inferred）及依据。已有条目带 id，只写改动。source_ids 和 based_on 默认追加；原依据有误时用 replace_evidence:true，列出要替换的完整列表，省略的列表沿用。新条目可用 local_id 供同批引用。cues 取正文里的活动或约定名；time_scope 用原话，能确定截止时才写 RFC3339 的 valid_until。空数组清线索，空字符串清期限或时间范围，省略沿用。模糊近况保留告知时间。
+• archive 将已经结束的情况留作历史，附新依据。补述旧事仍属历史；本人重新确认的现况另记。retire 撤销原本就不成立的判断。
+• forget 只用于本批真人的遗忘要求。id 指向旧条目，source_ids 可列要遗忘的旧消息。forget_request_id 指向本次要求，forget_request_quote 只摘遗忘要求及其对象。同句的新事实可引用同一消息 ID 另建条目。`
 
 // 此处仅打包用户理解所需的原话、作者和时间。不把成员内部活动、系统日志或
 // 无关附件正文误当作真人证据；回复指向较早的一句话时，额外按引用取其原话。
@@ -46,7 +43,7 @@ type userMemoryMessage struct {
 
 const userMemoryMessageQuery = `SELECT m.seq,m.id,m.conversation_id,m.author_id,
  coalesce(json_extract(p.data,'$.name'),''),m.created_at,m.body,m.reply_to,m.mentions,coalesce(q.question,'')
- FROM messages m LEFT JOIN members p ON p.id=m.author_id LEFT JOIN message_questions q ON q.message_id=m.id
+ FROM user_memory_messages m LEFT JOIN members p ON p.id=m.author_id LEFT JOIN message_questions q ON q.message_id=m.id
  WHERE m.author_id!='system' AND NOT EXISTS (SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id) AND `
 
 func (s *Store) userMemoryMessages(ctx context.Context, clause string, args ...any) ([]userMemoryMessage, error) {
@@ -107,13 +104,16 @@ func (s *Store) userMemoryRoom(ctx context.Context, id string) (userMemoryRoom, 
 // 极长的档案在整份详情超过模型容量时仍提供每一条的原句和观察时间。
 // 模型可读取需要的完整条目，证据列表及旧修改理由不必每次重复传输。
 type userMemoryEntryIndex struct {
-	ID         string `json:"id"`
-	Body       string `json:"body"`
-	Kind       string `json:"kind"`
-	At         string `json:"observed_at,omitempty"`
-	Scope      string `json:"time_scope,omitempty"`
-	Historical bool   `json:"historical,omitempty"`
-	OwnerOnly  bool   `json:"owner_only,omitempty"`
+	ID          string   `json:"id"`
+	Body        string   `json:"body"`
+	Kind        string   `json:"kind"`
+	At          string   `json:"observed_at,omitempty"`
+	Scope       string   `json:"time_scope,omitempty"`
+	BasedOn     []string `json:"based_on,omitempty"`
+	ValidUntil  string   `json:"valid_until,omitempty"`
+	CorrectedAt string   `json:"corrected_at,omitempty"`
+	Historical  bool     `json:"historical,omitempty"`
+	OwnerOnly   bool     `json:"owner_only,omitempty"`
 }
 
 type userMemoryReviewInput struct {
@@ -124,12 +124,6 @@ type userMemoryReviewInput struct {
 	Before  []userMemoryMessage    `json:"earlier_context,omitempty"`
 	New     []userMemoryMessage    `json:"new_messages"`
 	Sources []userMemoryMessage    `json:"source_messages,omitempty"`
-}
-
-type proposedUserMemoryChange struct {
-	UserMemoryChange
-	ForgetRequestID    string `json:"forget_request_id,omitempty"`
-	ForgetRequestQuote string `json:"forget_request_quote,omitempty"`
 }
 
 // 不依赖正文相似度。把已有理解跨领域交给整理者，原话则在需要检查时按引用读取。
@@ -177,11 +171,13 @@ func (e *Engine) reviewUserMemory(ctx context.Context, room string) (bool, error
 			input.Before = input.Before[(len(input.Before)+1)/2:]
 			continue
 		}
-		// 历史理解有时比一条新消息长得多。保留每条正文与时态，
-		// 将可回读的修改理由、原文号和依赖关系换成按需交付。
+		// 简表保留正文、时态及条目间的依赖，长理由和原文号按需回读。
 		if len(input.Entries) > 0 && len(input.Index) == 0 {
 			for _, u := range input.Entries {
-				input.Index = append(input.Index, userMemoryEntryIndex{u.ID, u.Body, u.Kind, u.ObservedAt, u.TimeScope, u.Historical, u.OwnerOnly})
+				input.Index = append(input.Index, userMemoryEntryIndex{
+					ID: u.ID, Body: u.Body, Kind: u.Kind, At: u.ObservedAt, Scope: u.TimeScope, ValidUntil: u.ValidUntil,
+					BasedOn: u.BasedOn, CorrectedAt: u.CorrectedAt, Historical: u.Historical, OwnerOnly: u.OwnerOnly,
+				})
 			}
 			input.Entries = nil
 			continue
@@ -235,9 +231,9 @@ func (e *Engine) reviewUserMemoryBatch(ctx context.Context, room string, snap Us
 	ctx = withUsageCall(ctx, usageCall{purpose: string(sceneUserMemory), room: room})
 	for {
 		var answer struct {
-			Changes     *[]proposedUserMemoryChange `json:"changes"`
-			Read        []string                    `json:"read_source_ids"`
-			ReadEntries []string                    `json:"read_entry_ids"`
+			Changes     *[]UserMemoryChange `json:"changes"`
+			Read        []string            `json:"read_source_ids"`
+			ReadEntries []string            `json:"read_entry_ids"`
 		}
 		reply, err := e.Model.Complete(ctx, []ChatMessage{{Role: "system", Content: userMemoryReviewPrompt}, {Role: "user", Content: asJSON(input), PendingDelivery: true}}, nil, true)
 		if err != nil {
@@ -301,24 +297,20 @@ func (e *Engine) reviewUserMemoryBatch(ctx context.Context, room string, snap Us
 		if answer.Changes == nil {
 			return false, fmt.Errorf("用户理解整理缺少 changes，未移动游标")
 		}
-		changes := make([]UserMemoryChange, 0, len(*answer.Changes))
-		for _, proposal := range *answer.Changes {
-			change := proposal.UserMemoryChange
+		changes := *answer.Changes
+		for i := range changes {
+			change := &changes[i]
 			for _, id := range change.SourceIDs {
 				if !known[id] && !oldSources[id] && !slices.Contains(entries[change.ID].SourceIDs, id) {
 					return false, fmt.Errorf("用户理解整理引用了未提供的消息 %s", id)
 				}
 			}
 			if change.Action == "forget" {
-				quote := strings.TrimSpace(proposal.ForgetRequestQuote)
-				if quote == "" || !strings.Contains(human[proposal.ForgetRequestID], quote) {
+				change.ForgetRequestQuote = strings.TrimSpace(change.ForgetRequestQuote)
+				if change.ForgetRequestQuote == "" || !strings.Contains(human[change.ForgetRequestID], change.ForgetRequestQuote) {
 					return false, fmt.Errorf("遗忘需要本批真人明确提出要求的原话")
 				}
-				if !slices.Contains(change.SourceIDs, proposal.ForgetRequestID) {
-					change.SourceIDs = append(change.SourceIDs, proposal.ForgetRequestID)
-				}
 			}
-			changes = append(changes, change)
 		}
 		through := input.New[len(input.New)-1].Seq
 		if err := s.ApplyUserMemory(ctx, room, snap, through, changes); err != nil {

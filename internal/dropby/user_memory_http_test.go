@@ -29,7 +29,7 @@ func TestUserUnderstandingPersonalCenter(t *testing.T) {
 	}
 	const reason = "用户主动介绍了近期爱好"
 	if err := s.ApplyUserMemory(t.Context(), room.ID, snap, seq, []UserMemoryChange{{
-		Action: "upsert", Kind: "stated", Body: "最近喜欢用炭笔画建筑", TimeScope: "最近",
+		Action: "upsert", Kind: "stated", Body: "最近喜欢用炭笔画建筑", TimeScope: new("最近"),
 		SourceIDs: []string{source.ID}, Reason: reason,
 	}}); err != nil {
 		t.Fatal(err)
@@ -113,5 +113,71 @@ func TestUserUnderstandingPersonalCenter(t *testing.T) {
 	resp = preferenceRequest(handler, http.MethodPost, path, map[string]any{"body": "   "})
 	if resp.Code != http.StatusBadRequest {
 		t.Fatalf("主动告知缺少正文应可在表单修正：%d", resp.Code)
+	}
+}
+
+func TestUserUnderstandingEditingHistoryKeepsEventAndSources(t *testing.T) {
+	for _, scenario := range []string{"明确归档", "截止已过"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, room, actor := fixture(t)
+			handler := NewHandler(NewEngine(s, nil, testConfig()))
+			const original = "在北景学版画"
+			const corrected = "在北京学版画"
+			m := memoryStoreMessage(t, s, room, "我在北京学版画", "2020-04-01T00:00:00Z")
+			end := "2020-06-01T00:00:00Z"
+			add := UserMemoryChange{Action: "upsert", Kind: "stated", Body: original, SourceIDs: []string{m.ID},
+				TimeScope: new("春季"), Cues: []string{"北景", "版画"}}
+			if scenario == "截止已过" {
+				add.ValidUntil = &end
+			}
+			memoryStoreApply(t, s, m, add)
+			item := memoryStoreRead(t, s, "", now())[original]
+			if scenario == "明确归档" {
+				last := memoryStoreMessage(t, s, room, "春季的课已经结束。", end)
+				memoryStoreApply(t, s, last, UserMemoryChange{Action: "archive", ID: item.ID, SourceIDs: []string{last.ID}})
+				item = memoryStoreRead(t, s, "", now())[original]
+			}
+
+			// 整理者先补述同一次历史经历，再由本人从个人中心改错字。两次
+			// 写入都要保留最初的依据时间；只有依然出现在正文的线索可以沿用。
+			later := memoryStoreMessage(t, s, room, "当时在胡同里的工作室上课。", "2021-01-01T00:00:00Z")
+			memoryStoreApply(t, s, later, UserMemoryChange{Action: "upsert", ID: item.ID, SourceIDs: []string{later.ID}})
+			amended := memoryStoreRead(t, s, "", now())[original]
+			if !amended.Historical || amended.ObservedAt != item.ObservedAt {
+				t.Fatalf("补述旧事变成了新近况：%+v", amended)
+			}
+			path := "/api/profile/understanding/" + item.ID
+			resp := preferenceRequest(handler, http.MethodPatch, path, map[string]any{"revision": amended.Revision, "body": corrected})
+			if resp.Code != http.StatusOK {
+				t.Fatal(resp.Body)
+			}
+			fixed := memoryStoreRead(t, s, "", now())[corrected]
+			if !fixed.Historical || fixed.ObservedAt != item.ObservedAt || fixed.CorrectedAt == "" ||
+				!slices.Equal(fixed.SourceIDs, amended.SourceIDs) || !slices.Equal(fixed.Cues, []string{"版画"}) || fixed.ValidUntil != item.ValidUntil {
+				t.Fatalf("订正历史丢失了时间、出处或仍有效的线索：%+v", fixed)
+			}
+			// 修订历史上的具体日期即便移除旧截止时刻，也不能重新开启旧行程。
+			resp = preferenceRequest(handler, http.MethodPatch, path, map[string]any{"revision": fixed.Revision, "time_scope": "当年春季", "valid_until": ""})
+			timed := memoryStoreRead(t, s, "", now())[corrected]
+			details := preferenceRequest(handler, http.MethodGet, path+"/sources", nil)
+			if resp.Code != http.StatusOK || timed.TimeScope != "当年春季" || timed.ValidUntil != "" || !timed.Historical ||
+				timed.ObservedAt != item.ObservedAt || !strings.Contains(details.Body.String(), m.Body) {
+				t.Fatalf("历史时间修正不完整：%+v, %s", timed, details.Body)
+			}
+			// 聊天发生在旧事之后、本人本次纠正之前。后台刚补整理它，
+			// 不能覆盖这次编辑。后来本人真的重返北京，可以独立建立新近况。
+			backfill := memoryStoreMessage(t, s, room, "当时也是一个春天。", "2021-02-01T00:00:00Z")
+			memoryStoreApply(t, s, backfill, UserMemoryChange{Action: "upsert", ID: item.ID, Body: original, SourceIDs: []string{backfill.ID}})
+			current := memoryStoreMessage(t, s, room, "我现在又回北京学版画了。", now())
+			memoryStoreApply(t, s, current, UserMemoryChange{Action: "upsert", Kind: "stated", Body: current.Body, SourceIDs: []string{current.ID}})
+			all := memoryStoreRead(t, s, "", now())
+			if len(all) != 2 || !all[corrected].Historical || all[corrected].Revision != timed.Revision || all[current.Body].Historical {
+				t.Fatalf("旧事和新近况混淆：%+v", all)
+			}
+			rows, err := s.recallUnderstandingRows(t.Context(), actor.ID, recallRequest{})
+			if err != nil || len(rows) != 1 || rows[0].ID != all[current.Body].ID {
+				t.Fatalf("成员读到的当前情况不正确：%+v %v", rows, err)
+			}
+		})
 	}
 }
