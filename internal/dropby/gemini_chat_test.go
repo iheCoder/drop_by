@@ -26,7 +26,7 @@ func TestMemberQuestionsUseNativeStructuredOutput(t *testing.T) {
 	// 允许返回空选项，保留自由回答的使用方式。
 	for _, protocol := range []string{gemini.Protocol, openai.Protocol} {
 		t.Run(protocol, func(t *testing.T) {
-			s, _, _ := fixture(t)
+			s, _, member := fixture(t)
 			const answer = `{"questions":[{"text":"希望这位成员先问你，还是先想一想？","options":[]}]}`
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
@@ -86,8 +86,27 @@ func TestMemberQuestionsUseNativeStructuredOutput(t *testing.T) {
 			if result.Code != 200 || !strings.Contains(result.Body.String(), `"options":[]`) {
 				t.Fatalf("允许自由回答的问答未正常返回：%d %s", result.Code, result.Body)
 			}
+			// 资料按钮会多走一步：生成后得真正发到私聊，并能从聊天接口读到空选项题。
+			room, err := s.CreateConversation(member.Name, "direct", []string{member.ID}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := preferenceRequest(handler, "POST", "/api/members/"+member.ID+"/question", map[string]string{"conversation_id": room.ID})
+			var posted Message
+			if created.Code != 201 || json.Unmarshal(created.Body.Bytes(), &posted) != nil || posted.ID == "" {
+				t.Fatalf("资料问答未发布到私聊: %d %s", created.Code, created.Body)
+			}
+			read := preferenceRequest(handler, "GET", "/api/conversations/"+room.ID+"/messages", nil)
+			var page chatMessagePage
+			if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &page) != nil || len(page.Messages) != 1 {
+				t.Fatalf("聊天回读错误: %d %s", read.Code, read.Body)
+			}
+			q := page.Messages[0]
+			if q.ID != posted.ID || q.AuthorID != member.ID || q.QuestionStatus != "open" || q.Question == nil || q.Question.Text == "" || len(q.Question.Options) != 0 {
+				t.Fatalf("聊天中缺少可以自由作答的问题: %+v", q)
+			}
 			usage, err := s.Usage()
-			if err != nil || usage.Calls != 1 || usage.InputTokens != 200 || usage.OutputTokens != 40 || usage.UnsettledMicros != 0 {
+			if err != nil || usage.Calls != 2 || usage.InputTokens != 400 || usage.OutputTokens != 80 || usage.UnsettledMicros != 0 {
 				t.Fatalf("问答应正常结算：%+v %v", usage, err)
 			}
 		})

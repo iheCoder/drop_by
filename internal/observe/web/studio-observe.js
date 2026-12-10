@@ -10,6 +10,7 @@ const stepNames = {
   remember: "整理经历", schedule_followup: "记下后续", schedule_exploration: "安排探索"
 };
 const statusNames = {
+  accepted: "已进入续接", deferred: "留待后续读取", unconfirmed: "未确认",
   started: "进行中", running: "进行中", succeeded: "成功", done: "完成", failed: "失败", error: "出错",
   sent: "已发送", reused: "沿用已有结果", quiet: "没有发言", act: "参与", not_called: "未调用",
   blocked: "暂缓", pending: "待执行", cancelled: "已取消", skipped: "已跳过",

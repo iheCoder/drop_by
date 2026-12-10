@@ -80,8 +80,8 @@ func TestToolChangesKeepPrefixAndReplayPosition(t *testing.T) {
 // 仅在新请求中筛选可见定义，历史调用、绑定的回执和服务商扩展须原样可回读。
 func TestReplayedDiscoveryHonorsCurrentTools(t *testing.T) {
 	client := &Client{Model: "gpt-6.1-terra", ToolDiscovery: true}
-	raw := json.RawMessage(`{"type":"tool_search_output","id":"ts1","execution":"server","provider_extra":{"v":1},"tools":[{"type":"namespace","name":"future_work","group_extra":true,"tools":[{"type":"function","name":"cancel_work","extra":"preserve"},{"type":"function","name":"schedule_followup"}]}]}`)
-	search := json.RawMessage(`{"type":"tool_search_call","execution":"server","arguments":{"paths":["future_work"]}}`)
+	raw := json.RawMessage(`{"type":"tool_search_output","id":"ts1","execution":"server","provider_extra":{"v":1},"tools":[{"type":"namespace","name":"future_work","group_extra":true,"tools":[{"type":"function","name":"cancel_work","extra":"preserve"},{"type":"function","name":"schedule_followup"},{"type":"provider_metadata","name":{"v":1},"tools":{"native":true}}]}]}`)
+	search := json.RawMessage(`{"type":"tool_search_call","execution":"server","arguments":{"paths":["future_work"]},"tools":{"trace":"hosted"}}`)
 	items := []json.RawMessage{
 		search, raw,
 		json.RawMessage(`{"type":"function_call","call_id":"c1","namespace":"future_work","name":"cancel_work","arguments":"{\"id\":\"later\"}"}`),
@@ -106,7 +106,7 @@ func TestReplayedDiscoveryHonorsCurrentTools(t *testing.T) {
 		return string(wire)
 	}
 	wire := check()
-	for _, wanted := range []string{string(search), "provider_extra", "group_extra", "preserve", "mock-receipt", `"call_id":"c1"`} {
+	for _, wanted := range []string{string(search), "provider_extra", "group_extra", "preserve", `"tools":{"native":true}`, "mock-receipt", `"call_id":"c1"`} {
 		if !strings.Contains(wire, wanted) {
 			t.Fatal("回放丢失原生扩展或调用事实", wanted)
 		}

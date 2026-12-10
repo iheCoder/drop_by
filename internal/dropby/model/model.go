@@ -47,6 +47,23 @@ type ToolCall struct {
 		Arguments string `json:"arguments"`
 	} `json:"function"`
 }
+
+// 回执和持久化断点都按调用 ID 配对。允许省略原生 ID 的供应商会在适配器内
+// 分配本地 ID；到了执行阶段，每次调用都必须能在这一批里唯一标识。
+func ValidateToolCallIDs(calls []ToolCall) error {
+	seen := make(map[string]bool, len(calls))
+	for _, call := range calls {
+		if strings.TrimSpace(call.ID) == "" {
+			return fmt.Errorf("工具 %s 缺少调用 ID，无法配对执行结果", call.Function.Name)
+		}
+		if seen[call.ID] {
+			return fmt.Errorf("同一响应内工具调用 ID %q 重复，无法配对执行结果", call.ID)
+		}
+		seen[call.ID] = true
+	}
+	return nil
+}
+
 type ToolDefinition struct {
 	Type     string       `json:"type"`
 	Function ToolFunction `json:"function"`
@@ -142,7 +159,7 @@ type SteeringHooks struct {
 	Reserve         func(inputTokens int) (SteeringCall, error)
 	BeginConnection func(attempt int) func(error)
 	SendUpdate      func(body string, err error) string
-	FinishUpdate    func(id string, accepted bool)
+	FinishUpdate    func(id, status, detail string)
 }
 
 // OutputSchema 描述调用方实际消费的 JSON。各接入点将同一份定义装入各自的原生字段。

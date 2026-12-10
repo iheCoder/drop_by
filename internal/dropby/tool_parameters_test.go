@@ -54,6 +54,16 @@ func TestWebParametersFullResultsRefreshAndBilling(t *testing.T) {
 		}
 		return result
 	}
+	// 联网工具共用的参数入口应先返回可回读的失败，真正发出的请求和账本仍从零开始。
+	// 随后成员照常使用自选搜索参数，完整结果还须通过工具回执读回。
+	var invalid toolReceipt
+	if raw := execute("read_page", nil); json.Unmarshal([]byte(raw), &invalid) != nil || invalid.ID == "" || invalid.Status != "failed" || calls != 0 {
+		t.Fatalf("无效参数没有在联网前返回失败: %s, requests=%d", raw, calls)
+	}
+	records, err := s.ToolRuns(c.ID, work.ID)
+	if err != nil || len(records) != 1 || records[0].ID != invalid.ID || !strings.Contains(records[0].Result, "工具参数格式不正确") {
+		t.Fatal(records, err)
+	}
 	params := map[string]any{"query": "different view", "count": 40, "need_content": true, "ori_question": "原问题", "localization": "1.1.1.1"}
 	first := execute("search", params)
 	if !strings.Contains(first, "2026-11-07") || !strings.Contains(first, "原正文") {

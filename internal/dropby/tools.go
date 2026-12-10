@@ -1,7 +1,6 @@
 package dropby
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -239,14 +238,11 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	if !allowed {
 		return "", fmt.Errorf("当前成员没有该工具权限：%s", call.Function.Name)
 	}
-	if !json.Valid([]byte(call.Function.Arguments)) {
-		return "", fmt.Errorf("工具参数不是有效的 JSON")
+	if strings.TrimSpace(call.ID) == "" {
+		return "", fmt.Errorf("工具 %s 缺少调用 ID，无法配对执行结果", call.Function.Name)
 	}
-	// 参数对象按键排序保存；空白和键序不改变请求的含义。
-	decoder := json.NewDecoder(bytes.NewBufferString(call.Function.Arguments))
-	decoder.UseNumber()
-	var canonical any
-	if err := decoder.Decode(&canonical); err != nil {
+	canonical, err := decodeToolArguments([]byte(call.Function.Arguments))
+	if err != nil {
 		return "", err
 	}
 	call.Function.Arguments = asJSON(canonical)
@@ -261,13 +257,11 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		}
 	}
 	// 同一模型调用可能正由另一个协程执行。先等它交付回执，再走相同的恢复判断。
-	if call.ID != "" {
-		release, err := t.Store.lockTool(ctx, w.ID, m.ID, call.ID)
-		if err != nil {
-			return "", err
-		}
-		defer release()
+	release, err := t.Store.lockRequest(ctx, [3]string{w.ID, m.ID, call.ID})
+	if err != nil {
+		return "", err
 	}
+	defer release()
 	existed, err := t.Store.beginToolRun(&run)
 	if err != nil {
 		return "", err
@@ -359,7 +353,9 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 
 func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, run ToolRun) (any, error) {
 	runID := run.ID
-	var args struct {
+	// 所有本地工具都用参数对象。JSON 的空值可以被解到普通结构体且不报错，
+	// 用指针区分它与合法的空对象，参数异常时返回可回读的失败回执。
+	var args *struct {
 		Message        string          `json:"message"` // send_private 的单条正文。
 		Messages       []string        `json:"messages"`
 		ConversationID string          `json:"conversation_id"`
@@ -395,7 +391,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		SetWindows     []wakeWindow    `json:"set_windows"`
 		RemoveWindows  []wakeWindow    `json:"remove_windows"`
 	}
-	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil || args == nil {
 		return nil, fmt.Errorf("工具参数格式不正确")
 	}
 	if args.Limit < 0 || args.Length < 0 {

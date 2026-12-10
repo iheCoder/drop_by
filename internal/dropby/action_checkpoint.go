@@ -3,7 +3,10 @@ package dropby
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
+
+	"drop_by/internal/dropby/model"
 )
 
 // 只保存正在执行的成员行动，不新增角色生命周期。它解决实际故障：工具已保存、
@@ -40,6 +43,12 @@ func (s *Store) loadAction(work, member string) (actionCheckpoint, error) {
 	}
 	err = json.Unmarshal([]byte(raw), &cp.Messages)
 	if err == nil {
+		// 旧版本可能已保存无法配对的半批调用。恢复前先检查整批，不能再发一次旧消息。
+		if n := len(cp.Messages); n > 0 && cp.Messages[n-1].Role == "assistant" {
+			if err := model.ValidateToolCallIDs(cp.Messages[n-1].ToolCalls); err != nil {
+				return cp, fmt.Errorf("恢复行动 %s：%w", work, err)
+			}
+		}
 		// 老断点没有交付标记。末尾在最近响应之后的输入可能还没送达，
 		// 恢复时保护这一段。已完成的工作窗口不走这个分支。
 		initial := len(cp.Messages) > 0 && strings.HasPrefix(cp.Messages[len(cp.Messages)-1].Content, actionCausePrefix)

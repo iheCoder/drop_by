@@ -78,7 +78,11 @@ func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)`, id).Scan(&exists); err != nil || exists {
+		// 旧版中断的调用可能撞上普通消息。只有这次工作、成员和卡片都匹配才算已发布；
+		// 不相干的占号会使插入失败，不能把旧消息当作这次的新卡返回。
+		var err error
+		exists, err = cardWasPublished(tx, id, w.ID, m.ID, c.ID, card.Kind)
+		if err != nil || exists {
 			return err
 		}
 		if c.DiscussionPaused {
@@ -97,6 +101,14 @@ func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work
 	return map[string]string{"message_id": id, "kind": card.Kind}, err
 }
 
+func cardWasPublished(db interface{ QueryRow(string, ...any) *sql.Row }, id, work, member, room, kind string) (bool, error) {
+	var published bool
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages m JOIN message_cards c ON c.message_id=m.id
+		WHERE m.id=? AND m.work_id=? AND m.author_id=? AND (?='' OR m.conversation_id=?) AND json_extract(c.card,'$.kind')=?)`,
+		id, work, member, room, room, kind).Scan(&published)
+	return published, err
+}
+
 // 角色工具和真人输入栏创建同一种消息，题目、选项与揭晓内容沿用同一套规则。
 func newChatCard(kind, text string, options []string, reveal string) (*ChatCard, error) {
 	card := &ChatCard{Kind: kind}
@@ -105,7 +117,7 @@ func newChatCard(kind, text string, options []string, reveal string) (*ChatCard,
 	}
 	switch card.Kind {
 	case "poll":
-		if err := validateQuestion(Question{Text: text, Options: options}); err != nil {
+		if err := validateQuestion(Question{Text: text, Options: options}, 2); err != nil {
 			return nil, err
 		}
 		card.Options = options

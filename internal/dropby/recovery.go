@@ -3,6 +3,7 @@ package dropby
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -42,14 +43,17 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 	}
 	start := len(messages)
 	for _, call := range last.ToolCalls {
-		var run ToolRun
+		run := ToolRun{WorkID: w.ID, MemberID: m.ID, CallID: call.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments)}
 		var result string
-		err := e.Store.db.QueryRow(`SELECT id,status,result,created_at,reread_at FROM tool_runs WHERE work_id=? AND member_id=? AND call_id=? AND call_id<>''`, w.ID, m.ID, call.ID).Scan(&run.ID, &run.Status, &run.Result, &run.CreatedAt, &run.RereadAt)
-		if err != nil && err != sql.ErrNoRows {
-			return nil, err
-		}
-		if err == sql.ErrNoRows {
+		err := e.Store.recordedToolRun(&run)
+		if errors.Is(err, errToolCallConflict) {
+			// 新指令借用了另一条指令的编号。和正常执行一样返回这次的失败，
+			// 不能把旧动作的成功交给它，也不影响余下能正确配对的回执。
+			result = asJSON(map[string]string{"status": "failed", "error": err.Error()})
+		} else if err == sql.ErrNoRows {
 			result = asJSON(toolReceipt{Status: "not_executed"})
+		} else if err != nil {
+			return nil, err
 		} else if run.Status == "running" && call.Function.Name == "send_message" {
 			// 新现场到达后只补交已发送的事实，不能为了拿回回执而执行旧稿。
 			receipt, err := e.Store.interruptedSendReceipt(messageIDForRun(run.ID))
@@ -59,6 +63,25 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 			run.Status, run.Result = "unconfirmed", ""
 			if receipt.MessageID != "" {
 				run.Status, run.Result = "succeeded", asJSON(receipt)
+			}
+			result = asJSON(run.receipt())
+		} else if run.Status == "running" && run.Name == "chat_card" {
+			// 发卡后、写回执前中断，只能认领这次真正发布的卡。参与或查看已有卡
+			// 没有新消息可作凭据，按未确认交付，不能借用其他消息的正文冒充结果。
+			var args cardArgs
+			if err := json.Unmarshal(run.Arguments, &args); err != nil {
+				return nil, err
+			}
+			run.Status, run.Result = "unconfirmed", ""
+			if args.MessageID == "" {
+				id := messageIDForRun(run.ID)
+				published, err := cardWasPublished(e.Store.db, id, w.ID, m.ID, w.ConversationID, args.Kind)
+				if err != nil {
+					return nil, err
+				}
+				if published {
+					run.Status, run.Result = "succeeded", asJSON(map[string]string{"message_id": id, "kind": args.Kind})
+				}
 			}
 			result = asJSON(run.receipt())
 		} else if run.Status == "running" {

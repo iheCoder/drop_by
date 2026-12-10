@@ -88,13 +88,7 @@ func (m *modelCall) steeringHooks(ctx context.Context) model.SteeringHooks {
 			}
 			return noteSteering(ctx, body, "started", "")
 		},
-		FinishUpdate: func(id string, accepted bool) {
-			if accepted {
-				finishSteering(ctx, id, "accepted", "服务器已接下这次追加")
-				return
-			}
-			finishSteering(ctx, id, "failed", "服务器没有接受这次追加")
-		},
+		FinishUpdate: func(id, status, detail string) { finishSteering(ctx, id, status, detail) },
 	}
 }
 

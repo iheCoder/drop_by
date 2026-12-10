@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"drop_by/internal/dropby/model"
+	"drop_by/internal/observe"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -94,8 +96,42 @@ func TestSteeringProtocolAccountingAndPendingTools(t *testing.T) {
 				return []model.Update{{ID: "human_new", Data: json.RawMessage(asJSON(Message{ID: "human_new", AuthorID: "user", Body: "新要求"}))}}, nil
 			}}
 			ctx := context.WithValue(context.Background(), steeringKey{}, input)
+			path := filepath.Join(t.TempDir(), "observe.sqlite")
+			log, err := observe.OpenLog(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			go log.Serve()
+			defer log.Close()
+			run := log.BeginRun(observe.Run{WorkID: "work_steering"})
+			ctx = observe.WithTrace(ctx, log, run)
 			chain := []ChatMessage{{Role: "user", Content: "original task"}}
 			result, err := completeModel(ctx, client, &chain, nil, false)
+			// 所属行动还在运行，步骤就应有自己的终态。收到 accepted 帧、断线、
+			// 被工具打断分别有不同含义；只有实际启动续接才算应用了追加消息。
+			log.Sync()
+			db, readErr := observe.OpenRead(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			defer db.Close()
+			steps, readErr := observe.ListSteps(db, run)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			want := map[string]string{"completed": "accepted", "incomplete": "accepted", "tool_pending": "deferred", "rejected": "failed", "disconnect": "unconfirmed", "cutoff": "unconfirmed"}
+			count := 0
+			for _, step := range steps {
+				if step.Kind == "steering" {
+					count++
+					if step.Status != want[mode] || step.EndedAt == "" {
+						t.Fatalf("追加步骤没有如实收尾: %+v", step)
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("预期有 1 个追加步骤，读到 %d 个", count)
+			}
 			usage, _ := s.Usage()
 			if mode == "disconnect" {
 				if err == nil || usage.UnsettledMicros == 0 {

@@ -255,8 +255,8 @@ func (p toolLayout) replayItem(raw json.RawMessage, discovery bool, position int
 	}
 	var item struct {
 		Type      string
-		Tools     []json.RawMessage
-		Namespace string
+		Tools     json.RawMessage
+		Namespace json.RawMessage
 	}
 	if err := json.Unmarshal(raw, &item); err != nil {
 		return nil, err
@@ -271,7 +271,14 @@ func (p toolLayout) replayItem(raw json.RawMessage, discovery bool, position int
 			return nil, nil
 		}
 		if p.allowed != nil {
-			tools, changed, err := selectFunctions(item.Tools, "", func(group, name string) bool {
+			// 只有定义列表的 tools 才是数组。其他原生项目允许使用同名扩展字段。
+			var definitions []json.RawMessage
+			if item.Tools != nil {
+				if err := json.Unmarshal(item.Tools, &definitions); err != nil {
+					return nil, err
+				}
+			}
+			tools, changed, err := selectFunctions(definitions, "", func(group, name string) bool {
 				want, ok := p.allowed[name]
 				return ok && want == group && position >= p.withdrawn[name]
 			})
@@ -286,7 +293,7 @@ func (p toolLayout) replayItem(raw json.RawMessage, discovery bool, position int
 			}
 		}
 	case "function_call":
-		if !discovery && item.Namespace != "" {
+		if !discovery && item.Namespace != nil {
 			var fields map[string]json.RawMessage
 			if err := json.Unmarshal(raw, &fields); err != nil {
 				return nil, err
@@ -304,21 +311,30 @@ func selectFunctions(tools []json.RawMessage, group string, keep func(group, nam
 	kept := make([]json.RawMessage, 0, len(tools))
 	changed := false
 	for _, raw := range tools {
-		var t struct {
-			Type, Name string
-			Tools      []json.RawMessage
-		}
+		// 目录里也可以出现服务商自己的条目，只有已识别的类型才解释其字段。
+		var t struct{ Type string }
 		if err := json.Unmarshal(raw, &t); err != nil {
 			return nil, false, err
 		}
 		switch t.Type {
 		case "function":
-			if !keep(group, t.Name) {
+			var f struct{ Name string }
+			if err := json.Unmarshal(raw, &f); err != nil {
+				return nil, false, err
+			}
+			if !keep(group, f.Name) {
 				changed = true
 				continue
 			}
 		case "namespace":
-			children, edited, err := selectFunctions(t.Tools, t.Name, keep)
+			var ns struct {
+				Name  string
+				Tools []json.RawMessage
+			}
+			if err := json.Unmarshal(raw, &ns); err != nil {
+				return nil, false, err
+			}
+			children, edited, err := selectFunctions(ns.Tools, ns.Name, keep)
 			if err != nil {
 				return nil, false, err
 			}

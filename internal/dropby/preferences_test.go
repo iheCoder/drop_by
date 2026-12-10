@@ -8,9 +8,94 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestPreferenceQuestionReusesOpenQuestionAcrossRequestsAndHistory(t *testing.T) {
+	s, _, member := fixture(t)
+	room, err := s.CreateConversation(member.Name, "direct", []string{member.ID}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	e := NewEngine(s, modelFunc(func(ctx context.Context, _ []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ChatMessage{}, ctx.Err()
+			}
+		}
+		return jsonReply(map[string]any{"questions": []Question{{Text: "你希望我怎样回应？", Options: []string{"先听听"}}}}), nil
+	}), testConfig())
+	h := NewHandler(e)
+	path := "/api/members/" + member.ID + "/question"
+	args := map[string]string{"conversation_id": room.ID}
+	done := make(chan *httptest.ResponseRecorder, 2)
+	go func() { done <- preferenceRequest(h, "POST", path, args) }()
+	select {
+	case <-entered:
+	case early := <-done:
+		t.Fatalf("首次请求在生成问题前就结束了: %d %s", early.Code, early.Body)
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待首次请求进入模型超时")
+	}
+
+	// 第一页还在等模型。取消一个等待的请求不能触发第二次生成或中断第一项。
+	waiting, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	request := httptest.NewRequestWithContext(waiting, "POST", "http://localhost"+path, strings.NewReader(asJSON(args)))
+	request.Header.Set("Content-Type", "application/json")
+	cancelled := httptest.NewRecorder()
+	h.ServeHTTP(cancelled, request)
+	if calls.Load() != 1 || waiting.Err() == nil || cancelled.Code < 400 {
+		t.Fatalf("等待者没有复用在途请求: calls=%d status=%d", calls.Load(), cancelled.Code)
+	}
+	go func() { done <- preferenceRequest(h, "POST", path, args) }()
+	unblock()
+	var open Message
+	statuses := map[int]int{}
+	for range 2 {
+		response := <-done
+		var got Message
+		if json.Unmarshal(response.Body.Bytes(), &got) != nil || got.ID == "" || got.Question == nil || len(got.Question.Options) != 1 || (open.ID != "" && got.ID != open.ID) {
+			t.Fatalf("两个页面没有拿到同一道题: %d %s", response.Code, response.Body)
+		}
+		open = got
+		statuses[response.Code]++
+	}
+	if statuses[200] != 1 || statuses[201] != 1 {
+		t.Fatal(statuses)
+	}
+
+	// 成员的新发言不会关闭真人尚未回答的问题。隔了超过一页仍能找回原卡。
+	for range 65 {
+		if err := s.Publish(Message{ID: s.ids.New("msg"), ConversationID: room.ID, AuthorID: member.ID, Body: "继续聊", CreatedAt: now()}, room.Revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := preferenceRequest(h, "POST", path, args)
+	var saved Message
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &saved) != nil || saved.ID != open.ID || calls.Load() != 1 {
+		t.Fatalf("旧题未复用: %d %s calls=%d", res.Code, res.Body, calls.Load())
+	}
+	// 真人答完后，下一次主动请求应该出新题。
+	answer := userMessage(room, "我喜欢你先听听。")
+	answer.ReplyTo = open.ID
+	if err := s.AddUserMessage(answer, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	res = preferenceRequest(h, "POST", path, args)
+	if res.Code != 201 || json.Unmarshal(res.Body.Bytes(), &saved) != nil || saved.ID == open.ID || calls.Load() != 2 {
+		t.Fatalf("回答后无法出新题: %d %s", res.Code, res.Body)
+	}
+}
 
 func preferenceRequest(h interface {
 	ServeHTTP(http.ResponseWriter, *http.Request)

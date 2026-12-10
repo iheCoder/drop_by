@@ -14,6 +14,14 @@ import (
 )
 
 func TestMemberActivityPagesKeepOwnersAndOriginalMessages(t *testing.T) {
+	// SQLite 以毫秒排序；同毫秒按成员 ID 决定顺序，跨毫秒则较新的回复先显示。
+	// 两种顺序都必须在翻页后读齐两人，并把搜索、回复归给实际执行者。
+	for _, secondAt := range []string{"2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.002Z"} {
+		t.Run(secondAt, func(t *testing.T) { checkMemberActivityPages(t, secondAt) })
+	}
+}
+
+func checkMemberActivityPages(t *testing.T, secondAt string) {
 	s, group, first := fixture(t)
 	second := Member{ID: "member_zzz", Name: "第二位朋友", CreatedAt: now()}
 	if err := s.AddMember(second); err != nil {
@@ -39,7 +47,11 @@ func TestMemberActivityPagesKeepOwnersAndOriginalMessages(t *testing.T) {
 			return err
 		}
 		for _, member := range []Member{first, second} {
-			m := Message{ID: newID("msg"), workID: w.ID, ConversationID: group.ID, AuthorID: member.ID, Body: "这位朋友的回复", CreatedAt: now()}
+			at := "2026-01-01T00:00:00.000Z"
+			if member.ID == second.ID {
+				at = secondAt
+			}
+			m := Message{ID: newID("msg"), workID: w.ID, ConversationID: group.ID, AuthorID: member.ID, Body: "这位朋友的回复", CreatedAt: at}
 			if err := insertMessage(tx, m); err != nil {
 				return err
 			}
@@ -98,7 +110,15 @@ func TestMemberActivityPagesKeepOwnersAndOriginalMessages(t *testing.T) {
 		t.Fatalf("第一页: %+v", page)
 	}
 	entry := page.Entries[len(page.Entries)-1]
-	if entry.WorkID != w.ID || entry.MemberID != first.ID || entry.Title != "搜索并回复" || entry.Facts[0].Text != "蓝色自行车设计" {
+	get(path+"?before="+page.Next, &page)
+	if len(page.Entries) != 1 || page.Next != "" || page.Entries[0].WorkID != w.ID || entry.WorkID != w.ID {
+		t.Fatalf("跨页后的两条成员行动不完整: %+v %+v", entry, page)
+	}
+	other := page.Entries[0]
+	if other.MemberID == first.ID {
+		entry, other = other, entry
+	}
+	if other.MemberID != second.ID || entry.MemberID != first.ID || entry.Title != "搜索并回复" || len(entry.Facts) == 0 || entry.Facts[0].Text != "蓝色自行车设计" {
 		t.Fatalf("搜索和已发回复应属于同一个成员: %+v", entry)
 	}
 	if !slices.ContainsFunc(entry.Facts, func(f activityFact) bool {
@@ -110,10 +130,6 @@ func TestMemberActivityPagesKeepOwnersAndOriginalMessages(t *testing.T) {
 		if !slices.ContainsFunc(entry.Facts, func(f activityFact) bool { return f.Label == label && f.Text == want }) {
 			t.Fatalf("复合行动漏掉 %s: %+v", label, entry)
 		}
-	}
-	get(path+"?before="+page.Next, &page)
-	if len(page.Entries) != 1 || page.Next != "" || page.Entries[0].WorkID != w.ID || page.Entries[0].MemberID != second.ID {
-		t.Fatalf("第二页漏掉同一工作的另一成员: %+v", page)
 	}
 	var d activityDetail
 	body := get(path+"/"+w.ID+"?member="+first.ID, &d)
@@ -135,6 +151,38 @@ func TestMemberActivityPagesKeepOwnersAndOriginalMessages(t *testing.T) {
 	get("/api/conversations/"+group.ID+"?activity=paged", &conversation)
 	if len(conversation.Plans) != activityPageSize-1 {
 		t.Fatalf("还在等待执行的安排应独立显示: %+v", conversation.Plans)
+	}
+}
+
+func TestPersonalWorkReadFromGroupHasReadableReceipt(t *testing.T) {
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "chat")
+	source := userMessage(c, "你自己的待办有哪些？")
+	if err := s.Publish(source, c.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE work SET source_id=? WHERE id=?", source.ID, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(s, nil, testConfig())
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("read_work", map[string]string{"conversation_id": ""}))
+	var receipt toolReceipt
+	if err != nil || json.Unmarshal([]byte(raw), &receipt) != nil || receipt.Status != "succeeded" {
+		t.Fatal(err, raw)
+	}
+	// 从列表点到原始详情。发起者是群里的工作，工具回执仍属于成员本人。
+	h := NewHandler(e)
+	detail := preferenceRequest(h, "GET", "/api/tool-runs/"+receipt.ID, nil)
+	var record ToolRun
+	if detail.Code != 200 || json.Unmarshal(detail.Body.Bytes(), &record) != nil || record.Display == nil ||
+		record.WorkID != w.ID || record.MemberID != m.ID || record.ConversationID != "" || record.Display.SourceID != source.ID || record.Display.Status != "已查看" {
+		t.Fatalf("个人回执没有追溯到发起它的工作: %d %s", detail.Code, detail.Body)
+	}
+	for _, query := range []string{"", "?activity=paged"} {
+		page := preferenceRequest(h, "GET", "/api/conversations/"+c.ID+query, nil)
+		if page.Code != 200 {
+			t.Fatalf("无法打开聊天: %d %s", page.Code, page.Body)
+		}
 	}
 }
 

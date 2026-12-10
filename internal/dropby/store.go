@@ -19,7 +19,7 @@ import (
 
 type Store struct {
 	ids         shortid.Pool
-	activeTools sync.Map
+	inFlight    sync.Map   // 工具按工作、成员及调用号串行；资料问答按私聊串行，两者使用不同类型的键。
 	usageMu     sync.Mutex // 预留入账和登记处理者之间，扫描不能抢先接手。
 	activeUsage map[int64]bool
 	path        string
@@ -386,10 +386,14 @@ func (s *Store) chatMessagePage(room string, after, before int64, limit int, for
 	}
 	// 当前连接池只开一条连接，先结束消息读取再解析成果引用，避免嵌套查询等待自己。
 	rows.Close()
-	if e = s.attachMessageArtifacts(result); e != nil {
-		return nil, e
+	return result, s.attachChatMessageDetails(result)
+}
+
+func (s *Store) attachChatMessageDetails(result []Message) error {
+	if err := s.attachMessageArtifacts(result); err != nil {
+		return err
 	}
-	return result, s.attachMessageReactions(result)
+	return s.attachMessageReactions(result)
 }
 
 // 列表和按 ID 回读共用消息解码，保留引用、问题和原始作者信息。

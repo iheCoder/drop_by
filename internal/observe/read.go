@@ -252,7 +252,7 @@ func recentGaps(db *sql.DB) ([]Gap, error) {
 
 func ListSteps(db *sql.DB, runID string) ([]StepView, error) {
 	rows, err := db.Query(`SELECT id,run_id,call_id,parent_id,retry_of,kind,name,status,attempt,summary,business_id,member_id,conversation_id,target_conversation_id,cost_status,cost_micros,reserved_micros,started_at,ended_at,
- EXISTS(SELECT 1 FROM snapshots WHERE step_id=steps.id)
+ EXISTS(SELECT 1 FROM snapshots WHERE step_id=steps.id), COALESCE((SELECT ended_at FROM runs WHERE id=steps.run_id),'')
  FROM steps WHERE run_id=? ORDER BY seq, started_at, id`, runID)
 	if err != nil {
 		return nil, err
@@ -261,8 +261,14 @@ func ListSteps(db *sql.DB, runID string) ([]StepView, error) {
 	list := []StepView{}
 	for rows.Next() {
 		var s StepView
-		if err = rows.Scan(&s.ID, &s.RunID, &s.CallID, &s.ParentID, &s.RetryOf, &s.Kind, &s.Name, &s.Status, &s.Attempt, &s.Summary, &s.BusinessID, &s.MemberID, &s.ConversationID, &s.TargetID, &s.CostStatus, &s.CostMicros, &s.ReservedMicros, &s.StartedAt, &s.EndedAt, &s.HasSnapshot); err != nil {
+		var runEnd string
+		if err = rows.Scan(&s.ID, &s.RunID, &s.CallID, &s.ParentID, &s.RetryOf, &s.Kind, &s.Name, &s.Status, &s.Attempt, &s.Summary, &s.BusinessID, &s.MemberID, &s.ConversationID, &s.TargetID, &s.CostStatus, &s.CostMicros, &s.ReservedMicros, &s.StartedAt, &s.EndedAt, &s.HasSnapshot, &runEnd); err != nil {
 			return nil, err
+		}
+		// 旧记录只证明追加已发送、所属执行已经结束。用执行结束时间收起展示，
+		// 不改写原始快照，也不把缺少确认的消息记为接受或拒绝。
+		if s.Kind == "steering" && s.Status == "started" && s.EndedAt == "" && runEnd != "" {
+			s.Status, s.EndedAt, s.Summary = "unconfirmed", runEnd, "行动已结束，历史记录未确认这次追加是否进入续接"
 		}
 		list = append(list, s)
 	}

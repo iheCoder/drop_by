@@ -211,7 +211,7 @@ func finishSteering(ctx context.Context, id, status, output string) {
 	if id == "" {
 		return
 	}
-	note(ctx, observe.Step{ID: id, Status: status, Output: output, Summary: status})
+	note(ctx, observe.Step{ID: id, Status: status, Output: output, Summary: output})
 }
 
 func noteSteering(ctx context.Context, input, status, output string) string {

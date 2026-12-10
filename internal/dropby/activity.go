@@ -163,11 +163,12 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		Pending []Work `json:"pending_work"`
 	}
 	_ = json.Unmarshal([]byte(run.Result), &result)
-	source, err := s.ReadWork(run.ConversationID, run.WorkID)
+	// 群里的工作也能产生属于成员本人的回执。工作 ID 指向发起它的原件；
+	// 展示用的原话仍只在回执所属聊天读取，个人待办内容不会复制到群聊。
+	err := s.db.QueryRow(`SELECT source_id FROM work WHERE id=?`, run.WorkID).Scan(&d.SourceID)
 	if err != nil {
 		return d, err
 	}
-	d.SourceID = source.SourceID
 	switch run.Status {
 	case "running":
 		d.Status = "进行中"

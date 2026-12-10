@@ -8,6 +8,40 @@ import (
 	"testing"
 )
 
+func TestLegacySteeringEndsWithItsRunWithoutInventingDelivery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "observe.sqlite")
+	log, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go log.Serve()
+	defer log.Close()
+	run := log.BeginRun(Run{WorkID: "old"})
+	log.WriteStep(Step{ID: "step_steer", RunID: run, Kind: "steering", Status: "started", Input: "historical input"})
+	log.Sync()
+	db, err := OpenRead(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	check := func(want string) {
+		t.Helper()
+		steps, err := ListSteps(db, run)
+		if err != nil || len(steps) != 1 || steps[0].Status != want || (steps[0].EndedAt == "") != (want == "started") {
+			t.Fatal(steps, err)
+		}
+	}
+	check("started")
+	log.WriteRunEnd(run, "done", "")
+	log.Sync()
+	check("unconfirmed")
+	// 展示结束并不补造供应商确认；可回读的原始快照仍然只有当初发出的输入。
+	in, out, err := Snapshot(db, "step_steer")
+	if err != nil || in != "historical input" || out != "" {
+		t.Fatal(in, out, err)
+	}
+}
+
 func TestAttemptsShareCallAndRetryLink(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "observe.sqlite")

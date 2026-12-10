@@ -200,36 +200,83 @@ func TestLivePersonalityScenarioAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := NewHandler(e)
-	response := preferenceRequest(h, "POST", "/api/members/"+m.ID+"/question", map[string]any{"conversation_id": c.ID})
-	if response.Code != 201 {
-		t.Fatal(response.Body.String())
-	}
-	var question Message
-	if err := json.Unmarshal(response.Body.Bytes(), &question); err != nil || question.Question == nil || len(question.Question.Options) == 0 {
-		t.Fatal("没有实际可回答的问题", err)
-	}
-	answer := userMessage(c, question.Question.Options[0])
-	answer.ReplyTo = question.ID
-	if err := s.AddUserMessage(answer, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	w := latestChatWork(t, s, c.ID)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	if _, err := e.memberAction(ctx, c, m, w); err != nil {
+	ask := func() Message {
+		t.Helper()
+		r := preferenceRequest(h, "POST", "/api/members/"+m.ID+"/question", map[string]string{"conversation_id": c.ID})
+		var q Message
+		if r.Code != http.StatusCreated || json.Unmarshal(r.Body.Bytes(), &q) != nil || q.ID == "" || q.Question == nil || strings.TrimSpace(q.Question.Text) == "" {
+			t.Fatalf("资料入口未发布可作答的问题: %d %s", r.Code, r.Body)
+		}
+		return q
+	}
+	answerInChat := func(questionID string, input map[string]string) Message {
+		t.Helper()
+		r := preferenceRequest(h, "POST", "/api/conversations/"+c.ID+"/messages", input)
+		var answer Message
+		if r.Code != http.StatusCreated || json.Unmarshal(r.Body.Bytes(), &answer) != nil || answer.ID == "" {
+			t.Fatalf("聊天未接收回答: %d %s", r.Code, r.Body)
+		}
+		if err := e.process(ctx, latestChatWork(t, s, c.ID)); err != nil {
+			t.Fatal(err)
+		}
+		// 从页面使用的聊天接口确认原问题已关闭，并且仍能读回真人实际发出的回答。
+		r = preferenceRequest(h, "GET", "/api/conversations/"+c.ID, nil)
+		var history struct{ Messages []Message }
+		if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &history) != nil {
+			t.Fatalf("重新打开聊天失败: %d", r.Code)
+		}
+		var answered, delivered bool
+		for _, msg := range history.Messages {
+			if msg.ID == questionID {
+				answered = msg.QuestionStatus == "answered"
+			}
+			if msg.ID == answer.ID {
+				delivered = msg.AuthorID == "user" && msg.Body == input["body"] && msg.ReplyTo == input["reply_to"]
+			}
+		}
+		if !answered || !delivered {
+			t.Fatalf("原问题已回答=%v 聊天中可见回答=%v", answered, delivered)
+		}
+		return answer
+	}
+
+	question := ask()
+	if len(question.Question.Options) > 0 {
+		// 点选时页面引用原题。第一项也可能只描述这一次的约定，所以先核对它确实送达。
+		answerInChat(question.ID, map[string]string{"body": question.Question.Options[0], "reply_to": question.ID})
+		question = ask()
+	}
+	// 自由回答走普通输入框。只有明确要求长期调整人物本身，才应当写入人物设定。
+	beforeAnswer, err := s.Member(m.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	current, _ := s.Member(m.ID)
-	messages, _ := s.Messages(c.ID, 0, -1)
-	changes, _ := s.profileHistory(m.ID)
-	usage, _ := s.Usage()
+	answer := answerInChat(question.ID, map[string]string{"body": "我想通过这道题调整你的人物特质：以后无论和谁聊起一个新想法，你都先问对方是怎么想的，再分享自己的看法。请把这个习惯写进你的人物设定，保留其他特点。"})
+	current, err := s.Member(m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := s.Messages(c.ID, 0, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := s.profileHistory(m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, err := s.Usage()
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := json.MarshalIndent(map[string]any{"before": m.Profile, "after": current.Profile, "question": question, "answer": answer, "messages": messages, "changes": changes, "usage": usage}, "", "  ")
 	path := filepath.Join(dir, newID("personality_question")+".json")
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Log("情景卡片记录：", path)
-	if current.ProfileRevision == 0 {
-		t.Error("这次新增的具体情景选择没有进入人物说明，需检查问题和实际回答")
+	if current.ProfileRevision <= beforeAnswer.ProfileRevision || current.Profile == beforeAnswer.Profile {
+		t.Error("明确要求调整的人物特质没有写入人物说明")
 	}
 }

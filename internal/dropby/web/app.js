@@ -366,7 +366,10 @@ function renderMessages(scrollToBottom) {
     const quoted = messages.find(q => q.id === m.reply_to);
     const quote = m.reply_to ? `<button class="quote" data-action="jump-message" data-id="${m.reply_to}" aria-label="查看引用的消息"><strong>${escapeHTML(quoted ? authorName(quoted.author_id) : '较早的消息')}</strong><span>${escapeHTML(quoted ? (quoted.body || (quoted.images?.length ? '[图片]' : '')).slice(0,100) : '点击查看这段交流')}</span></button>` : '';
     const q = m.question, open = q && m.question_status === 'open' && m.seq > lastHumanSeq;
-    const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${open ? `<div class="question-options quick-answers">${q.options.map((option,i) => `<button class="question-option" data-action="answer-question" data-id="${m.id}" data-option="${i}"><span>${escapeHTML(option)}</span>${icon('message-circle')}</button>`).join('')}</div><span class="question-hint">点一句直接回复，也可以自己写。</span></span>` : m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
+    const options = q?.options || [];
+    const choices = open && options.length ? `<div class="question-options quick-answers">${options.map((option,i) => `<button class="question-option" data-action="answer-question" data-id="${m.id}" data-option="${i}"><span>${escapeHTML(option)}</span>${icon('message-circle')}</button>`).join('')}</div>` : '';
+    const hint = open ? `<span class="question-hint">${options.length ? '点一句直接回复，也可以自己写。' : '可以直接写下你的回答。'}</span>` : '';
+    const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${choices}${hint}${m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
     const prose = m.body && m.card?.kind !== 'chain' ? richText(m.body) : '';
     const caption = m.card?.kind === 'reveal' ? '<div class="reveal-caption">'+cardGlyph('reveal')+'揭晓</div>' : '';
     return `${divider}<article class="message ${isUser ? 'user-message' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
@@ -596,8 +599,12 @@ async function askPreference(id, button) {
   button.disabled = true;
   try {
     const c = await openDirect(id);
-    await post(`/api/members/${id}/question`, {conversation_id:c.id});
-    await loadConversation(c.id,true); $('chat-body').scrollTop = $('chat-body').scrollHeight; $('message-input').focus();
+    const question = await post(`/api/members/${id}/question`, {conversation_id:c.id});
+    if (selected !== c.id) return;
+    await loadConversation(c.id,true);
+    if (selected !== c.id) return;
+    await jumpToMessage(question.id);
+    if (selected === c.id) $('message-input').focus({preventScroll:true});
   } catch (error) { button.disabled = false; throw error; }
 }
 

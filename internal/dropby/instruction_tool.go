@@ -87,7 +87,7 @@ func (t *Toolbox) sendQuestion(ctx context.Context, c Conversation, m Member, w 
 	if c.DiscussionPaused {
 		return nil, fmt.Errorf("目标聊天已暂停发言")
 	}
-	if err := validateQuestion(Question{Text: body, Options: options}); err != nil {
+	if err := validateQuestion(Question{Text: body, Options: options}, 2); err != nil {
 		return nil, err
 	}
 	msg := Message{workID: w.ID, ID: messageID, ConversationID: c.ID, AuthorID: m.ID, Body: body, Question: &Question{Text: body, Options: options}, CreatedAt: now()}

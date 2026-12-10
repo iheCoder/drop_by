@@ -73,6 +73,10 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 	var completed *model.Result
 	var steerStep string
 	defer func() {
+		// 已发送却没等到续接、拒绝或工具回合的明确结果时，不能让测光一直显示进行中。
+		if steerStep != "" {
+			hooks.FinishUpdate(steerStep, "unconfirmed", "本次请求已结束，未确认追加消息是否进入续接")
+		}
 		if completed == nil {
 			out.Raw = strings.Join(transcript, "\n")
 			if e := call.Complete(out, err); e != nil {
@@ -162,12 +166,14 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 		}
 		err = wsjson.Write(ctx, conn, body)
 		steerStep = hooks.SendUpdate(asJSON(body), err)
-		if err == nil {
-			for _, msg := range batch {
-				sent[msg.ID] = true
-			}
+		if err != nil {
+			steerStep = "" // SendUpdate 已记录发送失败。
+			return err
 		}
-		return err
+		for _, msg := range batch {
+			sent[msg.ID] = true
+		}
+		return nil
 	}
 
 	for {
@@ -200,7 +206,7 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 						*chain = append(*chain, completed.Message, model.ChatMessage{Role: "user", Content: content})
 					}
 					applied = append(applied, queued...)
-					hooks.FinishUpdate(steerStep, true)
+					hooks.FinishUpdate(steerStep, "accepted", "追加消息已进入续接")
 					call.Close()
 					call, queuedCall = queuedCall, nil
 					call.Start(content, steerStep)
@@ -241,10 +247,13 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 				}
 				// 尚未启动的续接可释放预留。工具结果随后由应用按原调用配对。
 				if len(result.Message.ToolCalls) > 0 {
+					hooks.FinishUpdate(steerStep, "deferred", "本轮先执行工具，追加消息仍待后续请求读取")
+					steerStep = ""
 					return result, queuedCall.Release()
 				}
 			case "response.steer.failed":
-				hooks.FinishUpdate(steerStep, false)
+				hooks.FinishUpdate(steerStep, "failed", "服务器没有接受这次追加")
+				steerStep = ""
 				if queuedCall != nil {
 					if err := queuedCall.Release(); err != nil {
 						return out, err

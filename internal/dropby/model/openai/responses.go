@@ -241,6 +241,12 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 			return result, nil
 		}
 	}
+	// 原生 function_call_output 必须带回真实的 call_id。整批核对后才交给业务，
+	// 避免前一个动作已经发布、后一个才发现无法区分；原始回包和已产生的用量照常记录。
+	if err := model.ValidateToolCallIDs(msg.ToolCalls); err != nil {
+		result.DecodeError = err
+		return result, nil
+	}
 	msg.Content = unphasedText
 	if hasFinal {
 		msg.Content = finalText

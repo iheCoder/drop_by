@@ -288,9 +288,12 @@ func (a *API) updateMember(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, m)
 }
 
-func validateQuestion(q Question) error {
-	if strings.TrimSpace(q.Text) == "" || len(q.Options) < 2 {
-		return fmt.Errorf("一个问题需要 至少 2 个简短选项")
+func validateQuestion(q Question, minOptions int) error {
+	if strings.TrimSpace(q.Text) == "" {
+		return fmt.Errorf("问题需要有正文")
+	}
+	if len(q.Options) < minOptions {
+		return fmt.Errorf("一个问题需要至少 %d 个简短选项", minOptions)
 	}
 	seen := map[string]bool{}
 	for _, option := range q.Options {
@@ -308,7 +311,8 @@ func (s *Store) AskQuestion(c Conversation, m Member, q Question, body string, e
 	if !contains(c.MemberIDs, m.ID) {
 		return Message{}, fmt.Errorf("提问成员不在当前聊天中")
 	}
-	if err := validateQuestion(q); err != nil {
+	// 资料问答可以完全自由作答，现有选项仍须互不重复。
+	if err := validateQuestion(q, 0); err != nil {
 		return Message{}, err
 	}
 	out := Message{ID: s.ids.New("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: strings.TrimSpace(body), Question: &q, QuestionStatus: "open", CreatedAt: now()}
@@ -365,17 +369,29 @@ func (a *API) memberQuestion(w http.ResponseWriter, r *http.Request) {
 		respond(w, 400, map[string]string{"error": "请在这位朋友的私聊里聊偏好"})
 		return
 	}
-	// 已有问题时先返回它，不为重复点击再发模型请求或再插入一张卡片。
-	messages, err := a.engine.Store.Messages(c.ID, 0, 60)
+	// 同一个私聊的第二个页面等到第一题实际入库后再查询。生成期间不占数据库连接，
+	// 其他聊天仍可出题。同一页面取消或供应商失败后也能正常重试。
+	release, err := a.engine.Store.lockRequest(r.Context(), c.ID)
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
-	for _, message := range messages {
-		if message.Question != nil && message.QuestionStatus == "open" {
-			respond(w, 200, message)
+	defer release()
+	message, err := scanChatMessage(a.engine.Store.db.QueryRowContext(r.Context(),
+		`SELECT `+chatMessageColumns+` FROM message_questions q JOIN messages m ON m.id=q.message_id
+		WHERE m.conversation_id=? AND q.status='open' ORDER BY m.seq LIMIT 1`, c.ID))
+	if err == nil {
+		found := []Message{message}
+		if err := a.engine.Store.attachChatMessageDetails(found); err != nil {
+			a.fail(w, err)
 			return
 		}
+		respond(w, 200, found[0])
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		a.fail(w, err)
+		return
 	}
 	ctx := withUsageCall(r.Context(), usageCall{member: m.ID, room: c.ID})
 	qs, err := CreateQuestions(ctx, a.engine.Model, m.Profile)
@@ -383,7 +399,7 @@ func (a *API) memberQuestion(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	message, err := a.engine.Store.AskQuestion(c, m, qs[0], "一起调整我的特质："+qs[0].Text, true)
+	message, err = a.engine.Store.AskQuestion(c, m, qs[0], "一起调整我的特质："+qs[0].Text, true)
 	if err != nil {
 		a.fail(w, err)
 		return
