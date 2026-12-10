@@ -11,6 +11,10 @@ import (
 func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 	s, room, actor := fixture(t)
 	ctx := t.Context()
+	// 这条最早的记录排在原来第一页之后，用来核对旧页变化后重新翻阅的结果。
+	if _, err := s.AddUserUnderstanding(ctx, "外出会带备用电池", true); err != nil {
+		t.Fatal(err)
+	}
 	old, err := s.AddUserUnderstanding(ctx, "这次正在排镜头剧本", true)
 	if err != nil {
 		t.Fatal(err)
@@ -40,18 +44,21 @@ func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 			if strings.Contains(input, old.Body) || strings.Contains(input, "喜欢收藏老相机") {
 				t.Fatal("与用户无关的现场自动注入了正文")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(readUserContextTool, map[string]any{})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(readUserContextTool, map[string]any{"limit": 2})}}, nil
 		case 2:
-			if !strings.Contains(input, old.Body) || !strings.Contains(input, "喜欢收藏老相机") {
+			if !strings.Contains(input, old.Body) || !strings.Contains(input, "喜欢收藏老相机") || !strings.Contains(input, `"has_more":true`) || !strings.Contains(input, `"next_offset":2`) || strings.Contains(input, "外出会带备用电池") {
 				t.Fatal("主动选择后没有收到完整的当前理解")
 			}
 		case 3:
 			if strings.Contains(input, old.Body) || strings.Contains(input, "改成录音剪辑") || !strings.Contains(input, "喜欢收藏老相机") || !strings.Contains(input, "已有变化") {
 				t.Fatal("续接使用了旧判断，自动填入修订，或吞掉了未变条目")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(readUserContextTool, map[string]string{"query": "录音"})}}, nil
+			if strings.Contains(input, `"next_offset"`) || strings.Contains(input, `"has_more"`) {
+				t.Fatal("仍在用失效页的翻页位置", input)
+			}
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(readUserContextTool, map[string]any{})}}, nil
 		case 4:
-			if !strings.Contains(input, "改成录音剪辑") {
+			if !strings.Contains(input, "改成录音剪辑") || !strings.Contains(input, "外出会带备用电池") {
 				t.Fatal("成员再次主动查看没有得到纠正")
 			}
 		}
@@ -71,6 +78,10 @@ func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 	}
 	if round != 4 {
 		t.Fatalf("实际模型调用 %d 次", round)
+	}
+	var receipts int
+	if err := s.db.QueryRow(`SELECT count(*) FROM tool_runs WHERE name=? AND instr(result,?)>0 AND instr(result,'"next_offset":2')>0`, readUserContextTool, old.Body).Scan(&receipts); err != nil || receipts != 1 {
+		t.Fatal("原始工具回执未保留", receipts, err)
 	}
 }
 

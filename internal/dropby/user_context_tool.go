@@ -77,26 +77,11 @@ func (s *Store) refreshUserContextReadings(ctx context.Context, memberID string,
 			current = understandingIndex(entries)
 			snapshot = recallContextSnapshot(entries)
 		}
-		if name == "recall" {
-			fresh, changed := refreshRecallUnderstanding(raw, current, snapshot)
-			if changed {
-				return fresh, nil
-			}
-			return nil, nil
+		fresh, changed := refreshRecallUnderstanding(raw, current, snapshot)
+		if changed {
+			return fresh, nil
 		}
-		var page userContextPage
-		if json.Unmarshal(raw, &page) != nil {
-			return nil, nil
-		}
-		before := len(page.Understandings)
-		page.Understandings = slices.DeleteFunc(page.Understandings, func(old UserUnderstanding) bool {
-			return staleRecallUnderstanding(old, current)
-		})
-		if len(page.Understandings) == before {
-			return nil, nil
-		}
-		page.Update = userUnderstandingChanged
-		return json.RawMessage(asJSON(page)), nil
+		return nil, nil
 	}
 
 	calls := map[string]string{}

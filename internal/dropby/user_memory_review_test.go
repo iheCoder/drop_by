@@ -563,3 +563,105 @@ func TestUserMemoryReviewReconsidersOwnerTimingChange(t *testing.T) {
 		t.Fatal(final)
 	}
 }
+
+func TestUserMemoryReviewRevisitsCorrectionWithOriginalEvidence(t *testing.T) {
+	s, room, actor := fixture(t)
+	ctx := t.Context()
+	a := memoryStoreMessage(t, s, room, "这篇文章结尾把同一件事解释了两遍。", now())
+	b := memoryStoreMessage(t, s, room, "这里的按钮标签也重复了。", now())
+	const rejected = "凡事都喜欢极简"
+	memoryStoreApply(t, s, b,
+		UserMemoryChange{Action: "upsert", LocalID: "text", Body: a.Body, Kind: "stated", SourceIDs: []string{a.ID}},
+		UserMemoryChange{Action: "upsert", LocalID: "design", Body: b.Body, Kind: "stated", SourceIDs: []string{b.ID}},
+		UserMemoryChange{Action: "upsert", Body: rejected, Kind: "inferred", BasedOn: []string{"text", "design"}})
+	old := memoryStoreRead(t, s, "", now())[rejected]
+	denial := memoryStoreMessage(t, s, room, "我没说我偏爱极简，我只是嫌那两处重复。", now())
+	const reason = "两处删改只能说明当时有重复"
+	memoryStoreApply(t, s, denial, UserMemoryChange{Action: "retire", ID: old.ID, Reason: reason, SourceIDs: []string{denial.ID}})
+	if seen := memoryStoreRead(t, s, actor.ID, now()); len(seen) != 2 || seen[rejected].ID != "" {
+		t.Fatal(seen)
+	}
+
+	// 换到一个从未谈及这次纠正的聊天。模型看到两条旧依据时能找到撤销原因，
+	// 还能用既有的来源回读协议取到本人原话。同样的依据允许得出更窄的结论。
+	other, err := s.CreateConversation("另一次讨论", "direct", []string{actor.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memoryStoreMessage(t, s, other, "我们接着聊上次那两处改动。", now())
+	const narrower = "上次两处删改都针对重复说明"
+	calls := 0
+	e := NewEngine(s, modelFunc(func(_ context.Context, msgs []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+		calls++
+		var in userMemoryReviewInput
+		if err := json.Unmarshal([]byte(msgs[1].Content), &in); err != nil {
+			t.Fatal(err)
+		}
+		if len(in.Before) != 0 || len(in.Corrections) != 1 {
+			t.Fatal(in)
+		}
+		n := in.Corrections[0]
+		if n.ID != old.ID || n.Rejected != rejected || n.Reason != reason || !slices.Equal(n.BasedOn, old.BasedOn) || !slices.Equal(n.SourceIDs, []string{denial.ID}) {
+			t.Fatal(n)
+		}
+		if calls == 1 {
+			return jsonReply(map[string]any{"read_source_ids": n.SourceIDs}), nil
+		}
+		if calls != 2 || len(in.Sources) != 1 || in.Sources[0].ID != denial.ID || in.Sources[0].Text != denial.Body {
+			t.Fatal(in.Sources)
+		}
+		return jsonReply(map[string]any{"changes": []UserMemoryChange{{Action: "upsert", Kind: "inferred", Body: narrower, BasedOn: old.BasedOn}}}), nil
+	}), testConfig())
+	if ok, err := e.reviewUserMemory(ctx, other.ID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	all := memoryStoreRead(t, s, "", now())
+	if len(all) != 3 || all[narrower].ID == "" || all[rejected].ID != "" {
+		t.Fatal(all)
+	}
+
+	// 原依据随后获得新信息。遗忘已撤销的判断要针对它当时的证据组合，
+	// 不能把后来才出现的证据一并封存。
+	extra := memoryStoreMessage(t, s, other, "后来那篇稿子还有字数限制。", now())
+	memoryStoreApply(t, s, extra, UserMemoryChange{Action: "upsert", ID: all[a.Body].ID, SourceIDs: []string{extra.ID}})
+	forget := memoryStoreMessage(t, s, other, "请忘掉之前那个关于极简的判断。", now())
+	memoryStoreApply(t, s, forget, UserMemoryChange{Action: "forget", ID: old.ID, ForgetRequestID: forget.ID, ForgetRequestQuote: forget.Body})
+	snap, err := s.UserMemorySnapshot(ctx, other.ID)
+	if err != nil || len(snap.Corrections) != 0 || len(snap.Entries) != 3 || slices.Contains(snap.BlockedSourceIDs, a.ID) || slices.Contains(snap.BlockedSourceIDs, b.ID) {
+		t.Fatal(snap, err)
+	}
+	basis := []string{a.ID, b.ID}
+	slices.Sort(basis)
+	var saved string
+	if err := s.db.QueryRow("SELECT basis FROM user_memory_withdrawn_basis").Scan(&saved); err != nil || saved != asJSON(basis) {
+		t.Fatal("遗忘的依据与撤销时不符", saved, err)
+	}
+}
+
+func TestUserMemoryForgetEvidenceRemovesOnlyLinkedCorrection(t *testing.T) {
+	s, room, _ := fixture(t)
+	a := memoryStoreMessage(t, s, room, "朋友给我借了个相机。", now())
+	b := memoryStoreMessage(t, s, room, "今天替同事拿了场刊。", now())
+	memoryStoreApply(t, s, b, UserMemoryChange{Action: "upsert", Body: "喜欢摄影", Kind: "inferred", SourceIDs: []string{a.ID}},
+		UserMemoryChange{Action: "upsert", Body: "喜欢戏剧", Kind: "inferred", SourceIDs: []string{b.ID}})
+	items := memoryStoreRead(t, s, "", now())
+	c := memoryStoreMessage(t, s, room, "这两次只是顺手帮忙。关于爱好的两个判断都不对。", now())
+	memoryStoreApply(t, s, c, UserMemoryChange{Action: "retire", ID: items["喜欢摄影"].ID, SourceIDs: []string{c.ID}, Reason: "借用相机不能说明爱好"},
+		UserMemoryChange{Action: "retire", ID: items["喜欢戏剧"].ID, SourceIDs: []string{c.ID}, Reason: "当时替同事取件"})
+	// 没有保留下来的活跃条目。重读场刊那条聊天时仍须附对应纠正，
+	// 遗忘相机出处则要单独移除它的纠正，不能因同在一次更正里而误删另一个。
+	forget := memoryStoreMessage(t, s, room, "忘掉当时借相机的事。", now())
+	memoryStoreApply(t, s, forget, UserMemoryChange{Action: "forget", SourceIDs: []string{a.ID}, ForgetRequestID: forget.ID, ForgetRequestQuote: forget.Body})
+	snap, err := s.UserMemorySnapshot(t.Context(), room.ID)
+	if err != nil || len(snap.Entries) != 0 || len(snap.Corrections) != 1 || snap.Corrections[0].Rejected != "喜欢戏剧" {
+		t.Fatal(snap, err)
+	}
+	in := userMemoryReviewInput{New: []userMemoryMessage{{ID: forget.ID}}}
+	if len(in.relatedCorrections(snap.Corrections, nil)) != 0 {
+		t.Fatal("无关的输入带出了旧判断")
+	}
+	in.Sources = []userMemoryMessage{{ID: b.ID}}
+	if got := in.relatedCorrections(snap.Corrections, nil); len(got) != 1 || !slices.Equal(got[0].SourceIDs, []string{c.ID}) {
+		t.Fatal(got)
+	}
+}

@@ -9,6 +9,62 @@ import (
 	"time"
 )
 
+func TestUserMemoryCorrectDeadlineReopensOnlyDateExpiry(t *testing.T) {
+	for _, writer := range []string{"个人中心", "后台整理"} {
+		for _, archived := range []bool{false, true} {
+			name := writer + "/仅到期"
+			if archived {
+				name = writer + "/明确结束"
+			}
+			t.Run(name, func(t *testing.T) {
+				s, room, member := fixture(t)
+				body := "这次驻场在上海"
+				past := time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339)
+				future := time.Now().AddDate(0, 1, 0).UTC().Format(time.RFC3339)
+				source := memoryStoreMessage(t, s, room, body, past)
+				memoryStoreApply(t, s, source, UserMemoryChange{Action: "upsert", Kind: "stated", Body: body, SourceIDs: []string{source.ID}, ValidUntil: &past})
+				item := memoryStoreRead(t, s, "", now())[body]
+				// 后台以前已经碰过这条记录。日期重算要能区分补述旧事和确实结束。
+				detail := memoryStoreMessage(t, s, room, "那次驻场在浦东。", now())
+				action := "upsert"
+				if archived {
+					action = "archive"
+				}
+				memoryStoreApply(t, s, detail, UserMemoryChange{Action: action, ID: item.ID, SourceIDs: []string{detail.ID}})
+				item = memoryStoreRead(t, s, "", now())[body]
+				before, err := s.recallUnderstandingRows(t.Context(), member.ID, recallRequest{})
+				if err != nil || !item.Historical || len(before) != 0 {
+					t.Fatal(item, before, err)
+				}
+
+				if writer == "个人中心" {
+					h := NewHandler(NewEngine(s, nil, testConfig()))
+					res := preferenceRequest(h, http.MethodPatch, "/api/profile/understanding/"+item.ID, map[string]any{"revision": item.Revision, "valid_until": future, "shared": true})
+					if res.Code != http.StatusOK {
+						t.Fatal(res.Body)
+					}
+				} else {
+					correction := memoryStoreMessage(t, s, room, "是同一次驻场，我上次填错了截止日。", now())
+					memoryStoreApply(t, s, correction, UserMemoryChange{Action: "upsert", ID: item.ID, ValidUntil: &future, SourceIDs: []string{correction.ID}})
+				}
+				got := memoryStoreRead(t, s, "", now())[body]
+				rows, err := s.recallUnderstandingRows(t.Context(), member.ID, recallRequest{})
+				wantRows := 1
+				if archived {
+					wantRows = 0
+				}
+				if err != nil || got.ID != item.ID || got.ValidUntil != future || got.Historical != archived ||
+					!slices.Contains(got.SourceIDs, source.ID) || len(rows) != wantRows {
+					t.Fatal(got, rows, err)
+				}
+				if !archived && rows[0].ID != item.ID {
+					t.Fatal(rows)
+				}
+			})
+		}
+	}
+}
+
 func TestUserUnderstandingPersonalCenter(t *testing.T) {
 	s, room, person := fixture(t)
 	handler := NewHandler(NewEngine(s, nil, testConfig()))

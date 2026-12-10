@@ -143,6 +143,17 @@ func refreshRecallUnderstanding(raw json.RawMessage, current map[string]UserUnde
 			return raw, false
 		}
 		result = map[string]json.RawMessage{}
+	case json.Unmarshal(result["understandings"], &records) == nil:
+		// read_user_context 的每行直接是条目；保留同页有效行及原有扩展字段。
+		before := len(records)
+		records = slices.DeleteFunc(records, func(row json.RawMessage) bool {
+			var item UserUnderstanding
+			return json.Unmarshal(row, &item) == nil && staleRecallUnderstanding(item, current)
+		})
+		if len(records) == before {
+			return raw, false
+		}
+		result["understandings"] = json.RawMessage(asJSON(records))
 	case json.Unmarshal(result["records"], &records) == nil:
 		before := len(records)
 		records = slices.DeleteFunc(records, func(row json.RawMessage) bool {
@@ -155,13 +166,13 @@ func refreshRecallUnderstanding(raw json.RawMessage, current map[string]UserUnde
 			return raw, false
 		}
 		result["records"] = json.RawMessage(asJSON(records))
-		// 条目撤出后，旧页的偏移不能用于新的排序，否则可能跳过一条仍有效的命中。
-		delete(result, "next_offset")
-		delete(result, "has_more")
-		delete(result, "total_rows")
 	default:
 		return raw, false
 	}
+	// 两种读取工具都需要按现状重新翻页，旧偏移可能跳过仍有效的命中。
+	delete(result, "next_offset")
+	delete(result, "has_more")
+	delete(result, "total_rows")
 	result["update"] = json.RawMessage(asJSON(userUnderstandingChanged))
 	return json.RawMessage(asJSON(result)), true
 }

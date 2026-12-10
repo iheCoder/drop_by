@@ -12,6 +12,7 @@ import (
 type Failure struct {
 	Cause      error // 保留取消/超时等原始语义；费用状态不能改变调度器的恢复判断。
 	Detail     string
+	Code       string // 供应商给出的机器错误码，供调用场景识别明确的失败原因。
 	Stage      string
 	Status     int
 	RetryAfter time.Duration

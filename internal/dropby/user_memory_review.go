@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"drop_by/internal/dropby/model"
 )
 
 const defaultUserMemoryBatchSize = 36
@@ -23,7 +21,7 @@ const userMemoryReviewPrompt = `你维护真人可查看、纠正和遗忘的「
 
 输出 JSON {"changes":[...]}，无变化用空数组。每项用 action 和简短的 reason：
 • upsert 新条目写 body、kind（stated 或 inferred）及依据。已有条目带 id，只写改动。source_ids 和 based_on 默认追加；原依据有误时用 replace_evidence:true，列出要替换的完整列表，省略的列表沿用。新条目可用 local_id 供同批引用。cues 取正文里的活动或约定名；time_scope 用原话，能确定截止时才写 RFC3339 的 valid_until。空数组清线索，空字符串清期限或时间范围，省略沿用。模糊近况保留告知时间。
-• archive 将已经结束的情况留作历史，附新依据。补述旧事仍属历史；本人重新确认的现况另记。retire 撤销原本就不成立的判断。
+• archive 将已经结束的情况留作历史，附新依据。补述旧事仍属历史；本人重新确认的现况另记。同一次事件订正截止日用 upsert。判断过宽可收窄；原判断不成立用 retire，附原因和纠正原话的 source_ids。重用旧依据时参考 prior_corrections。
 • forget 只用于本批真人的遗忘要求。id 指向旧条目，source_ids 可列要遗忘的旧消息。forget_request_id 指向本次要求，forget_request_quote 只摘遗忘要求及其对象。同句的新事实可引用同一消息 ID 另建条目。`
 
 // 此处仅打包用户理解所需的原话、作者和时间。不把成员内部活动、系统日志或
@@ -104,26 +102,32 @@ func (s *Store) userMemoryRoom(ctx context.Context, id string) (userMemoryRoom, 
 // 极长的档案在整份详情超过模型容量时仍提供每一条的原句和观察时间。
 // 模型可读取需要的完整条目，证据列表及旧修改理由不必每次重复传输。
 type userMemoryEntryIndex struct {
-	ID          string   `json:"id"`
-	Body        string   `json:"body"`
-	Kind        string   `json:"kind"`
-	At          string   `json:"observed_at,omitempty"`
-	Scope       string   `json:"time_scope,omitempty"`
-	BasedOn     []string `json:"based_on,omitempty"`
-	ValidUntil  string   `json:"valid_until,omitempty"`
-	CorrectedAt string   `json:"corrected_at,omitempty"`
-	Historical  bool     `json:"historical,omitempty"`
-	OwnerOnly   bool     `json:"owner_only,omitempty"`
+	ID            string   `json:"id"`
+	Body          string   `json:"body,omitempty"`
+	Kind          string   `json:"kind"`
+	At            string   `json:"observed_at,omitempty"`
+	Scope         string   `json:"time_scope,omitempty"`
+	BasedOn       []string `json:"based_on,omitempty"`
+	ValidUntil    string   `json:"valid_until,omitempty"`
+	CorrectedAt   string   `json:"corrected_at,omitempty"`
+	Historical    bool     `json:"historical,omitempty"`
+	ExpiredByDate bool     `json:"expired_by_date,omitempty"`
+	OwnerOnly     bool     `json:"owner_only,omitempty"`
 }
 
 type userMemoryReviewInput struct {
-	Room    userMemoryRoom         `json:"room"`
-	AsOf    string                 `json:"as_of"`
-	Entries []UserUnderstanding    `json:"existing_understanding,omitempty"`
-	Index   []userMemoryEntryIndex `json:"compact_entry_index,omitempty"`
-	Before  []userMemoryMessage    `json:"earlier_context,omitempty"`
-	New     []userMemoryMessage    `json:"new_messages"`
-	Sources []userMemoryMessage    `json:"source_messages,omitempty"`
+	Room        userMemoryRoom         `json:"room"`
+	AsOf        string                 `json:"as_of"`
+	Entries     []UserUnderstanding    `json:"existing_understanding,omitempty"`
+	Index       []userMemoryEntryIndex `json:"compact_entry_index,omitempty"`
+	Before      []userMemoryMessage    `json:"earlier_context,omitempty"`
+	New         []userMemoryMessage    `json:"new_messages"`
+	Sources     []userMemoryMessage    `json:"source_messages,omitempty"`
+	Corrections []userMemoryCorrection `json:"prior_corrections,omitempty"`
+	IndexPage   *userMemoryIndexPage   `json:"index_page,omitempty"`
+	PageNote    string                 `json:"page_note,omitempty"`
+	SourceNote  string                 `json:"source_note,omitempty"`
+	Excerpt     *memoryReadingPart     `json:"source_excerpt,omitempty"`
 }
 
 // 不依赖正文相似度。把已有理解跨领域交给整理者，原话则在需要检查时按引用读取。
@@ -163,7 +167,7 @@ func (e *Engine) reviewUserMemory(ctx context.Context, room string) (bool, error
 	// 待处理前缀，只有实际成功交付的前缀能推进游标，余下消息仍排在原位置。
 	for {
 		delivered, reviewErr := e.reviewUserMemoryBatch(ctx, room, snap, input)
-		if !errors.Is(reviewErr, ErrContextCapacity) && !errors.Is(reviewErr, model.ErrInputTooLarge) {
+		if !memoryCapacity(reviewErr) {
 			return delivered, reviewErr
 		}
 		if len(input.New) > 1 || len(input.Before) > 0 {
@@ -176,7 +180,7 @@ func (e *Engine) reviewUserMemory(ctx context.Context, room string) (bool, error
 			for _, u := range input.Entries {
 				input.Index = append(input.Index, userMemoryEntryIndex{
 					ID: u.ID, Body: u.Body, Kind: u.Kind, At: u.ObservedAt, Scope: u.TimeScope, ValidUntil: u.ValidUntil,
-					BasedOn: u.BasedOn, CorrectedAt: u.CorrectedAt, Historical: u.Historical, OwnerOnly: u.OwnerOnly,
+					BasedOn: u.BasedOn, CorrectedAt: u.CorrectedAt, Historical: u.Historical, ExpiredByDate: u.ExpiredByDate, OwnerOnly: u.OwnerOnly,
 				})
 			}
 			input.Entries = nil
@@ -218,29 +222,66 @@ func (e *Engine) reviewUserMemoryBatch(ctx context.Context, room string, snap Us
 	// 旧条目列出的依据可以在修订里沿用，不让模型猜一个本轮完全没看到的来源号。
 	entries := understandingIndex(snap.Entries)
 	oldSources := map[string]bool{}
-	for _, entry := range input.Entries {
-		for _, id := range entry.SourceIDs {
-			oldSources[id] = true
+	blocked := map[string]bool{}
+	for _, id := range snap.BlockedSourceIDs {
+		blocked[id] = true
+	}
+	offerSources := func(ids []string) {
+		for _, id := range ids {
+			if !blocked[id] {
+				oldSources[id] = true
+			}
 		}
 	}
-	for _, id := range snap.BlockedSourceIDs {
-		delete(oldSources, id)
+	for _, entry := range input.Entries {
+		offerSources(entry.SourceIDs)
 	}
 
 	ctx = context.WithValue(ctx, modelSceneKey{}, sceneUserMemory)
 	ctx = withUsageCall(ctx, usageCall{purpose: string(sceneUserMemory), room: room})
+	// 原样送达优先。缩到单条消息和最简目录仍超限时，才由同一个整理模型分段读。
+	canPage := len(input.New) == 1 && len(input.Before) == 0 && (len(input.Index) > 0 || len(snap.Entries) == 0)
+	var window userMemoryReviewWindow
 	for {
 		var answer struct {
 			Changes     *[]UserMemoryChange `json:"changes"`
 			Read        []string            `json:"read_source_ids"`
 			ReadEntries []string            `json:"read_entry_ids"`
+			ReadIndex   *int                `json:"read_index_offset"`
+			PageNote    string              `json:"page_note"`
+			ReadRange   *memorySourceRange  `json:"read_source_range"`
 		}
-		reply, err := e.Model.Complete(ctx, []ChatMessage{{Role: "system", Content: userMemoryReviewPrompt}, {Role: "user", Content: asJSON(input), PendingDelivery: true}}, nil, true)
+		reply, err := window.complete(ctx, e.Model, input, snap.Corrections, entries, canPage)
 		if err != nil {
 			return false, err
 		}
 		if err = parseJSON(reply.Content, &answer); err != nil {
 			return false, err
+		}
+		for _, note := range window.corrections {
+			offerSources(note.OriginalSources)
+			offerSources(note.SourceIDs)
+		}
+		if answer.PageNote != "" {
+			window.pageNote = answer.PageNote
+		}
+		if answer.ReadIndex != nil {
+			if !window.paged || *answer.ReadIndex < 0 || *answer.ReadIndex >= len(input.Index) {
+				return false, fmt.Errorf("档案目录没有这个位置 %d", *answer.ReadIndex)
+			}
+			window.offset = *answer.ReadIndex
+		}
+		if r := answer.ReadRange; r != nil {
+			if !known[r.ID] && !oldSources[r.ID] {
+				return false, fmt.Errorf("用户理解整理请求了档案之外的来源 %s", r.ID)
+			}
+			input.Excerpt, err = s.memorySourceExcerpt(ctx, *r)
+			if err != nil {
+				return false, err
+			}
+		}
+		if (answer.ReadIndex != nil || answer.ReadRange != nil) && len(answer.ReadEntries)+len(answer.Read) == 0 {
+			continue
 		}
 		if len(answer.ReadEntries) > 0 {
 			sent := understandingIndex(input.Entries)
@@ -252,11 +293,7 @@ func (e *Engine) reviewUserMemoryBatch(ctx context.Context, room string, snap Us
 				}
 				if _, ok := sent[id]; !ok {
 					input.Entries = append(input.Entries, u)
-					for _, source := range u.SourceIDs {
-						if !slices.Contains(snap.BlockedSourceIDs, source) {
-							oldSources[source] = true
-						}
-					}
+					offerSources(u.SourceIDs)
 					sent[id] = u
 					added = true
 				}
