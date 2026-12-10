@@ -19,7 +19,7 @@ var (
 // 真人是这一份档案的所有者。成员自己整理的经历仍由 memories 保存。
 // SourceIDs 是直接依据，BasedOn 保留推断所依赖的独立判断；两者都能影响可见对象。
 type UserUnderstanding struct {
-	Cues          []string `json:"cues,omitempty"` // 正文中适合再次接起这件事的具体名字。
+	RequestedIn   string   `json:"request_message_id,omitempty"` // 本人最近一次在聊天中明确要求保存这条理解的原话。
 	ID            string   `json:"id"`
 	Body          string   `json:"body,omitempty"`
 	Kind          string   `json:"kind"`
@@ -51,7 +51,6 @@ type UserMemorySnapshot struct {
 }
 
 type UserMemoryChange struct {
-	Cues               []string `json:"cues,omitempty"`
 	LocalID            string   `json:"local_id,omitempty"` // 本批新增条目之间可互相引用，写入前换成真实记录号。
 	Action             string   `json:"action"`
 	ID                 string   `json:"id,omitempty"`
@@ -70,8 +69,8 @@ type UserMemoryChange struct {
 func (s *Store) initUserUnderstanding() error {
 	_, err := s.db.Exec(`
 CREATE TABLE IF NOT EXISTS user_understandings(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS user_memory_epoch(singleton INTEGER PRIMARY KEY CHECK(singleton=1), epoch INTEGER NOT NULL);
-INSERT OR IGNORE INTO user_memory_epoch VALUES(1,0);
+CREATE TABLE IF NOT EXISTS user_memory_epoch(singleton INTEGER PRIMARY KEY CHECK(singleton=1), epoch INTEGER NOT NULL, withdrawals INTEGER NOT NULL DEFAULT 0);
+INSERT OR IGNORE INTO user_memory_epoch(singleton,epoch) VALUES(1,0);
 CREATE TABLE IF NOT EXISTS user_memory_cursors(room_id TEXT PRIMARY KEY REFERENCES conversations(id), through_seq INTEGER NOT NULL, last_reviewed_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS user_memory_blocked_sources(message_id TEXT PRIMARY KEY REFERENCES messages(id));
 CREATE TABLE IF NOT EXISTS user_memory_source_excerpts(message_id TEXT PRIMARY KEY REFERENCES messages(id), body TEXT NOT NULL);
@@ -80,19 +79,22 @@ CREATE VIEW IF NOT EXISTS user_memory_messages AS
  m.reply_to,m.mentions,m.evidence,m.notify,m.created_at
  FROM messages m LEFT JOIN user_memory_source_excerpts e ON e.message_id=m.id;
 CREATE TABLE IF NOT EXISTS user_memory_review_failures(room_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL, failure TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS user_memory_withdrawn_basis(basis TEXT PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS user_memory_corrections(id TEXT PRIMARY KEY, data TEXT NOT NULL);
 `)
 	if err != nil {
 		return err
 	}
-	var hasReviewTime bool
-	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('user_memory_cursors') WHERE name='last_reviewed_at')").Scan(&hasReviewTime); err != nil {
-		return err
-	}
-	if !hasReviewTime {
-		if _, err := s.db.Exec("ALTER TABLE user_memory_cursors ADD COLUMN last_reviewed_at INTEGER NOT NULL DEFAULT 0"); err != nil {
+	// 保留旧库已有游标和档案。withdrawals 单独计数，普通编辑不会清空 SQL 旧回执。
+	for _, col := range []struct{ table, name string }{{"user_memory_cursors", "last_reviewed_at"}, {"user_memory_epoch", "withdrawals"}} {
+		var exists bool
+		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", col.table, col.name).Scan(&exists); err != nil {
 			return err
+		}
+		if !exists {
+			if _, err := s.db.Exec("ALTER TABLE " + col.table + " ADD COLUMN " + col.name + " INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -175,7 +177,8 @@ func visibleUserUnderstandings(ctx context.Context, tx *sql.Tx, memberID string,
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT j.value,m.conversation_id FROM user_understandings u,
 		json_each(u.data,'$.source_ids') j JOIN messages m ON m.id=j.value
-		JOIN participants p ON p.conversation_id=m.conversation_id WHERE p.member_id=?`, memberID)
+		JOIN participants p ON p.conversation_id=m.conversation_id WHERE p.member_id=?
+  AND NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id)`, memberID)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +240,7 @@ func visibleUserUnderstandings(ctx context.Context, tx *sql.Tx, memberID string,
 			if !u.Shared || room != "" {
 				continue
 			}
-			u.SourceIDs, u.BasedOn, u.Reason, u.CorrectedAt = nil, nil, "", ""
+			u.SourceIDs, u.BasedOn, u.Reason, u.CorrectedAt, u.RequestedIn = nil, nil, "", "", ""
 		} else if room != "" && !inRoom[u.ID] {
 			continue
 		}
@@ -361,15 +364,6 @@ func loadUserRevision(ctx context.Context, tx *sql.Tx, id string, revision int) 
 	return u, nil
 }
 
-// 用递归的依赖关系找到受影响的判断。具体领域互相独立时，撤回一个依据
-// 不会误删另一个领域的条目。批量整理中已重新核对的推断可以随同一笔事务写回。
-func dependentUnderstandings(ctx context.Context, tx *sql.Tx, id string) ([]UserUnderstanding, error) {
-	return memoryRows[UserUnderstanding](ctx, tx, `WITH RECURSIVE descendants(id) AS (
-		SELECT ? UNION SELECT u.id FROM descendants d JOIN user_understandings u
-		JOIN json_each(u.data,'$.based_on') b ON b.value=d.id)
-		SELECT u.data FROM descendants d JOIN user_understandings u ON u.id=d.id`, id)
-}
-
 func blockMemorySources(ctx context.Context, tx *sql.Tx, ids []string) error {
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO user_memory_blocked_sources VALUES(?) ON CONFLICT DO NOTHING", id); err != nil {
@@ -414,8 +408,7 @@ func omitForgetQuotes(ctx context.Context, tx *sql.Tx, requests map[string][]str
 	return nil
 }
 
-// 以真正的原始依据标识已撤回的组合。以后增加新证据可以重新考虑；
-// 切换 source_ids 和 based_on 的写法或调换次序，不能洗掉一次遗忘。
+// 撤回推断时留下当时的出处，仅供重读相关材料时找到纠正原因。
 func evidenceLeaves(u UserUnderstanding, index map[string]UserUnderstanding) []string {
 	var leaves []string
 	seen := map[string]bool{}
@@ -440,51 +433,39 @@ func evidenceLeaves(u UserUnderstanding, index map[string]UserUnderstanding) []s
 	return slices.Compact(leaves)
 }
 
-// 本人要求遗忘时，独立的下层观察仍然成立，封存的是这个判断当时使用的证据组合。
-func forgetUnderstandingEvidence(ctx context.Context, tx *sql.Tx, id string, sources, basis []string) error {
-	if err := forgetMemoryCorrectionLinks(ctx, tx, []string{id}); err != nil {
+// 用户或模型移走一条判断时，其他条目的正文与去留由整理者决定。
+// 把直接引用接回原来的出处，详情仍可打开，也不会因删除一个私有依据而扩大阅读范围。
+func removeUnderstanding(ctx context.Context, tx *sql.Tx, id string) error {
+	old, err := loadUserUnderstanding(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // 也可能是只剩纠正记录的旧编号。
+	}
+	if err != nil {
 		return err
 	}
-	if err := blockMemorySources(ctx, tx, sources); err != nil {
+	children, err := memoryRows[UserUnderstanding](ctx, tx, `SELECT data FROM user_understandings
+ WHERE ? IN (SELECT value FROM json_each(data,'$.based_on'))`, id)
+	if err != nil {
 		return err
 	}
-	if len(basis) > 0 {
-		_, err := tx.ExecContext(ctx, `INSERT INTO user_memory_withdrawn_basis VALUES(?) ON CONFLICT DO NOTHING`, asJSON(basis))
-		return err
-	}
-	return nil
-}
-
-func withdrawUnderstanding(ctx context.Context, tx *sql.Tx, u UserUnderstanding, block bool, index map[string]UserUnderstanding) error {
-	if block {
-		var basis []string
-		if len(u.BasedOn) > 0 {
-			basis = evidenceLeaves(u, index)
-		}
-		if err := forgetUnderstandingEvidence(ctx, tx, u.ID, u.SourceIDs, basis); err != nil {
+	for _, child := range children {
+		child.BasedOn = slices.DeleteFunc(child.BasedOn, func(base string) bool { return base == id })
+		child.BasedOn = uniqueMemoryIDs(append(child.BasedOn, old.BasedOn...))
+		child.SourceIDs = uniqueMemoryIDs(append(child.SourceIDs, old.SourceIDs...))
+		child.OwnerOnly = child.OwnerOnly || old.OwnerOnly
+		child.Revision++
+		if err := saveUnderstanding(ctx, tx, child); err != nil {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM user_understandings WHERE id=?", u.ID)
+	_, err = tx.ExecContext(ctx, "DELETE FROM user_understandings WHERE id=?", id)
 	return err
 }
 
-func forgetUnderstandingTree(ctx context.Context, tx *sql.Tx, id string) error {
-	affected, err := dependentUnderstandings(ctx, tx, id)
-	if err != nil {
-		return err
-	}
-	entries, err := loadUnderstandings(ctx, tx)
-	if err != nil {
-		return err
-	}
-	index := understandingIndex(entries)
-	for _, item := range affected {
-		if err := withdrawUnderstanding(ctx, tx, item, true, index); err != nil {
-			return err
-		}
-	}
-	return nil
+// 只在撤回读取权时更新 SQL 回执的标记。普通增补或订正不会让旧查询作废。
+func markMemoryWithdrawal(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "UPDATE user_memory_epoch SET withdrawals=withdrawals+1 WHERE singleton=1")
+	return err
 }
 
 func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision int, body string, shared bool, timing ...UserUnderstandingTiming) error {
@@ -518,19 +499,18 @@ func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision i
 		u.Reason = "本人修正时间范围"
 		if bodyChanged {
 			u.Body, u.Reason = body, "本人修正历史记述"
-			u.Cues = understandingCues(body, u.Cues)
 			if !u.Historical {
-				// 本人改写当前事实仍走原有的纠正流程，防止旧依据重新覆盖本人告知。
-				if err := forgetUnderstandingTree(ctx, tx, id); err != nil {
-					return err
-				}
-				u.Kind, u.Reason = "stated", "本人修正"
-				u.SourceIDs, u.BasedOn, u.ObservedAt = nil, nil, u.CorrectedAt
+				u.Kind, u.Reason, u.ObservedAt = "stated", "本人修正", u.CorrectedAt
 			}
 		}
 		u.OwnerOnly = true
 		u.TimeScope, u.ValidUntil = when.TimeScope, when.ValidUntil
 		u = userUnderstandingAt(u, time.Now())
+	}
+	if u.Shared && !shared {
+		if err := markMemoryWithdrawal(ctx, tx); err != nil {
+			return err
+		}
 	}
 	u.Revision++
 	u.Shared = shared
@@ -549,21 +529,16 @@ func (s *Store) ForgetUserUnderstanding(ctx context.Context, id string, revision
 	if _, err := loadUserRevision(ctx, tx, id, revision); err != nil {
 		return err
 	}
-	if err := forgetUnderstandingTree(ctx, tx, id); err != nil {
+	if err := forgetMemoryCorrectionLinks(ctx, tx, []string{id}); err != nil {
+		return err
+	}
+	if err := markMemoryWithdrawal(ctx, tx); err != nil {
+		return err
+	}
+	if err := removeUnderstanding(ctx, tx, id); err != nil {
 		return err
 	}
 	return commitUnderstanding(ctx, tx)
-}
-
-func understandingCues(body string, cues []string) []string {
-	var kept []string
-	for _, cue := range cues {
-		cue = strings.TrimSpace(cue)
-		if cue != "" && strings.Contains(body, cue) && !slices.Contains(kept, cue) {
-			kept = append(kept, cue)
-		}
-	}
-	return kept
 }
 
 func updateEvidence(old, supplied []string, replace bool) (ids []string, removed bool) {
@@ -577,9 +552,8 @@ func updateEvidence(old, supplied []string, replace bool) (ids []string, removed
 	return uniqueMemoryIDs(append(slices.Clone(old), supplied...)), false
 }
 
-// 普通整理只写模型交回的差异。补充证据沿用原判断；明确换依据、改结论
-// 或改变适用范围时，相关推断与分享仍按原有修订流程重新计算。
-func (c UserMemoryChange) applyTo(old UserUnderstanding) (UserUnderstanding, bool) {
+// 只写模型交回的差异。补证沿用原判断；改变这一条的正文或范围时，原来的分享只适用于旧内容。
+func (c UserMemoryChange) applyTo(old UserUnderstanding) UserUnderstanding {
 	u := userUnderstandingAt(old, time.Now())
 	u.ID, u.Revision = c.ID, old.Revision+1
 	replace := c.Action == "upsert" && c.ReplaceEvidence
@@ -592,7 +566,7 @@ func (c UserMemoryChange) applyTo(old UserUnderstanding) (UserUnderstanding, boo
 	if c.Action == "archive" {
 		u.Historical, u.Shared, u.Reason = true, false, c.Reason
 		u.ExpiredByDate = false
-		return u, false
+		return u
 	}
 	if c.Body != "" {
 		u.Body = strings.TrimSpace(c.Body)
@@ -609,21 +583,19 @@ func (c UserMemoryChange) applyTo(old UserUnderstanding) (UserUnderstanding, boo
 			u = userUnderstandingAt(u, time.Now())
 		}
 	}
-	if c.Cues != nil {
-		u.Cues = c.Cues
+	if u.RequestedIn != "" && !slices.Contains(u.SourceIDs, u.RequestedIn) {
+		u.RequestedIn = ""
 	}
-	u.Cues = understandingCues(u.Body, u.Cues)
 	same := old.ID != "" && !removedSources && !removedBases && u.Body == old.Body && u.Kind == old.Kind &&
 		u.ValidUntil == old.ValidUntil && u.TimeScope == old.TimeScope
 	u.Shared = old.Shared && same
 	if c.Reason != "" || !same {
 		u.Reason = c.Reason
 	}
-	return u, same
+	return u
 }
 
-// ApplyUserMemory 在网络请求以外取得快照，在一个短事务里校验整份档案的
-// 版本及本房间游标。其他房间或真人在推理期间有修改时，旧结果不能覆盖它。
+// 模型交回改动时，同时校验档案和房间进度。没有改动时，只需推进自己房间的游标。
 func (s *Store) ApplyUserMemory(ctx context.Context, room string, snapshot UserMemorySnapshot, through int64, changes []UserMemoryChange) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -634,7 +606,7 @@ func (s *Store) ApplyUserMemory(ctx context.Context, room string, snapshot UserM
 	if err != nil {
 		return err
 	}
-	if epoch != snapshot.Epoch || cursor != snapshot.Cursor {
+	if cursor != snapshot.Cursor || (len(changes) > 0 && epoch != snapshot.Epoch) {
 		return ErrUserMemoryConflict
 	}
 	var reached bool
@@ -658,71 +630,17 @@ func (s *Store) ApplyUserMemory(ctx context.Context, room string, snapshot UserM
 	return tx.Commit()
 }
 
-// 升级后开始整理的旧私聊可能比用户昨天亲自纠正的档案早好几个月。新旧依据
-// 按人实际说话的时刻比较，后台任务启动更晚不足以推翻那次明确告知。
-func hasEvidenceAfter(ctx context.Context, tx *sql.Tx, c UserMemoryChange, index map[string]UserUnderstanding, old UserUnderstanding) (bool, error) {
-	cutoff, err := time.Parse(time.RFC3339, firstValue(old.ObservedAt, old.CorrectedAt))
-	if err != nil {
-		return false, err
-	}
-	if edited, err := time.Parse(time.RFC3339, old.CorrectedAt); err == nil && edited.After(cutoff) {
-		cutoff = edited
-	}
-	for _, id := range c.BasedOn {
-		base := index[id]
-		for _, stamp := range []string{base.ObservedAt, base.CorrectedAt} {
-			if at, err := time.Parse(time.RFC3339, stamp); err == nil && at.After(cutoff) {
-				return true, nil
-			}
-		}
-	}
-	sources := c.SourceIDs
-	if c.Action == "forget" && c.ForgetRequestID != "" {
-		sources = append(slices.Clone(sources), c.ForgetRequestID)
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT m.created_at FROM json_each(?) j JOIN messages m ON m.id=j.value WHERE m.author_id='user'`, asJSON(sources))
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return false, err
-		}
-		if at, e := time.Parse(time.RFC3339, value); e == nil && at.After(cutoff) {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
-}
-
 func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, changes []UserMemoryChange) error {
 	entries, err := loadUnderstandings(ctx, tx)
 	if err != nil {
 		return err
 	}
 	index := understandingIndex(entries)
-	fresh := make([]UserMemoryChange, 0, len(changes))
-	for _, c := range changes {
-		old := index[c.ID]
-		if old.OwnerOnly && (old.ObservedAt != "" || old.CorrectedAt != "") {
-			newer, err := hasEvidenceAfter(ctx, tx, c, index, old)
-			if err != nil {
-				return err
-			}
-			if !newer {
-				continue
-			}
-		}
-		fresh = append(fresh, c)
-	}
-	changes = fresh
 	// 先确认目标并分配新编号。同批条目可以前后互引，旧判断也可以在
 	// 原依据失效的同一批，用模型明确选定的新依据重新建立。
 	localIDs := map[string]string{}
 	touched := map[string]bool{}
-	forgottenCorrections := map[string]storedMemoryCorrection{}
+
 	for i, c := range changes {
 		if c.Action == "upsert" && c.ID == "" {
 			changes[i].ID = newID("understanding")
@@ -739,16 +657,8 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 		}
 		_, exists := index[c.ID]
 		if !exists && c.Action == "forget" {
-			// 旧判断已退出档案，用户也可以指名遗忘它的纠正记录。
-			rows, err := memoryRows[storedMemoryCorrection](ctx, tx, "SELECT data FROM user_memory_corrections WHERE id=?", c.ID)
-			if err != nil {
-				return err
-			}
-			if len(rows) != 0 {
-				forgottenCorrections[c.ID] = rows[0]
-				exists = true
-			}
-		}
+			continue
+		} // 当场已遗忘，或仅剩后台纠正记录。
 		if !exists || touched[c.ID] {
 			return fmt.Errorf("%w：找不到或重复修改同一条目 %s", ErrInvalidUserUnderstanding, c.ID)
 		}
@@ -756,7 +666,8 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 	}
 
 	writes := map[string]UserUnderstanding{}
-	affected := map[string]bool{} // 只有明确遗忘才封存旧证据。
+	var removals []string
+	withdrew := false
 	requestQuotes := map[string][]string{}
 	// 纠正和撤回同批提交。先登记纠正，让同批明确遗忘其依据也能清走记录，无关先后顺序。
 	for _, c := range changes {
@@ -776,20 +687,18 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 					c.BasedOn[j] = realID
 				}
 			}
-			u, same := c.applyTo(old)
+			u := c.applyTo(old)
 			if c.Action == "upsert" {
 				if err := validateUnderstanding(u.Body, UserUnderstandingTiming{u.TimeScope, u.ValidUntil}); err != nil {
 					return err
 				}
-				if u.Kind != "stated" && u.Kind != "inferred" || len(u.SourceIDs)+len(u.BasedOn) == 0 {
+				if u.Kind != "stated" && u.Kind != "inferred" || (len(u.SourceIDs)+len(u.BasedOn) == 0 && !u.OwnerOnly) {
 					return fmt.Errorf("%w：条目需有依据并区分自述与推测", ErrInvalidUserUnderstanding)
 				}
 			}
 			writes[c.ID] = u
-			if old.ID == "" || same {
-				continue
-			}
 		case "forget":
+			withdrew = true
 			if c.ForgetRequestID != "" {
 				requestQuotes[c.ForgetRequestID] = append(requestQuotes[c.ForgetRequestID], c.ForgetRequestQuote)
 			}
@@ -805,58 +714,28 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			if c.ID == "" {
 				continue
 			}
-			if note, ok := forgottenCorrections[c.ID]; ok {
-				var basis []string
-				if len(note.BasedOn) > 0 {
-					basis = note.Evidence
-				}
-				if err := forgetUnderstandingEvidence(ctx, tx, note.ID, note.OriginalSources, basis); err != nil {
-					return err
-				}
-				continue
+			if err := forgetMemoryCorrectionLinks(ctx, tx, []string{c.ID}); err != nil {
+				return err
 			}
+			removals = append(removals, c.ID)
 		case "retire":
+			removals = append(removals, c.ID)
 		default:
 			return fmt.Errorf("%w：未知更新方式 %q", ErrInvalidUserUnderstanding, c.Action)
-		}
-		children, err := dependentUnderstandings(ctx, tx, c.ID)
-		if err != nil {
-			return err
-		}
-		for _, child := range children {
-			affected[child.ID] = affected[child.ID] || c.Action == "forget"
 		}
 	}
 	if err := omitForgetQuotes(ctx, tx, requestQuotes); err != nil {
 		return err
 	}
 	next := understandingIndex(entries)
-	for id, block := range affected {
-		if err := withdrawUnderstanding(ctx, tx, index[id], block, index); err != nil {
-			return err
-		}
-		delete(next, id)
-	}
-	for _, c := range changes {
-		u, writing := writes[c.ID]
-		if !writing {
-			continue
-		}
-		if forgotten, reconsidered := affected[c.ID]; reconsidered {
-			if forgotten {
-				return fmt.Errorf("%w：遗忘同一事件时不能重写它的衍生条目", ErrInvalidUserUnderstanding)
-			}
-			// 间接依据被换过时，重新写回的推断也只能采用本次理由。
-			u.Shared, u.Reason = false, c.Reason
-		}
-		next[c.ID] = u
+	for id, u := range writes {
+		next[id] = u
 	}
 
 	// 直接来源必须真实存在，绝不把后台整理时间充当本人确认时间。间接判断
-	// 沿着已有依据计算时间，并检查每个依据仍存在、没有循环或重用遗忘的组合。
+	// 沿着已有依据计算时间，并检查引用的依据存在且没有成环。
 	resolving := map[string]bool{}
 	resolved := map[string]bool{}
-	suppressed := map[string]bool{}
 	var resolve func(string) (string, error)
 	resolve = func(id string) (string, error) {
 		u, ok := next[id]
@@ -873,9 +752,6 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			if _, err := resolve(base); err != nil {
 				return "", err
 			}
-			if suppressed[base] {
-				suppressed[id] = true
-			}
 		}
 		delete(resolving, id)
 		resolved[id] = true
@@ -883,11 +759,14 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			return u.ObservedAt, nil
 		}
 		var observed time.Time
-		statedEvidence := u.Historical && u.OwnerOnly && u.ObservedAt != ""
+		statedEvidence := u.OwnerOnly && u.ObservedAt != ""
 		observe := func(stamp string) {
 			if at, e := time.Parse(time.RFC3339, stamp); e == nil && at.After(observed) {
 				observed = at
 			}
+		}
+		if u.OwnerOnly {
+			observe(u.ObservedAt)
 		}
 		for _, source := range u.SourceIDs {
 			var author, stamp string
@@ -916,15 +795,6 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 		if u.Kind == "stated" && !statedEvidence {
 			return "", fmt.Errorf("%w：自述需要真人明确提供的依据", ErrInvalidUserUnderstanding)
 		}
-		// 这项旧推断被真人要求遗忘后，原先独立的下层证据可能都还有效。
-		// 只丢弃用同一组合重新推出来的结论，让同批的其他新理解和游标正常提交。
-		var withdrawn bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM user_memory_withdrawn_basis WHERE basis=?)", asJSON(evidenceLeaves(u, next))).Scan(&withdrawn); err != nil {
-			return "", err
-		}
-		if withdrawn {
-			suppressed[id] = true
-		}
 		if !u.Historical && !observed.IsZero() {
 			u.ObservedAt = observed.UTC().Format(time.RFC3339Nano)
 		}
@@ -938,12 +808,18 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 		if _, err := resolve(c.ID); err != nil {
 			return err
 		}
-		if suppressed[c.ID] {
-			continue
-		}
 		if err := saveUnderstanding(ctx, tx, next[c.ID]); err != nil {
 			return err
 		}
+	}
+	// 所有改写先按模型给出的最终关系落地。再移走它指名的条目；独立判断不级联删除。
+	for _, id := range removals {
+		if err := removeUnderstanding(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if withdrew {
+		return markMemoryWithdrawal(ctx, tx)
 	}
 	return nil
 }

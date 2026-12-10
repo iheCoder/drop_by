@@ -36,12 +36,6 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		definition(personalFocusTool, "写下你最近对哪类事感兴趣，尤其在意其中哪一点。根据自己的经历，只留眼下仍想留意的方向。临时要办的事留在待办里，做过的事留在行动记录里。", map[string]any{
 			"body": textField("更新后保留的全部近期关注。没写进来的旧关注会被删掉。全部放下时传空字符串 \"\"。"),
 		}, "body"),
-		definition(readUserContextTool, "按原词或时间浏览你对真人已有的了解。按事情的大意找记忆或联查聊天原话可用 recall。", map[string]any{
-			"query":           textField("可选，按正文或时间描述中的原词查找"),
-			"include_history": map[string]any{"type": "boolean", "description": "也列出已经结束或失效的旧情况，默认仅查看仍适用或需要确认的内容"},
-			"offset":          map[string]any{"type": "integer", "minimum": 0},
-			"limit":           map[string]any{"type": "integer", "minimum": 1, "description": "每页条数，省略为 12"},
-		}),
 		definition("read_domain_profile", "按 self.domain_names 中的名称读取本人的领域画像全文和版本。", map[string]any{"domain": textField("要读取的领域名称")}, "domain"),
 		definition("organize_context", "更新给下次的工作窗口。按你的特质和眼下关注重新挑选，换题时把无关旧事留在历史。新便笺和所选原话替换旧窗口，同批新结果照常交付。", map[string]any{
 			"note":              textField("写给接下来的自己，留下会影响后续的个人判断、有效约定或未完线索。已完结且无关的事项直接省略，可为空。"),
@@ -51,12 +45,14 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		definition("send_message", "发送消息后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{"conversation_id": textField("目的聊天 ID，普通聊天省略则发在当前聊天"), "message": textField("自己的消息"), "reply_to": textField("可选的目的聊天消息 ID"), "evidence": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选成果 tool_run ID"}, "notify": map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"}}, "message"),
 		definition("read_tool_result", "查找或读取本人可访问的工具记录。省略 id 可按 query 检索或浏览索引，提供 id 按需读取正文。", map[string]any{"id": textField("真实 tool_run ID"), "offset": map[string]any{"type": "integer", "minimum": 0}}, "id"),
 		recallDefinition(),
-		definition("remember", "保存个人经历或想法。更新用原 id 和 revision；body 为空时删除。", map[string]any{
+		definition("remember", "按自己的视角保存个人经历。真人明确托你记住或订正某件事，用 scope=user 当场写入「关于我」。只写这次托付的部分，同一条消息里顺带聊起的事和旧聊天留给后台。更新带 id 和 revision，正文为空时删除指定条目。", map[string]any{
 			"id": textField("更新已有笔记的 ID；新建省略"), "revision": map[string]any{"type": "integer", "minimum": 0, "description": "更新/删除时填写读到的 revision；发生冲突先重新读取"},
-			"scope":       map[string]any{"type": "string", "enum": []string{"conversation", "member"}, "description": "新建默认 conversation，更新默认沿用；member 属于本人，conversation 标明来源场景"},
-			"body":        textField("以自己的视角记下经历、想法或以后想怎么做"),
+			"scope":       map[string]any{"type": "string", "enum": []string{"conversation", "member", "user"}, "description": "个人经历新建默认 conversation，更新沿用原范围，member 可跨聊天使用。新建或修改「关于我」填 user"},
+			"body":        textField("要记下的完整内容"),
 			"subject_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关人的真实 ID，不限当前聊天成员"},
-			"source_ids":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关消息或行动 ID；可引用失败和旧笔记，来源状态如实保留；省略时绑定本次触发"},
+			"source_ids":  map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "个人经历可引用消息或行动。关于我以首个 ID 指向真人要求保存的消息，可附其他聊天依据。省略用本次触发消息"},
+			"time_scope":  textField("关于我：本人所说的适用时间，省略沿用"),
+			"valid_until": textField("关于我：能从发言时间确定的截止时刻（RFC3339），空字符串清除"),
 		}, "body"),
 		definition("read_work", "查看当前聊天的实际工作状态与结果。提供 id 读完整工作；省略 id 列出未完工作，可按 member_id 筛选、offset 翻页。可用 conversation_id 选择本人参与的其他聊天。", map[string]any{"id": textField("实际工作ID"), "member_id": textField("可选，浏览某位成员的未完工作"), "offset": map[string]any{"type": "integer", "minimum": 0}}),
 		// 本地成果创作是基本能力，旧成员不必重新配置工具才能生成网页。
@@ -160,7 +156,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 			allowed = true
 		}
 	}
-	if !allowed {
+	if !allowed && call.Function.Name != readUserContextTool {
 		return "", fmt.Errorf("当前成员没有该工具权限：%s", call.Function.Name)
 	}
 	if !json.Valid([]byte(call.Function.Arguments)) {
@@ -181,12 +177,14 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	if call.ID != "" {
 		runID = fmt.Sprintf("tool_%x", sha256.Sum256([]byte(w.ID+"\x00"+m.ID+"\x00"+call.ID)))
 	}
+	argsObject, _ := canonical.(map[string]any)
+	userWrite := call.Function.Name == "remember" && argsObject["scope"] == "user"
 	resuming := false
 	var oldStatus, oldResult string
 	readErr := t.Store.db.QueryRow("SELECT status,result FROM tool_runs WHERE id=?", runID).Scan(&oldStatus, &oldResult)
 	if readErr == nil {
 		if oldStatus == "running" {
-			if !readOnlyTool(call.Function.Name) && call.Function.Name != "send_message" && call.Function.Name != reactionTool && call.Function.Name != "ask_question" && call.Function.Name != personalFocusTool {
+			if !readOnlyTool(call.Function.Name) && call.Function.Name != "send_message" && call.Function.Name != reactionTool && call.Function.Name != "ask_question" && call.Function.Name != personalFocusTool && !userWrite {
 				noteBlockedTool(ctx, call.Function.Name, call.Function.Arguments, "结果不明，没有重放")
 				return "", errUncertainTool
 			}
@@ -199,6 +197,10 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
 		return "", readErr
 	}
+	// 旧版本已经执行成功的读取仍复用原始回执。新行动只公开 recall。
+	if !allowed {
+		return "", fmt.Errorf("请用 recall 查阅用户记忆")
+	}
 	run := ToolRun{ID: runID, WorkID: w.ID, ConversationID: c.ID, MemberID: m.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: now()}
 	if !resuming {
 		if err := t.Store.RecordTool(run); err != nil {
@@ -206,19 +208,22 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		}
 	}
 	if t.Activity != nil && call.Function.Name != reactionTool {
-		labels := map[string]string{readUserContextTool: "正在回想对你的了解", personalFocusTool: "正在更新近期关注", "organize_context": "正在整理思路", "search": "正在搜索网页", "read_page": "正在阅读网页", "save_artifact": "正在保存成果", "remember": "正在整理经历", "schedule_exploration": "正在安排后续探索", "schedule_followup": "正在记下之后想继续的事", "set_wakeup_rhythm": "正在调整自己的活动节律", "cancel_work": "正在取消已不需要的安排", "ask_question": "正在提出一个问题", "send_message": "正在发送消息", "read_conversation": "正在看聊天近况", "send_private": "正在准备私聊", "recall": "正在回顾", "read_tool_result": "正在核对已有材料", "read_work": "正在查看实际进展", "delegate_work": "正在和同伴分工", "close_responsibility": "正在整理已完成的分工"}
+		labels := map[string]string{personalFocusTool: "正在更新近期关注", "organize_context": "正在整理思路", "search": "正在搜索网页", "read_page": "正在阅读网页", "save_artifact": "正在保存成果", "remember": "正在整理记忆", "schedule_exploration": "正在安排后续探索", "schedule_followup": "正在记下之后想继续的事", "set_wakeup_rhythm": "正在调整自己的活动节律", "cancel_work": "正在取消已不需要的安排", "ask_question": "正在提出一个问题", "send_message": "正在发送消息", "read_conversation": "正在看聊天近况", "send_private": "正在准备私聊", "recall": "正在回顾", "read_tool_result": "正在核对已有材料", "read_work": "正在查看实际进展", "delegate_work": "正在和同伴分工", "close_responsibility": "正在整理已完成的分工"}
 		t.Activity(c.ID, m.ID, labels[call.Function.Name])
 	}
 	toolStep := beginTool(ctx, run.ID, call.Function.Name, call.Function.Arguments, resuming)
 	var result any
 	var err error
-	// 表情和当前状态会把变更与成功回执一起提交。其余工具在执行后保存回执。
+	// 当场写「关于我」、表情和当前状态会把变更与成功回执一起提交，方便恢复被打断的行动。
 	receiptSaved := false
-	switch call.Function.Name {
-	case reactionTool:
+	switch {
+	case userWrite:
+		result, err = t.Store.rememberUserRequest(ctx, c, m.ID, w.SourceID, call.Function.Arguments, runID)
+		receiptSaved = err == nil
+	case call.Function.Name == reactionTool:
 		result, err = t.reactToMessage(ctx, c, m, call, run.ID)
 		receiptSaved = err == nil
-	case personalFocusTool:
+	case call.Function.Name == personalFocusTool:
 		result, err = t.Store.setPersonalFocus(ctx, c, m.ID, call.Function.Arguments, runID)
 		receiptSaved = err == nil
 	default:
@@ -300,7 +305,6 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 		Timezone       string       `json:"timezone"`
 		SetWindows     []wakeWindow `json:"set_windows"`
 		RemoveWindows  []wakeWindow `json:"remove_windows"`
-		IncludeHistory bool         `json:"include_history"`
 	}
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return nil, fmt.Errorf("工具参数格式不正确")
@@ -331,8 +335,6 @@ func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work,
 	switch call.Function.Name {
 	case "apply_instruction":
 		return t.applyInstruction(ctx, c, m, w, call)
-	case readUserContextTool:
-		return t.readUserContext(ctx, m.ID, args.Query, args.IncludeHistory, args.Offset, args.Limit)
 	case "read_domain_profile":
 		member, err := t.Store.Member(m.ID)
 		if err != nil {

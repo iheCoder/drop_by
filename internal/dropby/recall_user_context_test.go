@@ -94,7 +94,7 @@ func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 }
 
 // 实际走成员的行动循环。一次读取可以同时拿到用户了解与普通聊天；SQL 可以
-// 只返回一个聚合字符串。打开旧窗口时要撤出已修正或遗忘的值，工具原始快照仍保留。
+// 只返回一个聚合字符串。打开旧窗口时普通修正保留快照，遗忘则撤出旧值，工具原始快照仍保留。
 func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 	s, room, actor := fixture(t)
 	ctx := t.Context()
@@ -129,8 +129,8 @@ func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 				t.Fatal("正常读取缺少当前档案或原话")
 			}
 		case 3:
-			if strings.Contains(input.String(), "旧的档案正文") || strings.Contains(input.String(), "新的档案正文") || !strings.Contains(input.String(), live.Body) || !strings.Contains(input.String(), m.Body) || !strings.Contains(input.String(), userUnderstandingChanged) {
-				t.Fatal("旧档案仍进入模型、新修正被自动注入，或其他命中被误删")
+			if !strings.Contains(input.String(), "旧的档案正文") || strings.Contains(input.String(), "新的档案正文") || !strings.Contains(input.String(), live.Body) || !strings.Contains(input.String(), m.Body) || strings.Contains(input.String(), userUnderstandingChanged) {
+				t.Fatal("普通订正应保留旧结果，新的正文须主动查阅")
 			}
 			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"sql": "SELECT body FROM user_context WHERE body LIKE '%新的%'", "full": true})}}, nil
 		case 4:
@@ -165,6 +165,40 @@ func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 	var preserved int
 	if err = s.db.QueryRow("SELECT count(*) FROM tool_runs WHERE name='recall' AND instr(result,?)>0", old.Body).Scan(&preserved); err != nil || preserved < 3 {
 		t.Fatal("历史原始结果丢失", err, preserved)
+	}
+}
+
+// 一次查上海的 SQL 已经进入成员窗口。编辑咖啡偏好不能作废那次读取；
+// 本人撤回地点的分享后，同一份旧回执才需要成员重查。
+func TestRecallUserContextSQLSurvivesUnrelatedEdits(t *testing.T) {
+	s, room, member := fixture(t)
+	ctx := t.Context()
+	place, err := s.AddUserUnderstanding(ctx, "最近住在上海", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := addWork(t, s, room, member, "chat")
+	call := toolCall("recall", map[string]any{"sql": "SELECT body FROM user_context WHERE instr(body,'上海') > 0"})
+	raw, err := NewEngine(s, nil, testConfig()).Tools.Execute(ctx, room, member, w, call)
+	if err != nil || !strings.Contains(raw, place.Body) {
+		t.Fatal(raw, err)
+	}
+	messages := []ChatMessage{{Role: "assistant", ToolCalls: []ToolCall{call}}, {Role: "tool", ToolCallID: call.ID, Content: raw}}
+	coffee, err := s.AddUserUnderstanding(ctx, "喝浅烘咖啡", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditUserUnderstanding(ctx, coffee.ID, coffee.Revision, "最近会在家手冲", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.refreshUserContextReadings(ctx, member.ID, messages); err != nil || messages[1].Content != raw {
+		t.Fatal("无关编辑改变了原始结果", err, messages[1].Content)
+	}
+	if err := s.EditUserUnderstanding(ctx, place.ID, place.Revision, place.Body, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.refreshUserContextReadings(ctx, member.ID, messages); err != nil || strings.Contains(messages[1].Content, place.Body) || !strings.Contains(messages[1].Content, userUnderstandingChanged) {
+		t.Fatal("撤回分享后仍交付原结果", err, messages[1].Content)
 	}
 }
 

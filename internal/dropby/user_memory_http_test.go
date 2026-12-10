@@ -155,7 +155,7 @@ func TestUserUnderstandingPersonalCenter(t *testing.T) {
 	}
 	items = list()
 	idx := slices.IndexFunc(items, func(item UserUnderstanding) bool { return item.ID == entry.ID })
-	if idx < 0 || items[idx].Body != "现在最常用水彩" || len(items[idx].SourceIDs) > 0 || items[idx].ObservedAt == "" {
+	if idx < 0 || items[idx].Body != "现在最常用水彩" || !slices.Contains(items[idx].SourceIDs, source.ID) || items[idx].ObservedAt == "" {
 		t.Fatalf("用户纠正未生效：%+v", items)
 	}
 	resp = preferenceRequest(handler, http.MethodDelete, url, map[string]any{"revision": items[idx].Revision})
@@ -182,7 +182,7 @@ func TestUserUnderstandingEditingHistoryKeepsEventAndSources(t *testing.T) {
 			m := memoryStoreMessage(t, s, room, "我在北京学版画", "2020-04-01T00:00:00Z")
 			end := "2020-06-01T00:00:00Z"
 			add := UserMemoryChange{Action: "upsert", Kind: "stated", Body: original, SourceIDs: []string{m.ID},
-				TimeScope: new("春季"), Cues: []string{"北景", "版画"}}
+				TimeScope: new("春季")}
 			if scenario == "截止已过" {
 				add.ValidUntil = &end
 			}
@@ -209,7 +209,7 @@ func TestUserUnderstandingEditingHistoryKeepsEventAndSources(t *testing.T) {
 			}
 			fixed := memoryStoreRead(t, s, "", now())[corrected]
 			if !fixed.Historical || fixed.ObservedAt != item.ObservedAt || fixed.CorrectedAt == "" ||
-				!slices.Equal(fixed.SourceIDs, amended.SourceIDs) || !slices.Equal(fixed.Cues, []string{"版画"}) || fixed.ValidUntil != item.ValidUntil {
+				!slices.Equal(fixed.SourceIDs, amended.SourceIDs) || fixed.ValidUntil != item.ValidUntil {
 				t.Fatalf("订正历史丢失了时间、出处或仍有效的线索：%+v", fixed)
 			}
 			// 修订历史上的具体日期即便移除旧截止时刻，也不能重新开启旧行程。
@@ -223,11 +223,11 @@ func TestUserUnderstandingEditingHistoryKeepsEventAndSources(t *testing.T) {
 			// 聊天发生在旧事之后、本人本次纠正之前。后台刚补整理它，
 			// 不能覆盖这次编辑。后来本人真的重返北京，可以独立建立新近况。
 			backfill := memoryStoreMessage(t, s, room, "当时也是一个春天。", "2021-02-01T00:00:00Z")
-			memoryStoreApply(t, s, backfill, UserMemoryChange{Action: "upsert", ID: item.ID, Body: original, SourceIDs: []string{backfill.ID}})
+			memoryStoreApply(t, s, backfill, UserMemoryChange{Action: "upsert", ID: item.ID, SourceIDs: []string{backfill.ID}})
 			current := memoryStoreMessage(t, s, room, "我现在又回北京学版画了。", now())
 			memoryStoreApply(t, s, current, UserMemoryChange{Action: "upsert", Kind: "stated", Body: current.Body, SourceIDs: []string{current.ID}})
 			all := memoryStoreRead(t, s, "", now())
-			if len(all) != 2 || !all[corrected].Historical || all[corrected].Revision != timed.Revision || all[current.Body].Historical {
+			if len(all) != 2 || !all[corrected].Historical || all[corrected].Revision != timed.Revision+1 || all[current.Body].Historical {
 				t.Fatalf("旧事和新近况混淆：%+v", all)
 			}
 			rows, err := s.recallUnderstandingRows(t.Context(), actor.ID, recallRequest{})

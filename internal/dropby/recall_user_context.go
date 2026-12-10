@@ -65,7 +65,7 @@ func (s *Store) openRecallUnderstanding(ctx context.Context, member string, r re
 	messages := []Message{}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+chatMessageColumns+` FROM json_each(?) j
 		JOIN user_memory_messages m ON m.id=j.value JOIN participants p ON p.conversation_id=m.conversation_id AND p.member_id=?
-		LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY j.key`, asJSON(u.SourceIDs), member)
+		LEFT JOIN message_questions q ON q.message_id=m.id WHERE NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id) ORDER BY j.key`, asJSON(u.SourceIDs), member)
 	if err != nil {
 		return nil, err
 	}
@@ -82,10 +82,18 @@ func (s *Store) openRecallUnderstanding(ctx context.Context, member string, r re
 }
 
 // SQL 可以把多条判断拼为任意文本，投影以后无法逐条撤回。只有确实读过
-// user_context 的 SQL 才附当前可见视图的签名；权限、时效和修正均反映在签名中。
-func recallContextSnapshot(entries []UserUnderstanding) string {
-	hash := sha256.Sum256([]byte(asJSON(entries)))
-	return hex.EncodeToString(hash[:])
+// user_context 的 SQL 才附撤回标记。编辑正文、补证和到期都不追改已经读过的结果。
+func recallContextSnapshot(ctx context.Context, db userMemoryRowReader, member string) (string, error) {
+	// SQL 能任意聚合，无法从结果倒推出它读了哪些条目。仅跟踪用户撤回和成员的来源房间。
+	var scope string
+	err := db.QueryRowContext(ctx, `SELECT withdrawals || '/' || COALESCE((
+ SELECT group_concat(conversation_id) FROM (SELECT conversation_id FROM participants WHERE member_id=? ORDER BY conversation_id)
+ ),'') FROM user_memory_epoch WHERE singleton=1`, member).Scan(&scope)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.Sum256([]byte(scope))
+	return hex.EncodeToString(hash[:]), nil
 }
 
 func createRecallContextTable(ctx context.Context, tx *sql.Tx, member string, history bool) (string, error) {
@@ -103,7 +111,10 @@ func createRecallContextTable(ctx context.Context, tx *sql.Tx, member string, hi
 		value->>'time_scope' time_scope, value->>'valid_until' valid_until, coalesce(value->>'historical',0) historical,
 		value->>'revision' revision, value->>'reason' reason, value->>'source_ids' source_ids, value->>'based_on' based_on
 		FROM json_each(?) WHERE ? OR NOT coalesce(value->>'historical',0)`, asJSON(all), history)
-	return recallContextSnapshot(all), err
+	if err != nil {
+		return "", err
+	}
+	return recallContextSnapshot(ctx, tx, member)
 }
 
 const userUnderstandingChanged = "原先读到的部分内容已有变化，已移出这次旧结果。需要了解现状时可重新查看。"
@@ -117,13 +128,11 @@ func recallUnderstandingExcerpt(u UserUnderstanding, body string, budget int) Us
 func staleRecallUnderstanding(old UserUnderstanding, current map[string]UserUnderstanding) bool {
 	live, ok := current[old.ID]
 	// 已截成正文预览的条目没有暴露出处。含出处的完整读取还要核对当前的来源权限。
-	return !ok || live.Revision != old.Revision || live.Historical != old.Historical ||
-		(len(old.SourceIDs) != 0 && !slices.Equal(old.SourceIDs, live.SourceIDs)) ||
-		(len(old.BasedOn) != 0 && !slices.Equal(old.BasedOn, live.BasedOn))
+	return !ok || slices.ContainsFunc(old.SourceIDs, func(id string) bool { return !slices.Contains(live.SourceIDs, id) }) ||
+		slices.ContainsFunc(old.BasedOn, func(id string) bool { return !slices.Contains(live.BasedOn, id) })
 }
 
-// 任意 SQL 聚合不能从投影回推原条目，档案变化后让成员按需重查。结构化搜索
-// 可以精确移除失效的条目，保留同页普通聊天、作品及其他仍成立的判断。
+// SQL 聚合发生撤回时需重查。结构化搜索可单独移走撤出的条目，保留同页其他内容。
 func refreshRecallUnderstanding(raw json.RawMessage, current map[string]UserUnderstanding, snapshot string) (json.RawMessage, bool) {
 	var result map[string]json.RawMessage
 	if json.Unmarshal(raw, &result) != nil {

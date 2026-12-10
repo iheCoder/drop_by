@@ -44,9 +44,8 @@ func forgetMemoryCorrectionLinks(ctx context.Context, tx *sql.Tx, ids []string) 
 	return err
 }
 
-// 只在本次送达了有关条目或原话时，附带当时为何撤销。索引翻页或按 ID 回读
-// 都从实际交付的这一页重新匹配，不做关键词匹配或语义裁决。
-func (in userMemoryReviewInput) relatedCorrections(notes []storedMemoryCorrection, entries map[string]UserUnderstanding) []userMemoryCorrection {
+// 只在本次送达了有关条目或原话时，附带当时为何撤销。目录浏览不会带出旧纠正；按 ID 回读详情时再匹配，不做关键词匹配或语义裁决。
+func (in userMemoryReviewInput) relatedCorrections(notes []storedMemoryCorrection) []userMemoryCorrection {
 	if len(notes) == 0 {
 		return nil
 	}
@@ -70,9 +69,6 @@ func (in userMemoryReviewInput) relatedCorrections(notes []storedMemoryCorrectio
 	}
 	for _, u := range in.Entries {
 		markEntry(u)
-	}
-	for _, u := range in.Index {
-		markEntry(entries[u.ID])
 	}
 	var relevant []userMemoryCorrection
 	visible := func(id string) bool { return seen[id] }

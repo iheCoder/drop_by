@@ -46,11 +46,13 @@ func TestUserMemoryReviewContinuesAcrossRoomsAndRestart(t *testing.T) {
 			}
 			return jsonReply(map[string]any{"changes": []UserMemoryChange{{Action: "upsert", Kind: "stated", Body: "修改手稿时会删去重复解释。", SourceIDs: []string{a.ID}, Reason: "用户明确描述了修改习惯。"}}}), nil
 		case 2:
-			if len(in.Entries) != 1 || in.New[0].ID != b.ID || usage.room != room.ID {
+			if len(in.Index) != 1 || len(in.Entries) != 0 || in.New[0].ID != b.ID || usage.room != room.ID {
 				t.Fatalf("另一聊天室不能从已有理解继续：%+v", in)
 			}
-			return jsonReply(map[string]any{"read_source_ids": []string{a.ID}}), nil
+			return jsonReply(map[string]any{"read_entry_ids": []string{in.Index[0].ID}}), nil
 		case 3:
+			return jsonReply(map[string]any{"read_source_ids": in.Entries[0].SourceIDs}), nil
+		case 4:
 			if len(in.Sources) != 1 || in.Sources[0].Text != a.Body || in.Sources[0].Room != private.ID {
 				t.Fatalf("旧原话没有按实际来源提供：%+v", in)
 			}
@@ -81,7 +83,7 @@ func TestUserMemoryReviewContinuesAcrossRoomsAndRestart(t *testing.T) {
 			linked = understandingIndex(items)[entry.BasedOn[0]].Kind == "stated"
 		}
 	}
-	if err != nil || len(items) != 2 || !linked || calls != 3 {
+	if err != nil || len(items) != 2 || !linked || calls != 4 {
 		t.Fatalf("跨会话整理结果：%+v calls=%d err=%v", items, calls, err)
 	}
 }
@@ -291,9 +293,8 @@ func TestUserMemoryReviewFairRoomsAndUnansweredDirectAddress(t *testing.T) {
 	}
 }
 
-// 极长的证据清单会挤占模型窗口；容量失败时仍提供所有旧条目的正文，
-// 可按需回读选中条目，不必放弃跨领域理解或丢弃整批消息。
-func TestUserMemoryReviewCompactsExistingDetailsOnActualCapacityError(t *testing.T) {
+// 首轮能跨领域浏览旧条目，只有点选后才收到长理由和原始出处。
+func TestUserMemoryReviewStartsWithIndexAndOpensDetails(t *testing.T) {
 	s, c, _ := fixture(t)
 	seed := userMessage(c, "最近在修一台便携录音机。")
 	next := userMessage(c, "有时也把修理过程画下来。")
@@ -320,17 +321,17 @@ func TestUserMemoryReviewCompactsExistingDetailsOnActualCapacityError(t *testing
 		if err := json.Unmarshal([]byte(messages[1].Content), &input); err != nil {
 			t.Fatal(err)
 		}
-		if len(input.Index) == 0 {
-			return ChatMessage{}, ErrContextCapacity
-		}
 		if len(input.Index) != 1 || input.Index[0].Body != "近期修复便携录音机。" {
 			t.Fatal(input)
 		}
-		gotIndex = true
-		if len(input.Entries) == 0 {
+		if !gotIndex {
+			if len(input.Entries) != 0 || strings.Contains(messages[1].Content, "上次修订的完整依据") {
+				t.Fatal("第一次请求带上了未点选的旧详情")
+			}
+			gotIndex = true
 			return jsonReply(map[string]any{"read_entry_ids": []string{input.Index[0].ID}}), nil
 		}
-		gotOriginal = strings.HasSuffix(input.Entries[0].Reason, "修订的完整依据。") && slices.Equal(input.Entries[0].SourceIDs, []string{seed.ID})
+		gotOriginal = len(input.Entries) == 1 && strings.HasSuffix(input.Entries[0].Reason, "修订的完整依据。") && slices.Equal(input.Entries[0].SourceIDs, []string{seed.ID})
 		return jsonReply(map[string]any{"changes": []UserMemoryChange{}}), nil
 	}), testConfig())
 	if ok, err := e.reviewUserMemory(t.Context(), c.ID); err != nil || !ok || !gotIndex || !gotOriginal {
@@ -353,7 +354,7 @@ func TestUserMemoryReviewAddsEvidenceFromCompactIndex(t *testing.T) {
 	first := memoryStoreMessage(t, s, private, "这两个月在练合唱，为了给姐姐庆生。", now())
 	memoryStoreApply(t, s, first,
 		UserMemoryChange{Action: "upsert", LocalID: "practice", Body: body, Kind: "stated", SourceIDs: []string{first.ID},
-			TimeScope: new("这两个月"), ValidUntil: &end, Cues: []string{"合唱"}, Reason: "为了给姐姐庆生"},
+			TimeScope: new("这两个月"), ValidUntil: &end, Reason: "为了给姐姐庆生"},
 		UserMemoryChange{Action: "upsert", Body: "近期在做排练准备", Kind: "inferred", BasedOn: []string{"practice"}})
 	entry := memoryStoreRead(t, s, "", now())[body]
 	if err := s.EditUserUnderstanding(t.Context(), entry.ID, entry.Revision, body, true); err != nil {
@@ -370,10 +371,7 @@ func TestUserMemoryReviewAddsEvidenceFromCompactIndex(t *testing.T) {
 		if err := json.Unmarshal([]byte(msgs[1].Content), &in); err != nil {
 			t.Fatal(err)
 		}
-		if calls == 1 {
-			return ChatMessage{}, ErrContextCapacity
-		}
-		if calls != 2 || len(in.Entries) != 0 || !slices.ContainsFunc(in.Index, func(row userMemoryEntryIndex) bool {
+		if calls != 1 || len(in.Entries) != 0 || !slices.ContainsFunc(in.Index, func(row userMemoryEntryIndex) bool {
 			return row.ID == entry.ID && row.ValidUntil == end
 		}) {
 			t.Fatalf("压缩请求缺少原期限或多调了一次模型：%+v", in)
@@ -389,7 +387,7 @@ func TestUserMemoryReviewAddsEvidenceFromCompactIndex(t *testing.T) {
 	owner := memoryStoreRead(t, s, "", end)
 	u := owner[body]
 	if !slices.Equal(u.SourceIDs, []string{first.ID, second.ID}) || u.ValidUntil != end || u.TimeScope != "这两个月" ||
-		!slices.Equal(u.Cues, []string{"合唱"}) || !u.Historical || !u.Shared || u.Reason != entry.Reason || owner["近期在做排练准备"].ID == "" {
+		!u.Historical || !u.Shared || u.Reason != entry.Reason || owner["近期在做排练准备"].ID == "" {
 		t.Fatalf("补证后原来的出处、推断或时间线索丢失：%+v", owner)
 	}
 	seen := memoryStoreRead(t, s, reader.ID, now())
@@ -408,14 +406,14 @@ func TestUserMemoryReviewAddsEvidenceFromCompactIndex(t *testing.T) {
 	third := memoryStoreMessage(t, s, group, "现在是常规训练，跟庆生没有关系。", now())
 	var patch UserMemoryChange
 	if err := json.Unmarshal([]byte(asJSON(map[string]any{"action": "upsert", "id": entry.ID, "source_ids": []string{third.ID},
-		"replace_evidence": true, "valid_until": "", "time_scope": "", "cues": []string{}})), &patch); err != nil {
+		"replace_evidence": true, "valid_until": "", "time_scope": ""})), &patch); err != nil {
 		t.Fatal(err)
 	}
 	memoryStoreApply(t, s, third, patch)
 	owner = memoryStoreRead(t, s, "", now())
 	u = owner[body]
 	if !slices.Equal(u.SourceIDs, []string{third.ID}) || u.Shared || u.ValidUntil != "" || u.TimeScope != "" ||
-		len(u.Cues) != 0 || u.Reason != "" || owner["近期在做排练准备"].ID != "" || owner["这周五约了合排"].ID == "" {
+		u.Reason != "" || owner["近期在做排练准备"].ID == "" || owner["这周五约了合排"].ID == "" {
 		t.Fatalf("明确修订后仍夹带旧版本或影响了独立约定：%+v", owner)
 	}
 }
@@ -476,7 +474,7 @@ func TestUserMemoryReviewForgetAndRememberInOneMessage(t *testing.T) {
 	defer reopened.Close()
 	saved, err := reopened.UserMemorySnapshot(ctx, room.ID)
 	if err != nil || saved.Cursor != mixed.Seq || len(saved.Entries) != 1 || saved.Entries[0].ID == old.ID ||
-		!slices.Equal(saved.Entries[0].SourceIDs, []string{mixed.ID}) || !slices.Contains(saved.BlockedSourceIDs, first.ID) {
+		!slices.Equal(saved.Entries[0].SourceIDs, []string{mixed.ID}) || slices.Contains(saved.BlockedSourceIDs, first.ID) {
 		t.Fatalf("重启后缺少新偏好或遗忘没有生效：%+v %v", saved, err)
 	}
 	current := saved.Entries[0]
@@ -497,13 +495,13 @@ func TestUserMemoryReviewForgetAndRememberInOneMessage(t *testing.T) {
 	}
 
 	// 新的互动只消费一次。实际送给后续整理模型的前文和按 ID 回读都使用
-	// 同一摘录；旧偏好不能通过上下文在下一次整理时重新出现。
+	// 同一摘录。用户只遗忘旧偏好，早先聊天里的独立来源仍可阅读。
 	follow := memoryStoreMessage(t, reopened, room, "周日照常见。", now())
 	calls := 0
 	next := NewEngine(reopened, modelFunc(func(_ context.Context, msgs []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		calls++
 		var in userMemoryReviewInput
-		if err := json.Unmarshal([]byte(msgs[1].Content), &in); err != nil || strings.Contains(msgs[1].Content, "深烘") ||
+		if err := json.Unmarshal([]byte(msgs[1].Content), &in); err != nil || strings.Contains(msgs[1].Content, forgotten) ||
 			len(in.New) != 1 || in.New[0].ID != follow.ID || !slices.ContainsFunc(in.Before, func(m userMemoryMessage) bool { return m.ID == mixed.ID && m.Text == kept }) {
 			t.Fatalf("后续整理拿到的上下文不对：%+v %v", in, err)
 		}
@@ -597,6 +595,12 @@ func TestUserMemoryReviewRevisitsCorrectionWithOriginalEvidence(t *testing.T) {
 		if err := json.Unmarshal([]byte(msgs[1].Content), &in); err != nil {
 			t.Fatal(err)
 		}
+		if calls == 1 {
+			if len(in.Corrections) != 0 || len(in.Entries) != 0 {
+				t.Fatal("仅看目录便夹带了无关纠正")
+			}
+			return jsonReply(map[string]any{"read_entry_ids": old.BasedOn}), nil
+		}
 		if len(in.Before) != 0 || len(in.Corrections) != 1 {
 			t.Fatal(in)
 		}
@@ -604,10 +608,10 @@ func TestUserMemoryReviewRevisitsCorrectionWithOriginalEvidence(t *testing.T) {
 		if n.ID != old.ID || n.Rejected != rejected || n.Reason != reason || !slices.Equal(n.BasedOn, old.BasedOn) || !slices.Equal(n.SourceIDs, []string{denial.ID}) {
 			t.Fatal(n)
 		}
-		if calls == 1 {
+		if calls == 2 {
 			return jsonReply(map[string]any{"read_source_ids": n.SourceIDs}), nil
 		}
-		if calls != 2 || len(in.Sources) != 1 || in.Sources[0].ID != denial.ID || in.Sources[0].Text != denial.Body {
+		if calls != 3 || len(in.Sources) != 1 || in.Sources[0].ID != denial.ID || in.Sources[0].Text != denial.Body {
 			t.Fatal(in.Sources)
 		}
 		return jsonReply(map[string]any{"changes": []UserMemoryChange{{Action: "upsert", Kind: "inferred", Body: narrower, BasedOn: old.BasedOn}}}), nil
@@ -630,12 +634,7 @@ func TestUserMemoryReviewRevisitsCorrectionWithOriginalEvidence(t *testing.T) {
 	if err != nil || len(snap.Corrections) != 0 || len(snap.Entries) != 3 || slices.Contains(snap.BlockedSourceIDs, a.ID) || slices.Contains(snap.BlockedSourceIDs, b.ID) {
 		t.Fatal(snap, err)
 	}
-	basis := []string{a.ID, b.ID}
-	slices.Sort(basis)
-	var saved string
-	if err := s.db.QueryRow("SELECT basis FROM user_memory_withdrawn_basis").Scan(&saved); err != nil || saved != asJSON(basis) {
-		t.Fatal("遗忘的依据与撤销时不符", saved, err)
-	}
+
 }
 
 func TestUserMemoryForgetEvidenceRemovesOnlyLinkedCorrection(t *testing.T) {
@@ -657,11 +656,11 @@ func TestUserMemoryForgetEvidenceRemovesOnlyLinkedCorrection(t *testing.T) {
 		t.Fatal(snap, err)
 	}
 	in := userMemoryReviewInput{New: []userMemoryMessage{{ID: forget.ID}}}
-	if len(in.relatedCorrections(snap.Corrections, nil)) != 0 {
+	if len(in.relatedCorrections(snap.Corrections)) != 0 {
 		t.Fatal("无关的输入带出了旧判断")
 	}
 	in.Sources = []userMemoryMessage{{ID: b.ID}}
-	if got := in.relatedCorrections(snap.Corrections, nil); len(got) != 1 || !slices.Equal(got[0].SourceIDs, []string{c.ID}) {
+	if got := in.relatedCorrections(snap.Corrections); len(got) != 1 || !slices.Equal(got[0].SourceIDs, []string{c.ID}) {
 		t.Fatal(got)
 	}
 }

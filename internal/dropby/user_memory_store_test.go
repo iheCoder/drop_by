@@ -92,13 +92,12 @@ func TestUserMemoryStoreConflictingSourcesShareOnlyConclusion(t *testing.T) {
 		t.Fatalf("分享暴露了来源或改变了确认时间: %+v", shared)
 	}
 
-	// 用户在私聊说明文学删句只是限字。旧综合结论及其分享授权失效，群内按钮反馈
-	// 仍有独立依据。后台不能让陌生成员顺着过期的分享获取这次私聊的新解释。
+	// 私聊里只订正了文学反馈。旧综合结论仍按原范围分享，私聊的新解释只给在场者。
 	correction := memoryStoreMessage(t, s, private, "那次投稿限字，平常我不介意作者解释", "2026-02-23T14:00:00+08:00")
 	memoryStoreApply(t, s, correction, UserMemoryChange{Action: "upsert", ID: entries[literature].ID, Kind: "stated", Body: "那次删句是为满足字数限制", SourceIDs: []string{correction.ID}})
 	afterCorrection := memoryStoreRead(t, s, outsider.ID, after)
-	if len(afterCorrection) != 1 || afterCorrection[design].ID == "" {
-		t.Fatalf("失效结论未撤回或独立依据丢失: %+v", afterCorrection)
+	if len(afterCorrection) != 2 || afterCorrection[design].ID == "" || afterCorrection[synthesis].ID != point.ID || afterCorrection[synthesis].Reason != "" {
+		t.Fatalf("局部编辑误撤回其他结论，或向仅共享正文的成员交付了私聊理由: %+v", afterCorrection)
 	}
 }
 
@@ -124,7 +123,7 @@ func TestUserMemoryStoreTimeArchiveAndRevisionConflict(t *testing.T) {
 	if _, err := s.AddUserUnderstanding(t.Context(), "在研究无障碍设计", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyUserMemory(t.Context(), group.ID, snap, move.Seq, nil); !errors.Is(err, ErrUserMemoryConflict) {
+	if err := s.ApplyUserMemory(t.Context(), group.ID, snap, move.Seq, []UserMemoryChange{{Action: "archive", ID: before.ID, SourceIDs: []string{move.ID}}}); !errors.Is(err, ErrUserMemoryConflict) {
 		t.Fatalf("过期整理应该重读：%v", err)
 	}
 	fresh, err := s.UserMemorySnapshot(t.Context(), group.ID)
@@ -142,7 +141,7 @@ func TestUserMemoryStoreTimeArchiveAndRevisionConflict(t *testing.T) {
 	}
 }
 
-func TestUserMemoryStoreForgetPreventsRelearningAndPreservesIndependentFacts(t *testing.T) {
+func TestUserMemoryStoreForgetPreservesIndependentFacts(t *testing.T) {
 	s, room, m := fixture(t)
 	grouped := memoryStoreMessage(t, s, room, "我住在海边也喜欢修自行车", "2026-01-01T00:00:00Z")
 	memoryStoreApply(t, s, grouped,
@@ -158,25 +157,17 @@ func TestUserMemoryStoreForgetPreventsRelearningAndPreservesIndependentFacts(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(snap.BlockedSourceIDs, grouped.ID) {
-		t.Fatal("旧原话仍可提供给整理者")
+	if slices.Contains(snap.BlockedSourceIDs, grouped.ID) {
+		t.Fatal("遗忘一条结论不应封存整条原话")
 	}
 	independent := UserMemoryChange{Action: "upsert", ID: before["喜欢修自行车"].ID, Body: "喜欢修自行车，尤其是编轮", Kind: "stated", SourceIDs: []string{grouped.ID, next.ID}}
-	recreate := UserMemoryChange{Action: "upsert", Body: "曾说住在海边", Kind: "stated", SourceIDs: []string{grouped.ID}}
-	if err = s.ApplyUserMemory(t.Context(), room.ID, snap, next.Seq, []UserMemoryChange{independent, recreate}); !errors.Is(err, ErrInvalidUserUnderstanding) {
-		t.Fatalf("不能从旧证据恢复已遗忘的事实：%v", err)
-	}
-	check, err := s.UserMemorySnapshot(t.Context(), room.ID)
-	if err != nil || check.Cursor != snap.Cursor || check.Epoch != snap.Epoch || check.Entries[0].Body != "喜欢修自行车" {
-		t.Fatalf("部分失败时发生了写入：%+v %v", check, err)
-	}
 	memoryStoreApply(t, s, next, independent)
 	after := memoryStoreRead(t, s, m.ID, now())
 	if len(after) != 1 || after[independent.Body].Revision != 2 {
 		t.Fatalf("同一句话中的独立爱好应该仍然可用并可以更新: %+v", after)
 	}
 
-	// 模型正在处理时真人修订，不给旧来源残留出一个自动写回的窗口。
+	// 本人在个人中心私下更新爱好后，成员不能从原聊天读到这次私下填写的正文。
 	card := after[independent.Body]
 	ctx := context.Background()
 	if err := s.EditUserUnderstanding(ctx, card.ID, card.Revision, "目前只对折叠车感兴趣", false); err != nil {
@@ -194,13 +185,13 @@ func TestUserMemoryStoreShareDoesNotAuthorizeLaterRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := memoryStoreMessage(t, s, room, "最近对木工感兴趣", "2026-11-02T00:00:00Z")
-	memoryStoreApply(t, s, first, UserMemoryChange{Action: "upsert", Body: "最近学木工", Kind: "stated", SourceIDs: []string{first.ID}, Cues: []string{"木工", "私聊来源里的名字", "木工"}})
+	memoryStoreApply(t, s, first, UserMemoryChange{Action: "upsert", Body: "最近学木工", Kind: "stated", SourceIDs: []string{first.ID}})
 	u := memoryStoreRead(t, s, person.ID, now())["最近学木工"]
 	if err := s.EditUserUnderstanding(t.Context(), u.ID, u.Revision, u.Body, true); err != nil {
 		t.Fatal(err)
 	}
-	if shared := memoryStoreRead(t, s, other.ID, now())[u.Body]; !slices.Equal(shared.Cues, []string{"木工"}) {
-		t.Fatalf("共享条目的线索只能摘自已公开的文字: %+v", shared)
+	if shared := memoryStoreRead(t, s, other.ID, now())[u.Body]; shared.Body != u.Body || len(shared.SourceIDs) != 0 {
+		t.Fatalf("共享结论只能读到已授权的正文: %+v", shared)
 	}
 	second := memoryStoreMessage(t, s, room, "主要为了给家人做一个柜子", "2026-12-01T00:00:00Z")
 	memoryStoreApply(t, s, second, UserMemoryChange{Action: "upsert", ID: u.ID, Body: "为了家人而学木工", Kind: "stated", SourceIDs: []string{first.ID, second.ID}})
@@ -209,7 +200,7 @@ func TestUserMemoryStoreShareDoesNotAuthorizeLaterRevision(t *testing.T) {
 	}
 }
 
-func TestUserMemoryStoreWithdrawnSynthesisNeedsNewEvidence(t *testing.T) {
+func TestUserMemoryStoreForgottenSynthesisAllowsDifferentUseOfSameEvidence(t *testing.T) {
 	s, room, _ := fixture(t)
 	noteA := memoryStoreMessage(t, s, room, "喜欢文章结尾少点重复", "2026-11-01T00:00:00Z")
 	noteB := memoryStoreMessage(t, s, room, "这个界面按钮再说明一遍就重复了", "2026-11-02T00:00:00Z")
@@ -227,19 +218,18 @@ func TestUserMemoryStoreWithdrawnSynthesisNeedsNewEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 忘记高层判断，两个下层判断仍成立。模型不能改用原始消息号复述同一
-	// 结论，但这也不该卡住别的新爱好或本批处理位置。
+	// 忘掉总体结论后，原来的两条局部观察仍可支持不同的判断，同批的新爱好也能保存。
 	fresh := memoryStoreMessage(t, s, room, "最近喜欢滑雪", "2026-11-04T00:00:00Z")
 	memoryStoreApply(t, s, fresh,
-		UserMemoryChange{Action: "upsert", Body: "不喜欢同义解释", Kind: "inferred", SourceIDs: []string{noteB.ID, noteA.ID}},
+		UserMemoryChange{Action: "upsert", Body: "只指出这两处重复", Kind: "inferred", SourceIDs: []string{noteB.ID, noteA.ID}},
 		UserMemoryChange{Action: "upsert", Body: "最近喜欢滑雪", Kind: "stated", SourceIDs: []string{fresh.ID}})
 	survived := memoryStoreRead(t, s, "", now())
-	if len(survived) != 3 || survived["不喜欢同义解释"].ID != "" {
+	if len(survived) != 4 || survived["只指出这两处重复"].ID == "" {
 		t.Fatalf("旧综合或独立事实处理有误: %+v", survived)
 	}
 	newEvidence := memoryStoreMessage(t, s, room, "文章和按钮里这种同义重复我确实都不喜欢", "2026-11-07T00:00:00Z")
 	memoryStoreApply(t, s, newEvidence, UserMemoryChange{Action: "upsert", Body: "本人说起对两处同义重复的想法", Kind: "stated", BasedOn: derived.BasedOn, SourceIDs: []string{newEvidence.ID}})
-	if len(memoryStoreRead(t, s, "", now())) != 4 {
+	if len(memoryStoreRead(t, s, "", now())) != 5 {
 		t.Fatal("后来本人重新告知时应能重新形成了解")
 	}
 }
@@ -260,17 +250,17 @@ func TestUserMemoryStoreMemberImpressionIsNotUserStatement(t *testing.T) {
 	}
 }
 
-func TestUserMemoryStoreBackfillCannotOverwriteNewerUserCorrection(t *testing.T) {
+func TestUserMemoryStoreAppliesModelJudgmentWithOlderEvidence(t *testing.T) {
 	s, room, _ := fixture(t)
 	older := memoryStoreMessage(t, s, room, "当时周末常跑山", "2024-01-01T00:00:00+08:00")
 	current, err := s.AddUserUnderstanding(t.Context(), "现在周末练花滑", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	memoryStoreApply(t, s, older, UserMemoryChange{Action: "upsert", ID: current.ID, Body: "周末常跑山", Kind: "stated", SourceIDs: []string{older.ID}})
+	memoryStoreApply(t, s, older, UserMemoryChange{Action: "upsert", ID: current.ID, Body: "现在周末练花滑，以前周末常跑山", Kind: "stated", SourceIDs: []string{older.ID}})
 	shared := memoryStoreRead(t, s, "", now())
-	if len(shared) != 1 || shared[current.Body].Revision != current.Revision || !shared[current.Body].Shared {
-		t.Fatalf("恢复旧聊天时丢掉了更新的真人自述：%+v", shared)
+	if len(shared) != 1 || shared["现在周末练花滑，以前周末常跑山"].Revision != current.Revision+1 || shared["现在周末练花滑，以前周末常跑山"].ObservedAt != current.ObservedAt {
+		t.Fatalf("旧证据可以补充历史背景，依据时间应保留本人较新的告知：%+v", shared)
 	}
 }
 
@@ -322,15 +312,14 @@ func TestUserMemoryStoreRechecksLinkedEvidenceInSameBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 下层的依据被明确替换，上层的正文和引用编号虽然没变，旧理由
-	// 和旧分享也不能随着模型对它的重新确认自动继承。
+	// 这一批只替换下层的出处。上层判断的理由、分享与编号均沿用。
 	second := memoryStoreMessage(t, s, room, "其实平时合唱也先暖嗓。", now())
 	memoryStoreApply(t, s, second,
 		UserMemoryChange{Action: "upsert", ID: child.ID},
 		UserMemoryChange{Action: "upsert", ID: parent.ID, SourceIDs: []string{second.ID}, ReplaceEvidence: true})
 	all = memoryStoreRead(t, s, "", now())
-	if all[derived].ID != child.ID || all[derived].Shared || all[derived].Reason != "" || !slices.Equal(all[base].SourceIDs, []string{second.ID}) {
-		t.Fatalf("新依据仍携带上一版解释或分享：%+v", all)
+	if all[derived].ID != child.ID || !all[derived].Shared || all[derived].Reason != child.Reason || !slices.Equal(all[base].SourceIDs, []string{second.ID}) {
+		t.Fatalf("改动下层出处误改上层独立结论：%+v", all)
 	}
 
 	// 追加间接佐证仍应满足原有的无环约定，即使环中有本批没改写的条目。

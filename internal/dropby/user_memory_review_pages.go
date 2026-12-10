@@ -45,9 +45,9 @@ func memoryReviewRequest(ctx context.Context, m Model, prompt string, input any)
 		{Role: "user", Content: asJSON(input), PendingDelivery: true}}, nil, true)
 }
 
-func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userMemoryReviewInput, notes []storedMemoryCorrection, entries map[string]UserUnderstanding, canPage bool) (ChatMessage, error) {
+func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userMemoryReviewInput, notes []storedMemoryCorrection, canPage bool) (ChatMessage, error) {
 	if !w.paged {
-		w.corrections = in.relatedCorrections(notes, entries)
+		w.corrections = in.relatedCorrections(notes)
 		in.Corrections = w.corrections
 		reply, err := memoryReviewRequest(ctx, m, userMemoryReviewPrompt, in)
 		if !canPage || !memoryCapacity(err) {
@@ -65,7 +65,7 @@ func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userM
 			view.IndexPage = &userMemoryIndexPage{w.offset, end, len(in.Index), end < len(in.Index)}
 		}
 		view.PageNote = w.pageNote
-		w.corrections = view.relatedCorrections(notes, entries)
+		w.corrections = view.relatedCorrections(notes)
 		view.Corrections = w.corrections
 		// 整理者已索取的条目会在详情或分段笔记中交付；目录保留编号，
 		// 避免一个很长的条目在同一次回读里以两种形式再次占满窗口。

@@ -16,13 +16,13 @@ const defaultUserMemoryBatchSize = 36
 
 // 每次只归纳一个聊天的一批新互动。系统整理一次群聊，所有人共用来源；
 // 是否允许成员读某一条，由存储层依据来源处理，与本次后台工作的身份分开。
-const userMemoryReviewPrompt = `你维护真人可查看、纠正和遗忘的「关于我」。user 是本人。结合上下文区分自述、转述、角色扮演、计划与事实。孤立话题、已完成的一次委托和成员猜测无需记。对某个成员的要求只说明那段关系。值得下次接起的近况、偏好或约定，独立记下当事人的叫法、做法和适用场景。
-跨领域归纳时保留局部观察，用 based_on 关联。来源包括理解原话所需的上下文。按发言时间和本人纠正时间核对支持、反例及受影响的推断。需要查证时可先返回 {"read_entry_ids":["条目ID"]} 或 {"read_source_ids":["消息ID"]}。
+const userMemoryReviewPrompt = `你维护真人可查看、纠正和遗忘的「关于我」。user 是本人。以本批新发言决定改动。结合上下文区分自述、转述、角色扮演、计划与事实。孤立话题、已完成的一次委托和成员猜测无需记。对某个成员的要求只说明那段关系。值得下次接起的近况、偏好或约定，独立记下当事人的叫法、做法和适用场景。
+跨领域归纳时保留局部观察，用 based_on 关联。来源包括理解原话所需的上下文。结合目录里的已有理解、发言和本人修订时间复查。request_message_id 指向当场已记的告知。本人限定了只记哪些事，后台同样遵守；未作限定时，同一句的其他事实可以另记。需查证可返回 {"read_entry_ids":["条目ID"]} 或 {"read_source_ids":["消息ID"]}。
 
 输出 JSON {"changes":[...]}，无变化用空数组。每项用 action 和简短的 reason：
-• upsert 新条目写 body、kind（stated 或 inferred）及依据。已有条目带 id，只写改动。source_ids 和 based_on 默认追加；原依据有误时用 replace_evidence:true，列出要替换的完整列表，省略的列表沿用。新条目可用 local_id 供同批引用。cues 取正文里的活动或约定名；time_scope 用原话，能确定截止时才写 RFC3339 的 valid_until。空数组清线索，空字符串清期限或时间范围，省略沿用。模糊近况保留告知时间。
+• upsert 新条目写 body、kind（stated 或 inferred）及依据。已有条目带 id，只写改动。source_ids 和 based_on 默认追加；原依据有误时用 replace_evidence:true，列出要替换的完整列表，省略的列表沿用。新条目可用 local_id 供同批引用。time_scope 用原话，能确定截止时才写 RFC3339 的 valid_until。空字符串清期限或时间范围，省略沿用。模糊近况保留告知时间。
 • archive 将已经结束的情况留作历史，附新依据。补述旧事仍属历史；本人重新确认的现况另记。同一次事件订正截止日用 upsert。判断过宽可收窄；原判断不成立用 retire，附原因和纠正原话的 source_ids。重用旧依据时参考 prior_corrections。
-• forget 只用于本批真人的遗忘要求。id 指向旧条目，source_ids 可列要遗忘的旧消息。forget_request_id 指向本次要求，forget_request_quote 只摘遗忘要求及其对象。同句的新事实可引用同一消息 ID 另建条目。`
+• forget 只用于本批真人的遗忘要求。id 指向旧条目，仅当本人要求整段原话不再作依据时，才在 source_ids 列旧消息。forget_request_id 指向本次要求，forget_request_quote 只摘遗忘要求及其对象。同句的新事实可引用同一消息 ID 另建条目。`
 
 // 此处仅打包用户理解所需的原话、作者和时间。不把成员内部活动、系统日志或
 // 无关附件正文误当作真人证据；回复指向较早的一句话时，额外按引用取其原话。
@@ -99,20 +99,20 @@ func (s *Store) userMemoryRoom(ctx context.Context, id string) (userMemoryRoom, 
 	return room, rows.Err()
 }
 
-// 极长的档案在整份详情超过模型容量时仍提供每一条的原句和观察时间。
+// 每批先提供跨领域目录。保留当事人的措辞、时间和关联，出处与修改理由按需读取。
 // 模型可读取需要的完整条目，证据列表及旧修改理由不必每次重复传输。
 type userMemoryEntryIndex struct {
-	ID            string   `json:"id"`
-	Body          string   `json:"body,omitempty"`
-	Kind          string   `json:"kind"`
-	At            string   `json:"observed_at,omitempty"`
-	Scope         string   `json:"time_scope,omitempty"`
-	BasedOn       []string `json:"based_on,omitempty"`
-	ValidUntil    string   `json:"valid_until,omitempty"`
-	CorrectedAt   string   `json:"corrected_at,omitempty"`
-	Historical    bool     `json:"historical,omitempty"`
-	ExpiredByDate bool     `json:"expired_by_date,omitempty"`
-	OwnerOnly     bool     `json:"owner_only,omitempty"`
+	RequestedIn string   `json:"request_message_id,omitempty"`
+	ID          string   `json:"id"`
+	Body        string   `json:"body,omitempty"`
+	Kind        string   `json:"kind"`
+	At          string   `json:"observed_at,omitempty"`
+	Scope       string   `json:"time_scope,omitempty"`
+	BasedOn     []string `json:"based_on,omitempty"`
+	ValidUntil  string   `json:"valid_until,omitempty"`
+	CorrectedAt string   `json:"corrected_at,omitempty"`
+	Historical  bool     `json:"historical,omitempty"`
+	OwnerOnly   bool     `json:"owner_only,omitempty"`
 }
 
 type userMemoryReviewInput struct {
@@ -148,7 +148,12 @@ func (e *Engine) reviewUserMemory(ctx context.Context, room string) (bool, error
 	if err != nil || len(first) == 0 {
 		return false, err
 	}
-	input := userMemoryReviewInput{AsOf: time.Now().Format(time.RFC3339), Entries: snap.Entries}
+	input := userMemoryReviewInput{AsOf: time.Now().Format(time.RFC3339)}
+	for _, u := range snap.Entries {
+		input.Index = append(input.Index, userMemoryEntryIndex{ID: u.ID, Body: u.Body, Kind: u.Kind, At: u.ObservedAt,
+			Scope: u.TimeScope, ValidUntil: u.ValidUntil, CorrectedAt: u.CorrectedAt, Historical: u.Historical,
+			BasedOn: u.BasedOn, OwnerOnly: u.OwnerOnly, RequestedIn: u.RequestedIn})
+	}
 	input.Room, err = s.userMemoryRoom(ctx, room)
 	if err != nil {
 		return false, err
@@ -173,17 +178,6 @@ func (e *Engine) reviewUserMemory(ctx context.Context, room string) (bool, error
 		if len(input.New) > 1 || len(input.Before) > 0 {
 			input.New = input.New[:(len(input.New)+1)/2]
 			input.Before = input.Before[(len(input.Before)+1)/2:]
-			continue
-		}
-		// 简表保留正文、时态及条目间的依赖，长理由和原文号按需回读。
-		if len(input.Entries) > 0 && len(input.Index) == 0 {
-			for _, u := range input.Entries {
-				input.Index = append(input.Index, userMemoryEntryIndex{
-					ID: u.ID, Body: u.Body, Kind: u.Kind, At: u.ObservedAt, Scope: u.TimeScope, ValidUntil: u.ValidUntil,
-					BasedOn: u.BasedOn, CorrectedAt: u.CorrectedAt, Historical: u.Historical, ExpiredByDate: u.ExpiredByDate, OwnerOnly: u.OwnerOnly,
-				})
-			}
-			input.Entries = nil
 			continue
 		}
 		return false, reviewErr
@@ -233,14 +227,16 @@ func (e *Engine) reviewUserMemoryBatch(ctx context.Context, room string, snap Us
 			}
 		}
 	}
-	for _, entry := range input.Entries {
-		offerSources(entry.SourceIDs)
+	for _, entry := range input.Index {
+		if entry.RequestedIn != "" {
+			offerSources([]string{entry.RequestedIn})
+		}
 	}
 
 	ctx = context.WithValue(ctx, modelSceneKey{}, sceneUserMemory)
 	ctx = withUsageCall(ctx, usageCall{purpose: string(sceneUserMemory), room: room})
 	// 原样送达优先。缩到单条消息和最简目录仍超限时，才由同一个整理模型分段读。
-	canPage := len(input.New) == 1 && len(input.Before) == 0 && (len(input.Index) > 0 || len(snap.Entries) == 0)
+	canPage := len(input.New) == 1 && len(input.Before) == 0
 	var window userMemoryReviewWindow
 	for {
 		var answer struct {
@@ -251,7 +247,7 @@ func (e *Engine) reviewUserMemoryBatch(ctx context.Context, room string, snap Us
 			PageNote    string              `json:"page_note"`
 			ReadRange   *memorySourceRange  `json:"read_source_range"`
 		}
-		reply, err := window.complete(ctx, e.Model, input, snap.Corrections, entries, canPage)
+		reply, err := window.complete(ctx, e.Model, input, snap.Corrections, canPage)
 		if err != nil {
 			return false, err
 		}

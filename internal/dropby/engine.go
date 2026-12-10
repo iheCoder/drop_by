@@ -648,10 +648,6 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			history = cp.Messages
 		}
 		filtered := withoutDelivered(original, history)
-		unread, _ := input["new_message_ids"].([]string)
-		if err := e.Store.cueUserContext(ctx, m.ID, filtered, unread, w.SourceID, input); err != nil {
-			return Outcome{}, err
-		}
 		input["latest_messages"] = filtered
 		ids := []string{}
 		for _, message := range filtered {

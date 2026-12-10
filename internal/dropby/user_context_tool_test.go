@@ -2,11 +2,46 @@ package dropby
 
 import (
 	"context"
-	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+// 升级前成功的工具调用可以恢复原回执。新模型调用只提供统一的 recall 入口。
+func TestUserContextLegacyReceiptSurvivesToolRemoval(t *testing.T) {
+	s, room, member := fixture(t)
+	w := addWork(t, s, room, member, "chat")
+	box := NewEngine(s, nil, testConfig()).Tools
+	if slices.ContainsFunc(box.Definitions(member, room, w), func(d ToolDefinition) bool { return d.Function.Name == readUserContextTool }) {
+		t.Fatal("旧工具仍在成员可选工具里")
+	}
+	call := toolCall(readUserContextTool, map[string]any{"query": "相机"})
+	if _, err := box.Execute(t.Context(), room, member, w, call); err == nil {
+		t.Fatal("还能创建旧式读取")
+	}
+	id := "tool_" + sentMessageID(w, member, call)[4:]
+	entry, err := s.AddUserUnderstanding(t.Context(), "收藏老相机", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := ToolRun{ID: id, WorkID: w.ID, ConversationID: room.ID, MemberID: member.ID, Name: readUserContextTool,
+		Arguments: []byte(call.Function.Arguments), Status: "succeeded", Result: asJSON(map[string]any{"understandings": []UserUnderstanding{entry}}), CreatedAt: now()}
+	if err = s.RecordTool(stored); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := box.Execute(t.Context(), room, member, w, call)
+	if err != nil || !strings.Contains(raw, entry.Body) || !strings.Contains(raw, id) {
+		t.Fatal(raw, err)
+	}
+	messages := []ChatMessage{{Role: "assistant", ToolCalls: []ToolCall{call}}, {Role: "tool", ToolCallID: call.ID, Content: raw}}
+	if err = s.ForgetUserUnderstanding(t.Context(), entry.ID, entry.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.refreshUserContextReadings(t.Context(), member.ID, messages); err != nil || strings.Contains(messages[1].Content, entry.Body) {
+		t.Fatal("旧工具的回执未随遗忘撤出", err)
+	}
+}
 
 func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 	s, room, actor := fixture(t)
@@ -44,19 +79,19 @@ func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 			if strings.Contains(input, old.Body) || strings.Contains(input, "喜欢收藏老相机") {
 				t.Fatal("与用户无关的现场自动注入了正文")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(readUserContextTool, map[string]any{"limit": 2})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"types": []string{recallContextKind}, "limit": 2})}}, nil
 		case 2:
 			if !strings.Contains(input, old.Body) || !strings.Contains(input, "喜欢收藏老相机") || !strings.Contains(input, `"has_more":true`) || !strings.Contains(input, `"next_offset":2`) || strings.Contains(input, "外出会带备用电池") {
 				t.Fatal("主动选择后没有收到完整的当前理解")
 			}
 		case 3:
-			if strings.Contains(input, old.Body) || strings.Contains(input, "改成录音剪辑") || !strings.Contains(input, "喜欢收藏老相机") || !strings.Contains(input, "已有变化") {
-				t.Fatal("续接使用了旧判断，自动填入修订，或吞掉了未变条目")
+			if !strings.Contains(input, old.Body) || strings.Contains(input, "改成录音剪辑") || !strings.Contains(input, "喜欢收藏老相机") {
+				t.Fatal("普通订正应保留当时的结果，重新读取才交付新版")
 			}
-			if strings.Contains(input, `"next_offset"`) || strings.Contains(input, `"has_more"`) {
-				t.Fatal("仍在用失效页的翻页位置", input)
+			if !strings.Contains(input, `"next_offset":2`) {
+				t.Fatal("旧页应保留当时的翻页位置", input)
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(readUserContextTool, map[string]any{})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"types": []string{recallContextKind}})}}, nil
 		case 4:
 			if !strings.Contains(input, "改成录音剪辑") || !strings.Contains(input, "外出会带备用电池") {
 				t.Fatal("成员再次主动查看没有得到纠正")
@@ -80,55 +115,15 @@ func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 		t.Fatalf("实际模型调用 %d 次", round)
 	}
 	var receipts int
-	if err := s.db.QueryRow(`SELECT count(*) FROM tool_runs WHERE name=? AND instr(result,?)>0 AND instr(result,'"next_offset":2')>0`, readUserContextTool, old.Body).Scan(&receipts); err != nil || receipts != 1 {
+	if err := s.db.QueryRow(`SELECT count(*) FROM tool_runs WHERE name=? AND instr(result,?)>0 AND instr(result,'"next_offset":2')>0`, "recall", old.Body).Scan(&receipts); err != nil || receipts != 1 {
 		t.Fatal("原始工具回执未保留", receipts, err)
 	}
 }
 
-func TestMemberUserContextPageAndExpiry(t *testing.T) {
-	s, room, actor := fixture(t)
-	ctx := t.Context()
-	for _, body := range []string{"近况甲", "近况乙"} {
-		if _, err := s.AddUserUnderstanding(ctx, body, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	past := time.Now().Add(-time.Hour).Format(time.RFC3339)
-	if _, err := s.AddUserUnderstanding(ctx, "活动期间在外地", true, UserUnderstandingTiming{TimeScope: "活动期间", ValidUntil: past}); err != nil {
-		t.Fatal(err)
-	}
-	e := NewEngine(s, nil, testConfig())
-	w := addWork(t, s, room, actor, "chat")
-	read := func(args map[string]any) userContextPage {
-		raw, err := e.Tools.Execute(ctx, room, actor, w, toolCall(readUserContextTool, args))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out struct {
-			Result userContextPage `json:"result"`
-		}
-		if err := json.Unmarshal([]byte(raw), &out); err != nil {
-			t.Fatal(err)
-		}
-		return out.Result
-	}
-	first := read(map[string]any{"query": "近况", "limit": 1})
-	next := read(map[string]any{"query": "近况", "offset": first.NextOffset, "limit": 1})
-	if len(first.Understandings) != 1 || !first.HasMore || len(next.Understandings) != 1 || next.HasMore || first.Understandings[0].ID == next.Understandings[0].ID {
-		t.Fatal(first, next)
-	}
-	if got := read(map[string]any{"query": "外地"}); len(got.Understandings) != 0 {
-		t.Fatal("已经结束的地点进入了当前近况")
-	}
-	if got := read(map[string]any{"query": "外地", "include_history": true}); len(got.Understandings) != 1 || !got.Understandings[0].Historical {
-		t.Fatal("主动查看历史缺少时间状态", got)
-	}
-}
-
-func TestIncomingUserMentionCanPromptOnlyItsVisibleTopic(t *testing.T) {
+func TestIncomingUserMentionLeavesRecallToMember(t *testing.T) {
 	s, first, actor := fixture(t)
 	source := memoryStoreMessage(t, s, first, "钟楼修复小组周六要校音，先听铜片。", now())
-	memoryStoreApply(t, s, source, UserMemoryChange{Action: "upsert", Kind: "stated", Body: source.Body, SourceIDs: []string{source.ID}, Cues: []string{"钟楼修复小组"}})
+	memoryStoreApply(t, s, source, UserMemoryChange{Action: "upsert", Kind: "stated", Body: source.Body, SourceIDs: []string{source.ID}})
 	stranger := Member{ID: "member_stranger", Name: "新来的朋友", CreatedAt: now()}
 	if err := s.AddMember(stranger); err != nil {
 		t.Fatal(err)
@@ -147,7 +142,7 @@ func TestIncomingUserMentionCanPromptOnlyItsVisibleTopic(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 检查实际抵达模型的现场。旧约定的名称在新话中出现时，知情成员看到
-	// 有来由可查的线索，同群新成员只看到新话，两人都不自动收到旧做法。
+	// 这次的新话；任何成员都不会自动收到旧名词提醒或记忆正文。
 	for _, person := range []Member{actor, stranger} {
 		seen := false
 		e := NewEngine(s, modelFunc(func(_ context.Context, msgs []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
@@ -164,18 +159,8 @@ func TestIncomingUserMentionCanPromptOnlyItsVisibleTopic(t *testing.T) {
 		if _, err := e.memberAction(t.Context(), room, person, work); err != nil {
 			t.Fatal(err)
 		}
-		if seen != (person.ID == actor.ID) {
+		if seen {
 			t.Fatalf("成员 %s 收到线索=%t", person.Name, seen)
 		}
-	}
-	for _, body := range []string{"今天晚上吃什么？", ""} {
-		m := userMessage(room, body)
-		input := map[string]any{}
-		if err := s.cueUserContext(t.Context(), actor.ID, []Message{m}, []string{m.ID}, "", input); err != nil || len(input) != 0 {
-			t.Fatal("无关消息触发了旧理解", input, err)
-		}
-	}
-	if mentionsUserCue("the party", "art") || !mentionsUserCue("聊art。", "art") {
-		t.Fatal("外文专名的词界识别有误")
 	}
 }

@@ -41,8 +41,11 @@ func (a *API) userUnderstandingSources(w http.ResponseWriter, r *http.Request) {
 	sources := []Message{}
 	for _, id := range item.SourceIDs {
 		row := tx.QueryRowContext(ctx, `SELECT `+chatMessageColumns+` FROM user_memory_messages m
-			LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=?`, id)
+			LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=? AND NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id)`, id)
 		msg, err := scanChatMessage(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		} // 本人已要求这段聊天退出记忆依据。
 		if err != nil {
 			a.fail(w, err)
 			return

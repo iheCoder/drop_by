@@ -50,7 +50,7 @@ function memorySources(messages) {
     const person = msg.author_id === 'user' ? '你' : authorName(msg.author_id);
     const content = msg.body || msg.question?.text || msg.card?.title || '';
     return `<blockquote><small>${escapeHTML(room?.name || msg.conversation_id)} · ${escapeHTML(person)} · ${escapeHTML(memoryDate(msg.created_at))}</small>
-      <div>${escapeHTML(content)}</div>${imageGallery(msg)}</blockquote>`;
+      <div>${escapeHTML(content)}</div></blockquote>`;
   }).join('');
 }
 
@@ -61,7 +61,7 @@ async function showUserMemory(id) {
   try {
     const {item, messages, parents} = await api(`${userMemoryPath}/${encodeURIComponent(id)}/sources`);
     if (!view.isConnected) return;
-    const manual = !messages.length && !parents.length;
+    const manual = !item.source_ids?.length && !item.based_on?.length;
     const visible = item.shared ? '所有朋友都能读到这段理解。' : item.owner_only || manual ? '仅自己可见。' : '了解相关来源的朋友可以读到这段理解。';
     detail.innerHTML = `<small>${memoryHeading(item)}</small><p class="memory-body">${escapeHTML(item.body)}</p>
       <dl class="memory-facts">
@@ -72,6 +72,7 @@ async function showUserMemory(id) {
       <dt>谁能读到</dt><dd>${visible}</dd></dl>
       <h2>依据</h2>${manual ? '<p>你在个人中心写下的说明。</p>' : ''}
       ${memorySources(messages)}
+      ${(item.source_ids?.length || 0) > messages.length ? '<p>部分原话已按你的要求退出记忆依据。</p>' : ''}
       ${parents.map(parent => `<button class="memory-row" type="button" data-parent="${escapeHTML(parent.id)}">
           <span class="memory-row-body">${escapeHTML(parent.body)}</span>${icon('chevron-right')}</button>`).join('')}
       <div class="workspace-footer"><button class="quiet" type="button" data-forget>遗忘这条</button>
@@ -130,7 +131,7 @@ function editUserMemory(item) {
 
 function forgetUserMemory(item) {
   const view = memoryWorkspace('遗忘这条理解？', `<p class="memory-body">${escapeHTML(item.body)}</p>
-    <p>这条理解和以它为依据的推断会移除。原来的聊天记录仍可在聊天中查看。</p>
+    <p>只移除上面这条理解。其他记忆可以继续引用原来的聊天。</p>
     <form><div class="form-error" hidden role="alert"></div><div class="workspace-footer">
       <button type="button" class="secondary" data-cancel>取消</button><button type="submit" class="primary">确认遗忘</button></div></form>`, '返回关于我', openUserMemory);
   const form = view.querySelector('form');
