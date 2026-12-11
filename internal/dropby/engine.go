@@ -739,7 +739,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				cp.Messages, cp.Seen = prepared, seen
 				return e.Store.saveAction(cp)
 			}))
-			if err := e.Store.refreshUserContextReadings(modelCtx, m.ID, messages); err != nil {
+			if err := e.Store.refreshRecallReadings(modelCtx, m.ID, messages); err != nil {
 				return Outcome{}, err
 			}
 			r, err = e.completeMemberModel(modelCtx, c, &seen, &messages, defs)

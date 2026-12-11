@@ -156,7 +156,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 			allowed = true
 		}
 	}
-	if !allowed && call.Function.Name != readUserContextTool {
+	if !allowed {
 		return "", fmt.Errorf("当前成员没有该工具权限：%s", call.Function.Name)
 	}
 	if !json.Valid([]byte(call.Function.Arguments)) {
@@ -196,10 +196,6 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	}
 	if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
 		return "", readErr
-	}
-	// 旧版本已经执行成功的读取仍复用原始回执。新行动只公开 recall。
-	if !allowed {
-		return "", fmt.Errorf("请用 recall 查阅用户记忆")
 	}
 	run := ToolRun{ID: runID, WorkID: w.ID, ConversationID: c.ID, MemberID: m.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: now()}
 	if !resuming {
@@ -636,7 +632,7 @@ func decode(s string, out any) { _ = json.Unmarshal([]byte(s), out) }
 // 这些现有工具只读取数据；结果未落盘的读取可以重做。写入/发送不走这条路径。
 func readOnlyTool(name string) bool {
 	switch name {
-	case readUserContextTool, "organize_context", "search", "read_page", "read_conversation", "recall", "read_work", "read_tool_result", "read_domain_profile":
+	case "organize_context", "search", "read_page", "read_conversation", "recall", "read_work", "read_tool_result", "read_domain_profile":
 		return true
 	}
 	return false
