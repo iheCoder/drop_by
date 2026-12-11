@@ -18,7 +18,25 @@ CREATE TABLE IF NOT EXISTS memory_versions(
  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  revision INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(memory_id,revision));
 CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(member_id,conversation_id);`)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// 已发布的表把来源列表的首项另存了一列。旧库只在第一次打开时删列，
+	// 并在同一事务里去掉修订快照中的重复键，保留每一版自己的完整来源。
+	var hasSingleSource bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name='source_id')`).Scan(&hasSingleSource); err != nil || !hasSingleSource {
+		return err
+	}
+	return s.Guard("", 0, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`ALTER TABLE memories DROP COLUMN source_id;
+UPDATE memory_versions SET snapshot=json_remove(snapshot,'$.source_id')
+ WHERE snapshot->>'$.source_id' = snapshot->>'$.source_ids[0]'`)
+		if err != nil {
+			return fmt.Errorf("迁移成员笔记的来源字段：%w", err)
+		}
+		return nil
+	})
 }
 
 const memoryFrom = " FROM memories m JOIN memory_details d ON d.memory_id=m.id"
@@ -208,10 +226,9 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 				return err // 附表级联删除；聊天原文不因删除笔记而消失。
 			}
 		}
-		// 主库的 memories 表要求写入首个出处。本版供回读的完整来源列表保存在 memory_details。
-		_, err := tx.Exec(`INSERT INTO memories(id,member_id,conversation_id,body,source_id,updated_at) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(id) DO UPDATE SET conversation_id=excluded.conversation_id,body=excluded.body,source_id=excluded.source_id,updated_at=excluded.updated_at`,
-			next.ID, m.ID, next.ConversationID, next.Body, next.SourceIDs[0], next.UpdatedAt)
+		_, err := tx.Exec(`INSERT INTO memories(id,member_id,conversation_id,body,updated_at) VALUES(?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET conversation_id=excluded.conversation_id,body=excluded.body,updated_at=excluded.updated_at`,
+			next.ID, m.ID, next.ConversationID, next.Body, next.UpdatedAt)
 		if err != nil {
 			return err
 		}

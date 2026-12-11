@@ -238,8 +238,7 @@ func TestCorrectionBeforeSilenceAndNoStaleToolReplay(t *testing.T) {
 	}
 }
 
-// 每一次正常保存都会记录该版正文和出处，重启后仍可通过 recall 核对第一版。
-// 删除当前笔记会移除它的各次修订，聊天中的原话仍能读到。
+// 升级旧库后，成员仍可回读每一版的原话和来源顺序，再修改或删除同一条笔记。
 func TestMemoryRevisionsSurviveRestartAndDelete(t *testing.T) {
 	s, room, member := fixture(t)
 	msg := userMessage(room, "约好沿河散步。")
@@ -256,9 +255,15 @@ func TestMemoryRevisionsSurviveRestartAndDelete(t *testing.T) {
 	}
 	subjects := []string{member.ID}
 	second := saveTestExperience(t, box, room, member, work, memoryWrite{ID: first.ID, Revision: &first.Revision,
-		Body: "约好沿北岸走", SourceIDs: []string{update.ID}, SubjectIDs: &subjects})
+		Body: "约好沿北岸走", SourceIDs: []string{update.ID, msg.ID}, SubjectIDs: &subjects})
 	if first.Revision != 1 || second.Revision != 2 {
 		t.Fatal(first.Revision, second.Revision)
+	}
+	// 将已保存的两版还原成旧库存储方式：当前表和每版快照各多存一次首个来源。
+	if _, err := s.db.Exec(`ALTER TABLE memories ADD COLUMN source_id TEXT NOT NULL DEFAULT '';
+UPDATE memories SET source_id=(SELECT source_ids->>'$[0]' FROM memory_details WHERE memory_id=memories.id);
+UPDATE memory_versions SET snapshot=json_set(snapshot,'$.source_id',snapshot->>'$.source_ids[0]')`); err != nil {
+		t.Fatalf("从新建的笔记表构造升级样本失败：%v", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -268,6 +273,12 @@ func TestMemoryRevisionsSurviveRestartAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
+	var oldColumns, oldKeys int
+	if err := reopened.db.QueryRow(`SELECT (SELECT count(*) FROM pragma_table_info('memories') WHERE name='source_id'),
+		(SELECT count(*) FROM memory_versions WHERE json_type(snapshot,'$.source_id') IS NOT NULL)`).Scan(&oldColumns, &oldKeys); err != nil || oldColumns != 0 || oldKeys != 0 {
+		t.Fatalf("迁移后仍有 %d 个单来源列、%d 个快照单来源键：%v", oldColumns, oldKeys, err)
+	}
+	sourceBodies := map[string]string{msg.ID: msg.Body, update.ID: update.Body}
 	for _, want := range []Memory{first, second} {
 		view, err := reopened.recall(t.Context(), member.ID, recallRequest{ID: want.ID, Revision: &want.Revision, SourceBodies: true})
 		if err != nil {
@@ -276,14 +287,20 @@ func TestMemoryRevisionsSurviveRestartAndDelete(t *testing.T) {
 		result := view.(map[string]any)
 		note := result["memory"].(Memory)
 		sources := result["evidence"].([]MemoryEvidence)
-		if note.Body != want.Body || note.Revision != want.Revision || !slices.Equal(note.SubjectIDs, want.SubjectIDs) ||
-			len(sources) != 1 || sources[0].ID != want.SourceIDs[0] || sources[0].Body == "" {
+		if note.ID != want.ID || note.Body != want.Body || note.Revision != want.Revision || !slices.Equal(note.SubjectIDs, want.SubjectIDs) ||
+			!slices.Equal(note.SourceIDs, want.SourceIDs) || len(sources) != len(want.SourceIDs) {
 			t.Fatalf("第 %d 版混入其他修订的内容：%+v", want.Revision, result)
+		}
+		for i, source := range sources {
+			if source.ID != want.SourceIDs[i] || source.Body != sourceBodies[want.SourceIDs[i]] {
+				t.Fatalf("第 %d 版第 %d 个出处未回到当时的原话：%+v", want.Revision, i+1, source)
+			}
 		}
 	}
 
 	box.Store = reopened
-	saveTestExperience(t, box, room, member, work, memoryWrite{ID: second.ID, Revision: &second.Revision})
+	third := saveTestExperience(t, box, room, member, work, memoryWrite{ID: second.ID, Revision: &second.Revision, Body: "北岸散步的约定已确认", SourceIDs: []string{update.ID}})
+	saveTestExperience(t, box, room, member, work, memoryWrite{ID: third.ID, Revision: &third.Revision})
 	var versions int
 	if err := reopened.db.QueryRow(`SELECT count(*) FROM memory_versions WHERE memory_id=?`, first.ID).Scan(&versions); err != nil || versions != 0 {
 		t.Fatal(versions, err)
