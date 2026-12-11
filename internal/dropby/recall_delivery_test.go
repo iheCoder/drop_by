@@ -92,24 +92,22 @@ func TestRecallSQLScopeAndShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("INSERT INTO memories VALUES(?,?,?,?,?,?)", "private_note", author.ID, "", "私有笔记", "", now()); err != nil {
-		t.Fatal(err)
-	}
+	saveTestExperience(t, box, personal, author, work, memoryWrite{Scope: "member", Body: "私有笔记"})
 	for _, bad := range []string{"SELECT * FROM tool_runs", "UPDATE records SET title='改名'", "ATTACH DATABASE ':memory:' AS another"} {
-		if _, err := s.queryRecallSQL(t.Context(), peer.ID, bad); err == nil {
+		if _, err := s.queryRecallSQL(t.Context(), peer.ID, bad, false); err == nil {
 			t.Fatal("非只读成员查询成功", bad)
 		}
 	}
 	table, err := s.queryRecallSQL(t.Context(), peer.ID, `WITH birds AS (SELECT * FROM records WHERE body LIKE '%飞%起来%')
-	SELECT b.id,sh.version,sh.conversation_name,sh.save_run_id FROM birds b JOIN shares sh ON sh.artifact_id=b.id AND b.version=sh.version`)
+	SELECT b.id,sh.version,sh.conversation_name,sh.save_run_id FROM birds b JOIN shares sh ON sh.artifact_id=b.id AND b.version=sh.version`, false)
 	if err != nil || len(table.Rows) != 1 || table.Rows[0][0] != saved.Result.ID || table.Rows[0][1] != int64(1) || table.Rows[0][2] != room.Name || table.Rows[0][3] != saved.ID {
 		t.Fatal(table, err)
 	}
-	table, err = s.queryRecallSQL(t.Context(), peer.ID, "SELECT count(*) FROM records WHERE body IN ('私下更新的第二版','私有笔记')")
+	table, err = s.queryRecallSQL(t.Context(), peer.ID, "SELECT count(*) FROM records WHERE body IN ('私下更新的第二版','私有笔记')", false)
 	if err != nil || table.Rows[0][0] != int64(0) {
 		t.Fatal(table, err)
 	}
-	table, err = s.queryRecallSQL(t.Context(), author.ID, "SELECT count(*) FROM records WHERE mine AND body IN ('私下更新的第二版','私有笔记')")
+	table, err = s.queryRecallSQL(t.Context(), author.ID, "SELECT count(*) FROM records WHERE mine AND body IN ('私下更新的第二版','私有笔记')", false)
 	if err != nil || table.Rows[0][0] != int64(2) {
 		t.Fatal(table, err)
 	}

@@ -20,6 +20,8 @@ type Config struct {
 	Address, DataDir       string
 	SearchURL, SearchKey   string
 	ExploreInterval        time.Duration
+	UserMemoryInterval     time.Duration
+	UserMemoryBatchSize    int
 	WeeklyBudgetMicros     int64
 	TemporaryBudgetMicros  int64
 	TemporaryBudgetUntil   time.Time
@@ -30,6 +32,10 @@ type Config struct {
 }
 
 type configFile struct {
+	UserMemory struct {
+		ReviewInterval *string `yaml:"review_interval"`
+		BatchSize      *int    `yaml:"batch_size"`
+	} `yaml:"user_memory"`
 	Models modelConfig `yaml:"models"`
 	Server struct {
 		Address *string `yaml:"address"`
@@ -107,6 +113,17 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("临时预算需要有效金额与带时区的截止时间")
 		}
 		c.TemporaryBudgetMicros, c.TemporaryBudgetUntil = amount, until
+	}
+	c.UserMemoryInterval, err = time.ParseDuration(fileValue(raw.UserMemory.ReviewInterval, "5m"))
+	if err != nil || c.UserMemoryInterval <= 0 {
+		return c, fmt.Errorf("user_memory.review_interval 须为正时长")
+	}
+	c.UserMemoryBatchSize = defaultUserMemoryBatchSize
+	if raw.UserMemory.BatchSize != nil {
+		c.UserMemoryBatchSize = *raw.UserMemory.BatchSize
+		if c.UserMemoryBatchSize <= 0 {
+			return c, fmt.Errorf("user_memory.batch_size 须为正数")
+		}
 	}
 	c.ExploreInterval, err = time.ParseDuration(fileValue(raw.ExploreInterval, getenv("DROPBY_EXPLORE_INTERVAL"), "30m"))
 	if err != nil || c.ExploreInterval < time.Minute {

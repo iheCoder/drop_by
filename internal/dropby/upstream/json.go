@@ -67,7 +67,8 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, header, creden
 		}
 		var detail struct {
 			Error struct {
-				Message string `json:"message"`
+				Message string          `json:"message"`
+				Code    json.RawMessage `json:"code"`
 			} `json:"error"`
 		}
 		rawBody, _ := io.ReadAll(r.Body)
@@ -79,10 +80,12 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, header, creden
 			return ctx.Err()
 		}
 		message := detail.Error.Message
+		var code string
+		_ = json.Unmarshal(detail.Error.Code, &code)
 		if key != "" {
 			message = strings.ReplaceAll(message, key, "[credential]")
 		}
-		return &Failure{Detail: message, Stage: "服务请求失败", Status: r.StatusCode, RetryAfter: wait, Temporary: r.StatusCode == 429 || r.StatusCode == 408 || r.StatusCode >= 500}
+		return &Failure{Detail: message, Code: code, Stage: "服务请求失败", Status: r.StatusCode, RetryAfter: wait, Temporary: r.StatusCode == 429 || r.StatusCode == 408 || r.StatusCode >= 500}
 	}
 	b, e := io.ReadAll(r.Body)
 	if raw != nil {

@@ -1,0 +1,176 @@
+/* 聊天页单独加载资料样式时提供水面配色。已加载的主题可覆盖这些颜色。 */
+:where(:root) {
+  --island-ink:#263d47;
+  --island-secondary:#526b76;
+  --island-accent:#325f68;
+  --island-hairline:rgb(79 114 129 / 18%);
+  --island-panel:#f8fbfc;
+}
+
+/* 资料是聊天旁的阅读页。身份、当前关注和有出处的记忆各用不同的排版，
+   颜色和边线沿用水面面板的材质；长正文保留换行，小尺寸下不裁剪名字。 */
+.friend-sheet, .friend-history, [data-memory-library], [data-memory-note] {
+  color:var(--island-ink); overflow-wrap:anywhere;
+}
+.friend-sheet {display:grid; gap:21px; padding:1px 0 7px}
+.friend-glyph {width:21px; height:21px; display:block; flex:none; fill:currentColor}
+.friend-heading {
+  display:flex; align-items:center; gap:8px; min-width:0;
+  margin:0; color:var(--island-ink); font-size:15px; font-weight:650; line-height:1.5;
+}
+.friend-heading .friend-glyph {color:var(--island-accent); width:23px; height:23px}
+.friend-prose, .recollection-body, .recollection-source blockquote {white-space:pre-wrap; overflow-wrap:anywhere}
+.friend-prose {margin:8px 0 0; font-size:14px; line-height:1.8; color:var(--island-ink)}
+.friend-hint, .recollection-person, .recollection-source small, [data-edge], .memory-leaves>p {
+  color:var(--island-secondary); font-size:12px; line-height:1.65;
+}
+.friend-hint {margin:6px 0 0}
+.friend-sheet :is(button,summary):focus-visible, .friend-history summary:focus-visible,
+.memory-leaf:focus-visible {outline:2px solid var(--island-accent); outline-offset:2px}
+
+/* 共用水岸封面作为插图，姓名、头像和正文始终取当前成员的数据。 */
+.friend-identity {
+  overflow:hidden; border:1px solid var(--island-hairline); border-radius:18px;
+  background:#f7faf9; box-shadow:0 4px 14px -8px rgb(31 70 80 / 24%);
+}
+.friend-portrait-line {
+  display:flex; align-items:center; gap:11px; min-height:104px; padding:19px 15px;
+  background:#e0ebe7 url('/assets/friend-shore.webp') no-repeat center / cover;
+}
+.friend-portrait-line .avatar {
+  width:52px; height:52px; flex:0 0 52px; border-radius:50%;
+  border:2px solid rgb(255 255 255 / 94%); box-shadow:0 2px 7px rgb(32 64 71 / 17%);
+}
+.friend-name {min-width:0; max-width:76%}
+.friend-name h3 {margin:0; color:#183e45; font-size:24px; font-weight:650; line-height:1.28; text-shadow:0 1px 5px #f4f9f4}
+.friend-name p {margin:4px 0 0; font-size:11px; line-height:1.55; color:#254d51; text-shadow:0 1px 4px #fff}
+.friend-actions {display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:9px; background:linear-gradient(#fff,#f4f8f7)}
+.friend-actions :is(.primary,.secondary) {gap:7px; min-height:36px; min-width:0; padding:6px 8px; border-radius:10px; font-size:13px}
+.friend-actions .primary {color:white; background:#34646b}
+.friend-actions .primary:hover {background:#284f55}
+.friend-actions .secondary {color:var(--island-accent); background:#fcfdfc}
+.friend-actions .friend-glyph {width:18px;height:18px}
+.friend-intro .friend-prose {font-size:15px; line-height:1.85; margin-top:8px}
+
+/* 只有有内容的近况进入同一条时间线，能力清单用较轻的小图标，避免看成一排按钮。 */
+.friend-focus {padding:12px 14px; border-left:3px solid #96b9ad; background:#edf4f1; border-radius:2px 13px 13px 2px}
+.friend-focus section+section {border-top:1px solid var(--island-hairline); padding-top:11px; margin-top:11px}
+.friend-focus .friend-heading {font-size:13px}
+.friend-focus .friend-glyph {width:19px;height:19px}
+.friend-focus .friend-prose {font-size:13px;margin-top:4px}
+.friend-focus-links {display:flex;flex-wrap:wrap;gap:10px}
+.friend-focus-links .quiet {padding:5px 0;color:var(--island-accent);font-size:12px}
+.friend-skills {display:grid;gap:8px}
+.friend-skills h3 {margin:0; font-size:13px; color:var(--island-secondary); font-weight:600}
+.friend-skills ul {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:11px; row-gap:8px;
+  margin:0; padding:10px 0; border-block:1px solid var(--island-hairline); list-style:none;
+}
+.friend-skills li {display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.5;color:#405e65}
+.friend-skills .friend-glyph {width:17px;height:17px;color:#547979}
+
+/* 领域画像像索引，可以原位翻开；展开后摘录让位给完整原文。 */
+.friend-domain-list {margin-top:9px; padding:0 12px; background:rgb(255 255 255 / 62%); border:1px solid var(--island-hairline); border-radius:13px}
+.friend-domain+.friend-domain {border-top:1px solid var(--island-hairline)}
+.friend-domain summary,.friend-history>details>summary {list-style:none;cursor:pointer}
+.friend-domain summary::-webkit-details-marker,.friend-history>details>summary::-webkit-details-marker {display:none}
+.friend-domain summary {
+  display:grid; grid-template-columns:minmax(0,1fr) 13px; gap:10px; align-items:center;
+  min-height:44px; padding:10px 1px;
+}
+.friend-domain summary strong {display:block; font-size:14px; line-height:1.5; font-weight:600}
+.friend-domain summary::after {
+  content:''; width:11px; height:11px; color:var(--island-accent);
+  background:linear-gradient(currentColor,currentColor) center / 10px 1.5px no-repeat,
+             linear-gradient(currentColor,currentColor) center / 1.5px 10px no-repeat;
+}
+.friend-domain[open] summary::after {background-size:10px 1.5px,0 0}
+.friend-domain-excerpt {
+  display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden;
+  font-size:12px; color:var(--island-secondary); margin-top:3px; line-height:1.65;
+}
+.friend-domain[open] .friend-domain-excerpt {display:none}
+.friend-domain .friend-prose {margin:0 0 13px; font-size:13px}
+
+/* 记忆区用匣盖和日期列识别，整组只投一道轻影。 */
+.member-recollections {
+  padding:0 13px 3px; border:1px solid var(--island-hairline); border-radius:15px;
+  background:linear-gradient(155deg,#e8f1ed,#fafbf8 56%,#fff);
+  box-shadow:inset 0 1px 0 #fff,0 3px 10px -7px rgb(42 79 77 / 26%);
+}
+.member-recollections header {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0 7px;border-bottom:1px solid var(--island-hairline)}
+.member-recollections header .friend-glyph {color:#7c6644}
+.member-recollections [data-all], .recollection-source .quiet {
+  display:inline-flex;align-items:center;gap:2px;min-height:32px;color:var(--island-accent);font-size:12px;
+}
+.member-recollections [data-all] .icon,.recollection-source .quiet .icon {width:13px;height:13px}
+.memory-leaf {
+  display:grid; grid-template-columns:36px minmax(0,1fr); align-items:center; gap:10px;
+  width:100%; padding:11px 1px; color:var(--island-ink); text-align:left; font:inherit; background:transparent;
+}
+.memory-leaf+.memory-leaf {border-top:1px solid var(--island-hairline)}
+.memory-leaf time {display:grid;gap:1px;color:var(--island-accent);text-align:center;font-variant-numeric:tabular-nums}
+.memory-leaf time small {font-size:10px;line-height:1.35}
+.memory-leaf time b {font-size:18px;font-weight:550;line-height:1.1}
+.memory-leaf-copy {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px;line-height:1.65}
+.memory-leaf:hover,.memory-leaf:focus-visible,.friend-control-list button:hover,.friend-domain summary:hover {background:rgb(86 128 123 / 6%);border-radius:6px}
+.friend-controls {border-top:1px solid var(--island-hairline);padding-top:8px}
+.friend-control-list button {
+  display:grid;grid-template-columns:22px minmax(0,1fr) 7px;align-items:center;gap:9px;width:100%;min-height:43px;
+  padding:6px 4px;text-align:left;font-size:13px;color:var(--island-ink)
+}
+.friend-control-list .friend-glyph {width:19px;height:19px;color:#56777b}
+.friend-control-list button::after {content:'';width:6px;height:6px;border-top:1.4px solid #6c868b;border-right:1.4px solid #6c868b;transform:rotate(45deg)}
+.friend-controls .friend-hint {margin:8px 4px 0}
+
+/* 从资料页进入后延续同一日期列；详情将角色写下的正文和引用原话分开。 */
+.recollection-person {display:flex;align-items:center;gap:8px;margin:0 0 14px}
+.recollection-person .avatar.small {width:29px;height:29px;flex-basis:29px}
+.recollection-person time {margin-left:auto}
+.recollection-search {
+  display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--island-hairline);border-radius:12px;
+  background:#fff;color:var(--island-accent)
+}
+.recollection-search:focus-within {outline:2px solid var(--island-accent)}
+.recollection-search input {width:100%;min-width:0;border:0;background:transparent;color:inherit;font:inherit;outline:none}
+[data-entries] {margin-top:8px}
+[data-edge]:empty {margin:0;min-height:1px}
+.recollection-body {margin:12px 0 24px;padding:15px 14px;background:#f2f6f2;border:1px solid var(--island-hairline);border-radius:14px;font-size:16px;line-height:1.85}
+.recollection-source {margin:12px 0 16px}
+.recollection-source blockquote {margin:6px 0;padding:2px 12px;border-left:2px solid #98b7ad;font-size:14px;line-height:1.8}
+.friend-history>details {padding:8px 0;border-bottom:1px solid var(--island-hairline)}
+.friend-history>details>summary {display:flex;align-items:center;gap:10px;min-height:40px;font-size:14px}
+.friend-history time {color:var(--island-secondary);font-size:12px}
+.friend-history .friend-domains {margin:14px 0}
+.friend-history .friend-heading {font-size:14px}
+.friend-history .secondary {margin:10px 0}
+#profile-form .domain-row {border-color:var(--island-hairline);border-radius:12px}
+#profile-form .domain-row:focus-visible {outline-color:var(--island-accent)}
+@media (max-width:760px) and (orientation:portrait) {
+  :root .app.panel-open:not(.artifact-open):has(.friend-sheet,.friend-history,[data-memory-library],[data-memory-note]) {
+    grid-template-rows:minmax(0,1fr) minmax(0,2.3fr);
+  }
+}
+@media (prefers-reduced-transparency:reduce) {
+  .friend-domain-list {background:var(--island-panel)}
+}
+
+.friend-intro:not([data-expanded=true]) .friend-prose {
+  display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden;
+}
+.friend-intro [data-intro-toggle] {min-height:32px; padding:4px 0; font-size:12px; color:var(--island-accent)}
+.friend-domains>.friend-heading .friend-glyph {color:#596d85}
+.friend-edit-portrait {
+  padding:14px; background:linear-gradient(145deg,#e9f1ef,#f7faf8);
+  border-radius:15px; border:1px solid var(--island-hairline);
+}
+#profile-form .avatar-editor {padding:0; margin:0}
+#profile-form .avatar-options {margin:12px 0 0; padding-top:8px; border-top:1px solid var(--island-hairline)}
+#profile-form .friend-field-name {display:flex; align-items:center; gap:7px}
+#profile-form .friend-field-name .friend-glyph {width:18px;height:18px;color:var(--island-accent)}
+#profile-form [data-domain-view] .domain-hint {margin:5px 0 10px}
+.friend-history>details>summary::after {
+  content:''; width:7px; height:7px; margin-left:auto; margin-right:5px; border-right:1.5px solid currentColor;
+  border-bottom:1.5px solid currentColor; transform:rotate(45deg); color:var(--island-accent)
+}
+.friend-history>details[open]>summary::after {transform:rotate(225deg)}

@@ -16,12 +16,13 @@ const (
 	sceneResearch       modelScene = "research"
 	sceneExploration    modelScene = "personal_exploration"
 	sceneMemberSettings modelScene = "member_settings"
+	sceneUserMemory     modelScene = "user_memory"
 
 	responsesProtocol    = openai.Protocol
 	defaultModelProvider = "OpenAI"
 )
 
-var modelScenes = [...]modelScene{sceneChat, sceneResearch, sceneExploration, sceneMemberSettings}
+var modelScenes = [...]modelScene{sceneChat, sceneResearch, sceneExploration, sceneMemberSettings, sceneUserMemory}
 
 type modelSceneKey struct{}
 
@@ -94,6 +95,10 @@ func (cfg *modelConfig) resolve(getenv func(string) string) error {
 	}
 	if cfg.Scenes == nil {
 		cfg.Scenes = make(map[modelScene]modelSettings)
+	}
+	// 整理和成员设置默认共用接入点、模型及参数。指定整理场景即可单独配置。
+	if _, configured := cfg.Scenes[sceneUserMemory]; !configured {
+		cfg.Scenes[sceneUserMemory] = cfg.Scenes[sceneMemberSettings]
 	}
 	// 只有场景没有指定接入点时，才使用原有 OpenAI 环境配置。
 	for _, scene := range modelScenes {

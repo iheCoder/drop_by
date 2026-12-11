@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS message_reactions(message_id TEXT NOT NULL REFERENCES
  emoji TEXT NOT NULL, actor_id TEXT NOT NULL, PRIMARY KEY(message_id,emoji,actor_id));
 CREATE TABLE IF NOT EXISTS message_questions(message_id TEXT PRIMARY KEY REFERENCES messages(id), question TEXT NOT NULL,
  status TEXT NOT NULL DEFAULT 'open', response_id TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id), conversation_id TEXT NOT NULL, body TEXT NOT NULL, source_id TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members(id), conversation_id TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS work(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL,
  instruction TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', source_id TEXT NOT NULL, status TEXT NOT NULL, due_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS work_due ON work(status,due_at);
@@ -115,6 +115,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.initMemories(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.initUserUnderstanding(); err != nil {
 		db.Close()
 		return nil, err
 	}
