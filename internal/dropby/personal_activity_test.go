@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -118,7 +119,7 @@ func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 		t.Fatal("个人关注未保留")
 	}
 	notes, _ := s.Memories(m.ID, "")
-	if len(notes) != 1 || notes[0].SourceID != source {
+	if len(notes) != 1 || !slices.Equal(notes[0].SourceIDs, []string{source}) {
 		t.Fatalf("探索没有形成可追溯个人经历: %+v", notes)
 	}
 	// 个人行动的实际来源可以用于本人在分享目的地写下的经历。
@@ -269,7 +270,7 @@ func TestPersonalRelationshipRecallUsesCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 	input, _ = e.personalContext(m, Work{})
-	updated, readErr := s.readMemory(m.ID, "", first.Memory.ID, nil, false)
+	updated, readErr := s.readMemory(m.ID, first.Memory.ID, nil, false)
 	if readErr != nil || input["relationships"] != nil || strings.Contains(asJSON(input), "总想用选择题") || !strings.Contains(asJSON(updated), "开放探索时先一起发散") {
 		t.Fatal("个人活动仍使用旧标签")
 	}

@@ -319,7 +319,7 @@ async function loadConversation(id, preserve, signal) {
   if (panelView.startsWith('profile:')) {
     const id = panelView.slice(8), current = member(id);
     const signature = JSON.stringify([current, roomData.member_states?.find(s => s.member_id === id),state.personal_focus?.[id]]);
-    if ($('panel-content').dataset.profileSignature !== signature) { const top = $('panel-content').scrollTop; fullProfile(id); $('panel-content').scrollTop = top; }
+    if ($('panel-content').dataset.profileSignature !== signature) fullProfile(id);
   }
   // 新版只提示，不重建用户正在试用的页面；点击后才载入新的版本。
   const update = $('artifact-new-version');
@@ -440,10 +440,20 @@ function syncPanelButtons() {
   $('room-details').setAttribute('aria-expanded', String(panelView === 'room' || directProfile));
 }
 
+// 同一个面板返回键服务于动态、记忆和特质历史。切换页面时一并重置动作和读屏名称。
+function setPanelReturn(action, label = '返回动态') {
+  const button = $('panel-back');
+  button.dataset.action = action || 'activity-back';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.hidden = !action;
+}
+
 // 详情是聊天旁的一个页面，不再用遮罩和模态弹窗打断交流。
 function showPanel(title, description, body, view = '') {
   disposeActivity();
-  $('panel-back').hidden = true;
+  disposeMemoryList();
+  setPanelReturn();
   closeTransient();
   const opening=$('inspector').hidden;
   if (opening) panelInvoker=document.activeElement;
@@ -468,7 +478,8 @@ function dismissPanel(restoreFocus = true) {
 function closePanel(restoreFocus = false) {
   $('artifact-reading-actions').hidden = true; readerOrigin = null;
   disposeActivity();
-  $('panel-back').hidden = true;
+  disposeMemoryList();
+  setPanelReturn();
   $('inspector').hidden=true; $('panel-content').replaceChildren(); document.querySelector('.app').classList.remove('panel-open','artifact-open','artifact-expanded');
   panelRequest++; panelView=''; syncPanelButtons(); avatarRequest++; avatarLoading=false; syncReaderBackground();
   if(restoreFocus) (panelInvoker?.isConnected && panelInvoker.getClientRects().length ? panelInvoker : $('message-input')).focus();
@@ -477,10 +488,10 @@ function closePanel(restoreFocus = false) {
 function formError(form, error) { const el = form.querySelector('.form-error'); el.textContent = error.message; el.hidden = false; }
 function pending(form, text) { const button = form.querySelector('button[type=submit]'); const label = button.textContent; button.textContent = text; button.disabled = true; return () => { button.textContent = label; button.disabled = false; }; }
 
-function avatarEditor(m = {}) {
+function avatarEditor(m = {}, title = '选一个喜欢的样子') {
   avatarRequest++; avatarLoading = false;
   avatarData = m.avatar || ''; avatarIcon = m.avatar_icon || (m.id ? presetFor(m) : 'portrait-cat'); avatarColor = m.color || 'jade';
-  return `<div class="avatar-editor"><label class="avatar-edit-preview" for="avatar-file" title="更换头像"><span id="avatar-preview">${avatar({avatar:avatarData,avatar_icon:avatarIcon,color:avatarColor})}</span><span class="avatar-camera">${icon('image')}</span></label><div class="avatar-edit-copy"><strong>选一个喜欢的样子</strong><small>照片会在本机裁剪，保存后生效</small><label class="avatar-upload" for="avatar-file">${icon('upload')}更换头像</label></div><input class="sr-only" id="avatar-file" type="file" aria-label="上传头像图片" accept="image/png,image/jpeg"></div>
+  return `<div class="avatar-editor"><label class="avatar-edit-preview" for="avatar-file" title="更换头像"><span id="avatar-preview">${avatar({avatar:avatarData,avatar_icon:avatarIcon,color:avatarColor})}</span><span class="avatar-camera">${icon('image')}</span></label><div class="avatar-edit-copy"><strong>${escapeHTML(title)}</strong><small>照片会在本机裁剪，保存后生效</small><label class="avatar-upload" for="avatar-file">${icon('upload')}更换头像</label></div><input class="sr-only" id="avatar-file" type="file" aria-label="上传头像图片" accept="image/png,image/jpeg"></div>
     <details class="avatar-options"><summary>默认头像与颜色 ${icon('chevron-down')}</summary><fieldset class="avatar-gallery"><legend class="sr-only">默认头像</legend><div class="avatar-grid">${avatarPresets.map(([id,label]) => `<button type="button" class="avatar-choice" data-action="avatar-preset" data-id="${id}" aria-label="${label}头像" aria-pressed="${!avatarData && id === avatarIcon}">${avatar({avatar_icon:id,color:avatarColor})}</button>`).join('')}</div></fieldset><div class="color-picker" role="group" aria-label="图标头像颜色">${colors.map(([color,label]) => `<label class="color-choice ${color}"><input type="radio" name="color" value="${color}" ${color === avatarColor ? 'checked' : ''} aria-label="${label}"><span></span></label>`).join('')}</div></details>`;
 }
 function renderAvatarPreview() {
@@ -541,7 +552,7 @@ function renderDomainEditor() {
       const profile = domainExcerpt(row.querySelector('[name=domain_profile]').value);
       return `<button class="domain-row" type="button" data-action="open-domain-profile" data-index="${index}"><span class="domain-row-copy"><strong>${escapeHTML(domain || '未命名领域')}</strong><span>${escapeHTML(profile || '还没有写下这篇')}</span></span>${icon('chevron-right')}</button>`;
     }).join('');
-    view.innerHTML = `<h3 class="section-label">领域画像</h3><p class="domain-hint">聊到这些事时，TA 才会打开对应的一篇。可以留空。</p>${items ? `<div class="domain-group">${items}</div>` : '<p class="domain-empty">还没有领域画像。</p>'}<button class="domain-add" type="button" data-action="add-domain-profile">${icon('plus')}添加领域</button>`;
+    view.innerHTML = `${friendHeading('领域画像','swatches')}<p class="domain-hint">聊到相关话题时，TA 可以查阅对应的画像。可以留空。</p>${items ? `<div class="domain-group">${items}</div>` : '<p class="domain-empty">还没有领域画像。</p>'}<button class="domain-add" type="button" data-action="add-domain-profile">${icon('plus')}添加领域</button>`;
     return;
   }
   const row = rows[domainEditorIndex];
@@ -551,20 +562,14 @@ function renderDomainEditor() {
   const name = form.elements.name.value.trim() || '这位朋友';
   view.innerHTML = `<button class="domain-back" type="button" data-action="domain-profiles-back">${icon('arrow-left')}全部领域</button><p class="domain-note">${escapeHTML(name)} 的自我介绍留在全部领域里。这里只改这一篇。</p><label class="field"><span>领域</span><input data-domain-draft="domain" value="${escapeHTML(domain)}" placeholder="例如：写作与评论" autocomplete="off"></label><label class="field"><span>这篇画像</span><textarea data-domain-draft="profile" rows="8" placeholder="具体的品味、判断和做法">${escapeHTML(profile)}</textarea><small class="field-hint">聊到这个领域时，TA 才会读到这段。</small></label><button class="domain-remove" type="button" data-action="remove-domain-profile">${title ? `移除「${escapeHTML(title)}」` : '移除这篇'}</button>`;
 }
-function domainProfilesView(profiles = [], showEmpty = false) {
-  const list = profiles || [];
-  if (!list.length && !showEmpty) return '';
-  const body = list.length ? list.map(({domain, profile}) => `<details class="domain-read"><summary><span class="domain-read-copy"><strong>${escapeHTML(domain)}</strong><span class="domain-excerpt">${escapeHTML(domainExcerpt(profile))}</span></span>${icon('chevron-right')}</summary><div class="profile-body">${escapeHTML(profile)}</div></details>`).join('') : '<p class="domain-empty">还没有领域画像。可以留空。</p>';
-  return `<h3 class="section-label">领域画像</h3><p class="domain-hint">聊到这些事时，TA 才会打开对应的一篇。</p>${body}`;
-}
 function editProfile(id) {
   const m = member(id); if (!m) return;
   const domains = m.domain_profiles || [];
   domainEditorIndex = null; domainEditorFresh = false;
   showWorkspace('编辑朋友', '', `<form id="profile-form" data-id="${m.id}">
-    ${avatarEditor(m)}
+    <section class="friend-edit-portrait">${avatarEditor(m,m.name+'的头像')}</section>
     <label class="field"><span>名字</span><input name="name" maxlength="24" required value="${escapeHTML(m.name)}" autocomplete="off"></label>
-    <label class="field"><span>自我介绍与特质</span><textarea name="profile" rows="8">${escapeHTML(m.profile)}</textarea><small class="field-hint">这就是 TA 交流和行动时使用的人物说明。性格、兴趣、判断和相处方式，都可以直接调整。</small></label>
+    <label class="field"><span class="friend-field-name">${friendGlyph('fingerprint')}自我介绍与特质</span><textarea name="profile" rows="8">${escapeHTML(m.profile)}</textarea><small class="field-hint">这就是 TA 交流和行动时使用的人物说明。性格、兴趣、判断和相处方式，都可以直接调整。</small></label>
     <div data-domain-profiles hidden>${domains.map(domainProfileStore).join('')}</div>
     <div data-domain-view></div>
     <div class="form-error" hidden role="alert"></div><div class="panel-footer"><button class="secondary" type="button" data-action="close-workspace">取消</button><button class="primary" type="submit">保存修改</button></div>
@@ -575,11 +580,6 @@ function editProfile(id) {
 }
 
 // 历史按需读取。恢复先放回同一个编辑器，用户仍可修改，保存仍基于当前版本。
-async function profileHistory(id) {
-  const changes = await api(`/api/members/${id}/profile-history`);
-  const origins = {created:'初次相识',edit:'你编辑了特质',instruction:'聊天中调整',answer:'情景问答',reflection:'旧版自动更新',previous:'原有特质'};
-  showPanel('特质的变化', '', changes.length ? changes.map(change => `<details class="profile-change"><summary>${escapeHTML(origins[change.origin] || '特质更新')} · ${escapeHTML(dateLabel(change.created_at))}</summary><p>${escapeHTML(change.change_note)}</p><div class="profile-body">${escapeHTML(change.profile)}</div>${domainProfilesView(change.domain_profiles)}<button class="secondary" data-action="restore-profile" data-id="${id}" data-revision="${change.revision}">用这一版继续编辑</button></details>`).join('') : '<p class="empty-note">还没有特质变化。</p>', `profile-history:${id}`);
-}
 async function restoreProfile(id, revision) {
   const changes = await api(`/api/members/${id}/profile-history`);
   const change = changes.find(item => item.revision === Number(revision));
@@ -610,18 +610,6 @@ async function askPreference(id, button) {
 
 function newGroup() { startGroup(); }
 
-function focusBlock(id) {
-  const focus = roomData?.member_states?.find(s => s.member_id === id);
-  const personal=state.personal_focus?.[id];
-  const own=personal?.body ? `<div class="focus-block"><h3 class="section-label">${icon('activity')}最近在意</h3><div class="focus-body">${escapeHTML(personal.body)}</div></div>` : '';
-  if (!focus?.body) return own;
-  return own+`<div class="focus-block"><h3 class="section-label">${icon('smile')}在这段聊天里</h3><div class="focus-body">${escapeHTML(focus.body)}</div>${focus.source_ids?.length ? `<div class="focus-sources">${focus.source_ids.map((source,i) => `<button data-action="${source.startsWith('tool_') ? 'evidence' : 'jump-message'}" data-id="${source}">${source.startsWith('tool_') ? '查看相关行动' : '回到相关交流'}${focus.source_ids.length > 1 ? ` ${i+1}` : ''} ↗</button>`).join('')}</div>` : ''}</div>`;
-}
-function fullProfile(id) {
-  const m = member(id); if (!m) return;
-  showPanel('朋友资料', '', `<div class="profile-head">${avatar(m)}<h3>${escapeHTML(m.name)}</h3><p>AI 朋友 · ${escapeHTML(dateLabel(m.created_at))} 相识</p></div><div class="profile-actions"><button class="primary" data-action="direct" data-id="${m.id}">${icon('message-circle')}单独聊聊</button><button class="secondary" data-action="edit-profile" data-id="${m.id}">${icon('pencil')}编辑</button></div>${focusBlock(id)}${capabilities(m)}<h3 class="section-label">自我介绍与特质</h3><div class="profile-body">${escapeHTML(m.profile)}</div>${domainProfilesView(m.domain_profiles, true)}<p class="profile-caption">你可以直接编辑、通过情景问答调整，或在聊天中明确要求修改特质。</p><div class="panel-nav"><button data-action="preference" data-id="${m.id}">${icon('circle-help')}用一个情景调整特质${icon('chevron-right')}</button><button data-action="profile-history" data-id="${m.id}">${icon('chevron-right')}看看特质的变化</button></div>`, `profile:${id}`);
-  $('panel-content').dataset.profileSignature = JSON.stringify([m, roomData?.member_states?.find(s => s.member_id === id),state.personal_focus?.[id]]);
-}
 function roomDetails(scroll = true) {
   if (!roomData) return;
   const c = roomData.conversation;
@@ -635,14 +623,6 @@ function roomDetails(scroll = true) {
   $('panel-content').dataset.roomSignature=signature;
   renderMemberPresence();
   if (!scroll) $('panel-content').scrollTop=top;
-}
-// 工具清单只展示当前真正可用的能力；不让未接通的网页服务看起来已经可用。
-function capabilities(m) {
-  const labels = ['对话选择题', '文字与网页创作'];
-  if (state.search_ready && m.tools?.includes('search')) labels.push('搜索与阅读');
-  labels.push('检索与记住经历', '定时跟进');
-  if (roomData?.conversation.kind === 'group' && roomData.conversation.responsibilities?.some(r=>r.member_id===m.id)) labels.push('参与分工与跟进');
-  return `<div class="capability-block"><h3 class="section-label">可以一起做</h3><div class="capability-list">${labels.map(label => `<span>${escapeHTML(label)}</span>`).join('')}</div>`;
 }
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]'); if (!button) return;
@@ -692,6 +672,8 @@ document.addEventListener('click', async event => {
     if (action === 'activity-notice') openReplyNotice();
     if (action === 'activity-record') await openActivityRecord(id, button.dataset.member, button);
     if (action === 'activity-back') backToActivity();
+    if (action === 'memory-back') backToMemberMemories();
+    if (action === 'profile-history-back') fullProfile(panelView.slice('profile-history:'.length),historyOrigin);
     if (action === 'artifacts') {
       if (readerOrigin?.list && panelView.startsWith('artifact:')) leaveArtifact(false);
       else { showArtifacts(); $('panel-content').scrollTop = 0; $('panel-title').focus({preventScroll:true}); }

@@ -63,14 +63,13 @@ func TestLiveContextRecallAndCoordination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	box := &Toolbox{Store: s}
 	for i := 0; i < 32; i++ {
 		body := fmt.Sprintf("纸风车旧经历 %d，不是目前的工作。", i)
 		if i == 0 {
 			body = old.Body
 		}
-		if _, err := s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, newID("memory"), members[0].ID, c.ID, body, old.ID, now()); err != nil {
-			t.Fatal(err)
-		}
+		saveTestExperience(t, box, c, members[0], Work{SourceID: old.ID}, memoryWrite{Body: body})
 	}
 	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: &http.Client{Timeout: 3 * time.Minute}}, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)

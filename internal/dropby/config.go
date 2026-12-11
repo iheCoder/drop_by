@@ -43,6 +43,8 @@ type Config struct {
 	ExploreInterval        time.Duration
 	GroupAutoReplyLimit    int
 	GroupReplyWaitPercent  int
+	UserMemoryInterval     time.Duration
+	UserMemoryBatchSize    int
 	WeeklyBudgetMicros     int64
 	TemporaryBudgetMicros  int64
 	TemporaryBudgetUntil   time.Time
@@ -53,6 +55,10 @@ type Config struct {
 }
 
 type configFile struct {
+	UserMemory struct {
+		ReviewInterval *string `yaml:"review_interval"`
+		BatchSize      *int    `yaml:"batch_size"`
+	} `yaml:"user_memory"`
 	Window windowPolicy `yaml:"context_window"`
 	Models struct {
 		Providers map[string]modelProvider `yaml:"providers"`
@@ -177,6 +183,17 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c.ModelRequestTimeout, err = time.ParseDuration(fileValue(raw.ModelRequestTimeout, getenv("DROPBY_MODEL_REQUEST_TIMEOUT"), "5m"))
 	if err != nil || c.ModelRequestTimeout <= 0 {
 		return c, fmt.Errorf("model_request_timeout / DROPBY_MODEL_REQUEST_TIMEOUT 须为正时长，例如 5m")
+	}
+	c.UserMemoryInterval, err = time.ParseDuration(fileValue(raw.UserMemory.ReviewInterval, "5m"))
+	if err != nil || c.UserMemoryInterval <= 0 {
+		return c, fmt.Errorf("user_memory.review_interval 须为正时长")
+	}
+	c.UserMemoryBatchSize = defaultUserMemoryBatchSize
+	if raw.UserMemory.BatchSize != nil {
+		c.UserMemoryBatchSize = *raw.UserMemory.BatchSize
+		if c.UserMemoryBatchSize <= 0 {
+			return c, fmt.Errorf("user_memory.batch_size 须为正数")
+		}
 	}
 	c.ExploreInterval, err = time.ParseDuration(fileValue(raw.ExploreInterval, getenv("DROPBY_EXPLORE_INTERVAL"), "30m"))
 	if err != nil || c.ExploreInterval < time.Minute {

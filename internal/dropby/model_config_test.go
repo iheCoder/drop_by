@@ -43,6 +43,7 @@ func TestExampleModelConfigPreservesSceneDefaults(t *testing.T) {
 		{sceneResearch, "gpt-6.1-sol", "high", 25000},
 		{sceneExploration, "gpt-6.1-sol", "high", 25000},
 		{sceneMemberSettings, "gpt-6.1-sol", "low", 8000},
+		{sceneUserMemory, "gpt-6.1-sol", "low", 8000},
 	} {
 		route := cfg.Models.route(tc.scene)
 		if route.Provider != "OpenAI" || route.Protocol != responsesProtocol || route.apiKey != "test-only" ||
@@ -50,6 +51,24 @@ func TestExampleModelConfigPreservesSceneDefaults(t *testing.T) {
 			route.reasoningEffort() != tc.effort || route.maxOutputTokens != tc.output || route.ContextTokenBudget != 100000 {
 			t.Errorf("场景 %s 没有沿用现有配置", tc.scene)
 		}
+	}
+}
+
+// 本机允许成员设置配置多个候选。未另选记忆模型时，后台应沿用这份名单及其次序。
+func TestUserMemoryInheritsMemberSettingsCandidates(t *testing.T) {
+	cfg, err := decodeConfig(strings.NewReader(`models:
+  scenes:
+    member_settings:
+      candidates:
+        - model: gpt-6.2-sol
+        - model: gpt-6.1-terra
+`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := cfg.Models.replyPool(sceneUserMemory, false, nil, nil)
+	if plan == nil || len(plan.remaining) != 2 || plan.remaining[0].Model != "gpt-6.2-sol" || plan.remaining[1].Model != "gpt-6.1-terra" {
+		t.Fatalf("整理未使用成员设置的主备模型：%+v", plan)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-
 	"slices"
 	"sort"
 	"strings"
@@ -12,16 +11,17 @@ import (
 
 // SQL 查原文与分享，query 按大意找，id 按版本精读。每种方式沿用相同的数据归属。
 func recallDefinition() ToolDefinition {
-	return definition("recall", "回顾自己可见的作品、聊天原话和个人记忆。写 sql 直接查，或用 query 按大意找候选，按 id 读原件。长结果默认展示原文预览，可用 full 要求完整返回。分享作品可把对应版本的 save_run_id 放进 send_message.evidence。", map[string]any{
-		"sql":                   textField("只读 SQLite 查询，条件、排序和分页直接写在 SQL 中。records(kind: artifact/message/memory, id, version, revision, seq, title, body, author_id, mine, conversation_id, created_at, local_time, save_run_id)，mine=1 表示本人，local_time 是服务本地时间。shares(message_id, conversation_id, conversation_name, artifact_id, version, save_run_id) 是聊天实际引用的作品版本。"),
-		"query":                 textField("用整句大意做本地向量搜索；省略查询可按时间浏览。sql、query、id 三选一"),
+	return definition("recall", "回顾自己可见的作品、聊天原话、个人经历和对真人的了解。用 query 按想弄清的问题找候选，用 sql 按原词、日期和条件查，或按 id 读原件与依据。长结果默认展示原文预览，可用 full 要求完整返回。分享作品可把对应版本的 save_run_id 放进 send_message.evidence。", map[string]any{
+		"sql":                   textField("只读 SQLite 查询，条件、排序和分页直接写在 SQL 中。records(kind: artifact/message/memory, id, version, revision, seq, title, body, author_id, mine, conversation_id, created_at, local_time, save_run_id)，mine=1 表示本人，local_time 是服务本地时间。shares(message_id, conversation_id, conversation_name, artifact_id, version, save_run_id) 是聊天实际引用的作品版本。user_context(id,body,kind,observed_at,time_scope,valid_until,historical,revision,reason,source_ids,based_on) 是可见的用户了解，kind 为 stated 或 inferred，末两列是 JSON 编号数组，可联查 records 中的原话。"),
+		"query":                 textField("用整句大意做本地向量搜索，候选按相关程度排序。省略查询可按时间浏览。sql、query、id 三选一"),
 		"full":                  map[string]any{"type": "boolean", "description": "完整交付本次结果。按 id 可通读整条记录；语义搜索可读取本页候选的正文。默认长结果仅展示原文预览，完整结果可按 tool_run_id 回读。"},
-		"types":                 map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"artifact", "message", "memory"}}},
+		"types":                 map[string]any{"type": "array", "description": "memory 是成员自己的经历，user_context 是对真人的了解。省略则混合查找。", "items": map[string]any{"type": "string", "enum": []string{"artifact", "message", "memory", recallContextKind}}},
 		"conversation_id":       textField("只看这个聊天里的记录与分享；省略时跨本人可见的场景"),
-		"member_id":             textField("只看这位作者的记录（真人消息可用 user）"),
+		"member_id":             textField("只看这位作者的记录；用户了解中 user 表示真人自述，system 表示推断"),
 		"id":                    textField("打开结果中的记录 ID"),
 		"version":               map[string]any{"type": "integer", "minimum": 1, "description": "作品版本；按 ID 省略时读最新可见版"},
-		"revision":              map[string]any{"type": "integer", "minimum": 0, "description": "读取记忆的指定修订版"},
+		"revision":              map[string]any{"type": "integer", "minimum": 1, "description": "个人经历可读指定修订版；用户了解可核对当前修订号"},
+		"include_history":       map[string]any{"type": "boolean", "description": "用户了解默认只查当前情况；true 也查历史，含 SQL 的 user_context 表"},
 		"include_source_bodies": map[string]any{"type": "boolean", "description": "读取记忆时展开来源的完整正文"},
 		"offset":                map[string]any{"type": "integer", "minimum": 0, "description": "搜索结果偏移，或打开作品、消息的正文字符位置"},
 		"before_seq":            map[string]any{"type": "integer", "minimum": 1, "description": "仅查序号更早的聊天消息，排除其他类型；用结果的 seq 连续向前翻页"},
@@ -40,23 +40,25 @@ type recallRequest struct {
 	ID                    string
 	Version               int
 	Revision              *int
+	IncludeHistory        bool  `json:"include_history"`
 	SourceBodies          bool  `json:"include_source_bodies"`
 	BeforeSeq             int64 `json:"before_seq"`
 	Offset, Limit, Length int
 }
 
 type recallRecord struct {
-	Seq      int64  `json:"seq,omitempty"`
-	Kind     string `json:"type"`
-	ID       string `json:"id"`
-	Version  int    `json:"version,omitempty"`
-	Revision *int   `json:"revision,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Author   string `json:"author_id"`
-	Room     string `json:"conversation_id,omitempty"`
-	Date     string `json:"created_at"`
-	Evidence string `json:"save_run_id,omitempty"`
-	Match    string `json:"match,omitempty"`
+	Seq      int64              `json:"seq,omitempty"`
+	Kind     string             `json:"type"`
+	ID       string             `json:"id"`
+	Version  int                `json:"version,omitempty"`
+	Revision *int               `json:"revision,omitempty"`
+	Title    string             `json:"title,omitempty"`
+	Author   string             `json:"author_id"`
+	Room     string             `json:"conversation_id,omitempty"`
+	Date     string             `json:"created_at"`
+	Evidence string             `json:"save_run_id,omitempty"`
+	Match    string             `json:"match,omitempty"`
+	Context  *UserUnderstanding `json:"user_context,omitempty"`
 	body     string
 	Body     string `json:"body,omitempty"`
 }
@@ -77,8 +79,7 @@ var recallSources = []struct{ kind, sql string }{
 	{"artifact", recallArtifactRows},
 	{"message", `SELECT m.id,0,m.author_id,m.conversation_id,m.created_at,'',m.body,m.seq,'' FROM messages m
  WHERE m.conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?1 AND (?2='' OR conversation_id=?2))`},
-	{"memory", `SELECT m.id,coalesce(d.revision,0),m.member_id,m.conversation_id,m.updated_at,'',m.body,0,''
- FROM memories m LEFT JOIN memory_details d ON d.memory_id=m.id WHERE m.member_id=?1 AND (?2='' OR m.conversation_id=?2)`},
+	{"memory", `SELECT m.id,d.revision,m.member_id,m.conversation_id,m.updated_at,'',m.body,0,''` + memoryFrom + ` WHERE m.member_id=?1 AND (?2='' OR m.conversation_id=?2)`},
 }
 
 func (s *Store) recallRows(ctx context.Context, member string, q recallRequest) ([]recallRecord, error) {
@@ -143,6 +144,13 @@ func (s *Store) recallRows(ctx context.Context, member string, q recallRequest) 
 			return nil, err
 		}
 	}
+	if q.BeforeSeq == 0 && q.Version == 0 && (len(q.Types) == 0 || slices.Contains(q.Types, recallContextKind)) {
+		items, err := s.recallUnderstandingRows(ctx, member, q)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, items...)
+	}
 	// 空查询按时间浏览。同时间保留稳定顺序，按 ID 打开总选最新可见版本。
 	sort.Slice(records, func(i, j int) bool {
 		a, b := records[i], records[j]
@@ -167,11 +175,11 @@ func (s *Store) recallRows(ctx context.Context, member string, q recallRequest) 
 }
 
 func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any, error) {
-	if q.BeforeSeq < 0 || q.Offset < 0 || q.Limit < 0 || q.Length < 0 || q.Version < 0 || (q.Revision != nil && *q.Revision < 0) {
+	if q.BeforeSeq < 0 || q.Offset < 0 || q.Limit < 0 || q.Length < 0 || q.Version < 0 || (q.Revision != nil && *q.Revision < 1) {
 		return nil, fmt.Errorf("读取位置或版本无效")
 	}
 	for _, kind := range q.Types {
-		if !slices.Contains([]string{"artifact", "message", "memory"}, kind) {
+		if !slices.Contains([]string{"artifact", "message", "memory", recallContextKind}, kind) {
 			return nil, fmt.Errorf("未知记录类型 %q", kind)
 		}
 	}
@@ -186,9 +194,9 @@ func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any
 		hasScope := q.Room != "" || q.Author != "" || len(q.Types) != 0 || q.BeforeSeq != 0
 		hasSlice := q.Limit != 0 || q.Offset != 0 || q.Length != 0 || q.Version != 0 || q.Revision != nil
 		if q.Query != "" || q.ID != "" || hasScope || hasSlice || q.SourceBodies {
-			return nil, fmt.Errorf("SQL 的筛选、截取和分页直接写入 sql；可加 full 指定完整交付")
+			return nil, fmt.Errorf("SQL 的筛选、截取和分页直接写入 sql；可加 full 指定完整交付，include_history 控制用户了解的时间范围")
 		}
-		return s.queryRecallSQL(ctx, member, q.SQL)
+		return s.queryRecallSQL(ctx, member, q.SQL, q.IncludeHistory)
 	}
 	if q.Full && q.Length != 0 {
 		return nil, fmt.Errorf("full 读取全文，length 读取指定范围，请选一种")
@@ -208,12 +216,14 @@ func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any
 			return nil, fmt.Errorf("找不到可见的记录或指定版本")
 		}
 		r := records[0]
-		if r.Kind != "memory" && (q.Revision != nil || q.SourceBodies) {
+		if r.Kind != "memory" && r.Kind != recallContextKind && (q.Revision != nil || q.SourceBodies) {
 			return nil, fmt.Errorf("只有记忆支持修订号及来源展开")
 		}
 		switch r.Kind {
+		case recallContextKind:
+			return s.openRecallUnderstanding(ctx, member, r, q)
 		case "memory":
-			return s.readMemory(member, r.Room, r.ID, q.Revision, q.SourceBodies)
+			return s.readMemory(member, r.ID, q.Revision, q.SourceBodies)
 		case "message":
 			return s.readMessage(r.Room, r.ID, q.Offset, readDefault([]int{q.Length}, 0, math.MaxInt))
 		case "artifact":

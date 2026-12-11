@@ -59,7 +59,8 @@ func (s *Store) initToolIdentities() error {
 	// 先登记已有记录。未发布的断点以及还可能发送气泡的调用也已占用其消息号。
 	return s.ids.Load(s.db, `SELECT id FROM members UNION ALL SELECT id FROM conversations
 		UNION ALL SELECT id FROM messages UNION ALL SELECT id FROM work UNION ALL SELECT id FROM action_checkpoints
-		UNION ALL SELECT id FROM artifacts UNION ALL SELECT id FROM memories UNION ALL SELECT id FROM responsibilities
+		UNION ALL SELECT id FROM artifacts UNION ALL SELECT id FROM memories UNION ALL SELECT id FROM user_understandings
+		UNION ALL SELECT id FROM responsibilities
 		UNION ALL SELECT id FROM tool_runs UNION ALL SELECT 'msg_'||substr(id,6) FROM tool_runs WHERE name IN ('send_message','ask_question','chat_card')`)
 }
 

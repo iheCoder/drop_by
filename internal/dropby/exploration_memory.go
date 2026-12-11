@@ -37,8 +37,8 @@ func (s *Store) addExplorationMemories(member string, history []ChatMessage, onl
 		return nil, err
 	}
 	delete(cause, "memories_for_this_exploration")
-	query := `SELECT p.pick,m.id,coalesce(d.revision,0),m.body FROM exploration_memory_picks p
-		JOIN memories m ON m.id=p.memory_id LEFT JOIN memory_details d ON d.memory_id=m.id WHERE m.member_id=?`
+	query := `SELECT p.pick,m.id,d.revision,m.body FROM exploration_memory_picks p
+		JOIN memories m ON m.id=p.memory_id JOIN memory_details d ON d.memory_id=m.id WHERE m.member_id=?`
 	args := []any{member}
 	if only != nil {
 		query += ` AND p.pick IN (SELECT value FROM json_each(?))`

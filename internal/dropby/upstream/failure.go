@@ -38,6 +38,7 @@ func BeforeGeneration(err error) error {
 type Failure struct {
 	Cause                  error // 保留取消/超时等原始语义；费用状态不能改变调度器的恢复判断。
 	Detail                 string
+	Code                   string // 供应商的机器错误码，供整理等场景识别上下文过长。
 	Stage                  string
 	Status                 int
 	RetryAfter             time.Duration

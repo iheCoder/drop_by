@@ -129,7 +129,7 @@ func HTTPRejection(r *http.Response, body []byte, key string) *Failure {
 // 无用量的 400 按本地预算规则释放；其他状态继续识别明确的拒绝代码，
 // 余额不足即使带有 Retry-After 也停止。限流带等待时间才允许自动重试。
 func Rejection(status int, code, kind, message string, wait time.Duration) *Failure {
-	f := &Failure{Stage: "服务请求失败", Status: status, Detail: message, RetryAfter: wait}
+	f := &Failure{Stage: "服务请求失败", Status: status, Detail: message, Code: code, RetryAfter: wait}
 	if message == "" {
 		f.Detail = code
 	}
