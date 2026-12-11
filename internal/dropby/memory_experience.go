@@ -79,50 +79,57 @@ type MemoryEvidence struct {
 	Body           string `json:"body,omitempty"`
 }
 
-func (s *Store) memoryEvidence(member string, ids []string, includeBodies bool) ([]MemoryEvidence, error) {
-	result := []MemoryEvidence{}
-	for _, id := range ids {
-		e := MemoryEvidence{ID: id}
-		err := s.db.QueryRow(`SELECT conversation_id,author_id,created_at,CASE WHEN ? THEN body ELSE '' END FROM messages WHERE id=?`, includeBodies, id).
-			Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.Body)
-		e.Kind = "message"
-		if errors.Is(err, sql.ErrNoRows) {
-			var name, status string
-			err = s.db.QueryRow(`SELECT conversation_id,member_id,created_at,name,status,CASE WHEN ? THEN result ELSE '' END FROM tool_runs WHERE id=?`, includeBodies, id).
-				Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &name, &status, &e.Body)
-			e.Kind = "tool:" + name
-			// 失败和旧笔记也可以成为反思的来源；保留真实种类与状态，
-			// 不由代码替成员判断该材料能支持什么结论。
-			if err == nil {
-				if !toolResultVisibleTo(ToolRun{Name: name, MemberID: e.AuthorID}, member) {
-					return nil, fmt.Errorf("这不是本人的记忆记录：%s", id)
-				}
-				e.Kind += ":" + status
+func (s *Store) memorySource(member, id string, includeBody bool) (MemoryEvidence, error) {
+	e := MemoryEvidence{ID: id, Kind: "message"}
+	err := s.db.QueryRow(`SELECT conversation_id,author_id,created_at,CASE WHEN ? THEN body ELSE '' END FROM messages WHERE id=?`, includeBody, id).
+		Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.Body)
+	if errors.Is(err, sql.ErrNoRows) {
+		var name, status string
+		err = s.db.QueryRow(`SELECT conversation_id,member_id,created_at,name,status,CASE WHEN ? THEN result ELSE '' END FROM tool_runs WHERE id=?`, includeBody, id).
+			Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &name, &status, &e.Body)
+		// 失败的行动和旧笔记也可以成为反思的来源，照实返回工具名称与状态。
+		if err == nil {
+			if !toolResultVisibleTo(ToolRun{Name: name, MemberID: e.AuthorID}, member) {
+				return MemoryEvidence{}, fmt.Errorf("这不是本人的记忆记录：%s", id)
 			}
+			e.Kind = "tool:" + name + ":" + status
 		}
-		if errors.Is(err, sql.ErrNoRows) {
-			// 无真人触发的自主工作也有真实来由，但工作计划不能证明已经完成。
-			err = s.db.QueryRow(`SELECT coalesce(conversation_id,''),member_id,created_at,CASE WHEN ? THEN instruction || char(10) || '实际状态：' || status || char(10) || result ELSE '' END FROM work WHERE id=? AND member_id=?`, includeBodies, id, member).
-				Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.Body)
-			e.Kind = "work"
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("找不到经历的真实来源：%s", id)
-		}
-		if err != nil {
-			return nil, err
-		}
-		// 来源由真实参与关系决定；当前在哪个聊天回忆不改变本人已知的经历。
-		if e.ConversationID != "" {
-			if _, err := s.accessibleConversation(member, e.ConversationID); err != nil {
-				return nil, err
-			}
-		} else if e.AuthorID != member {
-			return nil, fmt.Errorf("这不是本人的个人记录：%s", id)
-		}
-		result = append(result, e)
 	}
-	return result, nil
+	if errors.Is(err, sql.ErrNoRows) {
+		// 无真人触发的自主工作也有真实来由，但工作计划不能证明已经完成。
+		err = s.db.QueryRow(`SELECT coalesce(conversation_id,''),member_id,created_at,CASE WHEN ? THEN instruction || char(10) || '实际状态：' || status || char(10) || result ELSE '' END FROM work WHERE id=? AND member_id=?`, includeBody, id, member).
+			Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.Body)
+		e.Kind = "work"
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemoryEvidence{}, fmt.Errorf("找不到经历的真实来源：%s", id)
+	}
+	if err != nil {
+		return MemoryEvidence{}, err
+	}
+	// 成员可跨聊天回忆自己参与过的事，原话按来源聊天当前的参与关系读取。
+	if e.ConversationID != "" {
+		if _, err := s.accessibleConversation(member, e.ConversationID); err != nil {
+			return MemoryEvidence{}, err
+		}
+	} else if e.AuthorID != member {
+		return MemoryEvidence{}, fmt.Errorf("这不是本人的个人记录：%s", id)
+	}
+	return e, nil
+}
+
+// 资料页和 recall 都按这一版保存的顺序展开出处。单条读不到时只留编号和状态，
+// 即使所有出处都已失效，成员仍可以读到自己当时写下的正文。
+func (s *Store) memoryEvidence(member string, ids []string, includeBodies bool) []MemoryEvidence {
+	sources := make([]MemoryEvidence, len(ids))
+	for i, id := range ids {
+		source, err := s.memorySource(member, id, includeBodies)
+		if err != nil {
+			source = MemoryEvidence{ID: id, Kind: "unavailable"}
+		}
+		sources[i] = source
+	}
+	return sources
 }
 
 func (s *Store) readMemory(member, id string, revision *int, includeBodies bool) (any, error) {
@@ -143,10 +150,7 @@ func (s *Store) readMemory(member, id string, revision *int, includeBodies bool)
 		}
 		m = snapshot
 	}
-	evidence, err := s.memoryEvidence(member, m.SourceIDs, includeBodies)
-	if err != nil {
-		return nil, err
-	}
+	evidence := s.memoryEvidence(member, m.SourceIDs, includeBodies)
 	return map[string]any{"memory": m, "evidence": evidence, "current_revision": current,
 		"historical": current != m.Revision}, nil
 }
@@ -206,9 +210,11 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 		if len(next.SourceIDs) == 0 {
 			return nil, fmt.Errorf("经历需引用真实消息或行动来源")
 		}
-		_, err := t.Store.memoryEvidence(m.ID, next.SourceIDs, false)
-		if err != nil {
-			return nil, err
+		// 新写入的修订逐条核对实际引用的出处。
+		for _, id := range next.SourceIDs {
+			if _, err := t.Store.memorySource(m.ID, id, false); err != nil {
+				return nil, err
+			}
 		}
 	}
 	next.Revision, next.UpdatedAt = previous.Revision+1, now()

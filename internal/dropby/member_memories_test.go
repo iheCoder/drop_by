@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 )
@@ -15,9 +16,14 @@ func TestMemberMemoryProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	walk, err := s.CreateConversation("散步小组", "group", []string{member.ID, peer.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
 	firstMessage := memoryStoreMessage(t, s, room, "昨天散步时看到了松鼠。", now())
 	newMessage := memoryStoreMessage(t, s, room, "今天又走了同一条路。", now())
 	groupMessage := memoryStoreMessage(t, s, other, "小组约在河边碰头。", now())
+	walkMessage := memoryStoreMessage(t, s, walk, "明天走北岸。", now())
 	room, err = s.Conversation(room.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +43,7 @@ func TestMemberMemoryProfile(t *testing.T) {
 		}
 		return saved.Result.Memory
 	}
-	one := write(memoryWrite{Body: "我们散步时遇见松鼠", SourceIDs: []string{firstMessage.ID}})
+	one := write(memoryWrite{Body: "约在河边碰头", SourceIDs: []string{groupMessage.ID}})
 	two := write(memoryWrite{Body: "留意路边的松针", SourceIDs: []string{firstMessage.ID}})
 
 	// 两条实际保存的笔记取相同更新时间，确保翻页会用 ID 打破平手。
@@ -71,8 +77,8 @@ func TestMemberMemoryProfile(t *testing.T) {
 		t.Fatal(page)
 	}
 
-	// 在成员工具中修改原条目并替换依据，资料详情应读到本版的两段原话。
-	revised := write(memoryWrite{ID: one.ID, Revision: &one.Revision, Body: "这两次散步都到了河边", SourceIDs: []string{newMessage.ID, groupMessage.ID}})
+	// 第一版只引用临时小组，第二版按顺序引用三个群。退群后，每版按自己的出处回读。
+	revised := write(memoryWrite{ID: one.ID, Revision: &one.Revision, Body: "几次散步都沿河，明天走北岸", SourceIDs: []string{newMessage.ID, groupMessage.ID, walkMessage.ID}})
 	type detail struct {
 		Memory  Memory
 		Sources []MemoryEvidence
@@ -80,15 +86,16 @@ func TestMemberMemoryProfile(t *testing.T) {
 	var current detail
 	get(path+"/"+one.ID, &current)
 	if current.Memory.ID != one.ID || current.Memory.Revision != one.Revision+1 || current.Memory.Body != revised.Body ||
-		len(current.Sources) != 2 || current.Sources[0].ID != newMessage.ID || current.Sources[0].Body != newMessage.Body ||
-		current.Sources[1].ID != groupMessage.ID || current.Sources[1].Body != groupMessage.Body {
+		len(current.Sources) != 3 || current.Sources[0].ID != newMessage.ID || current.Sources[0].Body != newMessage.Body ||
+		current.Sources[1].ID != groupMessage.ID || current.Sources[1].Body != groupMessage.Body ||
+		current.Sources[2].ID != walkMessage.ID || current.Sources[2].Body != walkMessage.Body {
 		t.Fatal(current)
 	}
 	if w := preferenceRequest(h, http.MethodGet, "/api/members/"+peer.ID+"/memories/"+one.ID, nil); w.Code != http.StatusNotFound {
 		t.Fatal(w.Code)
 	}
 
-	// 成员退出临时小组后，点开同一条笔记仍能查看正文和另一段可读的原话。
+	// 中间一条出处失效，前后两段原话仍可从资料页打开。
 	other, err = s.Conversation(other.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -98,9 +105,50 @@ func TestMemberMemoryProfile(t *testing.T) {
 	}
 	var partial detail
 	get(path+"/"+one.ID, &partial)
-	if partial.Memory.Body != revised.Body || len(partial.Sources) != 2 || partial.Sources[0].Body != newMessage.Body ||
-		partial.Sources[1].ID != groupMessage.ID || partial.Sources[1].Kind != "unavailable" || partial.Sources[1].Body != "" {
+	unavailable := MemoryEvidence{ID: groupMessage.ID, Kind: "unavailable"}
+	wantSources := []MemoryEvidence{current.Sources[0], unavailable, current.Sources[2]}
+	if partial.Memory.Body != revised.Body || !slices.Equal(partial.Sources, wantSources) {
 		t.Fatal(partial)
+	}
+
+	// 同一成员从聊天工具打开当前版和第一版。第一版全部出处都已失效，仍要交付当时的正文。
+	// 省略展开参数时只隐去可读出处的正文，出处顺序、标识和原作者照常交付。
+	for _, tc := range []struct {
+		note    Memory
+		sources []MemoryEvidence
+	}{
+		{revised, partial.Sources},
+		{one, []MemoryEvidence{unavailable}},
+	} {
+		for _, expand := range []bool{false, true} {
+			args := map[string]any{"id": one.ID}
+			historical := tc.note.Revision != revised.Revision
+			if historical {
+				args["revision"] = tc.note.Revision
+			}
+			want := slices.Clone(tc.sources)
+			if expand {
+				args["include_source_bodies"] = true
+			} else {
+				for i := range want {
+					want[i].Body = ""
+				}
+			}
+			raw, err := e.Tools.Execute(t.Context(), room, member, work, toolCall("recall", args))
+			var got struct {
+				Status string
+				Result struct {
+					Memory     Memory
+					Evidence   []MemoryEvidence
+					Historical bool
+				}
+			}
+			if err != nil || json.Unmarshal([]byte(raw), &got) != nil || got.Status != "succeeded" ||
+				got.Result.Memory.Body != tc.note.Body || got.Result.Memory.Revision != tc.note.Revision || got.Result.Historical != historical ||
+				!slices.Equal(got.Result.Memory.SourceIDs, tc.note.SourceIDs) || !slices.Equal(got.Result.Evidence, want) {
+				t.Fatalf("recall 第 %d 版，展开出处 %t：%s，%v", tc.note.Revision, expand, raw, err)
+			}
+		}
 	}
 	write(memoryWrite{ID: one.ID, Revision: &revised.Revision})
 	get(path, &page)

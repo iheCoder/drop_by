@@ -234,19 +234,48 @@ func TestUserMemoryStoreForgottenSynthesisAllowsDifferentUseOfSameEvidence(t *te
 	}
 }
 
-func TestUserMemoryStoreMemberImpressionIsNotUserStatement(t *testing.T) {
-	s, room, person := fixture(t)
-	other := memoryStoreMessage(t, s, room, "我猜他这阵子在杭州", "2026-11-01T00:00:00Z")
-	if _, err := s.db.Exec("UPDATE messages SET author_id=? WHERE id=?", person.ID, other.ID); err != nil {
+// 整理模型可以把成员转引的话归为自述，也可以从真人发言中作推断。两项在同一批写入。
+// 消息保留原作者，成员转引的时间不能变成本人确认时间或一次当场托付。
+func TestUserMemoryReviewKeepsModelClassification(t *testing.T) {
+	s, room, member := fixture(t)
+	quote := Message{ID: newID("msg"), ConversationID: room.ID, AuthorID: member.ID, CreatedAt: now(),
+		Body: "我抄下了你当时说的这句：「读书会开场先给大家半分钟看看问题。」"}
+	if err := s.Publish(quote, room.Revision); err != nil {
 		t.Fatal(err)
 	}
+	human := memoryStoreMessage(t, s, room, "对。今天陶艺课上完，我还想多练一会儿拉坯。", now())
+	changes := []UserMemoryChange{
+		{Action: "upsert", Body: "最近对拉坯很感兴趣", Kind: "inferred", SourceIDs: []string{human.ID}},
+		{Action: "upsert", Body: "读书会开场先留半分钟看问题", Kind: "stated", SourceIDs: []string{quote.ID}},
+	}
+	e := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
+		return jsonReply(map[string]any{"changes": changes}), nil
+	}), testConfig())
+	if ok, err := e.reviewUserMemory(t.Context(), room.ID); err != nil || !ok {
+		t.Fatalf("整理模型提交的批次未保存：%v", err)
+	}
 	snap, err := s.UserMemorySnapshot(t.Context(), room.ID)
+	if err != nil || snap.Cursor != human.Seq || len(snap.Entries) != len(changes) {
+		t.Fatalf("整批条目或整理进度有误：%+v，%v", snap, err)
+	}
+	items := memoryStoreRead(t, s, member.ID, now())
+	for _, change := range changes {
+		item := items[change.Body]
+		if item.Kind != change.Kind || !slices.Equal(item.SourceIDs, change.SourceIDs) || item.RequestedIn != "" {
+			t.Fatalf("模型分类、来源或托付标记有误：%+v", item)
+		}
+	}
+	stated := items[changes[1].Body]
+	if items[changes[0].Body].ObservedAt != human.CreatedAt || stated.ObservedAt != "" {
+		t.Fatal("本人告知时间应取自真人消息，单有转引时应留空")
+	}
+	view, err := s.recall(t.Context(), member.ID, recallRequest{ID: stated.ID, SourceBodies: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	change := UserMemoryChange{Action: "upsert", Body: "用户说自己在杭州", Kind: "stated", SourceIDs: []string{other.ID}}
-	if err = s.ApplyUserMemory(t.Context(), room.ID, snap, other.Seq, []UserMemoryChange{change}); !errors.Is(err, ErrInvalidUserUnderstanding) {
-		t.Fatalf("成员的猜测不能标记为本人自述：%v", err)
+	messages := view.(map[string]any)["messages"].([]Message)
+	if len(messages) != 1 || messages[0].ID != quote.ID || messages[0].AuthorID != member.ID || messages[0].Body != quote.Body {
+		t.Fatalf("回读自述时应保留转引者和当时的原文：%+v", messages)
 	}
 }
 

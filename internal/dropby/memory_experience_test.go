@@ -120,13 +120,21 @@ func TestMemoryEvidenceScopeAndGrounding(t *testing.T) {
 	a, b := people[0], people[1]
 	w := addWork(t, s, c, a, "research")
 	peer := Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: b.ID, Body: "我倾向先检查退出入口，配色可以接着玩。", CreatedAt: now()}
-	s.Publish(peer, c.Revision)
-	private, _ := s.CreateConversation("私聊", "direct", []string{a.ID}, time.Hour)
+	if err := s.Publish(peer, c.Revision); err != nil {
+		t.Fatal(err)
+	}
+	private, err := s.CreateConversation("私聊", "direct", []string{b.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
 	secret := userMessage(private, "另一段私聊原文")
-	s.Publish(secret, private.Revision)
+	if err := s.Publish(secret, private.Revision); err != nil {
+		t.Fatal(err)
+	}
 	box := &Toolbox{Store: s, Hub: NewHub()}
-	for _, source := range []string{"not_real"} {
-		if _, err := box.remember(context.Background(), c, a, w, memoryWrite{Body: "不应保存", SourceIDs: []string{source}}); err == nil {
+	// 新写的笔记引用一条可读消息和一条不可读消息时，仍须核对两个出处。
+	for _, source := range []string{"not_real", secret.ID} {
+		if _, err := box.remember(context.Background(), c, a, w, memoryWrite{Body: "不应保存", SourceIDs: []string{peer.ID, source}}); err == nil {
 			t.Fatalf("接受了不可引用的来源 %s", source)
 		}
 	}

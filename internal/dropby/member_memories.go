@@ -65,14 +65,6 @@ func (a *API) memberMemory(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	sources := []MemoryEvidence{}
-	for _, id := range m.SourceIDs {
-		es, err := s.memoryEvidence(member, []string{id}, true)
-		if err != nil {
-			sources = append(sources, MemoryEvidence{ID: id, Kind: "unavailable"})
-			continue
-		}
-		sources = append(sources, es...)
-	}
+	sources := s.memoryEvidence(member, m.SourceIDs, true)
 	respond(w, 200, map[string]any{"memory": m, "sources": sources})
 }

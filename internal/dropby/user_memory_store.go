@@ -737,7 +737,6 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			return u.ObservedAt, nil
 		}
 		var observed time.Time
-		statedEvidence := u.OwnerOnly && u.ObservedAt != ""
 		observe := func(stamp string) {
 			if at, e := time.Parse(time.RFC3339, stamp); e == nil && at.After(observed) {
 				observed = at
@@ -758,20 +757,13 @@ func (s *Store) applyUnderstandingChanges(ctx context.Context, tx *sql.Tx, chang
 			if err != nil {
 				return "", err
 			}
+			// 分类由整理模型给出。这里使用作者身份，只为确定本人的告知时间。
 			if author == "user" {
-				statedEvidence = true
 				observe(stamp)
 			}
 		}
 		for _, base := range u.BasedOn {
-			parent := next[base]
-			observe(parent.ObservedAt)
-			if parent.Kind == "stated" && parent.ObservedAt != "" {
-				statedEvidence = true
-			}
-		}
-		if u.Kind == "stated" && !statedEvidence {
-			return "", fmt.Errorf("%w：自述需要真人明确提供的依据", ErrInvalidUserUnderstanding)
+			observe(next[base].ObservedAt)
 		}
 		if !u.Historical && !observed.IsZero() {
 			u.ObservedAt = observed.UTC().Format(time.RFC3339Nano)

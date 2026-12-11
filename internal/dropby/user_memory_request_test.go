@@ -15,13 +15,26 @@ import (
 func TestUserMemoryExplicitRequestThenDreaming(t *testing.T) {
 	s, room, member := fixture(t)
 	ctx := t.Context()
+	relay := Message{ID: newID("msg"), ConversationID: room.ID, AuthorID: member.ID, CreatedAt: now(), Body: "我听说你接下来会在上海。"}
+	if err := s.Publish(relay, room.Revision); err != nil {
+		t.Fatal(err)
+	}
 	m := memoryStoreMessage(t, s, room, "请记住，接下来三个月我在上海。顺便说一句，最近每周都在练陶艺。", now())
-	w := addWork(t, s, room, member, "chat")
-	w.SourceID = m.ID
+	w := latestChatWork(t, s, room.ID)
 	end := time.Now().AddDate(0, 3, 0).Format(time.RFC3339)
 	call := toolCall("remember", map[string]any{"scope": "user", "body": "接下来三个月在上海", "time_scope": "接下来三个月", "valid_until": end})
 	e := NewEngine(s, nil, testConfig())
-	raw, err := e.Tools.Execute(ctx, room, member, w, call)
+	// 成员的转述不能作为这次托付的原话，即使后面还附了一条真人消息。
+	wrong := toolCall("remember", memoryWrite{Scope: "user", Body: "成员转述的行程", SourceIDs: []string{relay.ID, m.ID}})
+	raw, err := e.Tools.Execute(ctx, room, member, w, wrong)
+	var denied struct {
+		Status string
+		Result struct{ Error string }
+	}
+	if err != nil || json.Unmarshal([]byte(raw), &denied) != nil || denied.Status != "failed" || !strings.Contains(denied.Result.Error, "首条依据须为真人") {
+		t.Fatalf("成员转述被用作本人托付，或返回了无关错误：%s，%v", raw, err)
+	}
+	raw, err = e.Tools.Execute(ctx, room, member, w, call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +54,8 @@ func TestUserMemoryExplicitRequestThenDreaming(t *testing.T) {
 		t.Fatal(page.Body)
 	}
 	before, err := s.UserMemorySnapshot(ctx, room.ID)
-	if err != nil || before.Cursor != 0 || len(before.Entries) != 1 || before.Entries[0].RequestedIn != m.ID {
+	if err != nil || before.Cursor != 0 || len(before.Entries) != 1 || before.Entries[0].RequestedIn != m.ID ||
+		before.Entries[0].ObservedAt != m.CreatedAt || !slices.Equal(before.Entries[0].SourceIDs, []string{m.ID}) {
 		t.Fatal(before, err)
 	}
 	var notes int
@@ -85,8 +99,7 @@ func TestUserMemoryExplicitRequestThenDreaming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nextWork := addWork(t, s, room, member, "chat")
-	nextWork.SourceID = update.ID
+	nextWork := latestChatWork(t, s, room.ID)
 	edit := toolCall("remember", map[string]any{"scope": "user", "id": saved.Result.ID, "revision": saved.Result.Revision, "source_ids": []string{update.ID}, "body": "这次只在上海两周", "time_scope": "两周", "valid_until": time.Now().AddDate(0, 0, 14).Format(time.RFC3339)})
 	change, err := e.Tools.Execute(ctx, room, member, nextWork, edit)
 	if err != nil || !strings.Contains(change, `"status":"succeeded"`) {
