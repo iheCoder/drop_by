@@ -9,8 +9,7 @@ import (
 	"strings"
 )
 
-// 保留原 memories 表及已有数据。附表只补足笔记的出处和修订关系，旧笔记
-// 视为第 0 版，首次修改时才存入版本档案；不会凭空给旧数据制造依据。
+// 每次保存笔记时，正文、本版出处和可回读的修订快照在同一个事务中写入。
 func (s *Store) initMemories() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS memory_details(
  memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
@@ -22,16 +21,15 @@ CREATE INDEX IF NOT EXISTS memories_owner_scope ON memories(member_id,conversati
 	return err
 }
 
-const memorySelect = `SELECT m.id,m.member_id,m.conversation_id,m.body,m.source_id,m.updated_at,
- coalesce(d.revision,0),coalesce(d.subject_ids,'[]'),coalesce(d.source_ids,'[]')
- FROM memories m LEFT JOIN memory_details d ON d.memory_id=m.id`
+const memoryFrom = " FROM memories m JOIN memory_details d ON d.memory_id=m.id"
 
-func scanMemory(row interface{ Scan(...any) error }, prefix ...any) (Memory, error) {
+const memorySelect = `SELECT m.id,m.member_id,m.conversation_id,m.body,m.updated_at,
+ d.revision,d.subject_ids,d.source_ids` + memoryFrom
+
+func scanMemory(row interface{ Scan(...any) error }) (Memory, error) {
 	var m Memory
 	var subjects, sources string
-	fields := append(prefix, &m.ID, &m.MemberID, &m.ConversationID, &m.Body, &m.SourceID, &m.UpdatedAt,
-		&m.Revision, &subjects, &sources)
-	err := row.Scan(fields...)
+	err := row.Scan(&m.ID, &m.MemberID, &m.ConversationID, &m.Body, &m.UpdatedAt, &m.Revision, &subjects, &sources)
 	if err != nil {
 		return m, err
 	}
@@ -41,13 +39,10 @@ func scanMemory(row interface{ Scan(...any) error }, prefix ...any) (Memory, err
 	if err := json.Unmarshal([]byte(sources), &m.SourceIDs); err != nil {
 		return m, err
 	}
-	if len(m.SourceIDs) == 0 && m.SourceID != "" {
-		m.SourceIDs = []string{m.SourceID}
-	}
 	return m, nil
 }
 
-func (s *Store) memory(member, room, id string) (Memory, error) {
+func (s *Store) memory(member, id string) (Memory, error) {
 	m, err := scanMemory(s.db.QueryRow(memorySelect+` WHERE m.id=? AND m.member_id=?`, id, member))
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, fmt.Errorf("当前没有权限读取这条经历，或这条经历已被删除")
@@ -112,8 +107,8 @@ func (s *Store) memoryEvidence(member string, ids []string, includeBodies bool) 
 	return result, nil
 }
 
-func (s *Store) readMemory(member, room, id string, revision *int, includeBodies bool) (any, error) {
-	m, err := s.memory(member, room, id)
+func (s *Store) readMemory(member, id string, revision *int, includeBodies bool) (any, error) {
+	m, err := s.memory(member, id)
 	if err != nil {
 		return nil, err
 	}
@@ -123,12 +118,15 @@ func (s *Store) readMemory(member, room, id string, revision *int, includeBodies
 		if err := s.db.QueryRow(`SELECT snapshot FROM memory_versions WHERE memory_id=? AND revision=?`, id, *revision).Scan(&raw); err != nil {
 			return nil, fmt.Errorf("没有这版经历记录")
 		}
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		// 只用该版快照。某版未记录涉及的人，也不能从最新版补进去。
+		var snapshot Memory
+		if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
 			return nil, err
 		}
+		m = snapshot
 	}
 	evidence, err := s.memoryEvidence(member, m.SourceIDs, includeBodies)
-	if err != nil && m.Revision != 0 {
+	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"memory": m, "evidence": evidence, "current_revision": current,
@@ -148,7 +146,7 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 	var previous Memory
 	var err error
 	if args.ID != "" {
-		previous, err = t.Store.memory(m.ID, c.ID, args.ID)
+		previous, err = t.Store.memory(m.ID, args.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -178,8 +176,7 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 		next.SubjectIDs = uniqueMemoryIDs(*args.SubjectIDs)
 	}
 	if next.Body != "" {
-		// 没有显式列出来源时仍绑定本次真实触发，兼容原有工具调用。原来的
-		// 依据留在版本档案；本版来源去重，绝不按转述次数增加“信任分”。
+		// 没有显式列出来源时绑定本次触发的消息或行动。每个修订保存自己的依据。
 		next.SourceIDs = uniqueMemoryIDs(args.SourceIDs)
 		if len(next.SourceIDs) == 0 {
 			source := w.SourceID
@@ -195,13 +192,12 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 		if err != nil {
 			return nil, err
 		}
-		next.SourceID = next.SourceIDs[0]
 	}
 	next.Revision, next.UpdatedAt = previous.Revision+1, now()
 	err = t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
 		if previous.ID != "" {
 			var revision int
-			if err := tx.QueryRow(`SELECT coalesce(d.revision,0) FROM memories m LEFT JOIN memory_details d ON d.memory_id=m.id WHERE m.id=? AND m.member_id=?`, previous.ID, m.ID).Scan(&revision); err != nil {
+			if err := tx.QueryRow("SELECT d.revision"+memoryFrom+" WHERE m.id=? AND m.member_id=?", previous.ID, m.ID).Scan(&revision); err != nil {
 				return err
 			}
 			if revision != previous.Revision {
@@ -211,12 +207,11 @@ func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work
 				_, err := tx.Exec(`DELETE FROM memories WHERE id=?`, next.ID)
 				return err // 附表级联删除；聊天原文不因删除笔记而消失。
 			}
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO memory_versions VALUES(?,?,?)`, previous.ID, previous.Revision, asJSON(previous)); err != nil {
-				return err
-			}
 		}
-		_, err := tx.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET conversation_id=excluded.conversation_id,body=excluded.body,source_id=excluded.source_id,updated_at=excluded.updated_at`,
-			next.ID, m.ID, next.ConversationID, next.Body, next.SourceID, next.UpdatedAt)
+		// 主库的 memories 表要求写入首个出处。本版供回读的完整来源列表保存在 memory_details。
+		_, err := tx.Exec(`INSERT INTO memories(id,member_id,conversation_id,body,source_id,updated_at) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET conversation_id=excluded.conversation_id,body=excluded.body,source_id=excluded.source_id,updated_at=excluded.updated_at`,
+			next.ID, m.ID, next.ConversationID, next.Body, next.SourceIDs[0], next.UpdatedAt)
 		if err != nil {
 			return err
 		}

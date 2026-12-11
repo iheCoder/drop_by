@@ -82,26 +82,11 @@ CREATE TABLE IF NOT EXISTS user_memory_review_failures(room_id TEXT PRIMARY KEY,
 
 CREATE TABLE IF NOT EXISTS user_memory_corrections(id TEXT PRIMARY KEY, data TEXT NOT NULL);
 `)
-	if err != nil {
-		return err
-	}
-	// 保留旧库已有游标和档案。withdrawals 单独计数，普通编辑不会清空 SQL 旧回执。
-	for _, col := range []struct{ table, name string }{{"user_memory_cursors", "last_reviewed_at"}, {"user_memory_epoch", "withdrawals"}} {
-		var exists bool
-		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", col.table, col.name).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			if _, err := s.db.Exec("ALTER TABLE " + col.table + " ADD COLUMN " + col.name + " INTEGER NOT NULL DEFAULT 0"); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return err
 }
 
 func userUnderstandingAt(u UserUnderstanding, asOf time.Time) UserUnderstanding {
-	// 明确结束的旧事（包括旧版未区分原因的历史记录）保持归档。
+	// 明确结束的事保持归档。
 	// 只因到期而结束的记录可按更正后的日期重算；单纯清空日期不重新确认近况。
 	if !u.Historical || u.ExpiredByDate {
 		if end, err := time.Parse(time.RFC3339, u.ValidUntil); err == nil {
@@ -203,7 +188,7 @@ func visibleUserUnderstandings(ctx context.Context, tx *sql.Tx, memberID string,
 		if visible, ok := known[u.ID]; ok {
 			return visible
 		}
-		known[u.ID] = false // 兼容损坏的旧库，不沿循环放大可见性。
+		known[u.ID] = false // 多个推断可能共用依据，也缓存下方提前返回的不可读结果。
 		if u.OwnerOnly || len(u.SourceIDs)+len(u.BasedOn) == 0 {
 			return false
 		}
@@ -317,11 +302,7 @@ func commitUnderstanding(ctx context.Context, tx *sql.Tx) error {
 	return tx.Commit()
 }
 
-func (s *Store) AddUserUnderstanding(ctx context.Context, body string, shared bool, timing ...UserUnderstandingTiming) (UserUnderstanding, error) {
-	var when UserUnderstandingTiming
-	if len(timing) > 0 {
-		when = timing[0]
-	}
+func (s *Store) AddUserUnderstanding(ctx context.Context, body string, shared bool, when UserUnderstandingTiming) (UserUnderstanding, error) {
 	if err := validateUnderstanding(body, when); err != nil {
 		return UserUnderstanding{}, err
 	}
@@ -419,7 +400,8 @@ func evidenceLeaves(u UserUnderstanding, index map[string]UserUnderstanding) []s
 		}
 		seen[node.ID] = true
 		if len(node.SourceIDs)+len(node.BasedOn) == 0 {
-			leaves = append(leaves, node.ID+"/"+node.ObservedAt)
+			// 个人中心的自述没有聊天出处，详情读取和遗忘都使用条目本身的 ID。
+			leaves = append(leaves, node.ID)
 		}
 		leaves = append(leaves, node.SourceIDs...)
 		for _, id := range node.BasedOn {
@@ -468,7 +450,7 @@ func markMemoryWithdrawal(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision int, body string, shared bool, timing ...UserUnderstandingTiming) error {
+func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision int, body string, shared bool, when UserUnderstandingTiming) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -479,10 +461,6 @@ func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision i
 		return err
 	}
 	body = strings.TrimSpace(body)
-	when := UserUnderstandingTiming{u.TimeScope, u.ValidUntil}
-	if len(timing) > 0 {
-		when = timing[0]
-	}
 	if err = validateUnderstanding(body, when); err != nil {
 		return err
 	}

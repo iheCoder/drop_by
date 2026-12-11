@@ -48,7 +48,7 @@ function memorySources(messages) {
   return messages.map(msg => {
     const room = state.conversations.find(c => c.id === msg.conversation_id);
     const person = msg.author_id === 'user' ? '你' : authorName(msg.author_id);
-    const content = msg.body || msg.question?.text || msg.card?.title || '';
+    const content = msg.body || msg.question?.text || '';
     return `<blockquote><small>${escapeHTML(room?.name || msg.conversation_id)} · ${escapeHTML(person)} · ${escapeHTML(memoryDate(msg.created_at))}</small>
       <div>${escapeHTML(content)}</div></blockquote>`;
   }).join('');

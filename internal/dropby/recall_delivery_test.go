@@ -92,9 +92,7 @@ func TestRecallSQLScopeAndShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("INSERT INTO memories VALUES(?,?,?,?,?,?)", "private_note", author.ID, "", "私有笔记", "", now()); err != nil {
-		t.Fatal(err)
-	}
+	saveTestExperience(t, box, personal, author, work, memoryWrite{Scope: "member", Body: "私有笔记"})
 	for _, bad := range []string{"SELECT * FROM tool_runs", "UPDATE records SET title='改名'", "ATTACH DATABASE ':memory:' AS another"} {
 		if _, err := s.queryRecallSQL(t.Context(), peer.ID, bad, false); err == nil {
 			t.Fatal("非只读成员查询成功", bad)

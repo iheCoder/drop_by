@@ -20,7 +20,7 @@ func recallDefinition() ToolDefinition {
 		"member_id":             textField("只看这位作者的记录；用户了解中 user 表示真人自述，system 表示推断"),
 		"id":                    textField("打开结果中的记录 ID"),
 		"version":               map[string]any{"type": "integer", "minimum": 1, "description": "作品版本；按 ID 省略时读最新可见版"},
-		"revision":              map[string]any{"type": "integer", "minimum": 0, "description": "个人经历可读指定修订版；用户了解可核对当前修订号"},
+		"revision":              map[string]any{"type": "integer", "minimum": 1, "description": "个人经历可读指定修订版；用户了解可核对当前修订号"},
 		"include_history":       map[string]any{"type": "boolean", "description": "用户了解默认只查当前情况；true 也查历史，含 SQL 的 user_context 表"},
 		"include_source_bodies": map[string]any{"type": "boolean", "description": "读取记忆时展开来源的完整正文"},
 		"offset":                map[string]any{"type": "integer", "minimum": 0, "description": "搜索结果偏移，或打开作品、消息的正文字符位置"},
@@ -79,8 +79,7 @@ var recallSources = []struct{ kind, sql string }{
 	{"artifact", recallArtifactRows},
 	{"message", `SELECT m.id,0,m.author_id,m.conversation_id,m.created_at,'',m.body,m.seq,'' FROM messages m
  WHERE m.conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?1 AND (?2='' OR conversation_id=?2))`},
-	{"memory", `SELECT m.id,coalesce(d.revision,0),m.member_id,m.conversation_id,m.updated_at,'',m.body,0,''
- FROM memories m LEFT JOIN memory_details d ON d.memory_id=m.id WHERE m.member_id=?1 AND (?2='' OR m.conversation_id=?2)`},
+	{"memory", `SELECT m.id,d.revision,m.member_id,m.conversation_id,m.updated_at,'',m.body,0,''` + memoryFrom + ` WHERE m.member_id=?1 AND (?2='' OR m.conversation_id=?2)`},
 }
 
 func (s *Store) recallRows(ctx context.Context, member string, q recallRequest) ([]recallRecord, error) {
@@ -176,7 +175,7 @@ func (s *Store) recallRows(ctx context.Context, member string, q recallRequest) 
 }
 
 func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any, error) {
-	if q.BeforeSeq < 0 || q.Offset < 0 || q.Limit < 0 || q.Length < 0 || q.Version < 0 || (q.Revision != nil && *q.Revision < 0) {
+	if q.BeforeSeq < 0 || q.Offset < 0 || q.Limit < 0 || q.Length < 0 || q.Version < 0 || (q.Revision != nil && *q.Revision < 1) {
 		return nil, fmt.Errorf("读取位置或版本无效")
 	}
 	for _, kind := range q.Types {
@@ -224,7 +223,7 @@ func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any
 		case recallContextKind:
 			return s.openRecallUnderstanding(ctx, member, r, q)
 		case "memory":
-			return s.readMemory(member, r.Room, r.ID, q.Revision, q.SourceBodies)
+			return s.readMemory(member, r.ID, q.Revision, q.SourceBodies)
 		case "message":
 			return s.readMessage(r.Room, r.ID, q.Offset, readDefault([]int{q.Length}, 0, math.MaxInt))
 		case "artifact":

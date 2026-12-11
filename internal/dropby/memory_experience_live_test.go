@@ -282,12 +282,16 @@ func TestLivePersonalExperienceContinuity(t *testing.T) {
 			t.Fatalf("%s 未把纠正写回原笔记", member.Name)
 		}
 	}
-	// 大量与邀请卡无关的较新档案不能把相关经历从本地检索候选中挤走。
+	// 给干扰笔记一段独立出处；它们和真正要找的邀请卡经历走同一条保存及检索路径。
+	noiseRoom := newRoom("电影片段")
+	line := userMessage(noiseRoom, "说说老电影里的紫色星云与深海鲸鱼。")
+	if err := s.Publish(line, noiseRoom.Revision); err != nil {
+		t.Fatal(err)
+	}
 	for _, member := range members {
 		for i := 0; i < 100; i++ {
-			if _, err := s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, newID("memory"), member.ID, "", fmt.Sprintf("隔离检索干扰 %d：旧电影里的紫色星云与深海鲸鱼。", i), "", now()); err != nil {
-				t.Fatal(err)
-			}
+			body := fmt.Sprintf("隔离检索干扰 %d：旧电影里的紫色星云与深海鲸鱼。", i)
+			saveTestExperience(t, e.Tools, noiseRoom, member, Work{SourceID: line.ID}, memoryWrite{Scope: "member", Body: body})
 		}
 	}
 	third := newRoom("晚风野餐 · 纠正后的行动")

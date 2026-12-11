@@ -2,9 +2,10 @@ package dropby
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,12 +89,12 @@ func TestPersonalExperienceRevisionAndEvidence(t *testing.T) {
 	if updated.ID != ma.ID || updated.Revision != 2 {
 		t.Fatal("纠正创建了另一条笔记，而没有替换原理解")
 	}
-	current, _ := s.memory(a.ID, c.ID, ma.ID)
-	other, _ := s.memory(b.ID, c.ID, mb.ID)
+	current, _ := s.memory(a.ID, ma.ID)
+	other, _ := s.memory(b.ID, mb.ID)
 	if current.Body != updated.Body || other.Body != mb.Body {
 		t.Fatal("纠正未生效或改变了同伴的个人理解")
 	}
-	old, err := s.readMemory(a.ID, c.ID, ma.ID, &ma.Revision, false)
+	old, err := s.readMemory(a.ID, ma.ID, &ma.Revision, false)
 	if err != nil || old.(map[string]any)["historical"] != true || !strings.Contains(asJSON(old), ma.Body) {
 		t.Fatalf("不能明确回查旧版本：%v %v", old, err)
 	}
@@ -104,7 +105,7 @@ func TestPersonalExperienceRevisionAndEvidence(t *testing.T) {
 	if _, err := box.remember(context.Background(), c, a, w, memoryWrite{ID: ma.ID, Revision: &ma.Revision, Body: "过期写入"}); err == nil {
 		t.Fatal("旧版本覆盖了刚完成的纠正")
 	}
-	if _, err := s.readMemory(b.ID, c.ID, ma.ID, nil, false); err == nil {
+	if _, err := s.readMemory(b.ID, ma.ID, nil, false); err == nil {
 		t.Fatal("同伴读到了另一个人的内部判断")
 	}
 	profile, _ := s.Member(a.ID)
@@ -136,7 +137,7 @@ func TestMemoryEvidenceScopeAndGrounding(t *testing.T) {
 		t.Fatalf("应允许引用自己的旧笔记并保留来源种类: %v", err)
 	}
 	note := saveTestExperience(t, box, c, a, w, memoryWrite{Scope: "member", Body: "同伴提出先看退出入口，我愿意下次遇到类似交互时找他一起看。只是这类合作的初步认识。", SourceIDs: []string{peer.ID}})
-	view, err := s.readMemory(a.ID, private.ID, note.ID, nil, true)
+	view, err := s.readMemory(a.ID, note.ID, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestMemoryCorrectionRejectsOldVersion(t *testing.T) {
 	if _, err := box.remember(context.Background(), c, m, w, memoryWrite{ID: note.ID, Revision: &note.Revision, Body: "延迟返回的旧草稿"}); err == nil {
 		t.Fatal("旧版本覆盖了新证据")
 	}
-	latest, _ := s.memory(m.ID, c.ID, note.ID)
+	latest, _ := s.memory(m.ID, note.ID)
 	if latest.Body != "新证据已经修正" || latest.ConversationID != "" {
 		t.Fatal("新纠正或跨场景归属丢失")
 	}
@@ -174,9 +175,8 @@ func TestRelevantMemoryDoesNotCrowdOutCurrentWork(t *testing.T) {
 	box := &Toolbox{Store: s, Hub: NewHub()}
 	useful := saveTestExperience(t, box, c, m, w, memoryWrite{Body: "之前制作邀请卡时，同伴指出开场缺少关闭入口。下次先保证退出容易，再尝试可选动画。", SourceIDs: []string{trigger.ID}})
 	for i := 0; i < 350; i++ {
-		if _, err := s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, fmt.Sprintf("noise_%04d", i), m.ID, c.ID, fmt.Sprintf("档案 %d：", i)+strings.Repeat("紫色星云中的旧电影片段。", 120), "", now()); err != nil {
-			t.Fatal(err)
-		}
+		body := fmt.Sprintf("档案 %d：", i) + strings.Repeat("紫色星云中的旧电影片段。", 120)
+		saveTestExperience(t, box, c, m, w, memoryWrite{Body: body})
 	}
 	e := NewEngine(s, nil, testConfig())
 	input, err := e.contextFor(c, m, w)
@@ -228,7 +228,7 @@ func TestCorrectionBeforeSilenceAndNoStaleToolReplay(t *testing.T) {
 		t.Fatalf("安静时纠正没有完成：%+v", result)
 	}
 	input, err := e.contextFor(c, m, w)
-	updated, readErr := s.readMemory(m.ID, c.ID, old.ID, nil, false)
+	updated, readErr := s.readMemory(m.ID, old.ID, nil, false)
 	if err != nil || readErr != nil || input["memory"] != nil || strings.Contains(asJSON(input), old.Body) || !strings.Contains(asJSON(updated), "点击触发小动画") {
 		t.Fatalf("下次行动丢失新理解或重放了旧标签：%v", err)
 	}
@@ -238,47 +238,60 @@ func TestCorrectionBeforeSilenceAndNoStaleToolReplay(t *testing.T) {
 	}
 }
 
-func TestLegacyMemoryUpgradeAndDeletion(t *testing.T) {
-	// 老数据库的六列表和旧 INSERT 保持兼容。首次改写保存原版，重开后
-	// 当前版本仍可用；删除笔记清除其版本，原聊天记录不受影响。
-	dir := t.TempDir()
-	s, err := OpenStore(dir)
+// 每一次正常保存都会记录该版正文和出处，重启后仍可通过 recall 核对第一版。
+// 删除当前笔记会移除它的各次修订，聊天中的原话仍能读到。
+func TestMemoryRevisionsSurviveRestartAndDelete(t *testing.T) {
+	s, room, member := fixture(t)
+	msg := userMessage(room, "约好沿河散步。")
+	if err := s.Publish(msg, room.Revision); err != nil {
+		t.Fatal(err)
+	}
+	work := addWork(t, s, room, member, "chat")
+	work.SourceID = msg.ID
+	box := &Toolbox{Store: s}
+	first := saveTestExperience(t, box, room, member, work, memoryWrite{Body: "约好散步"})
+	update := userMessage(room, "后来说好走北岸。")
+	if err := s.Publish(update, room.Revision); err != nil {
+		t.Fatal(err)
+	}
+	subjects := []string{member.ID}
+	second := saveTestExperience(t, box, room, member, work, memoryWrite{ID: first.ID, Revision: &first.Revision,
+		Body: "约好沿北岸走", SourceIDs: []string{update.ID}, SubjectIDs: &subjects})
+	if first.Revision != 1 || second.Revision != 2 {
+		t.Fatal(first.Revision, second.Revision)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(filepath.Dir(s.path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := Member{ID: "legacy_person", Name: "旧成员"}
-	s.AddMember(m)
-	c, _ := s.CreateConversation("旧聊天", "group", []string{m.ID}, time.Hour)
-	msg := userMessage(c, "可核对的旧约定")
-	s.Publish(msg, c.Revision)
-	s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, "legacy", m.ID, c.ID, "旧理解", msg.ID, now())
-	note, err := s.memory(m.ID, c.ID, "legacy")
-	if err != nil || note.Revision != 0 {
-		t.Fatalf("旧笔记读取失败：%v", err)
+	defer reopened.Close()
+	for _, want := range []Memory{first, second} {
+		view, err := reopened.recall(t.Context(), member.ID, recallRequest{ID: want.ID, Revision: &want.Revision, SourceBodies: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := view.(map[string]any)
+		note := result["memory"].(Memory)
+		sources := result["evidence"].([]MemoryEvidence)
+		if note.Body != want.Body || note.Revision != want.Revision || !slices.Equal(note.SubjectIDs, want.SubjectIDs) ||
+			len(sources) != 1 || sources[0].ID != want.SourceIDs[0] || sources[0].Body == "" {
+			t.Fatalf("第 %d 版混入其他修订的内容：%+v", want.Revision, result)
+		}
 	}
-	box := &Toolbox{Store: s, Hub: NewHub()}
-	updated := saveTestExperience(t, box, c, m, Work{SourceID: msg.ID}, memoryWrite{ID: note.ID, Revision: &note.Revision, Body: "修正后的理解"})
-	s.Close()
-	s, err = OpenStore(dir)
-	if err != nil {
-		t.Fatal(err)
+
+	box.Store = reopened
+	saveTestExperience(t, box, room, member, work, memoryWrite{ID: second.ID, Revision: &second.Revision})
+	var versions int
+	if err := reopened.db.QueryRow(`SELECT count(*) FROM memory_versions WHERE memory_id=?`, first.ID).Scan(&versions); err != nil || versions != 0 {
+		t.Fatal(versions, err)
 	}
-	defer s.Close()
-	view, err := s.readMemory(m.ID, c.ID, updated.ID, &note.Revision, false)
-	if err != nil || !strings.Contains(asJSON(view), "旧理解") {
-		t.Fatalf("升级丢失了原始版本：%v", err)
+	if _, err := reopened.readMemory(member.ID, first.ID, &first.Revision, false); err == nil {
+		t.Fatal("删除后仍能打开笔记")
 	}
-	box.Store = s
-	saveTestExperience(t, box, c, m, Work{}, memoryWrite{ID: updated.ID, Revision: &updated.Revision, Body: ""})
-	var count int
-	s.db.QueryRow(`SELECT count(*) FROM memory_versions WHERE memory_id=?`, note.ID).Scan(&count)
-	if count != 0 {
-		t.Fatal("删除后仍残留笔记版本")
-	}
-	if err := s.db.QueryRow(`SELECT count(*) FROM messages WHERE id=?`, msg.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatal("删除笔记误删了原始聊天")
-	}
-	if _, err := s.readMemory(m.ID, c.ID, note.ID, &note.Revision, false); err == nil || err == sql.ErrNoRows {
-		t.Fatal("删除后仍能读到旧版本，或泄露底层错误")
+	if view, err := reopened.recall(t.Context(), member.ID, recallRequest{ID: msg.ID}); err != nil || !strings.Contains(asJSON(view), msg.Body) {
+		t.Fatal(view, err)
 	}
 }

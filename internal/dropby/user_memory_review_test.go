@@ -143,7 +143,7 @@ func TestUserMemoryReviewRejectsInvalidProposalAndDefersOnlyThatRoom(t *testing.
 }
 
 // 从正常 Engine.Run 入口启动，先收到成员发言，随后真人引用一条早于分页的旧问题。
-// 哪怕批量为一，回复的原话也能核对；同时核对旧配置保留原有供应商与模型。
+// 哪怕批量为一，回复的原话也能核对；省略整理场景时，应使用 member_settings 指定的供应商与模型。
 func TestUserMemoryStartsInEngineAndIncludesReplyOutsidePage(t *testing.T) {
 	cfg, err := decodeConfig(strings.NewReader(`user_memory: {review_interval: 10ms, batch_size: 1}
 models:
@@ -357,7 +357,7 @@ func TestUserMemoryReviewAddsEvidenceFromCompactIndex(t *testing.T) {
 			TimeScope: new("这两个月"), ValidUntil: &end, Reason: "为了给姐姐庆生"},
 		UserMemoryChange{Action: "upsert", Body: "近期在做排练准备", Kind: "inferred", BasedOn: []string{"practice"}})
 	entry := memoryStoreRead(t, s, "", now())[body]
-	if err := s.EditUserUnderstanding(t.Context(), entry.ID, entry.Revision, body, true); err != nil {
+	if err := s.EditUserUnderstanding(t.Context(), entry.ID, entry.Revision, body, true, UserUnderstandingTiming{TimeScope: entry.TimeScope, ValidUntil: entry.ValidUntil}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -662,5 +662,38 @@ func TestUserMemoryForgetEvidenceRemovesOnlyLinkedCorrection(t *testing.T) {
 	in.Sources = []userMemoryMessage{{ID: b.ID}}
 	if got := in.relatedCorrections(snap.Corrections); len(got) != 1 || !slices.Equal(got[0].SourceIDs, []string{c.ID}) {
 		t.Fatal(got)
+	}
+}
+
+// 个人中心的自述可间接支撑多层判断。模型重读最初自述时也能看到纠正理由；
+// 本人遗忘这项自述后，撤回的判断也应退出整理者能收到的材料。
+func TestUserMemoryCorrectionUsesPersonalEntryID(t *testing.T) {
+	s, room, _ := fixture(t)
+	ctx := t.Context()
+	root, err := s.AddUserUnderstanding(ctx, "我在给朋友做一本相册", false, UserUnderstandingTiming{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := memoryStoreMessage(t, s, room, "我们聊到那本相册。", now())
+	memoryStoreApply(t, s, msg,
+		UserMemoryChange{Action: "upsert", LocalID: "album", Kind: "inferred", Body: "最近在编排照片", BasedOn: []string{root.ID}},
+		UserMemoryChange{Action: "upsert", Kind: "inferred", Body: "把摄影当作长期爱好", BasedOn: []string{"album"}})
+	top := memoryStoreRead(t, s, "", now())["把摄影当作长期爱好"]
+	denial := memoryStoreMessage(t, s, room, "只是替朋友排一下相册。", now())
+	memoryStoreApply(t, s, denial, UserMemoryChange{Action: "retire", ID: top.ID, Reason: "这是一次帮忙", SourceIDs: []string{denial.ID}})
+	snap, err := s.UserMemorySnapshot(ctx, room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := userMemoryReviewInput{Entries: []UserUnderstanding{root}}
+	if got := in.relatedCorrections(snap.Corrections); len(got) != 1 || got[0].ID != top.ID || got[0].Reason != "这是一次帮忙" {
+		t.Fatalf("回读最初自述时缺少相关纠正：%+v", got)
+	}
+	if err := s.ForgetUserUnderstanding(ctx, root.ID, root.Revision); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = s.UserMemorySnapshot(ctx, room.ID)
+	if err != nil || len(snap.Corrections) != 0 {
+		t.Fatal(snap.Corrections, err)
 	}
 }

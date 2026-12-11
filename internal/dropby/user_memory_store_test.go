@@ -84,7 +84,7 @@ func TestUserMemoryStoreConflictingSourcesShareOnlyConclusion(t *testing.T) {
 	}
 
 	// 本人只公开这一句；参与了一部分来源的人也不能读到修改理由里带出的私聊原话。
-	if err := s.EditUserUnderstanding(t.Context(), point.ID, point.Revision, point.Body, true); err != nil {
+	if err := s.EditUserUnderstanding(t.Context(), point.ID, point.Revision, point.Body, true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	shared := memoryStoreRead(t, s, outsider.ID, after)[synthesis]
@@ -120,7 +120,7 @@ func TestUserMemoryStoreTimeArchiveAndRevisionConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddUserUnderstanding(t.Context(), "在研究无障碍设计", true); err != nil {
+	if _, err := s.AddUserUnderstanding(t.Context(), "在研究无障碍设计", true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ApplyUserMemory(t.Context(), group.ID, snap, move.Seq, []UserMemoryChange{{Action: "archive", ID: before.ID, SourceIDs: []string{move.ID}}}); !errors.Is(err, ErrUserMemoryConflict) {
@@ -170,7 +170,7 @@ func TestUserMemoryStoreForgetPreservesIndependentFacts(t *testing.T) {
 	// 本人在个人中心私下更新爱好后，成员不能从原聊天读到这次私下填写的正文。
 	card := after[independent.Body]
 	ctx := context.Background()
-	if err := s.EditUserUnderstanding(ctx, card.ID, card.Revision, "目前只对折叠车感兴趣", false); err != nil {
+	if err := s.EditUserUnderstanding(ctx, card.ID, card.Revision, "目前只对折叠车感兴趣", false, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := memoryStoreRead(t, s, m.ID, now()); len(got) != 0 {
@@ -187,7 +187,7 @@ func TestUserMemoryStoreShareDoesNotAuthorizeLaterRevision(t *testing.T) {
 	first := memoryStoreMessage(t, s, room, "最近对木工感兴趣", "2026-11-02T00:00:00Z")
 	memoryStoreApply(t, s, first, UserMemoryChange{Action: "upsert", Body: "最近学木工", Kind: "stated", SourceIDs: []string{first.ID}})
 	u := memoryStoreRead(t, s, person.ID, now())["最近学木工"]
-	if err := s.EditUserUnderstanding(t.Context(), u.ID, u.Revision, u.Body, true); err != nil {
+	if err := s.EditUserUnderstanding(t.Context(), u.ID, u.Revision, u.Body, true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	if shared := memoryStoreRead(t, s, other.ID, now())[u.Body]; shared.Body != u.Body || len(shared.SourceIDs) != 0 {
@@ -253,7 +253,7 @@ func TestUserMemoryStoreMemberImpressionIsNotUserStatement(t *testing.T) {
 func TestUserMemoryStoreAppliesModelJudgmentWithOlderEvidence(t *testing.T) {
 	s, room, _ := fixture(t)
 	older := memoryStoreMessage(t, s, room, "当时周末常跑山", "2024-01-01T00:00:00+08:00")
-	current, err := s.AddUserUnderstanding(t.Context(), "现在周末练花滑", true)
+	current, err := s.AddUserUnderstanding(t.Context(), "现在周末练花滑", true, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestUserMemoryStoreRechecksLinkedEvidenceInSameBatch(t *testing.T) {
 		UserMemoryChange{Action: "upsert", Body: derived, Kind: "inferred", BasedOn: []string{"practice"}, Reason: "当时在准备比赛"})
 	all := memoryStoreRead(t, s, "", now())
 	parent, child := all[base], all[derived]
-	if err := s.EditUserUnderstanding(t.Context(), child.ID, child.Revision, derived, true); err != nil {
+	if err := s.EditUserUnderstanding(t.Context(), child.ID, child.Revision, derived, true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 

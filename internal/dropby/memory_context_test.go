@@ -126,18 +126,29 @@ func TestLongTermMemoryDiscoveryAndHistoryPagination(t *testing.T) {
 	// 原话列表有游标，长消息可读尾部，避免最后一句更正永远被裁掉。
 	s, c, members := groupWithMembers(t, 2)
 	m := members[0]
+	box := &Toolbox{Store: s}
+	work := addWork(t, s, c, m, "chat")
+	var firstNote string
 	for i := 0; i < 35; i++ {
 		body := fmt.Sprintf("普通记录 %d", i)
 		if i == 0 {
 			body = "星灯卡只用两色，不要倒计时。"
 		}
-		s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, fmt.Sprintf("memory_%d", i), m.ID, c.ID, body, "", now())
+		saved := saveTestExperience(t, box, c, m, work, memoryWrite{Body: body})
+		if i == 0 {
+			firstNote = saved.ID
+		}
 		s.SystemMessage(c.ID, fmt.Sprintf("page_%d", i), "可翻页的聊天")
 	}
-	s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, "other_person", members[1].ID, c.ID, "星灯卡秘密", "", now())
-	s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, "other_room", m.ID, "private_room", "星灯卡秘密", "", now())
+	peer := members[1]
+	otherPerson := saveTestExperience(t, box, c, peer, addWork(t, s, c, peer, "chat"), memoryWrite{Body: "星灯卡秘密"})
+	private, err := s.CreateConversation("单独聊聊", "direct", []string{m.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRoom := saveTestExperience(t, box, private, m, addWork(t, s, private, m, "chat"), memoryWrite{Body: "星灯卡秘密"})
 	result, err := s.recall(context.Background(), m.ID, recallRequest{SQL: `SELECT id,body FROM records WHERE kind='memory' AND (body LIKE '%星灯%' OR body LIKE '%倒计时%')`})
-	if err != nil || !strings.Contains(asJSON(result), "memory_0") || strings.Contains(asJSON(result), "other_person") || !strings.Contains(asJSON(result), "other_room") {
+	if err != nil || !strings.Contains(asJSON(result), firstNote) || strings.Contains(asJSON(result), otherPerson.ID) || !strings.Contains(asJSON(result), otherRoom.ID) {
 		t.Fatalf("记忆范围/发现出错：%v %v", result, err)
 	}
 	q := recallRequest{Room: c.ID, Types: []string{"message"}}
@@ -169,7 +180,7 @@ func TestMemberCanRecallBeforeChoosingSilence(t *testing.T) {
 	// 也没有只准查记忆的判断阶段。
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "explore")
-	s.db.Exec(`INSERT INTO memories VALUES(?,?,?,?,?,?)`, "old_note", m.ID, c.ID, "书签上的鲸鱼是旧约定", "", now())
+	saveTestExperience(t, &Toolbox{Store: s}, c, m, w, memoryWrite{Body: "书签上的鲸鱼是旧约定"})
 	calls := 0
 	e := NewEngine(s, modelFunc(func(_ context.Context, messages []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
 		calls++

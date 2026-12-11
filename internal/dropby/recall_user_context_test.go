@@ -30,7 +30,7 @@ func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hidden, err := s.AddUserUnderstanding(ctx, "个人中心专属", false)
+	hidden, err := s.AddUserUnderstanding(ctx, "个人中心专属", false, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 	if result, err := s.recall(ctx, peer.ID, recallRequest{ID: u.ID}); err == nil {
 		t.Fatal(result)
 	}
-	if err = s.EditUserUnderstanding(ctx, u.ID, u.Revision, u.Body, true); err != nil {
+	if err = s.EditUserUnderstanding(ctx, u.ID, u.Revision, u.Body, true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	out, err = s.recall(ctx, peer.ID, recallRequest{ID: u.ID, SourceBodies: true})
@@ -98,11 +98,11 @@ func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 	s, room, actor := fixture(t)
 	ctx := t.Context()
-	old, err := s.AddUserUnderstanding(ctx, "旧的档案正文"+strings.Repeat("旧字", 2300), true)
+	old, err := s.AddUserUnderstanding(ctx, "旧的档案正文"+strings.Repeat("旧字", 2300), true, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err := s.AddUserUnderstanding(ctx, "仍然成立的独立观察", true)
+	live, err := s.AddUserUnderstanding(ctx, "仍然成立的独立观察", true, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 	}), testConfig())
 	for n := 0; n < 3; n++ {
 		if n == 1 {
-			if err = s.EditUserUnderstanding(ctx, old.ID, old.Revision, "新的档案正文", true); err != nil {
+			if err = s.EditUserUnderstanding(ctx, old.ID, old.Revision, "新的档案正文", true, UserUnderstandingTiming{}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -173,7 +173,7 @@ func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 func TestRecallUserContextSQLSurvivesUnrelatedEdits(t *testing.T) {
 	s, room, member := fixture(t)
 	ctx := t.Context()
-	place, err := s.AddUserUnderstanding(ctx, "最近住在上海", true)
+	place, err := s.AddUserUnderstanding(ctx, "最近住在上海", true, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,17 +184,17 @@ func TestRecallUserContextSQLSurvivesUnrelatedEdits(t *testing.T) {
 		t.Fatal(raw, err)
 	}
 	messages := []ChatMessage{{Role: "assistant", ToolCalls: []ToolCall{call}}, {Role: "tool", ToolCallID: call.ID, Content: raw}}
-	coffee, err := s.AddUserUnderstanding(ctx, "喝浅烘咖啡", true)
+	coffee, err := s.AddUserUnderstanding(ctx, "喝浅烘咖啡", true, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EditUserUnderstanding(ctx, coffee.ID, coffee.Revision, "最近会在家手冲", true); err != nil {
+	if err := s.EditUserUnderstanding(ctx, coffee.ID, coffee.Revision, "最近会在家手冲", true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.refreshRecallReadings(ctx, member.ID, messages); err != nil || messages[1].Content != raw {
 		t.Fatal("无关编辑改变了原始结果", err, messages[1].Content)
 	}
-	if err := s.EditUserUnderstanding(ctx, place.ID, place.Revision, place.Body, false); err != nil {
+	if err := s.EditUserUnderstanding(ctx, place.ID, place.Revision, place.Body, false, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.refreshRecallReadings(ctx, member.ID, messages); err != nil || strings.Contains(messages[1].Content, place.Body) || !strings.Contains(messages[1].Content, userUnderstandingChanged) {
@@ -213,12 +213,12 @@ func TestRecallUserContextLocalSemantic(t *testing.T) {
 	location := "我最近住在上海，周末也是从上海的住处出门。"
 	meeting := "上次读书会参加者彼此不熟，我们先请每个人分享一个共同观察，再问一个能各选一边的问题。仅限当次。"
 	for _, body := range []string{location, meeting, "最近在看周末能去的自然博物馆，但还没决定要不要去。", "在苏州办过一次图书捐赠，海报做好了。", "每周五晚上都练习指弹吉他。"} {
-		if _, err := s.AddUserUnderstanding(ctx, body, true); err != nil {
+		if _, err := s.AddUserUnderstanding(ctx, body, true, UserUnderstandingTiming{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// 私有或到期条目有更直接的词面吻合，也不应进入编码器的候选集合。
-	if _, err := s.AddUserUnderstanding(ctx, "没有分享的旅行出发地", false); err != nil {
+	if _, err := s.AddUserUnderstanding(ctx, "没有分享的旅行出发地", false, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AddUserUnderstanding(ctx, "上次归档的破冰活动做法", true, UserUnderstandingTiming{ValidUntil: "2001-01-01T00:00:00Z"}); err != nil {
@@ -249,7 +249,7 @@ func TestRecallUserContextLocalSemantic(t *testing.T) {
 func TestRecallUserContextOrganizedAndPreviewed(t *testing.T) {
 	s, room, actor := fixture(t)
 	ctx := t.Context()
-	u, err := s.AddUserUnderstanding(ctx, "旧行程开头"+strings.Repeat("很长的行程", 1500), true)
+	u, err := s.AddUserUnderstanding(ctx, "旧行程开头"+strings.Repeat("很长的行程", 1500), true, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,17 +308,17 @@ func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 	s, room, actor := fixture(t)
 	ctx := t.Context()
 	// 这条最早的记录排在原来第一页之后，用来核对旧页变化后重新翻阅的结果。
-	if _, err := s.AddUserUnderstanding(ctx, "外出会带备用电池", true); err != nil {
+	if _, err := s.AddUserUnderstanding(ctx, "外出会带备用电池", true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
-	old, err := s.AddUserUnderstanding(ctx, "这次正在排镜头剧本", true)
+	old, err := s.AddUserUnderstanding(ctx, "这次正在排镜头剧本", true, UserUnderstandingTiming{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddUserUnderstanding(ctx, "喜欢收藏老相机", true); err != nil {
+	if _, err := s.AddUserUnderstanding(ctx, "喜欢收藏老相机", true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddUserUnderstanding(ctx, "只告诉个人中心的一句话", false); err != nil {
+	if _, err := s.AddUserUnderstanding(ctx, "只告诉个人中心的一句话", false, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -363,7 +363,7 @@ func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 	e := NewEngine(s, model, testConfig())
 	for i := 0; i < 2; i++ {
 		if i == 1 {
-			if err := s.EditUserUnderstanding(ctx, old.ID, old.Revision, "改成录音剪辑", true); err != nil {
+			if err := s.EditUserUnderstanding(ctx, old.ID, old.Revision, "改成录音剪辑", true, UserUnderstandingTiming{}); err != nil {
 				t.Fatal(err)
 			}
 		}

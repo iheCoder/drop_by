@@ -19,7 +19,9 @@ func (a *API) memberMemories(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	rows, err := a.engine.Store.db.QueryContext(r.Context(), `SELECT id,substr(body,1,160),updated_at FROM memories WHERE member_id=? AND instr(lower(body),lower(?))>0 AND (?='' OR (updated_at,id)<(?,?)) ORDER BY updated_at DESC,id DESC LIMIT ?`, r.PathValue("id"), q.Get("q"), q.Get("before"), q.Get("before"), q.Get("before_id"), limit+1)
+	rows, err := a.engine.Store.db.QueryContext(r.Context(), `SELECT m.id,substr(m.body,1,160),m.updated_at`+memoryFrom+`
+		WHERE m.member_id=? AND instr(lower(m.body),lower(?))>0 AND (?='' OR (m.updated_at,m.id)<(?,?))
+		ORDER BY m.updated_at DESC,m.id DESC LIMIT ?`, r.PathValue("id"), q.Get("q"), q.Get("before"), q.Get("before"), q.Get("before_id"), limit+1)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -50,7 +52,7 @@ func (a *API) memberMemories(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{"entries": entries, "more": more})
 }
 
-// 读到哪条就展开哪条的本版依据。旧数据即使少了一段出处，仍能查看保存的正文。
+// 展开当前版本的依据。成员退出来源群后，其他仍可打开的原话与笔记正文仍应显示。
 func (a *API) memberMemory(w http.ResponseWriter, r *http.Request) {
 	member := r.PathValue("id")
 	s := a.engine.Store

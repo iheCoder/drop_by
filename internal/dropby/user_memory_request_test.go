@@ -110,7 +110,7 @@ func TestUserMemoryEmptyBatchIgnoresUnrelatedEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.AddUserUnderstanding(t.Context(), "周末游泳", false); err != nil {
+	if _, err = s.AddUserUnderstanding(t.Context(), "周末游泳", false, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.ApplyUserMemory(t.Context(), room.ID, snap, m.Seq, nil); err != nil {
@@ -118,32 +118,6 @@ func TestUserMemoryEmptyBatchIgnoresUnrelatedEdit(t *testing.T) {
 	}
 	if err = s.ApplyUserMemory(t.Context(), room.ID, snap, m.Seq, nil); !errors.Is(err, ErrUserMemoryConflict) {
 		t.Fatal("同一段消息不可重复提交", err)
-	}
-}
-
-// 已经有档案的旧数据库升级后沿用正文、游标和版本，只从零开始记录以后的撤回。
-func TestUserMemoryUpgradeKeepsOldEntriesAndProgress(t *testing.T) {
-	s, room, _ := fixture(t)
-	ctx := t.Context()
-	m := memoryStoreMessage(t, s, room, "周末在练画水彩。", now())
-	memoryStoreApply(t, s, m, UserMemoryChange{Action: "upsert", Kind: "stated", Body: "周末练水彩", SourceIDs: []string{m.ID}})
-	before, err := s.UserMemorySnapshot(ctx, room.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec("ALTER TABLE user_memory_epoch DROP COLUMN withdrawals"); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.initUserUnderstanding(); err != nil {
-		t.Fatal(err)
-	}
-	after, err := s.UserMemorySnapshot(ctx, room.ID)
-	var count int
-	if err != nil || after.Cursor != before.Cursor || after.Epoch != before.Epoch || len(after.Entries) != 1 || after.Entries[0].ID != before.Entries[0].ID || after.Entries[0].Body != "周末练水彩" {
-		t.Fatal(after, err)
-	}
-	if err = s.db.QueryRow("SELECT withdrawals FROM user_memory_epoch").Scan(&count); err != nil || count != 0 {
-		t.Fatal(count, err)
 	}
 }
 
