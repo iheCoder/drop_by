@@ -36,10 +36,21 @@
     version ||= data.version;
     return data;
   }
+  // 只追踪尚未交付的读取。新结果使同一路径、祖先和子项的旧响应过期，
+  // 却不代表用户已经看过整个父对象，所以这里的最低版本与保存依据分开。
+  const reading = new Set();
+  function invalidateReads(path, revision) {
+    for (const pending of reading) {
+      const [shorter, longer] = path.length <= pending.path.length ? [path, pending.path] : [pending.path, path];
+      if (shorter.every((key, i) => key === longer[i])) pending.minimum = Math.max(pending.minimum, revision);
+    }
+  }
+
   // 从未单独读过的字段沿用最初的依据。读取或替换父对象也覆盖它的子树，
   // 反过来只动一个子项不代表读过整个对象。按键数组编码，保留点号和空键。
   const revisions = new Map();
   function observe(path, revision) {
+    invalidateReads(path, revision);
     initial = Math.min(initial ?? revision, revision);
     const key = JSON.stringify(path);
     if (revision <= (revisions.get(key) ?? -1)) return;
@@ -56,11 +67,22 @@
     }
     return base;
   }
-  async function read(path) {
-    const parts = keys(path);
-    const item = await request({op:'read', path:parts});
-    observe(parts, item.revision);
-    return item;
+  // 不把已过期的值交给 get、read 或订阅回调。只补读原路径，不刷新其他字段，
+  // 也不在 SDK 中拼接可能属于不同版本的父对象和子项。
+  async function readCurrent(path, deliver, subscription) {
+    const pending = {path:keys(path), minimum:0};
+    reading.add(pending);
+    try {
+      for (;;) {
+        const item = await request({op:'read', path:pending.path});
+        if (subscription && !subscriptions.has(subscription)) return;
+        if (item.revision < pending.minimum) continue;
+        observe(pending.path, item.revision);
+        return deliver(item);
+      }
+    } finally {
+      reading.delete(pending);
+    }
   }
   // 只有调用者自带的操作号会用于重试。请求没送达时服务器没有回执，
   // 因此在拿到明确结果前，页面还要保留最初那次提交的自动依据。
@@ -96,6 +118,9 @@
     if (patch) {
       initial ??= base;
       for (const c of payload.changes) observe(c.path, data.revision);
+    } else {
+      // 动作回执只交付 result，不推进其他写入的依据，但旧读取不能让刚修改的值倒退。
+      for (const c of data.value?.changes || []) invalidateReads(c.path ?? [], data.revision);
     }
     refresh();
     return data;
@@ -122,15 +147,13 @@
       try {
         while (pending && subscriptions.has(load)) {
           pending = false;
-          const parts = keys(path);
-          const item = await request({op:'read', path:parts});
-          if (!subscriptions.has(load) || item.revision <= seen) continue;
-          // 取消订阅或被丢弃的回包没有交给页面，不能作为下次保存的依据。
-          observe(parts, item.revision);
-          seen = item.revision;
-          callback(item.found ? item.value : undefined, item);
+          await readCurrent(path, item => {
+            if (item.revision <= seen) return;
+            seen = item.revision;
+            callback(item.found ? item.value : undefined, item);
+          }, load);
         }
-      } catch (error) { onError(error); }
+      } catch (error) { if (subscriptions.has(load)) onError(error); }
       finally { busy = false; if (pending && subscriptions.has(load)) load(); }
     }
     subscriptions.add(load);
@@ -158,17 +181,15 @@
       (await write({op:'invoke', action, args}, options)).value.result,
     identity: async () => actor || (await request({op:'read',path:[]})).actor,
     state:{
-      read, subscribe, patch,
+      read: path => readCurrent(path, item => item),
+      get: path => readCurrent(path, item => item.found ? item.value : undefined),
+      subscribe, patch,
       instances: async () => (await request({op:'instances'})).value,
       at: async (target, path) => {
         const item = await request({op:'at', target, path:keys(path)});
         return item.found ? item.value : undefined;
       },
       history: async (after = 0) => (await request({op:'history', after})).value,
-      get: async path => {
-        const item = await read(path);
-        return item.found ? item.value : undefined;
-      },
       set: (path, value, options) => patch([{path, value}], options),
       remove: (path, options) => patch([{path, remove:true}], options)
     }

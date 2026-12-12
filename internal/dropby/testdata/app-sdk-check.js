@@ -107,6 +107,69 @@ window.addEventListener('DOMContentLoaded', async () => {
     await mine.get('note');
     await fails(resend(),409,'未送达的请求在重试时更换了依据');
     assert(await theirs.get('note') === '另一页的修改','重试覆盖了新内容');
+
+    // 等服务器真的返回快照后，扣住第一次响应。另一页写入、较新的读取
+    // 交付后再放行，复现网络乱序，不依赖 sleep 或某次请求恰好比较慢。
+    function delayRead() {
+      const ready = Promise.withResolvers(), resume = Promise.withResolvers();
+      page.fetch = async (url,options) => {
+        if (JSON.parse(options.body).op !== 'read') return originalFetch(url,options);
+        page.fetch = originalFetch;
+        const response = await originalFetch(url,options);
+        ready.resolve();
+        await resume.promise;
+        return response;
+      };
+      return {ready:ready.promise, resume:resume.resolve};
+    }
+    function subscribedTime() {
+      return new Promise((resolve,reject) => {
+        const off = mine.subscribe('meeting.time', value => { off(); resolve(value); },reject);
+      });
+    }
+    const readTime = async () => (await mine.read('meeting.time')).value;
+    const readMeeting = async () => (await mine.get('meeting')).time;
+    const stale = [];
+    for (const [label,slow,fast] of [
+      ['同一字段', readTime, readTime],
+      ['先读父对象', readMeeting, readTime],
+      ['先读子字段', readTime, readMeeting],
+      ['订阅晚到', subscribedTime, readTime],
+      ['主动读取晚到', readTime, subscribedTime],
+    ]) {
+      await theirs.get('meeting');
+      await theirs.set('meeting.time','10:00');
+      const held = delayRead();
+      const first = slow();
+      await held.ready;
+      await theirs.set('meeting.time','11:00');
+      assert(await fast() === '11:00',label+'没有读到新值');
+      held.resume();
+      const shown = await first;
+      if (shown !== '11:00') stale.push(label);
+      await mine.set('meeting.time',shown === '11:00' ? '11:30' : '10:30');
+    }
+    assert(!stale.length,'晚到的旧响应导致覆盖，'+stale.join('、'));
+
+    // 读写交错时也不能让旧值回到页面。删除后补读必须保留 found=false。
+    const held = delayRead();
+    const delayed = mine.read('meeting.time');
+    await held.ready;
+    await mine.remove('meeting.time');
+    held.resume();
+    assert(!(await delayed).found,'删除后仍然交付了旧值');
+
+    // 不相关的返回不应让请求重发，或把其他人后来修改的地点当成已经看过。
+    const place = delayRead();
+    const oldPlace = mine.read('meeting.place');
+    await place.ready;
+    await theirs.get('meeting');
+    await theirs.set('meeting.place','南京');
+    const time = await mine.read('meeting.time');
+    place.resume();
+    const location = await oldPlace;
+    assert(location.revision < time.revision && location.value === '深圳','无关的字段触发了补读');
+    await fails(mine.set('meeting.place','苏州'),409,'时间读取覆盖了地点的旧依据');
   } catch (e) { error = e.stack || String(e); }
   await fetch('/result?error=' + encodeURIComponent(error), {method:'POST'});
 });
