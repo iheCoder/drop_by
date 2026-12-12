@@ -21,7 +21,7 @@ export async function startVisualFixture() {
     res.setHeader('Content-Type', 'text/html;charset=utf-8');
     if (url.pathname === '/refs') {
       res.end(`<!doctype html><title>查找</title><section aria-label="甲"><button>确认甲</button></section>
-      <section aria-label="乙"><button>确认乙</button></section>
+      <section aria-label="乙"><button>确认乙</button><button>确认丙</button></section>
       <button>取消</button><output></output>
       <section aria-label="进度">任务进度<button hidden>生成中</button><button onclick="this.hidden=true">生成中</button></section>
       <script>document.onclick=e=>document.querySelector('output').textContent='点击了'+e.target.textContent</script>`);

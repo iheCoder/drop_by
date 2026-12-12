@@ -119,9 +119,15 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
           break;
         }
         case 'find': {
-          const matches = (locator ?? page).getByText(text, opts);
+          let matches = (locator ?? page).getByText(text, opts);
+          const count = await matches.count();
           const found = [];
-          for (const item of await matches.all()) found.push(await tabs.snapshot(page, item, view));
+          for (let i = 0; i < count; i++) {
+            // nth 在取快照时才定位。上一项的快照已覆盖父区域的原生编号，
+            // 再读取同一区域的下一项前，重新解析原引用，不能退回全页查找。
+            if (locator && i > 0) matches = (await tabs.locator(page, input.ref)).getByText(text, opts);
+            found.push(await tabs.snapshot(page, matches.nth(i), view));
+          }
           return { tab: id, url: page.url(), matches: found };
         }
         case 'observe':

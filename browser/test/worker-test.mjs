@@ -123,16 +123,18 @@ try {
   const masked = await shot([cancel]);
   assert.ok(plain !== masked, '基准截图没有遮住取消按钮');
   const results = await run('find', { text: '确认' });
-  assert.equal(results.matches.length, 2);
-  const [a, b] = results.matches.map(text => text.match(/\[ref=(\w+)\]/)[1]);
+  assert.equal(results.matches.length, 3);
+  const [a, b, c] = results.matches.map(text => text.match(/\[ref=(\w+)\]/)[1]);
   assert.ok(await shot([cancel]) === masked, '查找后同一遮罩没有生效');
   const local = await run('observe', { ref: b });
   assert.ok(!local.snapshot.includes('确认甲'));
   const hidden = await call('wait', { ref: cancel, options: '{"state":"hidden","timeout":350}', snapshot: false });
   assert.match(hidden.error, /Timeout/);
   // 上一轮可能已有同名按钮，限定本轮查找时不能把上一轮的编号交回来。
-  const scoped = await run('find', { ref: secondRegion, text: '确认' });
-  assert.deepEqual(scoped.matches, [results.matches[1]]);
+  // 局部查找本身也可能有多项。读完第一项后，后面的项仍必须位于同一区域。
+  const scoped = await run('find', { ref: secondRegion, text: '确认', snapshot_options: '{"timeout":1500}' });
+  assert.deepEqual(scoped.matches, results.matches.slice(1));
+  assert.match((await run('click', { ref: c, options: '{"timeout":1500}' })).snapshot, /点击了确认丙/);
   assert.deepEqual((await run('find', { ref: secondRegion, text: '确认甲' })).matches, []);
   await run('find', { text: '确认' });
   assert.match((await run('click', { ref: a, options: '{"timeout":1500}' })).snapshot, /点击了确认甲/);

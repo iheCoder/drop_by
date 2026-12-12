@@ -108,8 +108,8 @@ export function trackTabs(context) {
       return result;
     },
     async locator(page, ref) {
-      // 只在接下来确实要按编号操作时重建一次原生定位表。一次 find 即便有
-      // 多个匹配也不用逐个重建，额外的整页内容不进入回执或模型上下文。
+      // 只在接下来确实要按编号操作时重建原生定位表。全页查找有多个
+      // 匹配时不用逐个重建，额外的整页内容不进入回执或模型上下文。
       if (partial.has(page)) {
         await page.ariaSnapshot({ mode: 'ai' });
         partial.delete(page);
