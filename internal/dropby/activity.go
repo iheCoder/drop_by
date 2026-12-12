@@ -190,7 +190,11 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		d.Title = step.Label
 		d.Detail = strings.TrimSpace(step.Target + "\n" + step.Page)
 		if step.Outcome != "" {
-			d.Status = step.Outcome
+			if run.Status == "cancelled" {
+				d.Status += " · " + step.Outcome
+			} else {
+				d.Status = step.Outcome
+			}
 		}
 	case "delegate_work", "schedule_exploration", "schedule_followup":
 		d.Detail = activityExcerpt(args.Instruction)

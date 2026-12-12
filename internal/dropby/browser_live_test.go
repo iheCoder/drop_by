@@ -1,17 +1,16 @@
 package dropby
 
 import (
-	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 本地测试的真值独立于成员看到的浏览器回执。
@@ -34,51 +33,18 @@ func experimentalBrowser(t *testing.T, mode string, box *Toolbox) browserFixture
 	}
 	cmd := exec.Command("node", args...)
 	cmd.Stderr = os.Stderr
-	in, err := cmd.StdinPipe()
+	worker, err := startBrowserWorker(cmd, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		in.Close()
-		if err := cmd.Wait(); err != nil {
-			t.Error(err)
-		}
-	})
-	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
+	t.Cleanup(worker.close)
 	var fixture browserFixture
 	if mode == "local" || mode == "visual" {
-		if err := dec.Decode(&fixture); err != nil {
+		if err := worker.dec.Decode(&fixture); err != nil {
 			t.Fatal(err)
 		}
 	}
-	box.browser = func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		t.Logf("browser %s", args)
-		if err := enc.Encode(args); err != nil {
-			return nil, err
-		}
-		var result struct {
-			Result json.RawMessage
-			Error  string
-			Tabs   json.RawMessage
-		}
-		if err := dec.Decode(&result); err != nil {
-			return nil, err
-		}
-		if result.Error != "" {
-			return result.Result, fmt.Errorf("%s (tabs=%s)", result.Error, result.Tabs)
-		}
-		return result.Result, ctx.Err()
-	}
+	box.browser = worker.call
 	return fixture
 }
 

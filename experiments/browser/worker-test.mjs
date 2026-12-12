@@ -73,6 +73,12 @@ try {
     assert.match((await call('press', { key: 'Enter' })).error, /标签页/);
     await run('observe', { tab: card.tab });
   }
+  // observe 自己未拿到快照时不能误记为已完成。附带快照失败时点击的事实仍然保留。
+  const rejected = await call('screenshot', { options: '{"path":"unused.png"}' });
+  assert.equal(rejected.result.execution, 'not_executed');
+  const failed = await call('observe', { ref: 'e99999', options: '{"timeout":200}' });
+  assert.ok(failed.error);
+  assert.notEqual(failed.result.execution, 'completed');
   console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots OK');
 } finally {
   await close();

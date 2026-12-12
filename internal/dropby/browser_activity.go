@@ -22,6 +22,7 @@ type browserStep struct {
 	Description string `json:"description,omitempty"`
 	Outcome     string `json:"outcome,omitempty"`
 	Status      string `json:"status"`
+	Execution   string `json:"execution,omitempty"`
 }
 
 type browserTarget struct {
@@ -48,18 +49,23 @@ var likeControl = regexp.MustCompile(`(?i)^(?:like|unlike)\b|^(?:点赞|赞|喜�
 func browserActivity(run ToolRun) browserStep {
 	var args struct{ Action, URL, Tab, Ref, Key, Text, Description string }
 	var result struct {
-		Tab, URL, Title    string
-		Activity           browserScene
-		Browser            struct{ Activity browserScene }
+		Tab, URL, Title string
+		Activity        browserScene
+		Execution       string
+		Browser         struct {
+			Activity  browserScene
+			Execution string
+		}
 		ObservationFailure string `json:"observation_error"`
 	}
 	_ = json.Unmarshal(run.Arguments, &args)
 	_ = json.Unmarshal([]byte(run.Result), &result)
 	scene := result.Activity
 	if run.Status != "succeeded" {
+		result.Execution = result.Browser.Execution
 		scene = result.Browser.Activity
 	}
-	step := browserStep{ID: run.ID, At: run.CreatedAt, Tab: scene.Tab, Label: browserActions[args.Action], Status: run.Status, Description: args.Description}
+	step := browserStep{ID: run.ID, Execution: result.Execution, At: run.CreatedAt, Tab: scene.Tab, Label: browserActions[args.Action], Status: run.Status, Description: args.Description}
 	if step.Label == "" {
 		step.Label = "使用浏览器"
 	}
@@ -107,11 +113,22 @@ func browserActivity(run ToolRun) browserStep {
 	if target.Author != "" {
 		step.Page = strings.TrimSuffix(target.Author+" · "+step.Page, " · ")
 	}
+	if scene.Trial {
+		step.Label = "检查可操作性"
+	}
 	if run.Status != "succeeded" {
+		// 用户停止的是工作。工具若已返回，不能让“已停止”掩盖已经完成的操作。
+		switch step.Execution {
+		case "not_executed":
+			step.Outcome = "未执行"
+		case "unconfirmed":
+			step.Outcome = "无法确认操作是否生效"
+		case "completed":
+			step.Outcome = "浏览器已完成操作"
+		}
 		return step
 	}
 	if scene.Trial {
-		step.Label = "检查可操作性"
 		return step
 	}
 	if result.ObservationFailure != "" {
@@ -146,13 +163,20 @@ func browserFacts(steps []browserStep) []activityFact {
 	seen := map[string]bool{}
 	var page string
 	var notable *browserStep
-	var failed int
+	var failed, uncertain, completed int
 	for i := range steps {
 		step := &steps[i]
-		if step.Status == "failed" {
-			failed++
-		}
 		if step.Status != "succeeded" {
+			switch step.Execution {
+			case "unconfirmed":
+				uncertain++
+			case "completed":
+				completed++
+			default:
+				if step.Status == "failed" || step.Execution == "not_executed" {
+					failed++
+				}
+			}
 			continue
 		}
 		for _, raw := range []string{step.URL, step.Destination} {
@@ -185,6 +209,12 @@ func browserFacts(steps []browserStep) []activityFact {
 		if text != "" {
 			facts = append(facts, activityFact{Label: notable.Label, Text: activityExcerptLine(text), More: more})
 		}
+	}
+	if uncertain > 0 {
+		facts = append(facts, activityFact{Label: "结果未确认", Text: fmt.Sprintf("%d 次浏览器操作", uncertain)})
+	}
+	if completed > 0 {
+		facts = append(facts, activityFact{Label: "中断前已执行", Text: fmt.Sprintf("%d 次浏览器操作", completed)})
 	}
 	if failed > 0 {
 		facts = append(facts, activityFact{Label: "未完成", Text: fmt.Sprintf("%d 次浏览器操作", failed)})

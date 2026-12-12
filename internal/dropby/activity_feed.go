@@ -225,7 +225,8 @@ SELECT id,work_id,conversation_id,member_id,name,
   'options',json_extract(arguments,'$.options'),'member_id',json_extract(arguments,'$.member_id')) ELSE '{}' END,
  CASE WHEN name='browser' AND json_valid(result) THEN json_object(
   'url',json_extract(result,'$.url'),'title',json_extract(result,'$.title'),'tab',json_extract(result,'$.tab'),
-  'activity',json_extract(result,'$.activity'),'browser',json_object('activity',json_extract(result,'$.browser.activity')),
+  'activity',json_extract(result,'$.activity'),'execution',json_extract(result,'$.execution'),
+  'browser',json_object('activity',json_extract(result,'$.browser.activity'),'execution',json_extract(result,'$.browser.execution')),
   'observation_error',json_extract(result,'$.observation_error'))
  WHEN json_valid(result) THEN json_object(
   'id',json_extract(result,'$.id'),'message_id',json_extract(result,'$.message_id'),
@@ -686,6 +687,13 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 					d.Status = "进行中"
 				} else {
 					d.Status = "未完成"
+				}
+				if tool.Name == "browser" {
+					step := browserActivity(tool)
+					if step.Outcome != "" {
+						d.Status = step.Outcome
+					}
+					break
 				}
 				var args activityArgs
 				json.Unmarshal(tool.Arguments, &args)

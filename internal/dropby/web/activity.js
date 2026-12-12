@@ -309,7 +309,7 @@ function browserTimeline(steps) {
   const states = {failed:'操作失败', cancelled:'已停止', running:'进行中', unconfirmed:'结果未确认'};
   const rows = steps.map(step=>{
     const time = new Date(step.at).toLocaleTimeString('zh-CN', {hour12:false});
-    const status = states[step.status] || step.outcome;
+    const status = [states[step.status], step.outcome].filter(Boolean).join(' · ');
     const target = step.target && step.target !== step.label ? ' · '+escapeHTML(step.target) : '';
     return `<li>
       <time title="${escapeHTML(activityTime(step.at))}">${escapeHTML(time)}</time>

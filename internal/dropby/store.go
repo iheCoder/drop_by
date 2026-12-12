@@ -164,6 +164,14 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
+	// 上一个服务在浏览器调用中退出，无法确认网站是否已经收到输入。恢复时交付
+	// 原调用的未确认回执，绝不把它当作还在运行或需要重发的操作。
+	if _, err = db.Exec(`UPDATE tool_runs SET status='unconfirmed',
+	    result='{"browser":{"execution":"unconfirmed"},"error":"浏览器操作因服务退出中断，结果未确认"}'
+	    WHERE name='browser' AND status='running' AND result=''`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// 进程退出不等于工作完成。只读网络行动可再次执行，已保存的工具记录会回到上下文。
 	_, err = db.Exec(`UPDATE work SET status='pending', result=CASE WHEN result='' THEN '上次运行因服务退出中断；继续前请检查已有工具结果和最新聊天。' ELSE result END WHERE status='running'`)
 	if err != nil {
