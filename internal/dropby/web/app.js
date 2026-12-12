@@ -300,7 +300,7 @@ async function loadConversation(id, preserve, signal) {
   const paused = [c.discussion_paused && '讨论已暂停', c.research_paused && '研究已停止'].filter(Boolean);
   $('chat-header').classList.toggle('room-paused', paused.length > 0);
   $('room-subtitle').textContent = [c.kind === 'direct' ? '私聊 · AI 朋友' : '', ...paused].filter(Boolean).join(' · ');
-  $('show-artifacts').hidden = false; $('artifact-count').textContent = data.artifacts.length || '';
+  $('show-artifacts').hidden = false; refreshBadges();
   $('message-input').placeholder = data.messages.some(m => m.question && m.question_status === 'open') ? '写下你的回答，或者聊点别的…' : '说点什么…';
   $('earlier').hidden = !hasEarlier;
   renderActivity();
@@ -313,7 +313,7 @@ async function loadConversation(id, preserve, signal) {
   }
   refreshPersonCard();
   if (panelView === 'artifacts' && $('panel-content').dataset.artifactListSignature !== JSON.stringify(data.artifacts.map(a => [a.id,a.version,a.title]))) {
-    const top = $('panel-content').scrollTop; showArtifacts(); $('panel-content').scrollTop = top;
+    paintShelf($('panel-content').scrollTop);
   }
   if (panelView === 'room') roomDetails(false);
   if (panelView.startsWith('profile:')) {
@@ -343,7 +343,16 @@ function renderMessages(scrollToBottom) {
   // 输入法选词靠浏览器持有原编辑行；等这一段上屏再刷新，才能保住候选词。
   if (!scrollToBottom && $('messages').querySelector('.relay-write textarea[data-composing]')) return;
   renderedMessages = signature;
-  let lastDate = '';
+  let lastDate = '', previous;
+  // 同一分钟、同一人、同一段回复只显示一次头像和名字。系统提示、作品、投票等保留各自的上下文。
+  function continues(m){
+    const prior=previous;
+    previous=m;
+    return prior && prior.author_id===m.author_id && prior.reply_to===m.reply_to &&
+      !prior.artifact_quote && !m.artifact_quote && !prior.card && !m.card &&
+      !prior.artifacts?.length && !m.artifacts?.length &&
+      Math.floor(Date.parse(prior.created_at)/60000)===Math.floor(Date.parse(m.created_at)/60000);
+  }
   const lastHumanSeq = Math.max(0, ...messages.filter(m => m.author_id === 'user').map(m => m.seq));
   // 只展示公开消息明确分享的成果版本。安静研究保存的作品留在成果集合里，
   // 不因数据库多了一份草稿，就替角色自动在群里发布内容。
@@ -359,6 +368,7 @@ function renderMessages(scrollToBottom) {
     const divider = date !== lastDate ? `<div class="date-divider">${date}</div>` : '';
     lastDate = date;
     if (m.author_id === 'system') {
+      previous=null;
       if (m.body.startsWith('这次运行暂未完成')) return `${divider}<details class="system-message"><summary>${chatTimestamp(m.created_at, today, true)} 的一次行动中断了 · 查看当时记录</summary><p>${escapeHTML(m.body)}</p><button class="quiet" data-action="activity">查看动态</button></details>`;
       return `${divider}<div class="system-message" role="status">${escapeHTML(m.body)}</div>`;
     }
@@ -372,10 +382,11 @@ function renderMessages(scrollToBottom) {
     const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${choices}${hint}${m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
     const prose = m.body && m.card?.kind !== 'chain' ? richText(m.body) : '';
     const caption = m.card?.kind === 'reveal' ? '<div class="reveal-caption">'+cardGlyph('reveal')+'揭晓</div>' : '';
-    return `${divider}<article class="message ${isUser ? 'user-message' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
+    return `${divider}<article class="message ${isUser ? 'user-message' : ''}${continues(m) ? ' together' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
   }).join('') : `<div class="empty-chat"><div class="empty-avatars">${roomData.conversation.member_ids.map(id => avatar(member(id))).join('')}</div><strong>${roomData.conversation.kind === 'direct' ? `和 ${escapeHTML(authorName(roomData.conversation.member_ids[0]))} 打个招呼` : '人到齐了，随便聊聊'}</strong><p>一个念头、一件小事、一个好奇的问题。<br>从哪里开始，都可以。</p></div>`;
   for (const [id,top] of listOffsets) if ($(id)) $(id).scrollTop = top;
   if (voteFocus) $(voteFocus)?.focus({preventScroll:true});
+  refreshBadges();
   observeArtifactCards();
   syncLoadedReactions();
   if (scrollToBottom || (nearBottom && !relayPosition.selection)) body.scrollTop = body.scrollHeight; else body.scrollTop = previousTop;
@@ -451,6 +462,7 @@ function setPanelReturn(action, label = '返回动态') {
 
 // 详情是聊天旁的一个页面，不再用遮罩和模态弹窗打断交流。
 function showPanel(title, description, body, view = '') {
+  clearReadingUI();
   disposeActivity();
   disposeMemoryList();
   setPanelReturn();
@@ -471,11 +483,13 @@ function showPanel(title, description, body, view = '') {
   if (opening) $('panel-title').focus({preventScroll:true});
 }
 function dismissPanel(restoreFocus = true) {
+  if (panelView === 'artifacts') return glide(() => closePanel(restoreFocus));
   if (panelView.startsWith('compose:')) return closeCardEditor();
   if (panelView.startsWith('artifact:')) return leaveArtifact(false, restoreFocus);
   closePanel(restoreFocus);
 }
 function closePanel(restoreFocus = false) {
+  clearReadingUI();
   $('artifact-reading-actions').hidden = true; readerOrigin = null;
   disposeActivity();
   disposeMemoryList();
@@ -674,10 +688,7 @@ document.addEventListener('click', async event => {
     if (action === 'activity-back') backToActivity();
     if (action === 'memory-back') backToMemberMemories();
     if (action === 'profile-history-back') fullProfile(panelView.slice('profile-history:'.length),historyOrigin);
-    if (action === 'artifacts') {
-      if (readerOrigin?.list && panelView.startsWith('artifact:')) leaveArtifact(false);
-      else { showArtifacts(); $('panel-content').scrollTop = 0; $('panel-title').focus({preventScroll:true}); }
-    }
+    if (action === 'artifacts') showArtifacts();
     if (action === 'preference') await askPreference(id,button);
     if (action === 'avatar-preset') {
       avatarRequest++;
@@ -838,7 +849,7 @@ $('message-input').addEventListener('input', () => { showMentions(); sizeCompose
 $('new-member').onclick = () => startChat();
 $('welcome-action').onclick = () => state.members.length ? startGroup() : newMember();
 $('panel-content').addEventListener('scroll', () => activityScrolled(), {passive:true});
-$('show-artifacts').onclick = () => panelView.startsWith('artifact') ? dismissPanel() : showArtifacts();
+$('show-artifacts').onclick = () => panelView.startsWith('artifact') ? glide(()=>closePanel(true)) : showArtifacts();
 $('show-activity').onclick = () => panelView.startsWith('activity') ? dismissPanel() : showActivity();
 $('room-details').onclick = () => panelView === 'room' ? dismissPanel() : roomDetails();
 $('close-sidebar').onclick = () => { $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); };

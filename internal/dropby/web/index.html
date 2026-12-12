@@ -16,12 +16,12 @@
   <link rel="stylesheet" href="/portrait-motion.css">
   <link rel="stylesheet" href="/chat-cards.css">
   <link rel="stylesheet" href="/friend-profile.css">
-  <script src="/presence.js" defer></script>
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/friend-profile.js" defer></script>
   <script src="/member-memories.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/presence.js" defer></script>
   <script src="/card-motion.js" defer></script>
   <script src="/artifact-reader.js" defer></script>
   <script src="/chat-components.js" defer></script>
@@ -33,6 +33,8 @@
   <script src="/message-menu.js" defer></script>
   <script src="/relay.js" defer></script>
   <script src="/card-composer.js" defer></script>
+  <link rel="stylesheet" href="/reading.css">
+  <script src="/reading.js" defer></script>
   <script src="/glass.js" defer></script>
 </head>
 <body>
@@ -109,5 +111,7 @@
   <dialog id="crop-dialog" class="crop-dialog" aria-labelledby="crop-title"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <dialog id="chat-image-viewer" aria-label="图片预览"><button type="button" id="image-viewer-close" class="icon-button" aria-label="关闭图片"><svg class="icon"><use href="/icons.svg#x"/></svg></button><img id="viewed-chat-image" alt=""></dialog>
+  <div id="selection-tools" hidden><button id="take-quote">引用聊聊</button><button id="copy-words">复制</button></div>
+  <div id="portrait-tip" role="tooltip" hidden></div>
 </body>
 </html>

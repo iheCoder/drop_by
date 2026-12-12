@@ -2,10 +2,10 @@
 
 const artifactPreviews = new Map(), fetchingPreviews = new Map();
 let readerOrigin = null, pickedPassage = null, pickingPassage = false;
-const narrowReader = matchMedia('(max-width:960px)');
+const narrowReader = matchMedia('(max-width:760px)');
 function syncReaderBackground() {
   const app = document.querySelector('.app');
-  const covered = panelView.startsWith('artifact:') && (narrowReader.matches || app.classList.contains('artifact-expanded'));
+  const covered = panelView.startsWith('artifact') && (narrowReader.matches || app.classList.contains('artifact-expanded'));
   for (const el of [$('main'),$('sidebar'),app.querySelector('.app-rail')]) el.inert = covered;
   if (covered && app.querySelector('#main :focus,.sidebar :focus,.app-rail :focus')) $('panel-title').focus({preventScroll:true});
 }
@@ -85,13 +85,6 @@ function observeArtifactCards() {
   cardVisibility.disconnect();
   document.querySelectorAll('[data-needs-preview]').forEach(el => cardVisibility.observe(el));
 }
-function showArtifacts() {
-  if (!roomData) return;
-  const entries = roomData.artifacts.map(a => `<div class="artifact-list-entry">${artifactCard(a)}<p>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)} ${timeLabel(a.created_at)}</p></div>`);
-  showPanel('一起留下的东西', '', entries.join('') || '<p class="empty-note">这段聊天里还没有保存的成果。</p>', 'artifacts');
-  $('panel-content').dataset.artifactListSignature = JSON.stringify(roomData.artifacts.map(a => [a.id,a.version,a.title]));
-  observeArtifactCards();
-}
 function findOriginButton(origin, fromList) {
   if (!origin || origin.room !== selected) return null;
   const scope = fromList ? $('panel-content') : $('message-' + origin.message);
@@ -100,54 +93,9 @@ function findOriginButton(origin, fromList) {
   const cards = [...scope.querySelectorAll('.artifact-card')].filter(el => el.dataset.id === origin.id);
   return cards.find(el => Number(el.dataset.version) === origin.version) || cards[0];
 }
-async function openArtifact(id, version, trigger, quote) {
-  const room = selected, switching = panelView === 'artifact:' + id && trigger.id === 'artifact-new-version';
-  if (!switching) {
-    readerOrigin = {room,id,version,quoted:!!quote,message:trigger.closest('.message')?.dataset.messageId,
-      list:!!trigger.closest('#panel-content'), listTop:$('panel-content').scrollTop, chatTop:$('chat-body').scrollTop,
-      viewportTop:trigger.getBoundingClientRect().top};
-  }
-  const summary = roomData?.artifacts.find(a => a.id === id && (!version || a.version === version))
-    || messages.flatMap(m => m.artifacts || []).find(a => a.id === id && a.version === version);
-  const title = summary?.title || quote?.title || trigger.querySelector('[data-shared-title]')?.textContent || '打开成果';
-  currentVersions = []; artifactMode = quote?.text && summary?.format === 'html' ? 'reading' : 'preview';
-  transitionCard(trigger, () => {
-    showPanel(title,'', `${summary ? coverImage(artifactPreview(summary)) : ''}<p class="empty-note" role="status">正在读取这一版…</p>`,'artifact:' + id);
-    $('panel-content').scrollTop = 0;
-    $('panel-title').focus({preventScroll:true});
-  }, () => $('inspector'));
-  const request = panelRequest;
-  try {
-    const data = await (fetchingPreviews.get(id) || api('/api/artifacts/' + encodeURIComponent(id)).then(d => d.versions));
-    if (request !== panelRequest || room !== selected) return;
-    currentVersions = data || [];
-    const index = version ? currentVersions.findIndex(a => a.version === version) : 0;
-    if (!currentVersions[index]) throw new Error('这条消息分享的版本暂时无法读取。');
-    if (quote?.text && currentVersions[index].format === 'html') artifactMode = 'reading';
-    renderArtifact(index,quote);
-  } catch (error) {
-    if (request === panelRequest && room === selected) $('panel-content').innerHTML = `<p class="empty-note" role="status">${escapeHTML(error.message)}</p>`;
-  }
-}
-function leaveArtifact(toDraft, restoreFocus = true) {
-  const origin = readerOrigin;
-  const fromList = origin?.list && !toDraft;
-  let target;
-  transitionCard($('inspector'), () => {
-    if (fromList) { showArtifacts(); $('panel-content').scrollTop = origin.listTop; }
-    else closePanel();
-    if (origin?.room === selected) {
-      const body = $('chat-body');
-      body.scrollTop = origin.chatTop;
-      target = findOriginButton(origin,fromList);
-      if (target && !fromList) body.scrollTop += target.getBoundingClientRect().top - origin.viewportTop;
-    }
-    if (restoreFocus || toDraft) (toDraft ? $('message-input') : target || (fromList ? $('panel-title') : $('message-input'))).focus({preventScroll:true});
-  }, () => target);
-}
-
 function renderArtifact(index = 0, quote) {
   const a = currentVersions[index]; if (!a) return;
+  rememberReading();
   currentArtifactIndex = index; pickedPassage = null; pickingPassage = false;
   const html = a.format === 'html', base = '/api/artifacts/' + encodeURIComponent(a.id);
   const tabs = html ? `<div class="artifact-tabs" role="tablist" aria-label="成果查看方式">${[['preview','预览'],['reading','正文'],['source','源代码']].map(([name,label]) => `<button id="artifact-${name}-tab" role="tab" data-action="artifact-tab" data-mode="${name}" aria-controls="artifact-${name}-pane">${label}</button>`).join('')}</div>` : '';
@@ -161,8 +109,8 @@ function renderArtifact(index = 0, quote) {
   const reading = `<article id="artifact-quote-text" class="artifact-content">${prose}</article>`;
   const content = html ? `<div id="artifact-preview-pane" role="tabpanel" aria-labelledby="artifact-preview-tab"><iframe class="artifact-preview" title="${escapeHTML(a.title)} · 第 ${a.version} 版预览" src="${base}/preview?version=${a.version}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><p class="artifact-preview-note">预览中的修改不会自动保存。</p></div><div id="artifact-reading-pane" role="tabpanel" aria-labelledby="artifact-reading-tab" hidden>${reading}</div><div id="artifact-source-pane" role="tabpanel" aria-labelledby="artifact-source-tab" hidden><button class="quiet" data-action="copy-artifact">复制源代码</button><pre class="artifact-source"><code>${escapeHTML(a.content)}</code></pre></div>` : reading;
   const versions = currentVersions.length > 1 ? `<details class="version-menu"><summary id="version-trigger" aria-label="选择成果版本">第 ${a.version} 版 ${icon('chevron-down')}</summary><div class="version-options" role="group" aria-label="已保存的版本">${currentVersions.map((v,i) => `<button data-action="artifact-version" data-index="${i}" aria-pressed="${i===index}"><span>${icon(i === index ? 'check' : 'notebook')}<strong>第 ${v.version} 版${i === 0 ? ' · 最新' : ''}</strong></span><time>${dateLabel(v.created_at)} ${timeLabel(v.created_at)}</time></button>`).join('')}</div></details>` : `<span class="single-version">第 ${a.version} 版</span>`;
-  showPanel(a.title,'',`${coverImage(artifactPreview(a))}<div class="artifact-meta"><button class="quiet" data-action="artifacts">${icon('arrow-left')}成果</button><span>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)}</span></div><div class="artifact-toolbar">${versions}${tabs}<span class="toolbar-spacer"></span><a class="artifact-download" href="${base}/download?version=${a.version}" download aria-label="下载第 ${a.version} 版">${icon('arrow-down')}<span>下载</span></a><button class="icon-button artifact-expand" data-action="expand-artifact" aria-label="展开预览" aria-pressed="${document.querySelector('.app').classList.contains('artifact-expanded')}">${icon('expand')}</button></div><button id="artifact-new-version" class="artifact-update" data-action="artifact" data-id="${escapeHTML(a.id)}" hidden></button>${content}`,'artifact:' + a.id);
-  $('panel-content').scrollTop = 0;
+  showPanel(a.title,'',`${tabs}<button id="artifact-new-version" class="artifact-update" data-action="artifact" data-id="${escapeHTML(a.id)}" hidden></button>${content}`,'artifact:' + a.id);
+  presentArticle(a, versions);
   $('artifact-reading-actions').hidden = false;
   const readable = !!$('artifact-quote-text').textContent.trim();
   $('artifact-reading-actions').querySelector('[data-action="pick-artifact-quote"]').hidden = !readable;
@@ -172,8 +120,11 @@ function renderArtifact(index = 0, quote) {
   }
   updateReadingActions();
   if (quote?.text) highlightPassage(quote);
+  else resumeReading();
+  updateProgress();
 }
 function selectArtifactTab(mode) {
+  if (artifactMode==='reading' && mode!=='reading') rememberReading();
   artifactMode = mode;
   for (const name of ['preview','reading','source']) {
     const tab = $('artifact-' + name + '-tab'), pane = $('artifact-' + name + '-pane');
@@ -181,7 +132,10 @@ function selectArtifactTab(mode) {
     const active = name === mode;
     tab.setAttribute('aria-selected',String(active)); tab.tabIndex = active ? 0 : -1; pane.hidden = !active;
   }
-  if (mode !== 'reading') { clearPickedPassage(); updateReadingActions(); }
+  if (mode !== 'reading') clearPickedPassage();
+  $('panel-content').scrollTop=0;
+  if (mode === 'reading') resumeReading();
+  updateProgress();
 }
 function artifactQuoteButton(message) {
   const q = message.artifact_quote;
@@ -195,14 +149,16 @@ function renderArtifactDraft() {
 }
 function updateReadingActions() {
   const actions = $('artifact-reading-actions');
-  actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '聊这句' : '聊这篇';
+  actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '引用这段' : '聊这篇';
   actions.querySelector('[data-action="pick-artifact-quote"]').setAttribute('aria-pressed',String(pickingPassage));
   actions.querySelector('[data-action="pick-artifact-quote"]').textContent = pickingPassage || pickedPassage ? '取消选句' : '选句聊聊';
   $('reading-selection').textContent = pickedPassage ? '“' + pickedPassage.text + '”' : pickingPassage ? '轻点一段，或拖选想聊的原文。' : '';
 }
 function clearPickedPassage() {
+  $('selection-tools').hidden = true;
   pickedPassage = null; pickingPassage = false;
   const root = $('artifact-quote-text'); if (!root) return;
+  updateReadingActions();
   root.classList.remove('picking');
   root.querySelectorAll('[data-pick-block]').forEach(el => { el.removeAttribute('data-pick-block'); el.removeAttribute('tabindex'); el.classList.remove('picked'); });
 }
@@ -211,15 +167,15 @@ function toggleArtifactPicking() {
   if (pickingPassage || pickedPassage) {
     clearPickedPassage(); window.getSelection()?.removeAllRanges(); updateReadingActions(); return;
   }
-  if ($('artifact-reading-tab')) selectArtifactTab('reading');
+  if ($('artifact-reading-tab') && artifactMode !== 'reading') selectArtifactTab('reading');
   pickingPassage = true;
   root.classList.add('picking');
-  const blocks = [...root.querySelectorAll(passageBlocks)].filter(el => el.textContent.trim() && !el.querySelector(passageBlocks));
+  const blocks = [...root.querySelectorAll(passageBlocks)].filter(el => !el.closest('.story-head,[hidden]') && el.textContent.trim() && !el.querySelector(passageBlocks));
   for (const el of blocks) { el.dataset.pickBlock = ''; el.tabIndex = 0; }
   updateReadingActions();
 }
 function pickRange(range) {
-  const root = $('artifact-quote-text');
+  const root = $('artifact-quote-text')?.querySelector('.markdown');
   if (!root || !root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
   const raw = range.toString(), text = raw.trim();
   if (!text) return;
@@ -227,6 +183,7 @@ function pickRange(range) {
   const prefix = document.createRange(); prefix.selectNodeContents(root); prefix.setEnd(range.startContainer,range.startOffset);
   pickedPassage = {text,start:prefix.toString().length + raw.length - raw.trimStart().length};
   updateReadingActions();
+  showSelection(range);
 }
 function pickBlock(el) {
   const root = $('artifact-quote-text');
@@ -247,10 +204,10 @@ $('panel-content').addEventListener('keydown',event => {
 function carryArtifactQuote() {
   const a = currentVersions[currentArtifactIndex]; if (!a) return;
   artifactQuoteDraft = {artifact_id:a.id,version:a.version,title:a.title,...(pickedPassage || {})};
-  leaveArtifact(true); renderReply(); sizeComposer(); rememberDraft();
+  quoteInPlace();
 }
 function highlightPassage(q) {
-  const root = $('artifact-quote-text'), all = root.textContent;
+  const root = $('artifact-quote-text').querySelector('.markdown'), all = root.textContent;
   let start = q.start || 0;
   if (all.slice(start,start + q.text.length) !== q.text) start = all.indexOf(q.text);
   if (start < 0) { $('reading-selection').textContent = '当时引用的原文：“' + q.text + '”'; return; }
