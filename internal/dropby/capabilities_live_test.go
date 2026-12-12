@@ -52,8 +52,8 @@ func TestLiveCreativeToolsAndFollowup(t *testing.T) {
 	defer func() {
 		cancel()
 		e.mu.Lock()
-		for _, stop := range e.running {
-			stop()
+		for _, active := range e.running {
+			active.cancel()
 		}
 		e.mu.Unlock()
 		e.wg.Wait()

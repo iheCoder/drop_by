@@ -474,6 +474,12 @@ func insertMessage(tx *sql.Tx, m Message) error {
 // 普通新消息只追加待读内容与持久唤醒，不撤销正在形成的回复。
 // 明确停止仍在事务内提升控制修订，使旧执行无法越过用户控制。
 func (s *Store) AddUserMessage(m Message, interval time.Duration) error {
+	return s.addUserMessage(m, new(int64))
+}
+
+// 只把这次停止指令实际取得的修订号交给调度器。事务外另查当前版本可能把
+// 同时发生的人物或群设置变更也当成暂停讨论，导致旧工作跳过版本检查。
+func (s *Store) addUserMessage(m Message, stopRevision *int64) error {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
@@ -511,7 +517,7 @@ func (s *Store) AddUserMessage(m Message, interval time.Duration) error {
 		}
 	}
 	if discussion || research {
-		if _, e = tx.Exec(`UPDATE conversations SET revision=revision+1 WHERE id=?`, m.ConversationID); e != nil {
+		if e = tx.QueryRow(`UPDATE conversations SET revision=revision+1 WHERE id=? RETURNING revision`, m.ConversationID).Scan(stopRevision); e != nil {
 			return e
 		}
 		if discussion {

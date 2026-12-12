@@ -25,7 +25,7 @@ type Engine struct {
 	Hub         *Hub
 	Observe     *observe.Log
 	mu          sync.Mutex
-	running     map[string]context.CancelFunc
+	running     map[string]*runningWork
 	activities  map[*Activity]struct{}
 	wg          sync.WaitGroup
 	browsers    *browserManager
@@ -40,7 +40,7 @@ type Engine struct {
 func NewEngine(s *Store, m Model, c Config) *Engine {
 	e := &Engine{
 		Store: s, Model: m, Config: c, Hub: NewHub(),
-		running: map[string]context.CancelFunc{}, activities: map[*Activity]struct{}{},
+		running: map[string]*runningWork{}, activities: map[*Activity]struct{}{},
 		shuffleGroup: rand.Shuffle, drawGroupWait: rand.IntN, drawGroupModel: rand.Float64,
 	}
 	e.Tools = &Toolbox{Store: s, Model: m, Config: c, Hub: e.Hub, Activity: e.beginActivity}
@@ -111,8 +111,8 @@ func (e *Engine) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			e.mu.Lock()
-			for _, cancel := range e.running {
-				cancel()
+			for _, active := range e.running {
+				active.cancel()
 			}
 			e.mu.Unlock()
 			e.wg.Wait()
@@ -125,27 +125,72 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
+// 调度键只决定谁要排队。取消必须匹配执行中的工作，不能按群成员名单
+// 取消这个人正在别处进行的研究、私聊或个人探索。
+type runningWork struct {
+	id, room, kind string
+	cancel         context.CancelFunc
+	// 连续的暂停讨论可以由同一项后台研究接续。中间有其他修订则重新起算。
+	pauseFrom, pauseTo int64
+}
+
+func workKey(w Work) string {
+	if w.ConversationID == "" || directedWork(w) {
+		return "member:" + w.MemberID
+	}
+	return w.ConversationID
+}
+
 func (e *Engine) Submit(m Message) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := e.Store.AddUserMessage(m, e.Config.ExploreInterval); err != nil {
+	var revision int64
+	if err := e.Store.addUserMessage(m, &revision); err != nil {
 		return err
 	}
 	// 只有明确停止立即取消执行；普通补充留给成员接续，不浪费已开始的推理。
 	if discussion, research := explicitStop(m); discussion || research {
-		if cancel := e.running[m.ConversationID]; cancel != nil {
-			cancel()
-		}
-		if c, err := e.Store.Conversation(m.ConversationID); err == nil {
-			for _, member := range c.MemberIDs {
-				if cancel := e.running["member:"+member]; cancel != nil {
-					cancel()
-				}
+		for _, active := range e.running {
+			if active.room != m.ConversationID {
+				continue
 			}
+			// 与消息事务保持一致。暂停讨论只替代本群的旧讨论和分享，
+			// 停止研究还会终止本群的研究与回访。
+			if discussion && (active.kind == "research" || active.kind == "revisit") {
+				if active.pauseTo != revision-1 {
+					active.pauseFrom = revision - 1
+				}
+				active.pauseTo = revision
+				continue
+			}
+			active.cancel()
 		}
 	}
 	e.Hub.Publish(m.ConversationID)
 	return nil
+}
+
+// 等待中的网页操作不需要因讨论暂停而重新执行。只有本次工作实际经历的暂停
+// 可以更新现场，其余版本变化仍由成员检查和 Guard 拒绝。
+func (e *Engine) followDiscussionPause(w Work, c *Conversation) (bool, error) {
+	if c.ID == "" || (w.Kind != "research" && w.Kind != "revisit") {
+		return false, nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	active := e.running[workKey(w)]
+	if active == nil || active.id != w.ID || c.Revision < active.pauseFrom || c.Revision >= active.pauseTo {
+		return false, nil
+	}
+	current, err := e.Store.Conversation(c.ID)
+	if err != nil {
+		return false, err
+	}
+	if current.Revision != active.pauseTo {
+		return false, ErrStale
+	}
+	*c = current
+	return true, nil
 }
 
 func (e *Engine) dispatch(ctx context.Context) {
@@ -158,10 +203,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 		return
 	}
 	for _, w := range works {
-		key := w.ConversationID
-		if key == "" || directedWork(w) {
-			key = "member:" + w.MemberID
-		}
+		key := workKey(w)
 		e.mu.Lock()
 		if _, ok := e.running[key]; ok {
 			e.mu.Unlock()
@@ -173,7 +215,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 			continue
 		}
 		workCtx, cancel := context.WithCancel(ctx)
-		e.running[key] = cancel
+		e.running[key] = &runningWork{id: w.ID, room: w.ConversationID, kind: w.Kind, cancel: cancel}
 		e.wg.Add(1)
 		e.mu.Unlock()
 		e.Hub.Publish(w.ConversationID)
@@ -803,6 +845,19 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		ctx = context.WithValue(ctx, replyPoolKey{}, pool)
 	}
 	defs := e.Tools.Definitions(m, c, w)
+	// 模型或工具等待期间都可能收到暂停。切换版本时一并更新模型现场，
+	// 保留本轮已经交付的原话，新消息仍由原有的增量读取路径交付。
+	refreshPause := func() error {
+		changed, err := e.followDiscussionPause(w, &c)
+		if changed {
+			cp.Revision = c.Revision
+			input["conversation"] = c
+			fresh := maps.Clone(input)
+			fresh["latest_messages"], fresh["new_message_ids"] = []Message{}, []string{}
+			updateAfterTools = asJSON(fresh)
+		}
+		return err
+	}
 	// 上下文已经读完。接下来是否用工具、发送消息或安静结束，仍由成员自己选择。
 	if !personal {
 		finishArrival()
@@ -873,6 +928,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			return Outcome{}, err
 		}
 		if len(r.ToolCalls) == 0 {
+			if err = refreshPause(); err != nil {
+				return Outcome{}, err
+			}
 			var out Outcome
 			if err = parseJSON(r.Content, &out); err != nil {
 				// 旧现场可能已生成完整聊天正文。它仍是成员自己的发言，无需
@@ -882,6 +940,24 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 					return out, err
 				}
 				out.Message = text
+			}
+			// 旧格式的最终正文会直接进入发布事务。暂停已通过插话送达时，
+			// 版本和已读位置都可能没有变化，反复重排只会再拿到同一份未发稿。
+			// 和恢复时一样交回成员重新决定，其他房间的消息按实际目的地处理。
+			if c.DiscussionPaused && (w.Kind == "research" || w.Kind == "revisit") && strings.TrimSpace(out.Message) != "" && (out.ConversationID == "" || out.ConversationID == c.ID) {
+				messages, err = e.resumeReceipts(messages, w, m)
+				if err != nil {
+					return Outcome{}, err
+				}
+				input, err = e.contextFor(c, m, w, seen)
+				if err != nil {
+					return Outcome{}, err
+				}
+				seen = max(seen, observedThrough(input))
+				cp.Seen = seen
+				messages = withScene(messages, ChatMessage{Role: "user", Content: asJSON(input), PendingDelivery: true})
+				updateAfterTools = ""
+				continue
 			}
 			evidence := out.Evidence[:0]
 			for _, id := range out.Evidence {
@@ -928,6 +1004,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		// 先让成员看到回执，不能接着把旧草稿提交。其他工具仍独立执行。
 		var browserBlockedBy string
 		for _, call := range r.ToolCalls {
+			if err = refreshPause(); err != nil {
+				return Outcome{}, err
+			}
 			result, err := e.Tools.execute(ctx, c, m, w, call, browserBlockedBy)
 			if errors.Is(err, errActionStopped) || errors.Is(err, ErrBudget) || errors.Is(err, ErrStale) || errors.Is(err, context.Canceled) {
 				return Outcome{}, err
@@ -1005,6 +1084,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 					organizationReceipt = organizedReceipt{Name: call.Function.Name, CallID: call.ID, Result: asJSON(fact)}
 				}
 			}
+		}
+		if err = refreshPause(); err != nil {
+			return Outcome{}, err
 		}
 		// 落实指令、取消工作或结束职责都可能改变下一步可用的能力。
 		// 等整批回执配对完，再按现有权限重新声明。
