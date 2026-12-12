@@ -1,0 +1,4 @@
+/* 原文与只读预览独立高亮，不在 Markdown 编辑器中插入额外节点。 */
+::highlight(search-match), ::highlight(search-preview) { background-color:#a6ece0; color:#173e40 }
+.search-focus { outline:2px solid #60b8ac; outline-offset:2px }
+.artifact-quote.search-expanded > span { display:block; overflow:visible }
