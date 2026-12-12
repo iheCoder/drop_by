@@ -231,6 +231,10 @@ func (a *API) artifactPreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	io.WriteString(w, result.Content)
+	// 只有聊天里的网页需要把内容高度交给父窗口。完整预览、原稿和下载仍然逐字一致。
+	if r.URL.Query().Get("inline") == "1" {
+		io.WriteString(w, "\n"+`<script src="/assets/inline-size.js"></script>`)
+	}
 }
 
 func (a *API) artifactDownload(w http.ResponseWriter, r *http.Request) {

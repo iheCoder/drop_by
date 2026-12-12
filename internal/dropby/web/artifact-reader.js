@@ -104,8 +104,10 @@ function cardKind(html, app) {
   if (app) return icon('external-link') + '互动应用';
   return html ? icon('external-link') + '网页作品' : icon('notebook') + '文稿';
 }
-function artifactCard(a) {
-  a = roomData?.artifacts.find(v => v.id === a.id) || a;
+function artifactCard(shared) {
+  // 展示选择属于这一次发送。原稿和普通卡片一样跟随当前聊天里的作品版本。
+  const a = roomData?.artifacts.find(v => v.id === shared.id) || shared;
+  if (shared.inline && a.format === 'html') return inlineArtifact(a);
   const preview = artifactPreview(a), html = a.format === 'html';
   return `<button type="button" class="artifact-card ${html ? 'web-card' : 'paper-card'}" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}" ${preview ? '' : 'data-needs-preview'}>
     ${coverImage(preview)}
@@ -171,7 +173,7 @@ function findOriginButton(origin, fromList) {
   const scope = fromList ? $('panel-content') : $('message-' + origin.message);
   if (!scope) return null;
   if (origin.quoted) return scope.querySelector('[data-action="open-artifact-quote"]');
-  const cards = [...scope.querySelectorAll('.artifact-card')].filter(el => el.dataset.id === origin.id);
+  const cards = [...scope.querySelectorAll('.artifact-card,.inline-open')].filter(el => el.dataset.id === origin.id);
   return cards.find(el => Number(el.dataset.version) === origin.version) || cards[0];
 }
 function renderArtifact(index = 0, quote) {

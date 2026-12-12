@@ -40,6 +40,7 @@ function syncApps(key) {
   if (key?.room && key.room !== selected) return;
   const frame = document.querySelector('#artifact-preview-pane .artifact-preview');
   if (frame?.contentDocument) frame.contentWindow.dispatchEvent(new CustomEvent('dropby-sync',{detail:key}));
+  syncInlineApps(key);
   for (const label of document.querySelectorAll('.artifact-card [data-summary]')) {
     const button = label.closest('.artifact-card');
     if (!key?.id || key.id === button.dataset.id && key.instance === chosenSlot(selected,key.id)) refreshAppSummary(button);
@@ -55,6 +56,7 @@ function selectAppSlot(room,id,instance) {
   const key = slotKey(room,id);
   currentSlots.set(key,instance);
   localStorage.setItem(key,instance);
+  refreshInlineApps();
   for (const button of document.querySelectorAll('.message-artifacts .artifact-card')) {
     if (button.dataset.id === id) refreshAppSummary(button);
   }

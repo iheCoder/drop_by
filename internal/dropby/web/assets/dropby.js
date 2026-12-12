@@ -8,16 +8,29 @@
   let version = Number(params.get('version')), revision, actor;
   const keys = path => Array.isArray(path) ? path.map(String) : path ? path.split('.') : [];
   const subscriptions = new Set();
-  async function request(payload) {
+  // 聊天中的网页没有宿主的同源权限。每次操作使用独立的回复通道，地址由
+  // 聊天页根据当前消息确定。网页仍然使用相同的 dropby 接口和错误处理。
+  const inline = params.get('inline') === '1' && window.parent !== window;
+  function inlineRequest(payload) {
+    const {port1, port2} = new MessageChannel();
+    return new Promise(resolve => {
+      port1.onmessage = event => { port1.close(); resolve(event.data); };
+      parent.postMessage({type:'dropby-request', payload}, '*', [port2]);
+    });
+  }
+  async function directRequest(payload) {
     const body = JSON.stringify({room, version, instance, ...payload});
     const response = await fetch(endpoint, {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body,
       keepalive: new Blob([body]).size < 64000
     });
-    const data = await response.json();
-    if (!response.ok) {
-      if (response.status === 409) refresh();
-      throw Object.assign(new Error(data.error), {status: response.status});
+    return {status:response.status, data:await response.json()};
+  }
+  async function request(payload) {
+    const {status,data} = await (inline ? inlineRequest(payload) : directRequest(payload));
+    if (status >= 400) {
+      if (status === 409) refresh();
+      throw Object.assign(new Error(data.error), {status});
     }
     actor = data.actor;
     version ||= data.version;
@@ -67,7 +80,11 @@
     return () => subscriptions.delete(load);
   }
   // 阅读器已连接事件流，复用它以免占用额外的浏览器连接。独立标签页自行连接。
-  if (window.parent !== window && window.frameElement?.classList.contains('artifact-preview')) {
+  if (inline) {
+    window.addEventListener('message', event => {
+      if (event.source === parent && event.data === 'dropby-sync') refresh();
+    });
+  } else if (window.parent !== window && window.frameElement?.classList.contains('artifact-preview')) {
     window.addEventListener('dropby-sync', e => refresh(e.detail));
   } else {
     const events = new EventSource('/api/events');

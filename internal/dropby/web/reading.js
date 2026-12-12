@@ -30,6 +30,7 @@ function refreshBadges(){
   $('artifact-count').textContent=count||'';
   // 保存回执与会话更新可能先后到达。卡片追随作品，版次只用于下载、历史和未读。
   const latest=new Map(roomData.artifacts.map(a=>[a.id,a]));
+  refreshInlineApps(latest);
   for(const el of document.querySelectorAll('.artifact-card')){
     const a=latest.get(el.dataset.id);
     if(!a)continue;
