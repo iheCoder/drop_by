@@ -62,6 +62,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/card-entry", a.cardEntry)
 	mux.HandleFunc("GET /api/conversations/{id}/messages/{message}/images/{position}", a.messageImage)
 	mux.HandleFunc("GET /api/chat-images/{message}/{position}", a.messageImage)
+	mux.HandleFunc("GET /api/chat-media/{kind}/{message}/{position}", a.messageMedia)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/reaction", a.messageReaction)
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
@@ -650,12 +651,17 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in incomingChatMessage
+	defer func() {
+		if r.MultipartForm != nil {
+			r.MultipartForm.RemoveAll()
+		}
+	}()
 	if !readIncomingChatMessage(w, r, &in) {
 		return
 	}
 	in.Body = strings.TrimSpace(in.Body)
-	if (in.Body == "" && len(in.Images) == 0 && in.ArtifactQuote == nil) || len([]rune(in.Body)) > 8000 {
-		respond(w, 400, map[string]string{"error": "请输入消息或添加图片，正文最多 8000 字"})
+	if (in.Body == "" && len(in.Images) == 0 && len(in.Media) == 0 && in.ArtifactQuote == nil) || len([]rune(in.Body)) > 8000 {
+		respond(w, 400, map[string]string{"error": "请输入消息或添加附件，正文最多 8000 字"})
 		return
 	}
 	for _, id := range in.Mentions {
@@ -677,7 +683,8 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
+	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, Media: in.Media, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
+	m.setAttachmentURLs()
 	if draft := in.Card; draft != nil {
 		m.Card, err = newChatCard(draft.Kind, m.Body, draft.Options, draft.Reveal)
 		if err != nil {

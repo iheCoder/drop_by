@@ -126,7 +126,7 @@ func TestMessageMediaInOngoingConversation(t *testing.T) {
 		update.Type != "additional_tools" || len(update.Tools) != 1 || update.Tools[0].Name != "send_message" {
 		t.Fatal("续聊请求缺少更新后的发送工具", string(raw))
 	}
-	for _, hint := range []string{"![说明]", "YouTube", "音频", "视频", "单独放一行", "悬停"} {
+	for _, hint := range []string{"![说明]", "YouTube", "音频", "视频", "单独放一行", "悬停", "images", "media", "url"} {
 		if !strings.Contains(string(update.Tools[0].Parameters), hint) {
 			t.Error("发送工具未说明", hint)
 		}

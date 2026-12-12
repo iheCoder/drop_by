@@ -13,6 +13,7 @@ const media = (() => {
     return renderProse(marked.parse(text, { renderer, gfm: true, breaks: true }), ['img']);
   }
   function httpURL(s) {
+    if (s?.startsWith('/') && attachmentKind(s.split(/[?#]/)[0])) return new URL(s, location.origin);
     if (!/^https?:\/\//i.test(s)) return null;
     try {
       const u = new URL(s);
@@ -56,6 +57,8 @@ const media = (() => {
     return { id, start };
   }
   function kind(u) {
+    const local = u.origin === location.origin && attachmentKind(u.pathname);
+    if (local) return local;
     if (youtube(u)) return 'youtube';
     const file = u.pathname;
     if (/\.(jpg|jpe?g|gif|png|webp|avif|bmp|svg)$/i.test(file)) return 'image';
@@ -64,7 +67,10 @@ const media = (() => {
     return '';
   }
   function label(u, title) {
-    if (title && title !== u.href && title !== u.href.replace(/\/$/, '')) return title;
+    if (title && title !== u.href && title !== u.pathname && title !== u.href.replace(/\/$/, '')) return title;
+    if (u.origin === location.origin && attachmentKind(u.pathname)) {
+      return { image: '图片', audio: '音频', video: '视频' }[attachmentKind(u.pathname)];
+    }
     let name = u.pathname.split('/').pop();
     try {
       name = decodeURIComponent(name);
@@ -188,6 +194,20 @@ const media = (() => {
   function mount(body) {
     if (!body || body.dataset.mounted) return;
     body.dataset.mounted = 'true';
+    // Markdown 自动识别完整网址，站内相对地址需要在解析后补上同样的链接节点。
+    // 仅处理独立文本行，保留代码、普通段落里的路径及作者已经写好的链接。
+    for (const parent of body.querySelectorAll('p,li')) {
+      for (const node of [...parent.childNodes]) {
+        if (node.nodeType !== Node.TEXT_NODE) continue;
+        const path = node.data.trim();
+        const u = path.startsWith('/') && httpURL(path);
+        if (!u) continue;
+        const link = document.createElement('a');
+        link.href = u.href;
+        link.textContent = path;
+        node.replaceWith(link);
+      }
+    }
     for (const el of body.querySelectorAll('a[href],img')) {
       if (el.closest('.media-ui,pre,code')) continue;
       const u = httpURL(el.getAttribute('href'));
@@ -198,7 +218,7 @@ const media = (() => {
           continue;
         }
         const a = el.closest('a');
-        showMedia(a || el, u, el.title, 'image');
+        showMedia(a || el, u, el.title, (u.origin === location.origin && attachmentKind(u.pathname)) || 'image');
         continue;
       }
       if (!u) continue;
@@ -489,7 +509,7 @@ const media = (() => {
         Math.max(10, r.top > h + 18 ? r.top - h - 9 : Math.min(innerHeight - h - 10, r.bottom + 9)) + 'px';
     }
     paint({});
-    lookup(u.href).then(paint);
+    if (u.origin !== location.origin || !attachmentKind(u.pathname)) lookup(u.href).then(paint);
   }
 
   peek.onpointerenter = () => clearTimeout(previewTimer);

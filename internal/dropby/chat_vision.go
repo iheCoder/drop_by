@@ -58,7 +58,12 @@ func (s *Store) attachVision(ordered []ChatMessage) ([]ChatMessage, error) {
 			return nil, err
 		}
 		for i, im := range msg.Images {
-			images = append(images, model.InputImage{Label: fmt.Sprintf("消息 %s 的图片 %d：%s", msg.ID, i+1, im.Name), MIME: im.MIME, Data: data[i]})
+			// 引用和旧窗口的正文可能没有附件地址。补在图片标签上，不改写历史。
+			label := fmt.Sprintf("消息 %s 的图片 %d：%s", msg.ID, i+1, im.Name)
+			if msg.ID != source.ID || im.URL == "" {
+				label += " " + chatImageURL(msg.ID, i)
+			}
+			images = append(images, model.InputImage{Label: label, MIME: im.MIME, Data: data[i]})
 		}
 	}
 	if len(images) == 0 {

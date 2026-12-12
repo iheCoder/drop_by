@@ -87,6 +87,12 @@ function budgetResetLabel() {
   }
 }
 
+// 识别站内附件的两种原图地址和音视频地址，交给正文与作品共用的播放器。
+function attachmentKind(path) {
+  if (/^\/api\/(?:chat-images\/[^/]+|conversations\/[^/]+\/messages\/[^/]+\/images)\/\d+$/.test(path)) return 'image';
+  return path.match(/^\/api\/chat-media\/(audio|video)\/[^/]+\/\d+$/)?.[1] || '';
+}
+
 // Markdown 先解析再用本地 DOMPurify 白名单清洗。聊天不是 HTML 执行环境；
 // 图文消息由 media.markdown 处理，完整 HTML 作品在预览页运行。
 function richText(text) {
@@ -99,7 +105,8 @@ function renderProse(markup, extraTags = []) {
     ALLOWED_ATTR:['href','title','start','align']
   });
   for (const link of fragment.querySelectorAll('a')) {
-    if (!/^https?:\/\//i.test(link.getAttribute('href') || '')) link.removeAttribute('href');
+    const href = link.getAttribute('href') || '';
+    if (!/^https?:\/\//i.test(href) && !attachmentKind(href.split(/[?#]/)[0])) link.removeAttribute('href');
     else { link.target='_blank'; link.rel='noopener noreferrer'; }
   }
   for (const table of [...fragment.querySelectorAll('table')]) {
@@ -374,7 +381,7 @@ function renderMessages(scrollToBottom) {
     }
     const isUser = m.author_id === 'user', person = isUser ? state.profile : member(m.author_id);
     const quoted = messages.find(q => q.id === m.reply_to);
-    const quote = m.reply_to ? `<button class="quote" data-action="jump-message" data-id="${m.reply_to}" aria-label="查看引用的消息"><strong>${escapeHTML(quoted ? authorName(quoted.author_id) : '较早的消息')}</strong><span>${escapeHTML(quoted ? (quoted.body || (quoted.images?.length ? '[图片]' : '')).slice(0,100) : '点击查看这段交流')}</span></button>` : '';
+    const quote = m.reply_to ? `<button class="quote" data-action="jump-message" data-id="${m.reply_to}" aria-label="查看引用的消息"><strong>${escapeHTML(quoted ? authorName(quoted.author_id) : '较早的消息')}</strong><span>${escapeHTML(quoted ? (quoted.body || attachmentSummary(quoted)).slice(0,100) : '点击查看这段交流')}</span></button>` : '';
     const q = m.question, open = q && m.question_status === 'open' && m.seq > lastHumanSeq;
     const options = q?.options || [];
     const choices = open && options.length ? `<div class="question-options quick-answers">${options.map((option,i) => `<button class="question-option" data-action="answer-question" data-id="${m.id}" data-option="${i}"><span>${escapeHTML(option)}</span>${icon('message-circle')}</button>`).join('')}</div>` : '';
@@ -382,7 +389,7 @@ function renderMessages(scrollToBottom) {
     const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${choices}${hint}${m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
     const prose = m.body && m.card?.kind !== 'chain' ? media.markdown(m.body) : '';
     const caption = m.card?.kind === 'reveal' ? '<div class="reveal-caption">'+cardGlyph('reveal')+'揭晓</div>' : '';
-    return `${divider}<article class="message ${isUser ? 'user-message' : ''}${continues(m) ? ' together' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
+    return `${divider}<article class="message ${isUser ? 'user-message' : ''}${continues(m) ? ' together' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.media?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${chatAttachments(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
   }).join('') : `<div class="empty-chat"><div class="empty-avatars">${roomData.conversation.member_ids.map(id => avatar(member(id))).join('')}</div><strong>${roomData.conversation.kind === 'direct' ? `和 ${escapeHTML(authorName(roomData.conversation.member_ids[0]))} 打个招呼` : '人到齐了，随便聊聊'}</strong><p>一个念头、一件小事、一个好奇的问题。<br>从哪里开始，都可以。</p></div>`;
   media.renderThread(threadHTML);
   for (const [id,top] of listOffsets) if ($(id)) $(id).scrollTop = top;
@@ -434,7 +441,7 @@ async function jumpToMessage(id) {
 function renderReply() {
   renderArtifactDraft();
   $('reply-preview').hidden = !replyTo;
-  $('reply-preview').innerHTML = replyTo ? `<span>接 ${escapeHTML(authorName(replyTo.author_id))} 的话：${escapeHTML((replyTo.body || (replyTo.images?.length ? '[图片]' : '')).slice(0, 140))}</span><button class="icon-button" data-action="clear-reply" aria-label="取消引用">${icon('x')}</button>` : '';
+  $('reply-preview').innerHTML = replyTo ? `<span>接 ${escapeHTML(authorName(replyTo.author_id))} 的话：${escapeHTML((replyTo.body || attachmentSummary(replyTo)).slice(0, 140))}</span><button class="icon-button" data-action="clear-reply" aria-label="取消引用">${icon('x')}</button>` : '';
 }
 function showMentions() {
   const text = $('message-input').value.slice(0, $('message-input').selectionStart), match = text.match(/[@＠]([^\s@＠]{0,24})$/);
@@ -822,7 +829,7 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
     if (quote) data.artifact_quote = quote;
     if (files.length) {
       const form = new FormData(); form.append('message',JSON.stringify(data));
-      files.forEach(file => form.append('images',file));
+      files.forEach(file => form.append('attachments',file));
       await api(path,{method:'POST',body:form});
     } else await post(path,data);
     if (id === selected) {

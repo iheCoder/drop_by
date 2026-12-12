@@ -68,6 +68,7 @@ type Message struct {
 	// 可选问题是聊天消息的一部分；问题关闭后正文仍留在原位置，不能变成弹窗或必答表单。
 	Question       *Question      `json:"question,omitempty"`
 	QuestionStatus string         `json:"question_status,omitempty"`
+	Media          []ChatMedia    `json:"media,omitempty"`
 	Images         []ChatImage    `json:"images,omitempty"`
 	Card           *ChatCard      `json:"card,omitempty"`
 	ArtifactQuote  *ArtifactQuote `json:"artifact_quote,omitempty"`

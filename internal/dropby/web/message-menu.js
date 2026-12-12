@@ -95,7 +95,7 @@ messageMenu.addEventListener('click', async event => {
   if (action === 'reply' || action === 'evidence') closeMessageMenu(); // 继续交给原有的回复和详情入口。
   if (action !== 'copy-message') return;
   const bubble = messageMenuTrigger.closest('.message-content').querySelector('.message-bubble');
-  const body = bubble.querySelector('.markdown'), question = bubble.querySelector('.question-text');
+  const body = bubble.querySelector('.markdown:not(.media-attachment)'), question = bubble.querySelector('.question-text');
   // 复制包含媒体的消息时保留分享地址，避免把播放器时间和按钮文案复制出去。
   const original = messages.find(m=>m.id===bubble.closest('.message').dataset.messageId);
   const value = [body?.querySelector('.media-ui') ? original?.body : body?.innerText, question?.innerText].map(text => text?.trim()).filter(Boolean).join('\n\n');

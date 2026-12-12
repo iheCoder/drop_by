@@ -70,7 +70,7 @@ var deferredMemberTools = map[string]*model.ToolGroup{
 
 // 聊天和 Markdown 作品共用同一套排版。把写法放在直接可用的消息参数里，
 // 成员无需先发现作品工具，也能在一条消息中穿插说明、图片和播放器。
-const messageMediaGuide = "正文支持 Markdown。用 ![说明](图片地址) 插图，同段相邻图片组成图集。将 YouTube 链接、视频或音频直链单独放一行即可嵌入播放器，说明文字可放在上下行。行内链接可悬停预览，网页链接单独成段显示预览卡片。"
+const messageMediaGuide = "正文支持 Markdown。聊天附件可直接用 images 或 media 中的 url，缺少地址时可用 read_conversation 回读。用 ![说明](图片地址) 插图，同段相邻图片组成图集。将 YouTube 链接、视频或音频地址单独放一行即可嵌入播放器，也可写成 [标题](地址)，说明文字可放在上下行。行内链接可悬停预览，网页链接单独成段显示预览卡片。"
 
 func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition {
 	defs := []ToolDefinition{instructionDefinition(), wakeRhythmDefinition(),
@@ -105,7 +105,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}, "body"),
 		definition("read_work", "查看当前聊天的实际工作状态与结果。提供 id 读完整工作；省略 id 列出未完工作，可按 member_id 筛选、offset 翻页。可用 conversation_id 选择本人参与的其他聊天。", map[string]any{"id": textField("实际工作ID"), "member_id": textField("可选，浏览某位成员的未完工作"), "offset": map[string]any{"type": "integer", "minimum": 0}}),
 		// 本地成果创作是基本能力，旧成员不必重新配置工具才能生成网页。
-		definition("save_artifact", "保存可查看的 Markdown 或 HTML 成果，如小卡片、文章、网页草稿。Markdown 的图文和音视频写法与 send_message 相同。HTML 使用完整网页，可引用外部资源和嵌入播放器。修改时提供原 id，新版本保留历史。", map[string]any{"id": textField("修改已有成果的 ID，新建时省略"), "title": textField("具体标题"), "format": map[string]any{"type": "string", "enum": []string{"markdown", "html"}, "description": "新建默认 markdown；修改省略时沿用原格式"}, "content": textField("完整内容；HTML 使用完整源代码")}, "title", "content"),
+		definition("save_artifact", "保存可查看的 Markdown 或 HTML 成果，如小卡片、文章、网页草稿。Markdown 的图文和音视频写法与 send_message 相同。HTML 使用完整网页，可用聊天附件的 url、外部资源和嵌入播放器。修改时提供原 id，新版本保留历史。", map[string]any{"id": textField("修改已有成果的 ID，新建时省略"), "title": textField("具体标题"), "format": map[string]any{"type": "string", "enum": []string{"markdown", "html"}, "description": "新建默认 markdown；修改省略时沿用原格式"}, "content": textField("完整内容；HTML 使用完整源代码")}, "title", "content"),
 		definition("cancel_work", "取消自己在当前聊天里已经安排、但现在不再需要的后续或研究；不能取消同伴的工作，自己的已结束工作会返回实际终态。先从已有工作中取真实 ID；用户改意或事情已解决时及时取消。", map[string]any{"id": textField("自己的待执行工作 ID")}, "id"),
 	}
 	// 声明本身交付群聊说明，成员第一次决定要不要接话时就能看到。

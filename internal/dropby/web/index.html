@@ -84,13 +84,13 @@
           <div class="composer-drafts">
             <div id="artifact-quote-draft" class="reply-preview" hidden></div>
             <div id="reply-preview" class="reply-preview" hidden></div>
-            <div id="image-draft" class="image-draft" aria-label="待发送的图片" hidden></div>
+            <div id="image-draft" class="image-draft" aria-label="待发送的附件" hidden></div>
           </div>
           <div id="mention-options" class="mention-options" hidden></div>
-          <input type="file" id="image-file" accept="image/png,image/jpeg" multiple hidden>
+          <input type="file" id="image-file" accept="image/png,image/jpeg,audio/*,video/*" multiple hidden>
           <label class="sr-only" for="message-input">写消息</label>
           <textarea id="message-input" rows="1" maxlength="8000" placeholder="说点什么…" spellcheck="false"></textarea>
-          <div class="composer-bottom"><button class="icon-button" type="button" id="open-cards" aria-label="发起互动" title="发起互动" aria-expanded="false" aria-controls="card-picker"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><use href="/island-material.svg#deck"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片" title="添加图片"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
+          <div class="composer-bottom"><button class="icon-button" type="button" id="open-cards" aria-label="发起互动" title="发起互动" aria-expanded="false" aria-controls="card-picker"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><use href="/island-material.svg#deck"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片、音频或视频" title="添加图片、音频或视频"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
           <div id="card-picker" role="group" aria-label="选择互动类型" hidden></div>
         </form>
       </footer>
