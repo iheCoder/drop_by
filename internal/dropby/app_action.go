@@ -1,0 +1,212 @@
+package dropby
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"drop_by/internal/dropby/tools/artifact"
+	appruntime "drop_by/internal/dropby/tools/artifact/runtime"
+)
+
+const defaultAppTimeout = 5 * time.Second
+
+func (u *toolUse) useApp(a artifact.AppArgs) (any, error) {
+	if a.Op == "guide" {
+		return artifact.Guide, nil
+	}
+	if a.ID == "" {
+		return nil, errors.New("请提供网页作品 id")
+	}
+	room, err := u.targetRoom(a.Room)
+	if err != nil {
+		return nil, err
+	}
+	switch a.Op {
+	case "read", "history", "describe", "invoke":
+	default:
+		return nil, errors.New("请指定 guide、describe、read、history 或 invoke")
+	}
+	r := appRequest{
+		appKey: appKey{room.ID, a.ID, a.Instance}, Op: a.Op, Action: a.Action, Args: a.Args,
+		Path: a.Path, After: a.After, Version: a.Version, Base: a.Base,
+	}
+	out, err := u.box.Store.appState(u.ctx, r, appActor{u.member.ID, u.member.Name}, u.box.Config.AppActionTimeout, u)
+	if err == nil && out.changed {
+		u.box.Hub.appChanged(r.appKey)
+	}
+	return out, err
+}
+
+// 动作可能运行一段时间。提交时在同一事务里重新核对原工作、发起场景和操作目标，
+// 使暂停或离开聊天发生在执行中间时依旧生效。回执和修改一起落盘，不会重掷一次骰子。
+func guardAppTool(tx *sql.Tx, u *toolUse, room string) error {
+	if u == nil {
+		return nil
+	}
+	if u.room.ID != "" {
+		var current int64
+		if err := tx.QueryRow("SELECT revision FROM conversations WHERE id=?", u.room.ID).Scan(&current); err != nil {
+			return err
+		}
+		if current != u.room.Revision {
+			return ErrStale
+		}
+	}
+	if room != "" {
+		var present bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM participants WHERE conversation_id=? AND member_id=?)", room, u.member.ID).Scan(&present); err != nil {
+			return err
+		}
+		if !present {
+			return ErrStale
+		}
+	}
+	if u.work.ID != "" {
+		var status string
+		if err := tx.QueryRow("SELECT status FROM work WHERE id=?", u.work.ID).Scan(&status); err != nil {
+			return err
+		}
+		if status == "stopped" || status == "superseded" {
+			return errActionStopped
+		}
+	}
+	return u.ctx.Err()
+}
+
+func (r appRequest) evaluate(ctx context.Context, source Artifact, actor appActor, root any, timeout time.Duration) (json.RawMessage, []appChange, error) {
+	if timeout <= 0 {
+		timeout = defaultAppTimeout
+	}
+	child, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	name := ""
+	if r.Op == "invoke" {
+		if r.Action == "" {
+			return nil, nil, errors.New("请通过 describe 查看可用动作，提供 action")
+		}
+		name = r.Action
+	}
+	raw, err := appruntime.Run(child, source.Content, name, json.RawMessage(asJSON(root)), json.RawMessage(asJSON(actor)), r.Args)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, nil, fmt.Errorf("网页动作运行超过 %s，未保存进度", timeout)
+	}
+	if err != nil || r.Op == "describe" {
+		return raw, nil, err
+	}
+	// 保留动作原始返回值，包括作者补充的字段，只提取 changes 用于写入。
+	var result struct{ Changes []appChange }
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return nil, nil, fmt.Errorf("动作返回的 changes 格式有误: %w", err)
+	}
+	return raw, result.Changes, nil
+}
+
+func (s *Store) appState(ctx context.Context, r appRequest, actor appActor, timeout time.Duration, u *toolUse) (appSnapshot, error) {
+	var out appSnapshot
+	// 同一局的动作按顺序对最新状态求值。运行脚本期间释放数据库，其他聊天和其他局无需等待。
+	if r.Op == "invoke" || r.Op == "patch" {
+		release, err := s.lockRequest(ctx, r.appKey)
+		if err != nil {
+			return out, err
+		}
+		defer release()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if err = guardAppTool(tx, u, r.Room); err != nil {
+		return out, err
+	}
+	script := r.Op == "invoke" || r.Op == "describe"
+	source, err := r.source(tx, actor, script)
+	if err != nil {
+		return out, err
+	}
+	if saved, err := r.receipt(tx, actor); err != nil {
+		return out, err
+	} else if saved != nil {
+		return *saved, nil
+	}
+	root, rev, err := r.load(tx)
+	if err != nil {
+		return out, err
+	}
+	out.Version, out.Actor, out.Revision = source.Version, actor, rev
+	patch := r
+	switch r.Op {
+	case "read":
+		out.Value, out.Found = appValue(root, r.Path)
+		return out, nil
+	case "history":
+		out.Value, err = r.history(tx, r.After)
+		out.Found = true
+		return out, err
+	case "patch":
+		patch.Action = ""
+	case "invoke", "describe":
+		if r.Version != 0 && r.Version != source.Version {
+			return out, errArtifactConflict
+		}
+		if r.Base != nil && *r.Base != rev {
+			return out, errAppConflict
+		}
+		if err = tx.Rollback(); err != nil {
+			return out, err
+		}
+		out.Value, patch.Changes, err = r.evaluate(ctx, source, actor, root, timeout)
+		if err != nil {
+			return out, err
+		}
+		out.Found = true
+		if r.Op == "describe" {
+			return out, nil
+		}
+
+		// 程序在脚本执行期间可能已被编辑。事务内重新确认，不用旧规则改写新程序的存档。
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return out, err
+		}
+		defer tx.Rollback()
+		if err = guardAppTool(tx, u, r.Room); err != nil {
+			return out, err
+		}
+		current, err := r.source(tx, actor, false)
+		if err != nil {
+			return out, err
+		}
+		if current.Version != source.Version {
+			return out, errArtifactConflict
+		}
+		patch.Base, patch.Version = &rev, source.Version
+	default:
+		return out, errors.New("未知的应用操作")
+	}
+	_, out.Revision, err = patch.update(tx, actor, source, root, rev)
+	if err != nil {
+		return out, err
+	}
+	out.changed = out.Revision != rev
+	if out.changed {
+		if err = r.remember(tx, out); err != nil {
+			return out, err
+		}
+	}
+	if u != nil {
+		_, err = tx.Exec(`UPDATE tool_runs SET result=?,status='succeeded' WHERE id=?`, asJSON(out), u.run.ID)
+		if err != nil {
+			return out, err
+		}
+	}
+	err = tx.Commit()
+	if u != nil {
+		u.receiptSaved = err == nil
+	}
+	return out, err
+}

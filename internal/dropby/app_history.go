@@ -9,6 +9,7 @@ import (
 )
 
 type appEvent struct {
+	Action    string      `json:"action,omitempty"`
 	Revision  int64       `json:"revision"`
 	Version   int         `json:"version"`
 	Actor     appActor    `json:"actor"`
@@ -18,7 +19,7 @@ type appEvent struct {
 
 // 每一次实际修改都可追溯。数据历史与作品源码历史分别编号，阅读不会追加记录。
 func (k appKey) history(tx *sql.Tx, after int64) ([]appEvent, error) {
-	rows, err := tx.Query(`SELECT revision,version,actor,changes,created_at FROM app_events
+	rows, err := tx.Query(`SELECT revision,version,actor,changes,created_at,action FROM app_events
 		WHERE room=? AND artifact_id=? AND instance=? AND revision>? ORDER BY revision`,
 		k.Room, k.ID, k.Instance, after)
 	if err != nil {
@@ -29,7 +30,7 @@ func (k appKey) history(tx *sql.Tx, after int64) ([]appEvent, error) {
 	for rows.Next() {
 		var event appEvent
 		var actor, changes []byte
-		if err = rows.Scan(&event.Revision, &event.Version, &actor, &changes, &event.CreatedAt); err != nil {
+		if err = rows.Scan(&event.Revision, &event.Version, &actor, &changes, &event.CreatedAt, &event.Action); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(actor, &event.Actor); err != nil {

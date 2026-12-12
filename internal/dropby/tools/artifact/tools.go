@@ -16,7 +16,7 @@ type SaveArgs struct {
 }
 
 func Save(discover bool) model.ToolDefinition {
-	def := tools.Define("save_artifact", "保存可查看的 Markdown 或 HTML 成果，如小卡片、文章、网页草稿。Markdown 的图文和音视频写法与 send_message 相同。HTML 使用完整网页，可用聊天附件的 url、外部资源和嵌入播放器。修改时给原 id 和所读的 base_version（省略按初版），可用 recall 读原件。可整篇重写或按 edits 顺序局部修改，省略标题和格式沿用原稿。", map[string]any{
+	def := tools.Define("save_artifact", "保存可查看的 Markdown 或 HTML 成果，如小卡片、文章、网页草稿。Markdown 的图文和音视频写法与 send_message 相同。HTML 使用完整网页，可用聊天附件的 url、外部资源和嵌入播放器。需要跨次保存进度或与其他人共同操作时，用 artifact_app 的 guide 查看制作接口。修改时给原 id 和所读的 base_version（省略按初版），可用 recall 读原件。可整篇重写或按 edits 顺序局部修改，省略标题和格式沿用原稿。", map[string]any{
 		"id":           tools.Text("修改已有成果的 ID，新建时省略"),
 		"title":        tools.Text("具体标题"),
 		"format":       map[string]any{"type": "string", "enum": []string{"markdown", "html"}, "description": "新建默认 markdown；修改省略时沿用原格式"},

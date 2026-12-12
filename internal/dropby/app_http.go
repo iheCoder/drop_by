@@ -30,7 +30,7 @@ func (a *API) artifactApp(w http.ResponseWriter, req *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	out, err := s.appState(req.Context(), r, appActor{"user", profile.Name})
+	out, err := s.appState(req.Context(), r, appActor{"user", profile.Name}, a.engine.Config.AppActionTimeout, nil)
 	if err != nil {
 		code := 400
 		if errors.Is(err, errAppConflict) || errors.Is(err, errArtifactConflict) {

@@ -27,7 +27,7 @@
   const read = path => request({op:'read', path:keys(path)});
   async function write(payload, options = {}) {
     if (!version || (revision === undefined && options.base === undefined)) await read([]);
-    const data = await request({...payload, base:options.base ?? revision,
+    const data = await request({...payload, base:options.base ?? (payload.op === 'patch' ? revision : undefined),
       request_id:options.requestId || crypto.randomUUID()});
     refresh();
     return data;
@@ -78,6 +78,9 @@
   window.addEventListener('online', () => refresh());
   window.dropby = {
     instance,
+    describe: async () => (await request({op:'describe'})).value,
+    invoke: async (action, args = {}, options) =>
+      (await write({op:'invoke', action, args}, options)).value.result,
     identity: async () => actor || (await read([])).actor,
     state:{
       read, subscribe, patch,

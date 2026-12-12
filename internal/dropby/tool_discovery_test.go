@@ -49,6 +49,8 @@ func TestHostedToolSearchRecordsMemberVote(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
+		// 模拟供应商读取完整工具目录，和实际 Responses 连接一样不套用库默认的 32 KiB 上限。
+		conn.SetReadLimit(-1)
 		var req discoveryRequest
 		if err := wsjson.Read(r.Context(), conn, &req); err != nil {
 			t.Error(err)
@@ -169,7 +171,7 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 			}
 			slices.Sort(deferred)
 			if !search || len(direct) != 14 || !slices.Contains(direct, "send_private") || !slices.Contains(direct, personalFocusTool) || !slices.Contains(direct, "group_chat") ||
-				!slices.Equal(deferred, []string{"apply_instruction", "ask_question", "cancel_work", "chat_card", "save_artifact", "schedule_exploration", "schedule_followup", "set_wakeup_rhythm"}) {
+				!slices.Equal(deferred, []string{"apply_instruction", "artifact_app", "ask_question", "cancel_work", "chat_card", "save_artifact", "schedule_exploration", "schedule_followup", "set_wakeup_rhythm"}) {
 				t.Error("首个群聊请求的直接工具与目录不符", direct, deferred)
 			}
 			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server","arguments":{"paths":["chat_extras"]}},{"type":"tool_search_output","execution":"server","id":"search1","provider_extra":"recover-me","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","namespace":"chat_extras","call_id":"card-once","name":"chat_card","arguments":%q}],"usage":{"input_tokens":200,"output_tokens":30}}`, asJSON(map[string]string{"kind": "reveal", "text": "猜一猜", "reveal": "原始答案"}))

@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="2–4 人的云上竞速。掷骰、起飞、跳格，先把四架飞机全部送回航站楼的机队获胜。">
+<meta name="dropby:summary" content="summary">
+<title>云上航线 · 飞行棋</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#e8f3fb; color:#193652; font:14px/1.55 -apple-system,"PingFang SC",sans-serif }
+main { margin:auto; width:min(100%,1040px); padding:clamp(12px,3vw,28px) }
+header { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:13px }
+h1 { margin:0; display:flex; flex-wrap:wrap; gap:0 12px; align-items:center; font-size:clamp(20px,4.6vw,28px); letter-spacing:.07em }
+h1 small { font:600 11px ui-monospace,monospace; color:#537391; letter-spacing:.16em }
+button { border:0; cursor:pointer; font:inherit; color:inherit; font-weight:600; border-radius:12px; padding:11px 15px; touch-action:manipulation; background:#e9f2fa }
+button:hover { filter:brightness(.95) }
+button:focus-visible { outline:3px solid #183e65; outline-offset:2px }
+button:disabled { opacity:.6; cursor:wait }
+#help { background:transparent; white-space:nowrap; font-size:13px; padding:9px 0 9px 10px; color:#395c7b }
+#table { display:grid; gap:16px; align-items:start; grid-template-columns:minmax(0,1fr) minmax(248px,32%) }
+#board { display:block; width:100%; aspect-ratio:1; background:#fcfeff; border-radius:5%; box-shadow:0 4px 0 #cbdfef; overflow:visible }
+#board text { font:600 13px ui-monospace,monospace; text-anchor:middle }
+#board [data-plane] { cursor:pointer }
+#board [data-plane]:hover circle { stroke:#162e4a; stroke-width:4px }
+aside { display:grid; gap:12px }
+section { background:white; border-radius:18px; padding:17px; border:1px solid #dbe8f1 }
+#turn { font-size:17px; font-weight:650; display:flex; align-items:center; gap:10px; overflow-wrap:anywhere }
+#hint { margin:6px 0 0; color:#58718a; overflow-wrap:anywhere }
+#actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px }
+#actions:empty { display:none }
+#actions button { flex:auto }
+#actions .main { background:#1c527f; color:white }
+#actions .move { padding:10px 12px; background:#edf4fb; color:#204e79 }
+#die { flex:none; display:grid; grid-template-columns:repeat(3,5px); gap:4px; width:38px; height:38px; border-radius:9px; padding:7.5px; background:#173f68; box-shadow:0 2px 0 #0a2643 }
+#die b { border-radius:50%; background:white }
+#die[hidden] { display:none }
+#teams { display:grid; gap:8px; padding:10px }
+.team { display:flex; align-items:center; gap:9px; min-width:0; padding:8px; border-radius:11px }
+.team.active { background:var(--pale) }
+.team i { display:grid; place-items:center; min-width:29px; height:29px; border-radius:50%; background:var(--color); font:700 14px ui-monospace,monospace; color:#fff }
+.team span { overflow-wrap:anywhere; font-weight:550; line-height:1.4; font-size:13px }
+.team.empty span { color:#68829b; font-weight:400 }
+.team small { margin-left:auto; color:#486683; font:600 12px ui-monospace,monospace; white-space:nowrap }
+#last { color:#506b85; font-size:13px; margin:0; padding-inline:4px; overflow-wrap:anywhere }
+[role=alert] { margin:10px 0 0; color:#b44434 }
+[role=alert]:empty { margin:0 }
+dialog { border:0; border-radius:20px; width:min(90%,440px); padding:22px; color:inherit }
+dialog::backdrop { background:#182e4766 }
+dialog h2 { margin:0; font-size:20px }
+dialog ol { padding-left:22px; margin:12px 0 20px }
+dialog li { margin:7px 0 }
+dialog button { width:100% }
+@media (max-width:730px) {
+  main { max-width:600px }
+  #table { grid-template-columns:1fr }
+  #board { width:min(100%,max(51dvh,320px)); margin:auto }
+  #teams { grid-template-columns:1fr 1fr; gap:4px; padding:6px }
+  #teams:empty { display:none }
+  .team { padding:6px; gap:6px }
+  .team i { min-width:24px; height:24px; font-size:12px }
+  .team small { font-size:11px }
+  section { padding:14px }
+}
+@media (max-width:360px) { h1 small { display:none } }
+</style>
+<script src="/assets/dropby.js"></script>
+<div hidden>
+<svg data-dropby-cover xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#d2f0fc"/><stop offset="1" stop-color="#7ab7ed"/>
+    </linearGradient>
+    <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse" patternTransform="rotate(12)">
+      <path d="M0 42V0H42" fill="none" stroke="white" stroke-width="2" opacity=".33"/>
+    </pattern>
+    <path id="cloud" fill="white" d="M0 0a35 35 0 0 1 31-40 55 55 0 0 1 101 4 31 31 0 0 1 33 36z"/>
+    <g id="jet">
+      <path d="M-5-10Q0-39 5-10L26 3V9L5 4 3 17 10 24V27L0 25-10 27V24L-3 17-5 4-26 9V3Z" fill="#205892" transform="translate(-2 3)" opacity=".3"/>
+      <path d="M-5-10Q0-39 5-10L26 3V9L5 4 3 17 10 24V27L0 25-10 27V24L-3 17-5 4-26 9V3Z" stroke="white" stroke-width="1.2"/>
+      <path d="M-3-8Q0-12 3-8L3-6Q0-8-3-6Z" fill="#173f68"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v320H0z"/>
+  <path fill="url(#grid)" d="M0 0h640v320H0z"/>
+  <use href="#cloud" transform="translate(3 80)" opacity=".61"/>
+  <use href="#cloud" transform="translate(470 244) scale(1.4)" opacity=".75"/>
+  <use href="#cloud" transform="translate(138 308) scale(.8)" opacity=".62"/>
+  <path d="M40 279Q321 68 555 44" fill="none" stroke="white" stroke-width="4" stroke-dasharray="9 13" stroke-linecap="round"/>
+  <use href="#jet" fill="#e25b4f" transform="translate(333 132) rotate(62) scale(2.84)"/>
+  <use href="#jet" fill="#1c73c4" transform="translate(174 145) rotate(61) scale(1.47)"/>
+  <use href="#jet" fill="#eb9c17" transform="translate(272 247) rotate(60) scale(1.5)"/>
+  <use href="#jet" fill="#198d75" transform="translate(451 92) rotate(59) scale(1.2)"/>
+  <g transform="translate(492 211) rotate(13)">
+    <rect x="-41" y="-36" width="88" height="88" rx="18" fill="#266598" opacity=".25"/>
+    <rect x="-44" y="-44" width="88" height="88" rx="18" fill="white"/>
+    <g fill="#255987"><circle cx="-22" cy="-22" r="7"/><circle cx="22" cy="-22" r="7"/><circle cx="-22" cy="22" r="7"/><circle cx="22" cy="22" r="7"/><circle r="7"/></g>
+  </g>
+</svg>
+</div>
+<main>
+  <header><h1>云上航线<small>AIR RALLY</small></h1><button id="help">玩法说明</button></header>
+  <div id="table">
+    <svg id="board" xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 616 616" role="img" aria-label="四队飞行棋棋盘"></svg>
+    <aside>
+      <section>
+        <div id="turn" role="status"><span id="die" aria-hidden="true" hidden></span><span id="who">连接航站楼…</span></div>
+        <p id="hint"></p>
+        <div id="actions"></div>
+        <p role="alert"></p>
+      </section>
+      <section id="teams" aria-label="机队"></section>
+      <p id="last"></p>
+    </aside>
+  </div>
+</main>
+<dialog>
+  <h2>怎样飞到终点？</h2>
+  <ol>
+    <li>2–4 人加入后就能开局。也可以选择同屏对弈，两位朋友在同一台设备上轮流操作。</li>
+    <li>每队一架飞机已在跑道。掷骰后点击飞机或对应编号。掷出 6 可从机库起飞到起点，或移动一架在途飞机，并获得额外一轮。</li>
+    <li>沿外环顺时针飞。停在同色圆点向前跳 4 格，碰到同色星标飞跃 12 格，效果只结算一次。起点和即将进站的格子不会跳跃。</li>
+    <li>最终落点上的其他机队飞机全部返回机库。同队可以重叠，重叠时可按下方编号选飞机。</li>
+    <li>绕行一圈后沿同色直线进站。超出终点按多余的格数折返，先到齐四架的机队获胜。</li>
+  </ol>
+  <button>知道了</button>
+</dialog>
+<script type="application/dropby+javascript">
+(() => {
+  const colors = ["蓝","珊瑚","绿","金"];
+  const seats = team => team.planes.filter(step => step === 56).length;
+  function fresh(actor,name) { return {id:actor.id,name,planes:[0,-1,-1,-1]} }
+  function options(game) {
+    if (!game.die || game.phase !== "playing") return [];
+    return game.teams[game.turn].planes.map((step,i) => step === 56 || (step < 0 && game.die !== 6) ? null : i+1).filter(Boolean);
+  }
+  function view(game) {
+    const next = game.phase === "lobby" ? "join / start" : game.phase === "won" ? "结束" : game.die ? "move" : "roll";
+    return {...game,available:options(game),next};
+  }
+  function save(game) {
+    const team = game.teams[game.turn];
+    let summary = game.teams.length+" 队已加入 · 等待起飞";
+    if (!game.teams.length) summary = "等待机队加入";
+    if (game.phase === "playing") summary = "第 "+game.round+" 轮 · 轮到"+colors[game.turn]+"队";
+    if (game.phase === "won") summary = colors[game.turn]+"队率先到站 · "+team.name+" 获胜";
+    return {changes:[{path:["game"],value:game},{path:["summary"],value:summary}],result:view(game)};
+  }
+  const lobby = () => ({phase:"lobby",teams:[],turn:0,round:1,die:0});
+  function waiting(state) {
+    const game = state.game || lobby();
+    if (game.phase !== "lobby") throw Error("这一局已经开始");
+    return game;
+  }
+  function mine(state,actor) {
+    const game = state.game;
+    if (!game || game.phase !== "playing") throw Error("现在没有进行中的对局");
+    if (game.teams[game.turn].id !== actor.id) throw Error("轮到"+game.teams[game.turn].name+" 操作");
+    return game;
+  }
+  function advance(game) {
+    if (game.die !== 6) {
+      game.turn = (game.turn + 1) % game.teams.length;
+      if (game.turn === 0) game.round++;
+    }
+    game.die = 0;
+  }
+  const none = {type:"object",properties:{}};
+  return {actions:{
+    status:{
+      description:"查看当前局。teams[turn] 操作，available 是可移动的飞机编号。位置 -1 为机库，0 为起点，51–55 为进站，56 到站。",
+      parameters:none,
+      run({state}) { return {changes:[],result:view(state.game || lobby())} }
+    },
+    join:{
+      description:"以我的身份加入 2–4 人飞行棋，按加入顺序分队。",
+      parameters:none,
+      run({state,actor}) {
+        const game = waiting(state);
+        if (game.teams.some(team => team.id === actor.id)) throw Error("你已经加入了");
+        if (game.teams.length >= 4) throw Error("四支机队都已就位");
+        game.teams.push(fresh(actor,actor.name));
+        return save(game);
+      }
+    },
+    leave:{
+      description:"开局前退出大厅，让出机队。",
+      parameters:none,
+      run({state,actor}) {
+        const game = waiting(state);
+        if (!game.teams.some(team => team.id === actor.id)) throw Error("你还没有加入");
+        game.teams = game.teams.filter(team => team.id !== actor.id);
+        return save(game);
+      }
+    },
+    start:{
+      description:"两至四人加入后，由任意参赛者开始对局。",
+      parameters:none,
+      run({state,actor}) {
+        const game = waiting(state);
+        if (game.teams.length < 2 || !game.teams.some(team => team.id === actor.id)) throw Error("请加入并等到至少两人");
+        game.phase = "playing";
+        return save(game);
+      }
+    },
+    local:{
+      description:"在空大厅开启双人同屏对弈，同一操作者代两个机队轮流行动。多人远程对局请用 join。",
+      parameters:none,
+      run({state,actor}) {
+        const game = waiting(state);
+        if (game.teams.length) throw Error("已有机队加入，不能切换为同屏对弈");
+        game.local = true;
+        game.teams = [fresh(actor,"蓝队"),fresh(actor,"珊瑚队")];
+        game.phase = "playing";
+        return save(game);
+      }
+    },
+    roll:{
+      description:"轮到自己时掷骰。按返回的 available 选飞机，无可用飞机会自动换人。",
+      parameters:none,
+      run({state,actor}) {
+        const game = mine(state,actor);
+        if (game.die) throw Error("已经掷过骰子，请选择飞机");
+        game.die = Math.floor(Math.random()*6)+1;
+        if (!options(game).length) {
+          game.last = game.teams[game.turn].name+" 掷出 "+game.die+"，暂时没有飞机能起飞。";
+          advance(game);
+        }
+        return save(game);
+      }
+    },
+    move:{
+      description:"按骰子点数移动本队 1–4 号飞机之一。掷出 6 可起飞并加掷，落在同色跳点前进 4 格，星标跨 12 格，终点超出则折返。",
+      parameters:{type:"object",properties:{plane:{type:"integer",minimum:1,maximum:4}},required:["plane"]},
+      run({state,actor,args}) {
+        const game = mine(state,actor);
+        const team = game.teams[game.turn], index = args.plane - 1;
+        if (!options(game).includes(args.plane)) throw Error("请在掷骰后选择可以移动的飞机");
+        const old = team.planes[index];
+        let step = old === -1 ? 0 : old + game.die;
+        let event = old === -1 ? "起飞" : "前进 "+game.die+" 格";
+        if (step > 56) { step = 112 - step; event += "后折返" }
+        else if (step === 20) { step += 12; event += "，飞跃 12 格" }
+        else if (step > 0 && step <= 46 && step % 4 === 0) { step += 4; event += "，跳 4 格" }
+        if (step === 56) event += "，顺利到站";
+        team.planes[index] = step;
+
+        // 各队的相对里程平移 13 格后落在同一条 52 格航线上，进站区和机库不相撞。
+        let hits = 0;
+        if (step <= 50) game.teams.forEach((rival,i) => {
+          if (i === game.turn) return;
+          rival.planes = rival.planes.map(pos => {
+            if (pos < 0 || pos > 50 || (pos+13*i)%52 !== (step+13*game.turn)%52) return pos;
+            hits++;
+            return -1;
+          });
+        });
+        if (hits) event += "，送回 "+hits+" 架对手机";
+        game.last = team.name+" · "+args.plane+" 号机"+event+"。";
+        if (seats(team) === 4) { game.phase = "won"; game.die = 0 }
+        else advance(game);
+        return save(game);
+      }
+    }
+  }};
+})()
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const colors = [
+  ["蓝","#2378bf","#ddecfd"],["珊瑚","#c94841","#ffe4de"],
+  ["绿","#108371","#daf4ec"],["金","#ad6b06","#ffedbf"]
+];
+// 四段外环共享同一组坐标，旋转后一段接一段，顺时针共 52 格。
+const quarter = [[1,6],[2,6],[3,6],[4,6],[5,6],[6,5],[6,4],[6,3],[6,2],[6,1],[6,0],[7,0],[8,0]];
+function rotate([x,y],turn) {
+  while (turn-- > 0) [x,y] = [14-y,x];
+  return [x*40+20,y*40+20];
+}
+const track = colors.flatMap((_,i) => quarter.map(pos => rotate(pos,i)));
+const hangar = [[1.4,1.4],[3.6,1.4],[1.4,3.6],[3.6,3.6]];
+const jet = '<path d="M-3-5Q0-19 3-5L12 2V5L2 3 1 8 5 10V12L0 11-5 12V10L-1 8-2 3-12 5V2Z" fill="white"/>';
+let actor, game, busy = false;
+function board(available) {
+  const parts = [];
+  for (const [i,[name,c,tint]] of colors.entries()) {
+    parts.push('<g transform="rotate('+90*i+' 300 300)">',
+      '<rect x="8" y="8" width="224" height="224" rx="32" fill="'+tint+'"/>',
+      '<path fill="'+c+'" d="M240 240L300 300 240 360Z"/>');
+    for (const [x,y] of hangar) {
+      parts.push('<circle cx="'+(x*40+20)+'" cy="'+(y*40+20)+'" r="33" fill="white"/>');
+    }
+    for (let j=1;j<=5;j++) parts.push('<rect x="'+(40*j+2)+'" y="282" width="36" height="36" rx="9" fill="'+c+'" opacity="'+(.34+.12*j)+'"/>');
+    parts.push('</g>');
+  }
+  track.forEach(([x,y],p) => {
+    const i = p%4, [,c,tint] = colors[i], n = (p+52-i*13)%52;
+    const mark = n === 20 ? "★" : n === 0 ? ["→","↓","←","↑"][i] : n < 48 ? "•" : "";
+    parts.push('<rect x="'+(x-18)+'" y="'+(y-18)+'" width="36" height="36" rx="9" fill="'+(n ? tint : c)+'"/>');
+    if (mark) parts.push('<text x="'+x+'" y="'+(y+6)+'" fill="'+(n ? c : 'white')+'" style="font-size:19px">'+mark+'</text>');
+  });
+  const places = new Map();
+  colors.forEach(([,c],i) => {
+    const team = game.teams[i], planes = team?.planes || [-1,-1,-1,-1];
+    planes.forEach((step,j) => {
+      let [x,y] = step < 0 ? rotate(hangar[j],i) : step > 50 ? rotate([step-50,7],i) : track[(step+13*i)%52];
+      const place = x+","+y, prior = places.get(place) || 0;
+      places.set(place,prior+1);
+      const active = i === game.turn && available.includes(j+1);
+      const angle = i*90 - 35;
+      parts.push('<g transform="translate('+(x+prior*5)+' '+(y-prior*5)+')" opacity="'+(team?1:.32)+'"'+(active?' data-plane="'+(j+1)+'"':'')+'>');
+      if (active) parts.push('<circle r="22" fill="#182f4f" stroke="white" stroke-width="2"/>');
+      parts.push('<circle r="'+(step < 0?25:17)+'" fill="'+c+'" stroke="white" stroke-width="2"/>',
+        '<g transform="rotate('+angle+')">'+jet+'</g>');
+      if (team && step !== 56) parts.push('<circle cx="13" cy="12" r="9" fill="#173756"/>',
+        '<text x="13" y="16.5" fill="white">'+(j+1)+'</text>');
+      parts.push('</g>');
+    });
+  });
+  $("board").innerHTML = parts.join("");
+}
+function button(name,text,args={},style="main") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.className = style;
+  b.disabled = busy;
+  b.addEventListener("click",() => send(name,args));
+  $("actions").append(b);
+}
+function render(state) {
+  game = state.game || {phase:"lobby",teams:[],turn:0};
+  const lobby = game.phase === "lobby", won = game.phase === "won";
+  const team = game.teams[game.turn], mine = team?.id === actor.id;
+  const available = [];
+  $("actions").replaceChildren();
+  $("teams").replaceChildren();
+  colors.forEach(([name,c,tint],i) => {
+    const t = game.teams[i];
+    if (!lobby && !t) return;
+    const row = document.createElement("div");
+    row.className = "team"+(t ? "" : " empty")+(!lobby && game.turn === i ? " active" : "");
+    row.style.setProperty("--color",c);
+    row.style.setProperty("--pale",tint);
+    row.innerHTML = "<i>"+name[0]+"</i><span></span><small></small>";
+    row.querySelector("span").textContent = t ? (t.id === actor.id && !game.local ? t.name+"（我）" : t.name) : "等待加入";
+    row.querySelector("small").textContent = t && !lobby ? t.planes.filter(s=>s===56).length+" / 4" : "";
+    $("teams").append(row);
+  });
+  $("die").hidden = !game.die;
+  if (game.die) {
+    const pips = ["","5","19","159","1379","13579","134679"][game.die];
+    $("die").innerHTML = [..."123456789"].map(i=>pips.includes(i) ? "<b></b>" : "<i></i>").join("");
+  }
+  $("last").textContent = game.last || "";
+  if (lobby) {
+    const count = game.teams.length, joined = game.teams.some(t=>t.id===actor.id);
+    $("who").textContent = count ? count+" 支机队已就位" : "准备登机";
+    $("hint").textContent = !count ? "邀请聊天里的伙伴一起玩，或在同一台设备上轮流飞。" :
+      joined ? (count >= 2 ? "可以出发了，也可以再等一等。" : "还差一位伙伴，在聊天中邀请对方加入。") :
+      (count < 4 ? "加入后就能一起飞。" : "机队已满，可在这里观战。");
+    if (!joined && count < 4) button("join","加入机队");
+    if (joined && count >= 2) button("start","开始对局");
+    if (joined) button("leave","退出机队",{},"secondary");
+    if (!count) button("local","同屏对弈",{},"secondary");
+  } else if (won) {
+    $("who").textContent = team.name+" 获胜！";
+    $("hint").textContent = "四架飞机已全部到站，共 "+game.round+" 轮。";
+  } else {
+    const name = game.local ? team.name : (mine ? "你" : team.name);
+    $("who").textContent = "轮到"+name+(game.die ? " · "+game.die+" 点" : "");
+    $("hint").textContent = "第 "+game.round+" 轮 · "+(mine ? (game.die ? "选择一架飞机" : "掷出 6 可以起飞，还能再掷一次") : "等待对方操作");
+    if (mine && !game.die) button("roll","掷骰子");
+    if (mine && game.die) team.planes.forEach((step,i) => {
+      if (step === 56 || (step < 0 && game.die !== 6)) return;
+      available.push(i+1);
+      button("move",(i+1)+" 号"+(step < 0 ? "起飞" : "前进"),{plane:i+1},"move");
+    });
+  }
+  board(available);
+}
+async function send(name,args) {
+  if (busy) return;
+  busy = true;
+  const errorBox = document.querySelector('[role="alert"]');
+  errorBox.textContent = "";
+  $("actions").querySelectorAll("button").forEach(b=>b.disabled=true);
+  try { await dropby.invoke(name,args) }
+  catch (error) { errorBox.textContent = error.message }
+  finally {
+    busy = false;
+    $("actions").querySelectorAll("button").forEach(b=>b.disabled=false);
+  }
+}
+$("board").addEventListener("click",event => {
+  const plane = event.target.closest("[data-plane]");
+  if (plane) send("move",{plane:Number(plane.dataset.plane)});
+});
+const rules = document.querySelector("dialog");
+$("help").onclick = () => rules.showModal();
+rules.querySelector("button").onclick = () => rules.close();
+(async () => {
+  actor = await dropby.identity();
+  dropby.state.subscribe("",render,error => { document.querySelector('[role="alert"]').textContent = error.message });
+})().catch(error => { $("who").textContent = error.message });
+</script>
+</html>

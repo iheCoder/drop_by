@@ -2,7 +2,6 @@ package dropby
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -30,13 +29,15 @@ type appChange struct {
 
 type appRequest struct {
 	appKey
-	RequestID string      `json:"request_id,omitempty"`
-	After     int64       `json:"after,omitempty"`
-	Op        string      `json:"op"`
-	Version   int         `json:"version"`
-	Path      []string    `json:"path,omitempty"`
-	Base      *int64      `json:"base,omitempty"`
-	Changes   []appChange `json:"changes,omitempty"`
+	Action    string          `json:"action,omitempty"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	RequestID string          `json:"request_id,omitempty"`
+	After     int64           `json:"after,omitempty"`
+	Op        string          `json:"op"`
+	Version   int             `json:"version"`
+	Path      []string        `json:"path,omitempty"`
+	Base      *int64          `json:"base,omitempty"`
+	Changes   []appChange     `json:"changes,omitempty"`
 }
 
 type appSnapshot struct {
@@ -68,15 +69,25 @@ func (s *Store) initApps() error {
  room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
  actor_id TEXT NOT NULL, request_id TEXT NOT NULL, digest BLOB NOT NULL,
  response TEXT NOT NULL, PRIMARY KEY(room,artifact_id,instance,actor_id,request_id));`)
+	if err != nil {
+		return err
+	}
+	var exists bool
+	if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('app_events') WHERE name='action')").Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		_, err = s.db.Exec("ALTER TABLE app_events ADD COLUMN action TEXT NOT NULL DEFAULT ''")
+	}
 	return err
 }
 
 // 房间收到的是分享的那一版，原作者后来私下改过的版本不能借此运行。
 // 个人探索没有房间，沿用原作者的个人作品范围。
-func (k appKey) source(tx *sql.Tx, actor appActor) (Artifact, error) {
+func (k appKey) source(tx *sql.Tx, actor appActor, withCode bool) (Artifact, error) {
 	var a Artifact
-	query := `SELECT a.version,a.format,a.content FROM artifacts a WHERE a.id=? AND `
-	args := []any{k.ID}
+	query := `SELECT a.version,a.format,CASE WHEN ? THEN a.content ELSE '' END FROM artifacts a WHERE a.id=? AND `
+	args := []any{withCode, k.ID}
 	if k.Room == "" {
 		query += "a.conversation_id IS NULL AND a.member_id=?"
 		args = append(args, actor.ID)
@@ -198,56 +209,7 @@ func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any
 	if err != nil {
 		return nil, rev, err
 	}
-	_, err = tx.Exec(`INSERT INTO app_events(room,artifact_id,instance,revision,version,actor,changes,created_at)
-		VALUES(?,?,?,?,?,?,?,?)`, r.Room, r.ID, r.Instance, rev, source.Version, asJSON(actor), asJSON(r.Changes), now())
+	_, err = tx.Exec(`INSERT INTO app_events(room,artifact_id,instance,revision,version,actor,changes,created_at,action)
+		VALUES(?,?,?,?,?,?,?,?,?)`, r.Room, r.ID, r.Instance, rev, source.Version, asJSON(actor), asJSON(r.Changes), now(), r.Action)
 	return next, rev, err
-}
-
-func (s *Store) appState(ctx context.Context, r appRequest, actor appActor) (appSnapshot, error) {
-	var out appSnapshot
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	source, err := r.source(tx, actor)
-	if err != nil {
-		return out, err
-	}
-	if saved, err := r.receipt(tx, actor); err != nil {
-		return out, err
-	} else if saved != nil {
-		return *saved, nil
-	}
-	root, rev, err := r.load(tx)
-	if err != nil {
-		return out, err
-	}
-	out.Version, out.Actor = source.Version, actor
-	before := rev
-	switch r.Op {
-	case "history":
-		out.Value, err = r.history(tx, r.After)
-		if err != nil {
-			return out, err
-		}
-		out.Found = true
-	case "read":
-		out.Value, out.Found = appValue(root, r.Path)
-	case "patch":
-		_, rev, err = r.update(tx, actor, source, root, rev)
-		if err != nil {
-			return out, err
-		}
-	default:
-		return out, errors.New("未知的应用操作")
-	}
-	out.Revision = rev
-	out.changed = rev != before
-	if out.changed {
-		if err = r.remember(tx, out); err != nil {
-			return out, err
-		}
-	}
-	return out, tx.Commit()
 }
