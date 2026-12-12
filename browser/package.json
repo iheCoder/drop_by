@@ -9,7 +9,7 @@
     "test:restart:profile": "node test/restart.mjs --profile",
     "test:live": "node test/live.mjs",
     "test:navigation": "node test/navigation.mjs",
-    "test:worker": "node test/tabs-test.mjs && node test/worker-test.mjs && node test/resume-test.mjs"
+    "test:worker": "node test/tabs-test.mjs && node test/frame-test.mjs && node test/worker-test.mjs && node test/resume-test.mjs"
   },
   "dependencies": {
     "playwright-core": "1.66.0"

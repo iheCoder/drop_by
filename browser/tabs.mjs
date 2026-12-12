@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
+// 仅转换 AI 快照的节点属性。页面名称、正文和 URL 内的同形文字要原样保留。
+// 名称可能包含转义引号，含冒号等字符的节点还会由 YAML 加一层单引号。
+const snapshotRef = /^([ \t]*- '?[\w-]+(?: "(?:[^"\\\n]|\\.)*")?(?: \[[^\]\n]+\])*) \[ref=((f\d+)?e\d+)\]/gm;
+
 // 扩展分配的页面可能来自弹窗、手工移入或 newPage。登记页面不改变操作对象。
 // newPage 和 page 事件的先后顺序不重要，按同一个 Page 对象认领同一编号。
 export function trackTabs(context) {
@@ -7,10 +11,21 @@ export function trackTabs(context) {
   const ids = new WeakMap();
   const openers = new WeakMap();
   // 每次重新接管都分配新的编号。即使浏览器重排了同网址的页面，旧页号也不会指向另一页。
-  const prefix = randomUUID().slice(0, 12).replace('-', '');
+  const key = () => randomUUID().slice(0, 12).replace('-', '');
+  const prefix = key();
   const scopes = new WeakMap();
-  function resetScope(page) {
-    scopes.set(page, randomUUID().slice(0, 12).replace('-', '') + '_');
+
+  // 在新子框架首次产生引用时，用一条真实元素引用把 fN 与 Frame 关联。
+  // 页面可能在观察中变化。已消失的节点不等待、不登记，旧编号也就无法再次定位。
+  async function bindFrame(page, frameID, ref, prefix) {
+    const [handle] = await page.getByRef(ref).elementHandles().catch(() => []);
+    if (!handle) return;
+    try {
+      const frame = await handle.ownerFrame().catch(() => null);
+      if (frame && !frame.isDetached()) scopes.get(page).set(frameID, { frame, prefix });
+    } finally {
+      await handle.dispose();
+    }
   }
   let next = 0;
 
@@ -20,10 +35,22 @@ export function trackTabs(context) {
     ids.set(page, id);
     if (!page.isClosed()) {
       pages.set(id, page);
-      resetScope(page);
-      page.on('framenavigated', (frame) => {
-        if (frame === page.mainFrame()) resetScope(page);
-      });
+      const documents = new Map([['', { prefix: key() }]]);
+      scopes.set(page, documents);
+      // 框架换文档后原生编号可能从头复用。只移除实际离开的文档，
+      // 避免一个广告刷新导致主页面和旁边的表单都不能再操作。
+      const forget = (frame) => {
+        if (frame === page.mainFrame()) {
+          documents.clear();
+          documents.set('', { prefix: key() });
+        } else {
+          for (const [id, doc] of documents) {
+            if (doc.frame === frame) documents.delete(id);
+          }
+        }
+      };
+      page.on('framenavigated', forget);
+      page.on('framedetached', forget);
       page.once('close', () => pages.delete(id));
       page.on('popup', (popup) => openers.set(popup, id));
     }
@@ -38,15 +65,26 @@ export function trackTabs(context) {
     // e2 之类的原生编号可在另一页、重连或导航后重复。工具的 ref 附带原页面标识，
     // 同一页多次 observe 仍可使用先前的引用。截图遮罩和局部查找走同一套转换。
     async snapshot(page, target, options) {
-      const scope = scopes.get(page);
+      const seen = new Map(scopes.get(page));
       const text = await target.ariaSnapshot(options);
       if (options.mode !== 'ai') return text;
-      return text.replace(/\[ref=((?:f\d+)?e\d+)\]/g, '[ref=' + scope + '$1]');
+      const pending = [];
+      const result = text.replace(snapshotRef, (_, node, ref, frameID = '') => {
+        if (!seen.has(frameID)) {
+          const prefix = key();
+          seen.set(frameID, { prefix });
+          pending.push(bindFrame(page, frameID, ref, prefix));
+        }
+        return node + ' [ref=' + seen.get(frameID).prefix + '_' + ref + ']';
+      });
+      await Promise.all(pending);
+      return result;
     },
     locator(page, ref) {
-      const scope = scopes.get(page);
-      if (!ref.startsWith(scope)) throw new Error('元素编号不属于当前页面，请重新 observe 获取引用');
-      return page.getByRef(ref.slice(scope.length));
+      const match = /^(\w+)_((f\d+)?e\d+)$/.exec(ref);
+      if (!match || match[1] !== scopes.get(page).get(match[3] ?? '')?.prefix)
+        throw new Error('元素编号不属于当前页面，请重新 observe 获取引用');
+      return page.getByRef(match[2]);
     },
     async create(options) {
       const page = await context.newPage({ background: true, ...options });
