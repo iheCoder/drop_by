@@ -23,7 +23,7 @@ type browserFixture struct {
 // 使用流式解码，长网页不会被按行读取器的默认大小截断。
 func experimentalBrowser(t *testing.T, mode string, box *Toolbox) browserFixture {
 	t.Helper()
-	args := []string{"../../browser/test/worker.mjs"}
+	args := []string{"tools/browser/test/worker.mjs"}
 	if mode == "daily" {
 		args = append(args, "--profile")
 	} else if mode == "visual" {
@@ -337,7 +337,7 @@ func TestBrowserTrialConfiguration(t *testing.T) {
 		return cfg.Browser
 	}
 	cfg := load("models: {}")
-	if !cfg.Enabled || cfg.TokenFile != os.Getenv("DROPBY_BROWSER_TOKEN_FILE") || cfg.Endpoint != "extension://chrome/Default" || cfg.Worker != "../../browser/main.mjs" || cfg.ShutdownGrace != 3*time.Second {
+	if !cfg.Enabled || cfg.TokenFile != os.Getenv("DROPBY_BROWSER_TOKEN_FILE") || cfg.Endpoint != "extension://chrome/Default" || cfg.Worker != "../../internal/dropby/tools/browser/main.mjs" || cfg.ShutdownGrace != 3*time.Second {
 		t.Fatal(cfg)
 	}
 	got := load(`browser:

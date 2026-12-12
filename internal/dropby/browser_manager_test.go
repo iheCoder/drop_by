@@ -26,7 +26,7 @@ func browserHost(t *testing.T) (browserConfig, browserFixture) {
 	t.Setenv("DROPBY_BROWSER_TOKEN", "")
 	t.Setenv("PLAYWRIGHT_MCP_EXTENSION_TOKEN", "")
 	path := filepath.Join(t.TempDir(), "pairing")
-	cmd := exec.Command("node", "../../browser/test/host.mjs", path)
+	cmd := exec.Command("node", "tools/browser/test/host.mjs", path)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -49,7 +49,7 @@ func browserHost(t *testing.T) (browserConfig, browserFixture) {
 	if err = json.NewDecoder(out).Decode(&host); err != nil {
 		t.Fatal(err)
 	}
-	return browserConfig{Enabled: true, Worker: "../../browser/main.mjs", TokenFile: path, Endpoint: host.Endpoint, ShutdownGrace: 3 * time.Second}, browserFixture{URL: host.Home, Answer: host.Answer}
+	return browserConfig{Enabled: true, Worker: "tools/browser/main.mjs", TokenFile: path, Endpoint: host.Endpoint, ShutdownGrace: 3 * time.Second}, browserFixture{URL: host.Home, Answer: host.Answer}
 }
 
 // 两位成员参与同一个群工作。只有两台浏览器连接同时抵达才放行，验证真实并发，

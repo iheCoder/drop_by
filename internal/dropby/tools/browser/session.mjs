@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 // Playwright Core 1.66.0 连接扩展时会把带令牌的连接 URL 作为参数交给 Chrome。
 export async function dailyProfile() {
   const value = process.env.DROPBY_BROWSER_TOKEN || process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN ||
-    await readFile(process.env.DROPBY_BROWSER_TOKEN_FILE || new URL('../data/browser-experiment.token', import.meta.url), 'utf8');
+    await readFile(process.env.DROPBY_BROWSER_TOKEN_FILE || new URL('../../../../data/browser-experiment.token', import.meta.url), 'utf8');
   return {
     endpoint: process.env.DROPBY_BROWSER_ENDPOINT || 'extension://chrome/Default',
     token: value.trim().replace(/^PLAYWRIGHT_MCP_EXTENSION_TOKEN=/, ''),

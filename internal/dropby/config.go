@@ -161,7 +161,7 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		c.Browser = browserConfig{
 			Enabled:       true,
 			Endpoint:      "extension://chrome/" + fileValue(raw.Browser.Profile, "Default"),
-			Worker:        fileValue(raw.Browser.Worker, "browser/main.mjs"),
+			Worker:        fileValue(raw.Browser.Worker, "internal/dropby/tools/browser/main.mjs"),
 			TokenFile:     fileValue(raw.Browser.TokenFile, getenv("DROPBY_BROWSER_TOKEN_FILE"), filepath.Join(c.DataDir, "browser-experiment.token")),
 			ShutdownGrace: grace,
 		}

@@ -2,10 +2,10 @@
 
 ## 正式入口与复验
 
-正式接入说明见 [项目 README](../../README.md#可选的本地浏览器)。正式服务从 `browser/main.mjs` 启动，测试页、临时 Chrome 及一次性实验入口都在 `browser/test/`。以下命令从仓库根目录运行，使用独立浏览器配置和本地测试页，无模型费用。需要本机已安装扩展及 Chrome for Testing，安装命令见下方“本机重跑”。
+正式接入说明见 [项目 README](../../../../../README.md#可选的本地浏览器)。正式服务从 `internal/dropby/tools/browser/main.mjs` 启动，测试页、临时 Chrome 及一次性实验入口都在 `internal/dropby/tools/browser/test/`。以下命令从仓库根目录运行，使用独立浏览器配置和本地测试页，无模型费用。需要本机已安装扩展及 Chrome for Testing，安装命令见下方“本机重跑”。
 
 ```sh
-npm --prefix browser run test:worker
+npm --prefix internal/dropby/tools/browser run test:worker
 DROPBY_BROWSER_ACTIVITY_TEST=1 go test -race -count=1 -run '^TestBrowser' ./internal/dropby
 ```
 
@@ -78,7 +78,7 @@ go test -count=1 -timeout=30m -run '^TestLiveBrowserMember$' -v ./internal/dropb
 
 ## 本机重跑
 
-在仓库的 `browser/` 目录执行。使用 Node.js 20 以上版本，实测 23.11.0、Playwright Core 1.66.0、Playwright Extension 0.7.0、macOS。日常 Chrome 为 159.0.8154.58，Chrome for Testing 为 160.0.8195.19。
+在仓库的 `internal/dropby/tools/browser/` 目录执行。使用 Node.js 20 以上版本，实测 23.11.0、Playwright Core 1.66.0、Playwright Extension 0.7.0、macOS。日常 Chrome 为 159.0.8154.58，Chrome for Testing 为 160.0.8195.19。
 
 ```sh
 npm ci --ignore-scripts
@@ -171,7 +171,7 @@ go test -count=1 -v -run '^TestLiveBrowserMember$' ./internal/dropby
 - 成员可用 find 按文字定位、observe 查看局部结构、wait 等待文字或元素。screenshot 默认截取视口，也能选元素、整页、裁切、遮罩、格式和质量。mask 使用元素编号。文件位置由实验库管理，不能通过截图的 path 指定本地写入位置。
 - 工具记录保存完整原图。工作窗口和工具索引只保存图片引用及页面信息，组装模型请求时才恢复图片。read_tool_result 回读截图也能拿到原图。仍在行动窗口内的图片可能随多次模型请求重复发送。OpenAI 做过真实验证，Gemini 只核对本机构造的请求。
 - daily 会使用已配对的日常 Chrome。页面结构和所截画面会交给配置的模型服务，可能含个性化信息。实验结束时关闭该连接创建的标签页，网站访问和历史记录可能保留。实验工具没有操作风险判断或域名规则，任务里的范围是给成员的文字要求。
-- 实测后改为在首次 browser 调用时连接 Chrome。纯搜索的那轮实测当时已启动测试浏览器，成员没有调用它。按需启动、局部观察、等待、JPEG 元素截图和跨标签页 PNG 裁切可在 `browser/` 目录运行 `node test/worker-test.mjs` 验证，无需模型。
+- 实测后改为在首次 browser 调用时连接 Chrome。纯搜索的那轮实测当时已启动测试浏览器，成员没有调用它。按需启动、局部观察、等待、JPEG 元素截图和跨标签页 PNG 裁切可在 `internal/dropby/tools/browser/` 目录运行 `node test/worker-test.mjs` 验证，无需模型。
 
 ### 2026-12-12 结果
 

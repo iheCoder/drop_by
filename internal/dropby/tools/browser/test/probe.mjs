@@ -13,7 +13,7 @@ const site = await startFixture();
 const run = randomUUID();
 const clients = new Set();
 const timeout = Number(process.env.DROPBY_PROBE_TIMEOUT_MS || 30000);
-const output = new URL('../../test-results/browser-' + (daily ? 'profile' : 'isolated') + '/', import.meta.url);
+const output = new URL('../../../../../test-results/browser-' + (daily ? 'profile' : 'isolated') + '/', import.meta.url);
 
 async function open(name, resume = false) {
   const browser = await connect({ ...profile, name: 'Drop By · ' + name + ' ' + run, resume, timeout });

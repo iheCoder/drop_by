@@ -56,7 +56,7 @@ try {
     snapshotLength: bottom.length,
   });
   // 只留存公开帖子评论区的正文片段，不包含账号导航和其他标签页。
-  const output = new URL('../../test-results/browser-public/', import.meta.url);
+  const output = new URL('../../../../../test-results/browser-public/', import.meta.url);
   await mkdir(output, { recursive: true });
   const publicText = page.locator('tr.comtr .commtext:visible').first();
   if (page.url() === target) {
