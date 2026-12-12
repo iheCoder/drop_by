@@ -104,6 +104,10 @@ func TestChatImageUploadAndProviderInputs(t *testing.T) {
 			t.Fatalf("gemini req=%s, %v", g, err)
 		}
 		for _, raw := range [][]byte{open, g} {
+			// 这里核对给模型的实际正文，测光快照里的替代地址不能证明成员拥有它。
+			if !bytes.Contains(raw, []byte("/api/chat-images/"+saved.ID+"/0")) {
+				t.Fatal("成员收到原图却没有可供嵌入的地址")
+			}
 			if visionInputCount(raw) != 1 || bytes.Contains([]byte(modelTraceInput(raw)), []byte(png64)) {
 				t.Fatalf("trace redaction failed: %s", raw)
 			}
@@ -129,7 +133,7 @@ func TestChatImageUploadAndProviderInputs(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if !bytes.Contains(body["input"], []byte(png64)) || !bytes.Contains(body["input"], []byte("input_image")) {
+		if !bytes.Contains(body["input"], []byte(png64)) || !bytes.Contains(body["input"], []byte("input_image")) || !bytes.Contains(body["input"], []byte("/api/chat-images/"+saved.ID+"/0")) {
 			t.Errorf("上游没有收到真实的图片输入：%s %s", r.URL.Path, body["input"])
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -402,5 +406,93 @@ func TestHistoryCursorAndHistoricalPoll(t *testing.T) {
 	requestChat(t, h, "PUT", path+"/messages/"+cardID+"/card-entry", `{"option":1}`, 200)
 	if len(readCard().Entries) != 2 {
 		t.Fatal("旧卡没有同时交付两人的选项")
+	}
+}
+
+// 同名图片夹着音视频，回读时每份附件仍对应自己的内容。用跨块请求模拟拖动播放进度。
+func TestMixedChatAttachmentsCanBeReused(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	var payload bytes.Buffer
+	form := multipart.NewWriter(&payload)
+	if err := form.WriteField("message", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	add := func(name string, data []byte) {
+		t.Helper()
+		part, err := form.CreateFormFile("attachments", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = part.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	photo := func(width int) []byte {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, width, 12))); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	first, second := photo(11), photo(12)
+	video := bytes.Repeat([]byte("0123456789abcdefg"), mediaBlockSize/8)
+	add("image.png", first)
+	add("clip.mp4", video)
+	add("image.png", second)
+	add("sound.mp3", []byte("local-audio"))
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://localhost/api/conversations/"+c.ID+"/messages", &payload)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var sent Message
+	if rec.Code != 201 || json.Unmarshal(rec.Body.Bytes(), &sent) != nil || len(sent.Images) != 2 || len(sent.Media) != 2 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+
+	// 走实际历史工具，避免只在刚上传的界面里能用。
+	work := addWork(t, s, c, m, "chat")
+	result, err := e.Tools.Execute(t.Context(), c, m, work, toolCall("read_conversation", map[string]string{"conversation_id": c.ID}))
+	var history struct{ Result struct{ Messages []Message } }
+	if err != nil || json.Unmarshal([]byte(result), &history) != nil || len(history.Result.Messages) != 1 {
+		t.Fatal(err, result)
+	}
+	msg := history.Result.Messages[0]
+	if msg.Body != "" || asJSON(msg.Images) != asJSON(sent.Images) || asJSON(msg.Media) != asJSON(sent.Media) || msg.Media[0].Position != 1 || msg.Media[1].Position != 3 {
+		t.Fatal(result)
+	}
+	for i, data := range [][]byte{first, second} {
+		if !bytes.Equal(requestChat(t, h, "GET", msg.Images[i].URL, "", 200).Body.Bytes(), data) {
+			t.Fatal("同名图片错位", i)
+		}
+	}
+	if requestChat(t, h, "GET", msg.Media[1].URL, "", 200).Body.String() != "local-audio" {
+		t.Fatal("音频原件不符")
+	}
+	seek := httptest.NewRequest("GET", "http://localhost"+msg.Media[0].URL, nil)
+	seek.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", mediaBlockSize-3, mediaBlockSize+5))
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, seek)
+	if out.Code != 206 || !bytes.Equal(out.Body.Bytes(), video[mediaBlockSize-3:mediaBlockSize+6]) {
+		t.Fatal("视频跳转未返回对应区间", out.Code)
+	}
+	input, err := s.attachVision(appendDeliveredMessages(nil, []Message{msg}))
+	if err != nil || len(input[0].Images) != 2 || !strings.Contains(input[0].Content, msg.Media[0].URL) {
+		t.Fatal("只有图片应作为视觉输入，音视频保留地址", err)
+	}
+
+	// 成员可以直接把原地址写回同一条消息。原始上传不应复制进回信。
+	body := "![原图](" + msg.Images[1].URL + ")\n[声音](" + msg.Media[1].URL + ")\n" + msg.Media[0].URL
+	receipt, err := e.Tools.Execute(t.Context(), c, m, work, toolCall("send_message", map[string]any{"messages": []string{body}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.Messages(c.ID, 0, -1)
+	if err != nil || len(rows) != 2 || rows[1].Body != body || len(rows[1].Images)+len(rows[1].Media) != 0 {
+		t.Fatal("成员引用附件失败", receipt, err)
 	}
 }

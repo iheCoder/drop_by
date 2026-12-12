@@ -87,19 +87,26 @@ function budgetResetLabel() {
   }
 }
 
+// 识别站内附件的两种原图地址和音视频地址，交给正文与作品共用的播放器。
+function attachmentKind(path) {
+  if (/^\/api\/(?:chat-images\/[^/]+|conversations\/[^/]+\/messages\/[^/]+\/images)\/\d+$/.test(path)) return 'image';
+  return path.match(/^\/api\/chat-media\/(audio|video)\/[^/]+\/\d+$/)?.[1] || '';
+}
+
 // Markdown 先解析再用本地 DOMPurify 白名单清洗。聊天不是 HTML 执行环境；
-// 图片、表单和内联脚本不会被带入宿主页，作品页面仍走独立 sandbox 预览。
+// 图文消息由 media.markdown 处理，完整 HTML 作品在预览页运行。
 function richText(text) {
   return renderProse(marked.parse(String(text || ''), {gfm:true,breaks:true}));
 }
 function renderProse(markup, extraTags = []) {
   const fragment = DOMPurify.sanitize(markup, {
-    RETURN_DOM_FRAGMENT:true,
+    RETURN_DOM_FRAGMENT:true, ALLOW_DATA_ATTR:false,
     ALLOWED_TAGS:['p','br','strong','em','del','blockquote','ul','ol','li','pre','code','a','hr','h1','h2','h3','h4','h5','h6','table','thead','tbody','tr','th','td',...extraTags],
     ALLOWED_ATTR:['href','title','start','align']
   });
   for (const link of fragment.querySelectorAll('a')) {
-    if (!/^https?:\/\//i.test(link.getAttribute('href') || '')) link.removeAttribute('href');
+    const href = link.getAttribute('href') || '';
+    if (!/^https?:\/\//i.test(href) && !attachmentKind(href.split(/[?#]/)[0])) link.removeAttribute('href');
     else { link.target='_blank'; link.rel='noopener noreferrer'; }
   }
   for (const table of [...fragment.querySelectorAll('table')]) {
@@ -300,7 +307,7 @@ async function loadConversation(id, preserve, signal) {
   const paused = [c.discussion_paused && '讨论已暂停', c.research_paused && '研究已停止'].filter(Boolean);
   $('chat-header').classList.toggle('room-paused', paused.length > 0);
   $('room-subtitle').textContent = [c.kind === 'direct' ? '私聊 · AI 朋友' : '', ...paused].filter(Boolean).join(' · ');
-  $('show-artifacts').hidden = false; $('artifact-count').textContent = data.artifacts.length || '';
+  $('show-artifacts').hidden = false; refreshBadges();
   $('message-input').placeholder = data.messages.some(m => m.question && m.question_status === 'open') ? '写下你的回答，或者聊点别的…' : '说点什么…';
   $('earlier').hidden = !hasEarlier;
   renderActivity();
@@ -313,7 +320,7 @@ async function loadConversation(id, preserve, signal) {
   }
   refreshPersonCard();
   if (panelView === 'artifacts' && $('panel-content').dataset.artifactListSignature !== JSON.stringify(data.artifacts.map(a => [a.id,a.version,a.title]))) {
-    const top = $('panel-content').scrollTop; showArtifacts(); $('panel-content').scrollTop = top;
+    paintShelf($('panel-content').scrollTop);
   }
   if (panelView === 'room') roomDetails(false);
   if (panelView.startsWith('profile:')) {
@@ -321,13 +328,7 @@ async function loadConversation(id, preserve, signal) {
     const signature = JSON.stringify([current, roomData.member_states?.find(s => s.member_id === id),state.personal_focus?.[id]]);
     if ($('panel-content').dataset.profileSignature !== signature) fullProfile(id);
   }
-  // 新版只提示，不重建用户正在试用的页面；点击后才载入新的版本。
-  const update = $('artifact-new-version');
-  if (update && panelView.startsWith('artifact:')) {
-    const latest = data.artifacts.find(a => a.id === panelView.slice(9));
-    update.hidden = !latest || latest.version <= (currentVersions[0]?.version || 0);
-    if (!update.hidden) update.textContent = `已有第 ${latest.version} 版 · 打开新版`;
-  }
+  if (activePage) syncArtifact();
   renderMessages(!preserve || changedRoom);
   const last = messages.at(-1)?.seq || 0;
   if (!document.hidden && $('chat-body').getClientRects().length && $('chat-body').scrollHeight - $('chat-body').scrollTop - $('chat-body').clientHeight < 110) { seen[id] = last; localStorage.setItem('dropby-seen', JSON.stringify(seen)); }
@@ -337,13 +338,22 @@ function renderMessages(scrollToBottom) {
   const body = $('chat-body'), previousTop = body.scrollTop;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 110;
   const today = new Date();
-  const signature = JSON.stringify([today.toDateString(), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
+  const signature = JSON.stringify([today.toDateString(), roomData.artifacts.map(a=>[a.id,a.version]), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
   // SSE 也会报告后台活动。聊天内容没变时保留 DOM 和键盘焦点，避免打断正在点选的问题。
   if (signature === renderedMessages && !scrollToBottom) { syncLoadedReactions(); return; }
   // 输入法选词靠浏览器持有原编辑行；等这一段上屏再刷新，才能保住候选词。
   if (!scrollToBottom && $('messages').querySelector('.relay-write textarea[data-composing]')) return;
   renderedMessages = signature;
-  let lastDate = '';
+  let lastDate = '', previous;
+  // 同一分钟、同一人、同一段回复只显示一次头像和名字。系统提示、作品、投票等保留各自的上下文。
+  function continues(m){
+    const prior=previous;
+    previous=m;
+    return prior && prior.author_id===m.author_id && prior.reply_to===m.reply_to &&
+      !prior.artifact_quote && !m.artifact_quote && !prior.card && !m.card &&
+      !prior.artifacts?.length && !m.artifacts?.length &&
+      Math.floor(Date.parse(prior.created_at)/60000)===Math.floor(Date.parse(m.created_at)/60000);
+  }
   const lastHumanSeq = Math.max(0, ...messages.filter(m => m.author_id === 'user').map(m => m.seq));
   // 只展示公开消息明确分享的成果版本。安静研究保存的作品留在成果集合里，
   // 不因数据库多了一份草稿，就替角色自动在群里发布内容。
@@ -352,30 +362,33 @@ function renderMessages(scrollToBottom) {
   const listOffsets = [...$('messages').querySelectorAll('.voter-fold:not([inert]) ul')].map(el => [el.id,el.scrollTop]);
   const voteFocus = document.activeElement.closest?.('[data-vote-option],.inline-voters')?.id;
   const relayPosition = rememberRelayPosition();
-  $('messages').innerHTML = messages.length ? messages.map(m => {
+  const threadHTML = messages.length ? messages.map(m => {
     // 隐藏的旧预算记录不占用当天的分隔线。
     if (m.author_id === 'system' && m.id.startsWith('budget_')) return '';
     const date = chatDateLabel(new Date(m.created_at), today);
     const divider = date !== lastDate ? `<div class="date-divider">${date}</div>` : '';
     lastDate = date;
     if (m.author_id === 'system') {
+      previous=null;
       if (m.body.startsWith('这次运行暂未完成')) return `${divider}<details class="system-message"><summary>${chatTimestamp(m.created_at, today, true)} 的一次行动中断了 · 查看当时记录</summary><p>${escapeHTML(m.body)}</p><button class="quiet" data-action="activity">查看动态</button></details>`;
       return `${divider}<div class="system-message" role="status">${escapeHTML(m.body)}</div>`;
     }
     const isUser = m.author_id === 'user', person = isUser ? state.profile : member(m.author_id);
     const quoted = messages.find(q => q.id === m.reply_to);
-    const quote = m.reply_to ? `<button class="quote" data-action="jump-message" data-id="${m.reply_to}" aria-label="查看引用的消息"><strong>${escapeHTML(quoted ? authorName(quoted.author_id) : '较早的消息')}</strong><span>${escapeHTML(quoted ? (quoted.body || (quoted.images?.length ? '[图片]' : '')).slice(0,100) : '点击查看这段交流')}</span></button>` : '';
+    const quote = m.reply_to ? `<button class="quote" data-action="jump-message" data-id="${m.reply_to}" aria-label="查看引用的消息"><strong>${escapeHTML(quoted ? authorName(quoted.author_id) : '较早的消息')}</strong><span>${escapeHTML(quoted ? (quoted.body || attachmentSummary(quoted)).slice(0,100) : '点击查看这段交流')}</span></button>` : '';
     const q = m.question, open = q && m.question_status === 'open' && m.seq > lastHumanSeq;
     const options = q?.options || [];
     const choices = open && options.length ? `<div class="question-options quick-answers">${options.map((option,i) => `<button class="question-option" data-action="answer-question" data-id="${m.id}" data-option="${i}"><span>${escapeHTML(option)}</span>${icon('message-circle')}</button>`).join('')}</div>` : '';
     const hint = open ? `<span class="question-hint">${options.length ? '点一句直接回复，也可以自己写。' : '可以直接写下你的回答。'}</span>` : '';
     const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${choices}${hint}${m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
-    const prose = m.body && m.card?.kind !== 'chain' ? richText(m.body) : '';
+    const prose = m.body && m.card?.kind !== 'chain' ? media.markdown(m.body) : '';
     const caption = m.card?.kind === 'reveal' ? '<div class="reveal-caption">'+cardGlyph('reveal')+'揭晓</div>' : '';
-    return `${divider}<article class="message ${isUser ? 'user-message' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
+    return `${divider}<article class="message ${isUser ? 'user-message' : ''}${continues(m) ? ' together' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.media?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${chatAttachments(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
   }).join('') : `<div class="empty-chat"><div class="empty-avatars">${roomData.conversation.member_ids.map(id => avatar(member(id))).join('')}</div><strong>${roomData.conversation.kind === 'direct' ? `和 ${escapeHTML(authorName(roomData.conversation.member_ids[0]))} 打个招呼` : '人到齐了，随便聊聊'}</strong><p>一个念头、一件小事、一个好奇的问题。<br>从哪里开始，都可以。</p></div>`;
+  media.renderThread(threadHTML);
   for (const [id,top] of listOffsets) if ($(id)) $(id).scrollTop = top;
   if (voteFocus) $(voteFocus)?.focus({preventScroll:true});
+  refreshBadges();
   observeArtifactCards();
   syncLoadedReactions();
   if (scrollToBottom || (nearBottom && !relayPosition.selection)) body.scrollTop = body.scrollHeight; else body.scrollTop = previousTop;
@@ -422,7 +435,7 @@ async function jumpToMessage(id) {
 function renderReply() {
   renderArtifactDraft();
   $('reply-preview').hidden = !replyTo;
-  $('reply-preview').innerHTML = replyTo ? `<span>接 ${escapeHTML(authorName(replyTo.author_id))} 的话：${escapeHTML((replyTo.body || (replyTo.images?.length ? '[图片]' : '')).slice(0, 140))}</span><button class="icon-button" data-action="clear-reply" aria-label="取消引用">${icon('x')}</button>` : '';
+  $('reply-preview').innerHTML = replyTo ? `<span>接 ${escapeHTML(authorName(replyTo.author_id))} 的话：${escapeHTML((replyTo.body || attachmentSummary(replyTo)).slice(0, 140))}</span><button class="icon-button" data-action="clear-reply" aria-label="取消引用">${icon('x')}</button>` : '';
 }
 function showMentions() {
   const text = $('message-input').value.slice(0, $('message-input').selectionStart), match = text.match(/[@＠]([^\s@＠]{0,24})$/);
@@ -451,6 +464,7 @@ function setPanelReturn(action, label = '返回动态') {
 
 // 详情是聊天旁的一个页面，不再用遮罩和模态弹窗打断交流。
 function showPanel(title, description, body, view = '') {
+  clearReadingUI();
   disposeActivity();
   disposeMemoryList();
   setPanelReturn();
@@ -471,11 +485,13 @@ function showPanel(title, description, body, view = '') {
   if (opening) $('panel-title').focus({preventScroll:true});
 }
 function dismissPanel(restoreFocus = true) {
+  if (panelView === 'artifacts') return glide(() => closePanel(restoreFocus));
   if (panelView.startsWith('compose:')) return closeCardEditor();
   if (panelView.startsWith('artifact:')) return leaveArtifact(false, restoreFocus);
   closePanel(restoreFocus);
 }
 function closePanel(restoreFocus = false) {
+  clearReadingUI();
   $('artifact-reading-actions').hidden = true; readerOrigin = null;
   disposeActivity();
   disposeMemoryList();
@@ -674,10 +690,7 @@ document.addEventListener('click', async event => {
     if (action === 'activity-back') backToActivity();
     if (action === 'memory-back') backToMemberMemories();
     if (action === 'profile-history-back') fullProfile(panelView.slice('profile-history:'.length),historyOrigin);
-    if (action === 'artifacts') {
-      if (readerOrigin?.list && panelView.startsWith('artifact:')) leaveArtifact(false);
-      else { showArtifacts(); $('panel-content').scrollTop = 0; $('panel-title').focus({preventScroll:true}); }
-    }
+    if (action === 'artifacts') showArtifacts();
     if (action === 'preference') await askPreference(id,button);
     if (action === 'avatar-preset') {
       avatarRequest++;
@@ -701,8 +714,6 @@ document.addEventListener('click', async event => {
     }
     if (action === 'direct') { button.disabled = true; await openDirect(id); }
     if (action === 'artifact') await openArtifact(id, Number(button.dataset.version || 0), button);
-    if (action === 'artifact-tab') selectArtifactTab(button.dataset.mode);
-    if (action === 'copy-artifact') { await navigator.clipboard.writeText(currentVersions[currentArtifactIndex].content); toast('源代码已复制。'); }
     if (action === 'continue-artifact') carryArtifactQuote();
     if (action === 'pick-artifact-quote') toggleArtifactPicking();
     if (action === 'clear-artifact-quote') { artifactQuoteDraft = null; renderReply(); sizeComposer(); rememberDraft(); }
@@ -774,21 +785,12 @@ document.addEventListener('change', async event => {
     }
   }
   if (event.target.name === 'color') { avatarColor = event.target.value; renderAvatarPreview(); }
-  if (event.target.id === 'artifact-version') renderArtifact(Number(event.target.value));
 });
 document.addEventListener('keydown', event => {
-  if (event.target.matches('[data-action="artifact-tab"]') && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
-    event.preventDefault();
-    const modes = [...event.target.parentElement.querySelectorAll('[role="tab"]:not([hidden])')].map(tab => tab.dataset.mode);
-    const i = modes.indexOf(artifactMode), step = event.key === 'ArrowLeft' ? -1 : 1;
-    const next = event.key === 'Home' ? modes[0] : event.key === 'End' ? modes.at(-1) : modes[(i + step + modes.length) % modes.length];
-    selectArtifactTab(next); $(`artifact-${next}-tab`).focus();
-  }
   if (event.key === 'Escape') {
     if ($('crop-dialog').open || $('chat-image-viewer').open) return;
     if (closeTransient(true)) { event.preventDefault(); return; }
     if (!$('mention-options').hidden) $('mention-options').hidden = true;
-    else if (document.querySelector('.version-menu[open]')) { const menu=document.querySelector('.version-menu[open]'); menu.open=false; menu.querySelector('summary').focus(); }
     else if (panelView === 'activity-detail') backToActivity();
     else if (!$('inspector').hidden) dismissPanel(true);
     else if (!$('workspace-page').hidden) closeWorkspace(true);
@@ -808,9 +810,11 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
   try {
     const path = `/api/conversations/${id}/messages`, data = {body:body.trim(),reply_to:quotedID,mentions};
     if (quote) data.artifact_quote = quote;
-    if (files.length) {
+    if (files.length || quote?.snapshot) {
       const form = new FormData(); form.append('message',JSON.stringify(data));
-      files.forEach(file => form.append('images',file));
+      // 标注画面随引用一起发送，移除引用或发送失败时与草稿保持一致。
+      if (quote?.snapshot) form.append('attachments',quote.snapshot.file);
+      files.forEach(file => form.append('attachments',file));
       await api(path,{method:'POST',body:form});
     } else await post(path,data);
     if (id === selected) {
@@ -838,7 +842,7 @@ $('message-input').addEventListener('input', () => { showMentions(); sizeCompose
 $('new-member').onclick = () => startChat();
 $('welcome-action').onclick = () => state.members.length ? startGroup() : newMember();
 $('panel-content').addEventListener('scroll', () => activityScrolled(), {passive:true});
-$('show-artifacts').onclick = () => panelView.startsWith('artifact') ? dismissPanel() : showArtifacts();
+$('show-artifacts').onclick = () => panelView.startsWith('artifact') ? glide(()=>closePanel(true)) : showArtifacts();
 $('show-activity').onclick = () => panelView.startsWith('activity') ? dismissPanel() : showActivity();
 $('room-details').onclick = () => panelView === 'room' ? dismissPanel() : roomDetails();
 $('close-sidebar').onclick = () => { $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); };

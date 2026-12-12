@@ -79,7 +79,7 @@
 | `member` | 真人指令、作息、近期关注、领域画像 | `tool_member.go` |
 | `work` | 回访与探索、分工、结束职责、查看和取消事项 | `tool_work.go` |
 | `memory` | 回忆、记录经历与真人托付的记忆 | `tool_memory.go` |
-| `artifact` | 保存和修改作品 | `artifact.go` |
+| `artifact` | 保存和修改作品 | `tool_artifact.go` |
 | `records` | 整理上下文、按字段或位置回读工具记录 | `tool_records.go` |
 | `web` | 公开搜索和读页、请求参数和缓存 | `tool_web.go` |
 | `browser` | 本地浏览器、标签页、同批失败处理、截图与行动解析 | `tool_sessions.go`、`tool_images.go`、`browser_activity.go` |

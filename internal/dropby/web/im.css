@@ -129,27 +129,6 @@
 .user-message .markdown tr:nth-child(even) td { background:transparent; }
 .question-text { white-space:pre-wrap; }
 
-/* The preview toolbar has a single hierarchy: back, version, download, expand.
-   A one-version artifact has a plain label instead of a non-choice dropdown. */
-.artifact-meta { display:flex; align-items:center; gap:12px; margin:-6px 0 8px; color:var(--muted); font-size:11px; }
-.artifact-meta .quiet { display:flex; align-items:center; gap:6px; padding-left:0; }
-.artifact-meta .icon { width:15px; }
-.artifact-toolbar { display:flex; align-items:center; gap:8px; margin-bottom:14px; }
-.toolbar-spacer { flex:1; }
-.single-version { font-size:12px; color:var(--muted); padding:10px 0; }
-.artifact-toolbar .artifact-download { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:8px 10px; border:1px solid var(--line); border-radius:9px; font-size:12px; color:var(--ink); background:var(--surface); text-decoration:none; }
-.artifact-download:hover { background:var(--hover); }
-.artifact-download .icon { width:15px; height:15px; }
-.version-menu { position:relative; font-size:12px; }
-.version-menu summary { display:flex; align-items:center; gap:10px; min-height:36px; cursor:pointer; list-style:none; border:1px solid var(--line); border-radius:9px; padding:8px 11px; background:var(--surface); }
-.version-menu summary::-webkit-details-marker { display:none; }.version-menu summary .icon { width:14px; height:14px; }
-.version-options { position:absolute; z-index:5; top:calc(100% + 6px); left:0; width:244px; max-width:calc(100vw - 48px); max-height:310px; overflow:auto; padding:5px; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:0 8px 28px rgb(28 42 66 / 12%); }
-.version-options button { padding:10px; border-radius:8px; width:100%; text-align:left; min-height:58px; display:flex; flex-direction:column; gap:4px; }
-.version-options button:hover,.version-options button[aria-pressed=true] { background:var(--hover); }
-.version-options span { display:flex; align-items:center; gap:8px; }.version-options .icon { width:14px; height:14px; }
-.version-options time { padding-left:22px; font-size:11px; color:var(--muted); }
-.artifact-toolbar .icon-button { min-width:36px; min-height:36px; padding:8px; }
-.artifact-tabs { margin-bottom:12px; }.artifact-toolbar .artifact-tabs { margin:0 0 0 4px; flex-shrink:0; padding:3px; }.artifact-toolbar .artifact-tabs button { min-width:64px; padding:6px 10px; }.artifact-tabs button { min-height:34px; }
 .artifact-footer { margin-top:20px; }.artifact-footer button { width:100%; }
 .app.artifact-expanded #main,.app.artifact-expanded .sidebar { display:none; }
 .app.artifact-expanded .inspector { width:100%; flex:1; }
@@ -169,12 +148,8 @@
   .workspace-content .avatar-choice .avatar { width:42px; height:42px; }
   .app.artifact-open .panel-content { padding:12px 16px 24px; }
   .app.artifact-open .panel-heading { min-height:66px; padding:12px 16px; }
-  .artifact-meta { margin:0 0 4px; }.artifact-toolbar { margin-bottom:10px; }
-  .artifact-expand { display:none; }.artifact-toolbar .artifact-download,.version-menu summary { min-height:40px; }
+  .artifact-expand { display:none; }
   .artifact-preview { height:calc(100dvh - 250px); min-height:360px; border-radius:10px; }
-  .artifact-toolbar { gap:6px; }.artifact-toolbar .artifact-tabs { margin:0; }.artifact-toolbar .artifact-tabs button { min-width:58px; padding:6px 8px; }
-  .artifact-tabs { margin-bottom:10px; }.artifact-tabs button { min-height:40px; }
-  .artifact-preview-note { font-size:11px; margin-top:9px; }.artifact-footer { margin-top:14px; }
   .markdown pre { padding:11px; }.markdown th,.markdown td { padding:6px 8px; }
 }
 

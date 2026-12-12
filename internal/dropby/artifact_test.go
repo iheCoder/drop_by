@@ -98,16 +98,16 @@ func TestHTMLArtifactVersionsPreserveSourceAndFormat(t *testing.T) {
 		t.Fatalf("编辑丢失格式或历史版本: %+v %v", versions, err)
 	}
 	// 不支持的格式不能落库，也不能伪装为已保存的第三版。
-	result, err = tbox.Execute(context.Background(), c, m, w, toolCall("save_artifact", map[string]string{"id": list[0].ID, "title": "错误格式", "format": "exe", "content": "bytes"}))
+	result, err = tbox.Execute(context.Background(), c, m, w, toolCall("save_artifact", map[string]any{"id": list[0].ID, "base_version": 2, "title": "错误格式", "format": "exe", "content": "bytes"}))
 	versions, _ = s.ArtifactVersions(list[0].ID)
 	if err != nil || !strings.Contains(result, `"status":"failed"`) || len(versions) != 2 {
 		t.Fatalf("非法格式仍产生版本: %v %s %+v", err, result, versions)
 	}
 }
 
-func TestArtifactPreviewAndDownloadRespectVersionAndIsolation(t *testing.T) {
+func TestArtifactPreviewAndDownloadRespectVersion(t *testing.T) {
 	// 场景：同一个成果先是 Markdown，后改为 HTML。旧版本仍只能按 Markdown 下载，
-	// 新版本可在不透明来源中运行自己的脚本，但不能获得宿主应用的权限。
+	// 新版本按普通网页预览，可以运行脚本并加载外部播放器。
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "research")
 	tbox := &Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
@@ -117,7 +117,7 @@ func TestArtifactPreviewAndDownloadRespectVersionAndIsolation(t *testing.T) {
 	}
 	list, _ := s.Artifacts(c.ID)
 	id := list[0].ID
-	html := `<!doctype html><button id="next">换一个</button><script>document.querySelector('button').onclick=()=>document.body.dataset.clicked='yes'</script>`
+	html := `<!doctype html><iframe src="https://player.example.org/embed/1"></iframe><button id="next">换一个</button><script>document.querySelector('button').onclick=()=>document.body.dataset.clicked='yes'</script>`
 	if _, err = tbox.saveArtifact(context.Background(), c, m, w, Artifact{ID: id, Format: "html", Title: "第二版", Content: html}); err != nil {
 		t.Fatal(err)
 	}
@@ -132,16 +132,13 @@ func TestArtifactPreviewAndDownloadRespectVersionAndIsolation(t *testing.T) {
 	if preview.Code != http.StatusOK || preview.Body.String() != html || preview.Header().Get("Content-Type") != "text/html; charset=utf-8" {
 		t.Fatalf("预览未返回指定 HTML 原稿: %d %s", preview.Code, preview.Body.String())
 	}
-	policy := preview.Header().Get("Content-Security-Policy")
-	for _, required := range []string{"sandbox allow-scripts", "connect-src 'none'", "frame-src 'none'", "form-action 'none'", "frame-ancestors 'self'"} {
-		if !strings.Contains(policy, required) {
-			t.Fatalf("预览缺少权限边界 %q: %s", required, policy)
-		}
+	// 预览若继承聊天页的资源策略，内联脚本和外部播放器仍然会被拦截。
+	if preview.Header().Get("Content-Security-Policy") != "" || preview.Header().Get("Permissions-Policy") != "" ||
+		preview.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+		t.Fatalf("HTML 预览未按普通网页返回: %v", preview.Header())
 	}
-	for _, forbidden := range []string{"allow-same-origin", "allow-forms", "allow-popups", "allow-top-navigation"} {
-		if strings.Contains(policy, forbidden) {
-			t.Fatalf("预览获得了额外权限 %s", forbidden)
-		}
+	if request("/").Header().Get("Content-Security-Policy") == "" {
+		t.Fatal("作品预览意外改变了聊天页资源策略")
 	}
 	if got := request("/api/artifacts/" + id + "/preview?version=1"); got.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("旧 Markdown 版本被当作可执行 HTML: %d", got.Code)
@@ -164,7 +161,7 @@ func TestArtifactPreviewAndDownloadRespectVersionAndIsolation(t *testing.T) {
 			t.Fatalf("无效版本 %s 返回 %d", tc.version, got.Code)
 		}
 	}
-	// 沙箱脚本的来源为 null；即便将来放宽资源 CSP，它也不能借本机 API 修改聊天。
+	// 作品现与聊天同源，其他来源请求仍沿用原有的本机 API 行为。
 	r := httptest.NewRequest(http.MethodPost, "http://localhost/api/conversations/"+c.ID+"/messages", strings.NewReader(`{"body":"不得发送"}`))
 	r.Header.Set("Origin", "null")
 	r.Header.Set("Content-Type", "application/json")

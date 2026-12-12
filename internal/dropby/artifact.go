@@ -1,15 +1,13 @@
 package dropby
 
 import (
-	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
-
-	"drop_by/internal/dropby/tools/artifact"
 )
 
 // 旧成果全部是 Markdown；增加一列即可保留旧版本、来源和原始正文。
@@ -63,68 +61,96 @@ func (s *Store) attachMessageArtifacts(messages []Message) error {
 	return rows.Err()
 }
 
-func (u *toolUse) save(a artifact.SaveArgs) (any, error) {
-	return u.box.saveArtifact(u.ctx, u.room, u.member, u.work, Artifact{ID: a.ID, Title: a.Title, Content: a.Content, Format: a.Format})
+var errArtifactConflict = errors.New("作品已更新，原稿未覆盖，请核对最新内容")
+
+// 归属、原稿版本和新版本写入在同一个事务内完成。真人只编辑所在聊天的共同作品。
+func artifactBase(tx *sql.Tx, id, room, member string, version int) (Artifact, error) {
+	var old Artifact
+	err := tx.QueryRow(`SELECT coalesce(conversation_id,''),member_id,version,title,content,format FROM artifacts WHERE id=? ORDER BY version DESC LIMIT 1`, id).Scan(&old.ConversationID, &old.MemberID, &old.Version, &old.Title, &old.Content, &old.Format)
+	if err == sql.ErrNoRows {
+		return old, fmt.Errorf("找不到要修改的成果")
+	}
+	if err != nil {
+		return old, err
+	}
+	if old.ConversationID != room || room == "" && old.MemberID != member {
+		return old, fmt.Errorf("只能修改当前聊天的成果")
+	}
+	if version != old.Version {
+		return old, fmt.Errorf("%w（最新版本 %d）", errArtifactConflict, old.Version)
+	}
+	return old, nil
 }
 
-func (t *Toolbox) saveArtifact(ctx context.Context, c Conversation, m Member, w Work, a Artifact) (any, error) {
-	validContent := func() bool {
-		return strings.TrimSpace(a.Title) != "" && strings.TrimSpace(a.Content) != ""
-	}
-	if !validContent() {
-		return nil, fmt.Errorf("成果需要有效标题和完整内容")
-	}
-	// 编辑时省略格式就沿用原作，避免一次文字修改把可预览的 HTML 变成源码笔记。
-	// 事务内仍重新校验所属会话及版本，以防迟到的生成覆盖另一个聊天的成果。
-	if a.Format == "" && a.ID != "" {
-		var room, owner string
-		if err := t.Store.db.QueryRow(`SELECT coalesce(conversation_id,''),member_id,format FROM artifacts WHERE id=? ORDER BY version DESC LIMIT 1`, a.ID).Scan(&room, &owner, &a.Format); err != nil {
-			return nil, fmt.Errorf("找不到要修改的成果")
-		}
-		if room != c.ID || (room == "" && owner != m.ID) {
-			return nil, fmt.Errorf("只能修改当前聊天的成果")
-		}
-	}
-	if a.Format == "" {
-		a.Format = "markdown"
-	}
-	if a.Format != "markdown" && a.Format != "html" {
-		return nil, fmt.Errorf("成果格式只支持 markdown 或 html")
-	}
-	newArtifact := a.ID == ""
-	if newArtifact {
-		a.ID = t.Store.ids.New("artifact")
-	}
-	a.Version, a.ConversationID, a.MemberID = 1, c.ID, m.ID
-	a.SourceID, a.CreatedAt = w.SourceID, now()
-	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
-		if !newArtifact {
-			var room, owner string
-			if err := tx.QueryRow(`SELECT coalesce(conversation_id,''),member_id,max(version) FROM artifacts WHERE id=? GROUP BY id`, a.ID).Scan(&room, &owner, &a.Version); err != nil {
-				return fmt.Errorf("找不到要修改的成果")
-			}
-			if room != c.ID || (room == "" && owner != m.ID) {
-				return fmt.Errorf("只能修改当前聊天的成果")
-			}
-			a.Version++
-		}
-		_, err := tx.Exec(`INSERT INTO artifacts(id,version,conversation_id,member_id,title,content,source_id,created_at,format) VALUES(?,?,nullif(?,''),?,?,?,?,?,?)`, a.ID, a.Version, c.ID, m.ID, a.Title, a.Content, a.SourceID, a.CreatedAt, a.Format)
-		return err
-	})
-	// 源码已经在工具参数和成果里保存。返回可验证的版本与入口即可，不把长 HTML
-	// 再复制一遍塞进模型上下文；需要核对时可调用 recall。
-	base := "/api/artifacts/" + a.ID
-	result := map[string]any{"artifact_id": a.ID, "title": a.Title, "version": a.Version, "format": a.Format, "url": base, "download_url": base + "/download?version=" + strconv.Itoa(a.Version)}
-	if a.Format == "html" {
-		result["preview_url"] = base + "/preview?version=" + strconv.Itoa(a.Version)
-	}
-	return result, err
+func insertArtifact(tx *sql.Tx, a Artifact) error {
+	_, err := tx.Exec(`INSERT INTO artifacts(id,version,conversation_id,member_id,title,content,source_id,created_at,format) VALUES(?,?,nullif(?,''),?,?,?,?,?,?)`, a.ID, a.Version, a.ConversationID, a.MemberID, a.Title, a.Content, a.SourceID, a.CreatedAt, a.Format)
+	return err
 }
 
-// 预览采用独立的不透明来源。脚本可以操作自己的页面，但不能读取宿主聊天、存储
-// 或 API，不能开弹窗、提交表单或导航父页面。CSP 同时限制常见资源与联网 API。
-// 浏览器沙箱仍允许页面导航自身，所以不能把这一边界宣传为完全网络隔离。
-const artifactPreviewCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+// 恢复也追加版本，既不改旧引用，也不发送聊天消息或触发成员工作。
+func (a *API) editArtifact(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Base    int     `json:"base_version"`
+		Restore int     `json:"restore_version"`
+		Content *string `json:"content"`
+		Title   *string `json:"title"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		respond(w, 400, map[string]string{"error": "无法读取作品修改"})
+		return
+	}
+	room, id := r.PathValue("room"), r.PathValue("id")
+	tx, err := a.engine.Store.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	defer tx.Rollback()
+	old, err := artifactBase(tx, id, room, "user", in.Base)
+	if err != nil {
+		if errors.Is(err, errArtifactConflict) {
+			respond(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		a.fail(w, err)
+		return
+	}
+	next := old
+	next.ID = id
+	if in.Restore != 0 {
+		err = tx.QueryRow(`SELECT title,content,format FROM artifacts WHERE id=? AND version=? AND conversation_id=?`, id, in.Restore, room).Scan(&next.Title, &next.Content, &next.Format)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+	} else {
+		if old.Format != "markdown" {
+			respond(w, 400, map[string]string{"error": "网页请通过标注反馈"})
+			return
+		}
+		if in.Content != nil {
+			next.Content = *in.Content
+		}
+		if in.Title != nil {
+			next.Title = *in.Title
+		}
+	}
+	if next != old {
+		next.MemberID = "user"
+		next.Version++
+		next.CreatedAt = now()
+		if err = insertArtifact(tx, next); err != nil {
+			a.fail(w, err)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			a.fail(w, err)
+			return
+		}
+		a.engine.Hub.Publish(room)
+	}
+	respond(w, 200, next)
+}
 
 func (a *API) artifactVersion(w http.ResponseWriter, r *http.Request) (Artifact, bool) {
 	version := 0
@@ -159,8 +185,10 @@ func (a *API) artifactPreview(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusUnsupportedMediaType, map[string]string{"error": "这个版本是 Markdown 成果"})
 		return
 	}
-	w.Header().Set("Content-Security-Policy", artifactPreviewCSP)
-	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=()")
+	// 只有打开 HTML 预览才运行该版本的原稿。作品与聊天同源，使用普通网页的
+	// 资源加载行为；外站播放器可通过来源域识别嵌入方。
+	w.Header().Del("Content-Security-Policy")
+	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	io.WriteString(w, result.Content)
 }

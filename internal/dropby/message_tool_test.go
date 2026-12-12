@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"drop_by/internal/dropby/model/openai"
 )
 
 // 同一调用恢复时，已落库气泡保留原记录。回执、聊天历史和整理后的行动都按气泡区分，
@@ -85,5 +87,58 @@ func TestNewSendRequiresMessages(t *testing.T) {
 	}
 	if rows, err := s.Messages(c.ID, 0, -1); err != nil || len(rows) != 0 {
 		t.Fatal("旧字段产生了消息", rows, err)
+	}
+}
+
+// 同一个聊天里，成员上一轮拿到的是旧版发送工具。升级后应在下一轮收到
+// 新的排版说明，不需要用户重开聊天或先让成员去找保存作品工具。
+func TestMessageMediaInOngoingConversation(t *testing.T) {
+	s, room, member := fixture(t)
+	engine := NewEngine(s, nil, testConfig())
+	work := addWork(t, s, room, member, "chat")
+	client := &openai.Client{ToolDiscovery: true}
+	old := engine.Tools.Definitions(member, room, work)
+	for _, def := range old {
+		if def.Function.Name == "send_message" {
+			props := def.Function.Parameters.(map[string]any)["properties"].(map[string]any)
+			props["messages"].(map[string]any)["description"] = "按发送顺序排列的消息"
+		}
+	}
+	history, err := client.PrepareToolHistory(nil, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := engine.Tools.Definitions(member, room, work)
+	history, err = client.PrepareToolHistory(append(history, ChatMessage{Role: "user", Content: "能在这里播放吗？"}), defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := client.Build(history, -1, defs, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req discoveryRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		t.Fatal(err)
+	}
+	var update discoveryWireTool
+	if len(req.Input) == 0 || json.Unmarshal(req.Input[len(req.Input)-1], &update) != nil ||
+		update.Type != "additional_tools" || len(update.Tools) != 1 || update.Tools[0].Name != "send_message" {
+		t.Fatal("续聊请求缺少更新后的发送工具", string(raw))
+	}
+	for _, hint := range []string{"![说明]", "YouTube", "音频", "视频", "单独放一行", "悬停", "images", "media", "url"} {
+		if !strings.Contains(string(update.Tools[0].Parameters), hint) {
+			t.Error("发送工具未说明", hint)
+		}
+	}
+
+	// 单个气泡里混排多种媒体。回读必须保留说明、换行和带时间参数的原始链接。
+	body := "看这段。\nhttps://youtu.be/abcdefghijk?t=41\n![侧影](https://example.org/view.jpg)\n[原声](https://example.org/sound.mp3)"
+	if _, err := engine.Tools.Execute(t.Context(), room, member, work, toolCall("send_message", map[string]any{"messages": []string{body}})); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.Messages(room.ID, 0, -1)
+	if err != nil || len(rows) != 1 || rows[0].Body != body {
+		t.Fatal("混排消息回读与原文不一致", rows, err)
 	}
 }

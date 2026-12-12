@@ -32,6 +32,7 @@ func NewHandler(engine *Engine) http.Handler {
 	a := &API{engine: engine}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", a.state)
+	mux.HandleFunc("POST /api/link-preview", previewLink)
 	mux.HandleFunc("GET /api/usage", a.usageDetails)
 	mux.HandleFunc("GET /api/usage/scope", a.usageScope)
 	mux.HandleFunc("PATCH /api/profile", a.userProfile)
@@ -61,9 +62,11 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/card-entry", a.cardEntry)
 	mux.HandleFunc("GET /api/conversations/{id}/messages/{message}/images/{position}", a.messageImage)
 	mux.HandleFunc("GET /api/chat-images/{message}/{position}", a.messageImage)
+	mux.HandleFunc("GET /api/chat-media/{kind}/{message}/{position}", a.messageMedia)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/reaction", a.messageReaction)
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
+	mux.HandleFunc("POST /api/conversations/{room}/artifacts/{id}", a.editArtifact)
 	mux.HandleFunc("GET /api/artifacts/{id}/preview", a.artifactPreview)
 	mux.HandleFunc("GET /api/artifacts/{id}/download", a.artifactDownload)
 	mux.HandleFunc("GET /api/tool-runs/{id}", a.toolRun)
@@ -105,7 +108,7 @@ func localOnly(next http.Handler) http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' https: http:; frame-src 'self' https://www.youtube.com; connect-src 'self' https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
@@ -649,12 +652,17 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in incomingChatMessage
+	defer func() {
+		if r.MultipartForm != nil {
+			r.MultipartForm.RemoveAll()
+		}
+	}()
 	if !readIncomingChatMessage(w, r, &in) {
 		return
 	}
 	in.Body = strings.TrimSpace(in.Body)
-	if (in.Body == "" && len(in.Images) == 0 && in.ArtifactQuote == nil) || len([]rune(in.Body)) > 8000 {
-		respond(w, 400, map[string]string{"error": "请输入消息或添加图片，正文最多 8000 字"})
+	if (in.Body == "" && len(in.Images) == 0 && len(in.Media) == 0 && in.ArtifactQuote == nil) || len([]rune(in.Body)) > 8000 {
+		respond(w, 400, map[string]string{"error": "请输入消息或添加附件，正文最多 8000 字"})
 		return
 	}
 	for _, id := range in.Mentions {
@@ -676,7 +684,8 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
+	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, Media: in.Media, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
+	m.setAttachmentURLs()
 	if draft := in.Card; draft != nil {
 		m.Card, err = newChatCard(draft.Kind, m.Body, draft.Options, draft.Reveal)
 		if err != nil {
@@ -695,7 +704,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	respond(w, 201, m)
 }
 func (a *API) artifact(w http.ResponseWriter, r *http.Request) {
-	versions, err := a.engine.Store.ArtifactVersions(r.PathValue("id"))
+	versions, err := a.engine.Store.artifactHistory(r.URL.Query().Get("room"), r.PathValue("id"))
 	if err != nil {
 		a.fail(w, err)
 		return

@@ -271,7 +271,6 @@ document.addEventListener('submit', async event=>{
   } catch(error) { if(form.isConnected) {formError(form,error);reset();} else toast(error.message); }
 });
 document.addEventListener('click',event=>{
-  const menu=document.querySelector('.version-menu[open]'); if(menu && !menu.contains(event.target)) menu.open=false;
   const target=event.target.closest('[data-action]'); if (!target) return;
   switch(target.dataset.action) {
     case 'new-group': startGroup(); break;
@@ -284,13 +283,8 @@ document.addEventListener('click',event=>{
     case 'close-workspace': closeWorkspace(true); break;
     case 'reset-group-avatar': avatarRequest++; avatarData=''; avatarLoading=false; renderAvatarPreview(); target.closest('form').querySelector('button[type=submit]').disabled=false; break;
     case 'unselect-member': groupSelection=groupSelection.filter(id=>id!==target.dataset.id); renderMemberPicker(); $('member-search').focus(); break;
-    case 'artifact-version': renderArtifact(Number(target.dataset.index)); $('version-trigger')?.focus(); break;
-    case 'expand-artifact': {
-      const expanded=document.querySelector('.app').classList.toggle('artifact-expanded');
-      syncReaderBackground();
-      target.setAttribute('aria-pressed',String(expanded)); target.setAttribute('aria-label',expanded?'还原预览宽度':'展开预览');
-      break;
-    }
+    case 'artifact-version': glide(()=>{renderArtifact(Number(target.dataset.index)); $('version-trigger')?.focus({preventScroll:true})}); break;
+    case 'expand-artifact': toggleWide(); break;
   }
 });
 document.addEventListener('change',event=>{

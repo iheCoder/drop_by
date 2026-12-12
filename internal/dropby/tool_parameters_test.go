@@ -132,9 +132,9 @@ func TestReadControlsAndLongWrites(t *testing.T) {
 	}
 	json.Unmarshal([]byte(result), &saved)
 	for i := 0; i < 6; i++ {
-		_, err = box.Execute(context.Background(), c, m, work, toolCall("save_artifact", map[string]any{"id": saved.Result.ID, "title": "large", "content": "revision"}))
-		if err != nil {
-			t.Fatal(err)
+		result, err = box.Execute(context.Background(), c, m, work, toolCall("save_artifact", map[string]any{"base_version": i + 1, "id": saved.Result.ID, "title": "large", "content": "revision"}))
+		if err != nil || !strings.Contains(result, "succeeded") {
+			t.Fatalf("保存第 %d 版失败: %s %v", i+2, result, err)
 		}
 	}
 	raw, err := box.Execute(context.Background(), c, m, work, toolCall("recall", map[string]any{"id": saved.Result.ID, "version": 1, "length": 100000}))

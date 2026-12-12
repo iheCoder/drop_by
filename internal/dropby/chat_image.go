@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ const maxChatImageBytes = 8 << 20
 const maxChatMessageBytes = 24 << 20
 
 type ChatImage struct {
+	URL    string `json:"url"`
 	Name   string `json:"name"`
 	MIME   string `json:"mime"`
 	Width  int    `json:"width"`
@@ -38,6 +40,7 @@ type incomingChatMessage struct {
 	ReplyTo       string            `json:"reply_to"`
 	Mentions      []string          `json:"mentions"`
 	ArtifactQuote *ArtifactQuote    `json:"artifact_quote,omitempty"`
+	Media         []ChatMedia       `json:"-"`
 	Images        []ChatImage       `json:"-"`
 	imageData     [][]byte
 }
@@ -46,17 +49,31 @@ func readIncomingChatMessage(w http.ResponseWriter, r *http.Request, msg *incomi
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data;") {
 		return readBody(w, r, msg)
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxChatMessageBytes+(128<<10))
+	// ParseMultipartForm 将大附件暂存磁盘，直到消息事务写完再由请求方清理。
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		respond(w, http.StatusBadRequest, map[string]string{"error": "无法读取附件，单条消息最多可发送 24 MB 图片"})
+		respond(w, http.StatusBadRequest, map[string]string{"error": "无法读取附件"})
 		return false
 	}
-	defer r.MultipartForm.RemoveAll()
 	if err := json.Unmarshal([]byte(r.FormValue("message")), msg); err != nil {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "消息内容无效"})
 		return false
 	}
-	for _, file := range r.MultipartForm.File["images"] {
+	// 原有图片上传字段继续可用。新客户端按选择顺序发送混合附件。
+	var imageBytes int64
+	for pos, file := range append(r.MultipartForm.File["attachments"], r.MultipartForm.File["images"]...) {
+		typ, _, _ := mime.ParseMediaType(file.Header.Get("Content-Type"))
+		if typ == "" || typ == "application/octet-stream" {
+			typ, _, _ = mime.ParseMediaType(mime.TypeByExtension(filepath.Ext(file.Filename)))
+		}
+		if strings.HasPrefix(typ, "audio/") || strings.HasPrefix(typ, "video/") {
+			msg.Media = append(msg.Media, ChatMedia{Name: filepath.Base(file.Filename), MIME: typ, Position: pos, file: file})
+			continue
+		}
+		imageBytes += file.Size
+		if imageBytes > maxChatMessageBytes {
+			respond(w, http.StatusBadRequest, map[string]string{"error": "单条消息最多可发送 24 MB 图片"})
+			return false
+		}
 		if file.Size > maxChatImageBytes {
 			respond(w, http.StatusBadRequest, map[string]string{"error": "单张图片最大 8 MB"})
 			return false
@@ -72,10 +89,10 @@ func readIncomingChatMessage(w http.ResponseWriter, r *http.Request, msg *incomi
 		mime := map[string]string{"png": "image/png", "jpeg": "image/jpeg"}[format]
 		// 当前看图链路只处理静态图片；保留支持的原文件，不允许 SVG 或 HTML 伪装成附件。
 		if err != nil || decodeErr != nil || len(raw) > maxChatImageBytes || mime == "" || cfg.Width <= 0 || cfg.Height <= 0 {
-			respond(w, http.StatusBadRequest, map[string]string{"error": "请上传最多 8 MB 的 PNG 或 JPEG 图片"})
+			respond(w, http.StatusBadRequest, map[string]string{"error": "请上传音频、视频或最多 8 MB 的 PNG、JPEG 图片"})
 			return false
 		}
-		msg.Images = append(msg.Images, ChatImage{filepath.Base(file.Filename), mime, cfg.Width, cfg.Height})
+		msg.Images = append(msg.Images, ChatImage{Name: filepath.Base(file.Filename), MIME: mime, Width: cfg.Width, Height: cfg.Height})
 		msg.imageData = append(msg.imageData, raw)
 	}
 	return true

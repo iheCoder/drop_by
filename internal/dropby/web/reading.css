@@ -1,0 +1,291 @@
+/* 沿用原有海蓝灰的玻璃表面。文字和光影分开，密度由任务本身决定。 */
+:root {--pine:#25666a;--deep:#203a45;--haze:#617680;--line-soft:rgb(59 106 119 / 13%);--paper:#fdfefe;--curve:cubic-bezier(.25,.75,.18,1)}
+:root .app{--left-span:clamp(360px,31vw,424px)}
+:root .sidebar{padding-inline:11px}
+:root .room-button{padding:12px 13px;gap:13px;min-height:76px}
+:root .room-button .avatar:not(.small){width:50px;height:50px;flex:0 0 50px}
+:root .room-button .room-name{font-size:15px;letter-spacing:.02em;color:#223741}
+:root .room-button.selected{background:#c4dce080;box-shadow:inset 0 0 0 1px #afcdd13b}
+:root .room-button .room-preview{color:#57707a;font-size:13px}
+:root .room-button .room-time{font-size:11px;color:#627982}
+:root .room-button .unread{position:absolute;top:14px;left:52px;right:auto;bottom:auto;box-shadow:0 0 0 2px #f5fafb;background:#428887}
+:root .room-button{position:relative}
+:root .room-button .group-portrait{width:50px;flex-basis:50px}
+:root .room-button:hover:not(.selected){background:rgb(255 255 255 / 48%)}
+:root .message-bubble:not(:has(.chat-card)){font-size:16px;padding:11px 16px;border-color:#e1e9ed;border-radius:6px 18px 18px 18px}
+:root .user-message .message-bubble:not(:has(.chat-card)){background:#e0eeef;border-color:#cfe2e4;border-radius:18px 6px 18px 18px}
+:root .message-meta strong{font-size:13px;font-weight:600}
+:root #chat-body .message-meta time{font-size:11px;color:#72848a}
+:root .message-content>.quote{color:#647983;max-width:min(100%,400px)}
+:root .message.together{margin-top:-15px}
+.together>.avatar,.together>.avatar-button{visibility:hidden}
+.together .message-content>.quote{display:none}
+:root .together .message-meta{position:absolute;right:100%;top:5px;display:flex;margin:0 10px 0 0}
+.together.user-message .message-meta{left:100%;right:auto;margin:0 0 0 10px}
+.together .message-meta :is(time,strong){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+:root .message.together .message-bubble{border-radius:17px}
+:root .chat-body{scrollbar-width:thin;scrollbar-color:#7299a133 transparent}
+:root #messages{max-width:960px}
+:root #chat-header{z-index:3;overflow:visible}
+:root .composer{border-color:#cbdade;border-radius:18px}
+:root .composer:focus-within{border-color:#8db9bc;box-shadow:0 0 0 3px #61999b13,0 4px 12px #37667408}
+/* 入场状态用头像的抬升表达，悬停增加幅度而不扩大按钮的实际布局宽度。 */
+:root #chat-header[data-kind=group]{--portrait-gap:9px}
+:root #chat-header[data-kind=group] #header-members{margin-right:16px}
+:root #chat-header #header-members button{transition:transform .29s var(--curve);will-change:transform}
+:root #chat-header[data-kind=group] #header-members button:not([hidden]){transform:translate(var(--nudge,0px),var(--lift,0px)) scale(var(--zoom,1))}
+:root #chat-header #header-members button[data-status]:not([data-status=""]){--zoom:1.17;--lift:-4px;z-index:1}
+:root #chat-header #header-members button.peaked:not([hidden]){--zoom:1.42;--lift:-5px;z-index:3}
+:root #chat-header #header-members button.near:not([hidden]){--zoom:1.12;--lift:-2px}
+:root #chat-header #header-members button>*{pointer-events:none}
+:root #chat-header #header-members button.near[data-status]:not([data-status=""]){--zoom:1.19;--lift:-3px}
+@media(min-width:761px) and (max-width:960px){
+ :root .sidebar{padding-inline:7px}
+ :root .room-button{padding:10px 8px;gap:9px}
+ :root .room-button .avatar:not(.small){width:39px;height:39px;flex-basis:39px}
+ :root .room-button .group-portrait{width:39px;flex:0 0 39px}
+ :root .room-button .group-portrait .avatar{width:28px;height:28px}
+ :root .room-button .room-heading{gap:3px}
+ :root .room-button .room-name{font-size:14px}
+ :root .room-button .room-time{font-size:10px}
+ :root .room-button .room-preview{font-size:12px}
+ :root .room-button .unread{left:39px}
+}
+:root #header-members .motion-portrait>.avatar{transform:none}
+:root #header-members .motion-portrait[data-mood]:not([data-mood=""])>.avatar,:root #header-members button.peaked .avatar{box-shadow:0 0 0 1.5px #fff,0 3px 9px #28586836}
+:root #header-members .portrait-fx>.motion-object{right:-7%;bottom:-6%;width:56%}
+#portrait-tip,#selection-tools{position:fixed;z-index:30;border-radius:11px;box-shadow:0 6px 22px #1b394627;background:#203d46;color:white}
+#portrait-tip{font-size:12px;padding:7px 12px;pointer-events:none}
+#portrait-tip>div{display:flex;gap:8px;align-items:center;margin:3px}
+#portrait-tip .avatar{width:22px;height:22px}
+#selection-tools{display:flex;gap:4px;align-items:center;padding:4px}
+#selection-tools button{color:inherit;font-size:13px;padding:7px 11px;border-radius:8px}
+#selection-tools button:hover{background:#ffffff26}
+/* 阅读入口只保留与本次阅读有关的标记。 */
+:root #artifact-count:not(:empty){font-size:11px;font-weight:600;min-width:17px;height:17px;line-height:17px;top:-2px;right:-2px;background:#357b7c;color:white;box-shadow:0 0 0 2px #f6fafb;border-radius:12px}
+:root .message-artifacts{width:min(100%,460px);margin-top:12px}
+:root .message-artifacts .artifact-card{isolation:isolate;position:relative;display:flex;width:100%;padding:20px 23px 17px;border-radius:18px;border:1px solid #cbdfe2;box-shadow:0 3px 7px -5px #2b596938,inset 0 1px white;background:linear-gradient(110deg,#fdffff 5%,#f7fcfce8 63%,#f0f9fbac),url('/assets/daylight.webp') right 26% / cover;transition:transform .23s,border-color .23s,box-shadow .23s}
+:root .message-artifacts .artifact-card:hover{border-color:#97bdc2;transform:translateY(-2px);box-shadow:0 7px 18px -9px #20455c33}
+:root .message-artifacts .artifact-card:active{transform:scale(.991)}
+:root .artifact-card-copy{display:flex;width:100%;flex-direction:column;gap:7px}
+:root .artifact-card-copy strong{font-size:23px;font-weight:650;letter-spacing:.035em;color:#1f3c47}
+:root .artifact-excerpt{font-size:14px;line-height:1.7;color:#536a73}
+:root .artifact-kind{font-size:12px;color:#4b727b;gap:8px}
+:root .artifact-kind .icon{width:15px;height:15px}
+.artifact-card.unseen .artifact-kind:after{content:'未读';font-size:11px;color:#266e71;background:#deefed;border-radius:5px;padding:1px 6px}
+:root .artifact-read{font-size:13px;color:var(--pine);font-weight:550}
+:root .message-artifacts .artifact-read{margin-top:9px}
+:root .artifact-read .icon{transition:transform .2s}
+.artifact-card:hover .artifact-read .icon{transform:translateX(3px)}
+/* 成果列表和正文共享右栏。展开时只有右栏占据全部空间。 */
+:root .app.panel-open:is(.shelf,.artifact-open) #main{order:0;min-width:0}
+:root .app.panel-open:is(.shelf,.artifact-open) .sidebar{display:none}
+:root .app.panel-open:is(.shelf,.artifact-open) #inspector{order:1;position:relative;inset:auto;flex:0 0 53%;width:53%;max-width:none;min-width:0;min-height:0;height:100%;border:0;border-radius:25px;background:var(--paper);box-shadow:0 12px 34px -22px #3155633d,0 0 0 1px #45697c08;backdrop-filter:none;animation:none;overflow:hidden}
+:root .app.artifact-open.artifact-expanded #inspector{position:absolute;inset:0;z-index:9;width:100%;height:100%}
+:root .app.artifact-open.artifact-expanded :is(#main,.app-rail){visibility:hidden}
+:root .app.shelf.panel-open #inspector .panel-heading{padding:20px 26px;box-shadow:none;min-height:80px}
+:root .app.shelf #inspector #panel-title{font:600 24px/1.4 var(--artifact-serif);color:var(--deep)}
+:root .app.shelf #panel-content{padding:0 24px 30px}
+:root .shelf-row.artifact-card{width:100%;display:flex;align-items:center;gap:16px;background:none;box-shadow:none;border:0;border-top:1px solid var(--line-soft);border-radius:0;padding:18px 6px;min-height:0;text-align:left}
+:root .shelf-row.artifact-card:hover{background:#f2f8f9}
+.shelf-symbol{display:grid;place-items:center;width:40px;height:50px;flex:none;border-radius:5px 10px 10px 5px;background:linear-gradient(to right,#aacdce 0 3px,#e4f1f1 3px 100%);color:#417b7d}
+.shelf-symbol .icon{width:19px}
+.shelf-text,.shelf-aside{display:flex;flex-direction:column;gap:5px;min-width:0}
+.shelf-text{flex:1}
+.shelf-text strong{font:600 18px/1.45 var(--artifact-serif);color:var(--deep)}
+.shelf-excerpt{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4b5e67}
+.shelf-text small{color:#637b84;font-size:12px}
+.shelf-aside{align-items:flex-end;flex:none}
+.shelf-aside em{font-size:12px;font-style:normal;color:var(--pine)}
+.shelf-aside em:before{content:'';display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:#368686;vertical-align:2px}
+:root .app.artifact-open #inspector .panel-heading{position:relative;z-index:2;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:9px 20px;min-height:57px;background:transparent;border:0;box-shadow:0 1px var(--line-soft)}
+:root .artifact-open .panel-title-group{flex:1;overflow:hidden}
+:root .app.artifact-open #panel-title{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;font-family:inherit;font-weight:500;font-size:14px;line-height:1.6;color:#365662;text-align:center;transition:opacity .2s}
+:root .app.artifact-open.has-scrolled #panel-title{opacity:1}
+.reader-controls{display:flex;align-items:center;gap:5px;flex:none}
+.reader-controls button,.reader-controls a,:root .app.artifact-open .panel-heading>.icon-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 9px;min-height:36px;color:#44616c;background:none;border-radius:10px;font-size:13px;text-decoration:none}
+.reader-controls :is(button,a):hover,:root .app.artifact-open .panel-heading>.icon-button:hover{background:#eaf3f4;color:#12484f}
+.reader-controls .icon,:root .app.artifact-open .panel-heading>.icon-button .icon{width:17px;height:17px}
+.reader-progress{position:absolute;bottom:-1px;height:2px;background:#70a5a5;left:0;right:0;transform-origin:left;pointer-events:none}
+:root .app.artifact-open #panel-content{min-height:0;scrollbar-width:thin;scrollbar-color:#c3d9dc transparent;scrollbar-gutter:stable both-edges;padding:0 clamp(20px,3.3vw,65px) 48px;overflow-anchor:none;scroll-behavior:auto}
+:root .app.artifact-open .artifact-content{font-size:17px;max-width:39em;margin:0 auto;color:#273e49}
+:root .app.artifact-expanded .artifact-content{font-size:18px}
+:root #artifact-quote-text .markdown{font-size:inherit;line-height:1.9;letter-spacing:.02em}
+:root #artifact-quote-text .markdown p{font-size:inherit;line-height:inherit;margin:0 0 .94em}
+.story-head{padding:clamp(20px,3.7vh,48px) 0 24px}
+:root #artifact-quote-text .story-head #story-heading{font:650 clamp(26px,2.25vw,34px)/1.48 var(--artifact-serif);letter-spacing:.035em;color:#193844;margin:0 0 12px}
+.story-head>div{display:flex;align-items:center;gap:9px;font:13px/1.6 system-ui;color:#56717b}
+.story-head .avatar{width:24px;height:24px;flex:0 0 24px}
+.story-head i{width:3px;height:3px;background:#91aaaf;border-radius:50%}
+:root .app.artifact-open #artifact-reading-actions{gap:10px;padding:8px 22px max(8px,env(safe-area-inset-bottom));min-height:54px;background:#fcfefe;border-color:var(--line-soft)}
+:root #artifact-reading-actions button{font-size:13px;min-height:35px;border-radius:18px}
+:root #artifact-reading-actions .secondary{box-shadow:none;border-color:transparent;background:none;color:#41646b}
+:root #artifact-reading-actions .secondary:hover{background:#e7f3f4}
+:root #artifact-reading-actions .primary{background:#e4f1f1;color:#205e62;box-shadow:none;border:0}
+:root #artifact-reading-actions .primary:hover{background:#cde9e8}
+:root #artifact-quote-text [data-pick-block]{background:transparent}
+:root #artifact-quote-text [data-pick-block]:is(:hover,.picked,:focus-visible){background:#dcf0ef;box-shadow:0 0 0 4px #dcf0ef}
+:root .artifact-open #artifact-preview-pane iframe{height:calc(100dvh - 285px);width:100%;border-radius:12px;border:1px solid #dfebef}
+@media (max-width:1150px){:root .app{--left-span:312px}}
+@media (max-width:760px){
+ :root .app.panel-open:is(.shelf,.artifact-open){display:flex;padding:0;height:var(--chat-viewport-height,100dvh)}
+ :root .app.panel-open:is(.shelf,.artifact-open) #inspector{position:absolute;inset:0;width:100%;height:100%;z-index:8;border-radius:0}
+ :root .app.panel-open:is(.shelf,.artifact-open) :is(.app-rail,#main){visibility:hidden}
+ :root .reader-controls .artifact-expand{display:none}
+ :root .app.artifact-open #panel-content{padding-inline:18px}
+ :root .app.artifact-open #inspector .panel-heading{padding:7px 9px}
+ :root .app.artifact-open #artifact-reading-actions{padding-inline:14px}
+ :root .app.artifact-open #panel-title{font-size:12px}
+ :root .app.shelf #panel-content{padding-inline:14px}
+ .shelf-symbol{display:none}
+ :root .shelf-row.artifact-card{gap:9px}
+}
+@media(max-width:760px){
+ :root .app{--left-span:289px}
+ :root .message-artifacts .artifact-card{padding:16px}
+ :root .artifact-card-copy strong{font-size:20px}
+ :root .message-bubble:not(:has(.chat-card)){font-size:15px;padding:10px 13px}
+ :root #chat-header[data-kind=group]{--portrait-gap:6px}
+ :root .app.artifact-open #panel-content{padding-inline:17px}
+ :root .reader-controls :is(button,a){min-height:40px}
+}
+/* 所有列共用同一条位置曲线。裁切发生在列边界，文字保持原来的字号。
+   外阴影只画在移动的边框上，旧、新快照不再各自带着一层玻璃投影。 */
+:root[data-turn]{--turn:520ms;--travel:cubic-bezier(.38,.04,.22,1)}
+:root[data-turn=close]{--turn:560ms}
+:root[data-turn=page]{--turn:330ms}
+:root[data-turn=resize]{--turn:470ms}
+.column-stop{position:absolute;top:0;width:.02px;height:100%;pointer-events:none}
+[data-turn] #main{view-transition-name:conversation}
+[data-turn] .sidebar{view-transition-name:rooms}
+[data-turn] .app-rail{view-transition-name:rail}
+[data-turn] #inspector{view-transition-name:sheet}
+[data-turn] :is(#main,.sidebar,.app-rail,#inspector){box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+[data-turn] .app :is(.app-rail,#main):is([inert]){view-transition-name:none}
+[data-turn] .artifact-card{transition:none!important}
+::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation-duration:var(--turn);animation-timing-function:var(--travel)}
+::view-transition-old(*),::view-transition-new(*){height:100%;width:100%;object-fit:none;object-position:left top}
+::view-transition-old(root){animation:none;opacity:0}
+::view-transition-new(root){animation:none}
+::view-transition-group(conversation),::view-transition-group(sheet),::view-transition-group(rooms),::view-transition-group(rail){
+  overflow:clip;border-radius:24px;box-shadow:0 12px 26px -21px #26536242
+}
+::view-transition-group(conversation){border-radius:26px;background:#f7fafb}
+::view-transition-group(sheet){background:var(--paper)}
+::view-transition-old(rooms),::view-transition-new(rooms){object-position:right top}
+::view-transition-old(rail),::view-transition-new(rail),::view-transition-old(rooms),::view-transition-new(rooms),
+::view-transition-old(sheet),::view-transition-new(sheet),::view-transition-old(conversation),::view-transition-new(conversation){animation:none;mix-blend-mode:normal}
+::view-transition-old(conversation),::view-transition-new(conversation){object-position:right bottom}
+:root[data-turn=page]::view-transition-old(sheet),
+::view-transition-old(origin-card){animation:put-away var(--turn) linear both}
+:root[data-turn=page]::view-transition-new(sheet),
+::view-transition-new(origin-card){animation:bring-in var(--turn) linear both}
+@keyframes put-away{0%,10%{opacity:1}44%,100%{opacity:0}}
+@keyframes bring-in{0%,44%{opacity:0}86%,100%{opacity:1}}
+@media(min-width:761px){
+  /* 聊天始终可见时，让头像、工具和输入框各自跟住原来的边。
+     只有因换行而改变排版的消息需要先隐去、再呈现。 */
+  [data-dock-chat] .app #chat-body{view-transition-name:messages}
+  [data-dock-chat] .app #room-details{view-transition-name:person}
+  [data-dock-chat] .app #show-activity{view-transition-name:activity}
+  [data-dock-chat] .app #show-artifacts{view-transition-name:works}
+  [data-dock-chat] .app #composer{view-transition-name:entry}
+  [data-dock-chat] .app #message-input{view-transition-name:draft}
+  [data-dock-chat] #open-cards{view-transition-name:cards}
+  [data-dock-chat] #attach-image{view-transition-name:image}
+  [data-dock-chat] .composer-bottom .emoji-trigger{view-transition-name:emoji}
+  [data-dock-chat] #send{view-transition-name:send}
+  [data-turn-card]{view-transition-name:origin-card;outline:none!important;box-shadow:none!important}
+  [data-turn-card] [data-shared-title]{view-transition-name:card-label;width:fit-content}
+  :root[data-paired]::view-transition-group(origin-card){overflow:clip;border-radius:18px;background:#eef6f7;box-shadow:0 0 0 1px #cbdfe2}
+  ::view-transition-group(card-label){z-index:2}
+  :root[data-paired]::view-transition-old(card-label){animation:label-switch var(--turn) steps(1) both}
+  :root[data-paired]::view-transition-new(card-label){animation:label-return var(--turn) steps(1) both}
+  @keyframes label-return{0%{opacity:0}50%,100%{opacity:1}}
+  @keyframes label-switch{0%{opacity:1}50%,100%{opacity:0}}
+  ::view-transition-old(card-label),::view-transition-new(card-label){object-fit:contain;object-position:left center}
+  @media(min-width:961px){[data-dock-chat]::view-transition-old(rail){opacity:0}}
+  :root[data-turn=page]::view-transition-old(conversation){opacity:0}
+  :root:not([data-reflow])::view-transition-old(messages){animation:none;opacity:0}
+  :root:not([data-reflow])::view-transition-new(messages){animation:none}
+  ::view-transition-group(messages),::view-transition-group(draft){overflow:clip}
+  ::view-transition-old(entry),::view-transition-new(entry){object-fit:fill}
+  ::view-transition-old(messages),::view-transition-new(messages){object-position:left bottom}
+  /* 让换行处的文字分区接替，前后两份文字在同一像素上不会同时可见。 */
+  :root[data-reflow]::view-transition-old(messages){
+    mask:linear-gradient(black 33.33%,transparent 50%) top / 100% 300% no-repeat;
+    animation:reflow var(--turn) linear both,follow-card var(--turn) var(--travel) both
+  }
+  :root[data-reflow]::view-transition-new(messages){
+    mask:linear-gradient(transparent 50%,black 66.67%) top / 100% 300% no-repeat;
+    animation:reflow var(--turn) linear both,meet-card var(--turn) var(--travel) both
+  }
+  :root[data-turn=resize]::view-transition-old(sheet){
+    mask:linear-gradient(black 33.33%,transparent 50%) top / 100% 300% no-repeat;
+    animation:reflow var(--turn) linear both
+  }
+  :root[data-turn=resize]::view-transition-new(sheet){
+    mask:linear-gradient(transparent 50%,black 66.67%) top / 100% 300% no-repeat;
+    animation:reflow var(--turn) linear both
+  }
+  @keyframes reflow{0%,18%{mask-position:0 0}73%,100%{mask-position:0 100%}}
+  @keyframes follow-card{to{object-position:left calc(100% + var(--message-shift))}}
+  @keyframes meet-card{from{object-position:left calc(100% - var(--message-shift))}}
+  [data-dock-chat]::view-transition-old(conversation),[data-dock-chat]::view-transition-new(conversation){object-fit:fill}
+}
+@media(max-width:760px){
+  ::view-transition-group(conversation),::view-transition-group(sheet){border-radius:0;box-shadow:none}
+  ::view-transition-group(sheet){border-left:1px solid #d8e6eb}
+}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
+:root .message-artifacts .current-page.artifact-card{padding:14px 16px;min-height:0;background:#ebf4f5;border-color:#c8dedf;box-shadow:none}
+:root .message-artifacts .current-page .artifact-card-copy{display:grid;align-items:center;grid-template-columns:auto 1fr auto;gap:10px}
+:root .current-page :is(.artifact-excerpt,.artifact-kind i){display:none}
+:root .current-page .artifact-kind{font-size:0;gap:0}
+:root .current-page .artifact-kind .icon{width:18px;height:18px}
+:root .message-artifacts .current-page .artifact-read{margin:0;font-size:12px}
+:root .current-page .artifact-card-copy strong{font-size:16px;letter-spacing:.01em}
+:root .app.artifact-open #panel-content:focus-visible{outline-offset:-4px}
+/* 侧窗到平板之间仍可边读边聊。为聊天稿件让出横向空间，保留标题中的返回路径。 */
+@media(min-width:761px) and (max-width:960px){
+ :root body{padding:12px}
+ :root .app{--left-span:275px;--handle:49px}
+ :root .app.panel-open:is(.shelf,.artifact-open) .app-rail{display:none}
+ :root .app.panel-open:is(.shelf,.artifact-open) #inspector{flex-basis:53%;border-radius:20px}
+ :root .app.artifact-open #inspector .panel-heading{padding:8px;gap:0}
+ :root .app.artifact-open #panel-content{padding:0 19px 38px}
+ :root .app.artifact-open:not(.artifact-expanded) .artifact-content{font-size:16px}
+ :root .app.shelf #panel-content{padding:0 14px}
+ .shelf-symbol{display:none}
+ :root .app.shelf .shelf-row.artifact-card{padding:18px 3px;gap:9px}
+ :root .app.panel-open:is(.shelf,.artifact-open) .composer{grid-template-columns:minmax(0,1fr)}
+ :root .app.panel-open:is(.shelf,.artifact-open) .composer-bottom{grid-column:1/-1}
+ :root .app.panel-open:is(.shelf,.artifact-open) .composer .send{margin-inline-start:auto}
+ :root .app.panel-open:is(.shelf,.artifact-open) #message-input{grid-column:1/-1}
+ :root .app.panel-open:is(.shelf,.artifact-open) .message-content{max-width:calc(100% - 40px)}
+ :root .app.panel-open:is(.shelf,.artifact-open) .chat-body{padding-inline:12px}
+ :root .app.panel-open:is(.shelf,.artifact-open) #chat-header{padding-inline:12px}
+ :root .app.panel-open:is(.shelf,.artifact-open) .message-bubble:not(:has(.chat-card)){padding:10px 12px;font-size:15px}
+ :root .app.panel-open:is(.shelf,.artifact-open) .message{gap:8px}
+ :root .app.panel-open:is(.shelf,.artifact-open) .message .avatar{width:32px;height:32px;flex-basis:32px}
+ :root .message-artifacts .current-page.artifact-card{padding:12px}
+ :root .current-page .artifact-card-copy strong{font-size:15px}
+ :root .composer-wrap{padding-inline:12px}
+}
+@media(min-width:761px) and (max-width:1150px){
+ :root .app.panel-open:is(.shelf,.artifact-open) .message-content:has(>.message-artifacts){min-width:0;width:100%}
+ :root .app.panel-open:is(.shelf,.artifact-open) .artifact-card-copy strong{overflow-wrap:anywhere}
+}
+@media(max-width:760px){
+ :root body:has(.app.shelf){padding:0}
+ :root .app.panel-open:is(.shelf,.artifact-open){padding-top:0}
+ :root .app.panel-open:is(.shelf,.artifact-open) .reader-controls button{font-size:12px}
+}
+::view-transition{pointer-events:none}
+::view-transition-group(*),::view-transition-image-pair(*),::view-transition-old(*),::view-transition-new(*){pointer-events:none}
+@media(min-width:761px) and (max-width:960px){:root .app{height:calc(100dvh - 24px)}}
+/* 原版深色气泡中的白色文字在浅色发言里难以阅读。 */
+:root .message-bubble .quote.artifact-quote{display:flex;align-items:flex-start;flex-direction:column;gap:2px;background:#f0f6f7;color:#405f67;border:0;border-left:3px solid #80b1b4;border-radius:3px 9px 9px 3px;padding:9px 12px;line-height:1.6;font-size:13px}
+:root .user-message .message-bubble .quote.artifact-quote{background:rgb(255 255 255 / 55%)}
+:root .message-bubble .quote.artifact-quote strong{color:#23555d;font-weight:600;font-size:12px}
+:root .message-bubble .quote.artifact-quote:hover{background:white}

@@ -1,0 +1,80 @@
+/* 工具在页面边缘浮现，不挤占正文或网页高度，也不在透明时挡住网页链接。 */
+:root .app.artifact-open #inspector .panel-heading,
+:root .app.artifact-open #artifact-reading-actions{
+  position:absolute;inset:12px 14px auto;min-height:0;padding:0;z-index:5;
+  background:none;box-shadow:none;border:none;pointer-events:none;opacity:0;
+  transform:translateY(-5px);transition:opacity .18s,transform .22s var(--curve)
+}
+:root .app.artifact-open #artifact-reading-actions{
+  inset:auto 15px max(12px,env(safe-area-inset-bottom)) auto;transform:translateY(5px);max-width:calc(100% - 30px)
+}
+:root .app.artifact-open:not(.marking) #inspector:is(.tools-up,:has(.panel-heading :focus-visible),:has(.reader-controls:hover)) .panel-heading,
+:root .app.artifact-open:not(.marking) #inspector:is(.tools-down,:has(#artifact-reading-actions :focus-visible),:has(#artifact-reading-actions>div:hover)) #artifact-reading-actions,
+:root .app.artifact-open.picking-quote #artifact-reading-actions{opacity:1;transform:none}
+:root .app.artifact-open:not(.marking) #inspector:is(.tools-up,:has(.panel-heading :focus-visible),:has(.reader-controls:hover)) .reader-controls,
+:root .app.artifact-open:not(.marking) #inspector:is(.tools-down,:has(#artifact-reading-actions :focus-visible),:has(#artifact-reading-actions>div:hover)) #artifact-reading-actions>div,
+:root .app.artifact-open.picking-quote #artifact-reading-actions>div{pointer-events:auto}
+:root .app.artifact-open #inspector .panel-heading>.icon-button,
+.web-preview .reader-progress{display:none}
+:root .app.artifact-open #inspector #panel-title{opacity:0;pointer-events:none}
+:root .app.artifact-open #inspector .panel-title-group{min-width:0}
+#story-heading.editable-block:empty::before{content:'添加标题';color:#85979d}
+#artifact-quote-text .editable-block:empty{min-height:1em}
+:root .app.artifact-open .reader-controls,#mark-dock,#edit-status,#artifact-reading-actions>div,#reading-selection:not(:empty){
+  display:flex;align-items:center;gap:2px;padding:4px;background:#fcffffed;border-radius:24px;
+  color:#294c55;border:1px solid #dfeaeac9;box-shadow:0 3px 8px #244b5710,0 10px 30px #16354712;
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)
+}
+:root .app.artifact-open .reader-controls :is(button,a),#edit-history header button,#mark-dock button{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;border:0;border-radius:24px;
+  min-width:35px;min-height:35px;padding:0 7px;background:none;color:#36555e;cursor:pointer;font-size:13px
+}
+.folio-icon{width:20px;height:20px;fill:currentColor;flex:none}
+:root .app.artifact-open .reader-controls :is(button,a):hover,#edit-history header button:hover,#mark-dock button:hover{background:#e5f0f1;color:#075958}
+:root .app.artifact-open #mark-web{color:#206b6c;padding:0 11px;font-weight:600;background:#deeeec}
+:root .app.artifact-open #mark-web:hover{background:#c5e4df}
+:root .app.artifact-open .reader-progress{bottom:-8px;opacity:.65}
+:root .app.artifact-open #panel-content{padding-top:44px;padding-bottom:90px}
+:root .app.artifact-open.web-preview #panel-content{padding:0;overflow:hidden;scrollbar-gutter:auto}
+:root .app.artifact-open #artifact-preview-pane{height:100%;position:relative;overflow:hidden;margin:0;padding:0}
+:root .app.artifact-open #artifact-preview-pane iframe{display:block;width:100%;height:100%;min-height:0;border:0;border-radius:0;background:white}
+:root .app.artifact-open #reading-selection:not(:empty){padding:9px 13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root #artifact-quote-text .editable-block{cursor:text;border-radius:4px}
+:root #artifact-quote-text .editable-block:focus-visible{outline:2px solid #67aca7;outline-offset:4px}
+:root #artifact-quote-text .block-editor{
+  display:block;color:#1c414c;box-sizing:border-box;width:calc(100% + 20px);margin-inline:-10px;
+  padding:0 10px;background:#eff7f7;resize:none;overflow:hidden;letter-spacing:inherit;
+  border:0;outline:0;box-shadow:-2px 0 #64a7aa;border-radius:2px 7px 7px 2px;caret-color:#148486
+}
+#edit-status,#mark-dock{
+  position:absolute;bottom:21px;left:50%;transform:translateX(-50%);max-width:96%;
+  width:max-content;z-index:6;font-size:13px;gap:6px;min-height:37px
+}
+#edit-status{padding:7px 14px;flex-wrap:wrap;justify-content:center}
+#edit-status button,#edit-history section button,#edit-history summary{padding:4px 7px;color:#186e70;border-radius:9px;cursor:pointer;font-size:13px}
+#edit-status button:hover,#edit-history section button:hover{background:#dceceb}
+.draft-copy{width:100%;height:170px}
+#edit-history{position:absolute;inset:0 0 0 auto;width:min(370px,100%);overflow:auto;background:#fcfefe;box-shadow:-10px 0 36px #102d3817;z-index:9;padding:0 24px 28px}
+#edit-history header{display:flex;align-items:center;justify-content:space-between;font-weight:650;font-size:19px;padding:18px 0;position:sticky;top:0;background:#fcfefe}
+#edit-history section{padding:18px 0;border-top:1px solid #e1ebee;color:#506d73;font-size:14px;line-height:1.65}
+#edit-history time{display:block;font-size:12px;color:#687e87}
+#edit-history p{margin:8px 0;color:#223d47}
+#edit-history details div{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7f8;padding:10px;margin:8px 0}
+#edit-history del{color:#a34736;background:#f9e5db}
+#edit-history ins{color:#17635c;background:#cff0e4;text-decoration:none}
+#web-ink,#web-ink canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#web-ink button{position:absolute;transform:translate(-50%,-50%);border:2px solid white;background:#df462b;color:white;font:600 13px/1 system-ui;border-radius:50%;height:28px;min-width:28px;padding:0 5px;box-shadow:0 2px 6px #2d130a30;cursor:pointer}
+#web-ink button:hover{background:#a93016}
+#mark-dock span{padding-inline:5px;white-space:nowrap}
+#mark-dock button:last-child{padding:0 14px;background:#216f70;color:white}
+#mark-dock button:disabled{opacity:.46;cursor:default}
+#artifact-quote-draft .mark-thumb{width:58px;height:40px;flex:none;overflow:hidden;border-radius:7px;padding:0}
+.mark-thumb img{width:100%;height:100%;object-fit:cover}
+@media(max-width:760px){
+  :root .app.artifact-open .reader-controls .artifact-expand{display:none}
+  :root .app.artifact-open #inspector .panel-heading{inset:9px 8px auto}
+  #mark-dock{gap:0}
+}
+@media(prefers-reduced-motion:reduce){
+  :root .app.artifact-open #inspector .panel-heading,:root .app.artifact-open #artifact-reading-actions{transition:none}
+}

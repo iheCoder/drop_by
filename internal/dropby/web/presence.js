@@ -95,16 +95,17 @@ function renderMemberPresence() {
       people.forEach((button, index) => {
         const id = button.dataset.id, action = shown.get(id);
         button.hidden = index >= visible;
-        button.title = presenceDescription(id, action);
-        button.setAttribute('aria-label','查看 ' + button.title);
+        button.dataset.status = action?.label || '';
+        button.dataset.caption = presenceDescription(id, action);
+        button.setAttribute('aria-label','查看 ' + button.dataset.caption);
         paintPortrait(button, button.hidden ? null : action);
-        if (button.hidden && action) hiddenActions.push(button.title);
+        if (button.hidden && action) hiddenActions.push(button.dataset.caption);
       });
       more.hidden = visible === people.length;
       more.firstElementChild.textContent = '+' + (people.length - visible);
       more.lastElementChild.hidden = !hiddenActions.length;
-      more.title = [...hiddenActions, '查看全部群成员'].join('。');
-      more.setAttribute('aria-label', `另有 ${people.length - visible} 位成员。${more.title}`);
+      more.dataset.caption = [...hiddenActions, '查看全部群成员'].join('。');
+      more.setAttribute('aria-label', `另有 ${people.length - visible} 位成员。${more.dataset.caption}`);
     }
     $('room-details').title = '查看聊天详情';
     $('room-details').setAttribute('aria-label','查看 ' + conversation.name + ' 的聊天详情');
@@ -120,6 +121,7 @@ function renderMemberPresence() {
       row.setAttribute('aria-label', presenceDescription(id, shown.get(id)));
     }
   }
+  updatePortraitTip();
   const pop = $('person-popover');
   if (pop.matches(':popover-open')) {
     const action = shown.get(personID);
@@ -131,3 +133,47 @@ function receivePresence(snapshot) {
   presenceSnapshot = snapshot;
   renderMemberPresence();
 }
+
+// 鼠标命中区保持不动，只改变头像的视觉位置，避免光标扫过时反复丢失焦点。
+const roster=$('header-members'),tip=$('portrait-tip');
+let hovered=null;
+function updatePortraitTip(){
+  const el=hovered;
+  if(!el?.isConnected||el.hidden){tip.hidden=true;return}
+  const box=el.getBoundingClientRect();
+  if(!box.width){tip.hidden=true;return}
+  tip.replaceChildren();
+  if(el.classList.contains('roster-more')){
+    const hidden=[...roster.querySelectorAll('button[hidden][data-status]')].filter(row=>row.dataset.status);
+    for(const row of hidden)tip.insertAdjacentHTML('beforeend','<div>'+avatar(member(row.dataset.id),true)+escapeHTML(row.dataset.caption)+'</div>');
+    if(!hidden.length)tip.textContent='查看全部群成员';
+  }else tip.textContent=(el.dataset.caption||'').replace('，',' · ');
+  tip.hidden=false;
+  tip.style.left=Math.max(6,Math.min(innerWidth-tip.offsetWidth-6,box.x+(box.width-tip.offsetWidth)/2))+'px';
+  tip.style.top=(box.bottom+13)+'px';
+}
+function dock(el){
+  hovered=el;
+  const all=[...roster.querySelectorAll('button:not([hidden])')];
+  all.forEach((button,i)=>{
+    const distance=i-all.indexOf(el);
+    button.classList.toggle('peaked',el===button);
+    button.classList.toggle('near',!!el&&Math.abs(distance)===1);
+    button.style.setProperty('--nudge',el&&distance?Math.sign(distance)*(Math.abs(distance)===1?8:10)+'px':'0px');
+  });
+  updatePortraitTip();
+}
+// 鼠标跨越两个头像之间的空隙时，焦点只按固定的原始圆心移动。
+roster.addEventListener('pointermove',e=>{
+  if(e.pointerType!=='mouse')return;
+  const x=e.clientX-roster.getBoundingClientRect().left;
+  const visible=[...roster.querySelectorAll('button:not([hidden])')];
+  if(!visible.length)return;
+  const step=parseFloat(getComputedStyle(roster).columnGap)+visible[0].offsetWidth;
+  const chosen=visible[Math.min(visible.length-1,Math.max(0,Math.round((x-visible[0].offsetWidth/2)/step)))];
+  if(hovered!==chosen)dock(chosen);
+});
+roster.addEventListener('pointerleave',()=>dock(null));
+roster.addEventListener('focusin',e=>{if(e.target.matches(':focus-visible'))dock(e.target.closest('button'))});
+roster.addEventListener('focusout',()=>dock(null));
+roster.addEventListener('click',()=>dock(null));

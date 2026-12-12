@@ -34,8 +34,7 @@
 .app.artifact-open .panel-content { width:100%; min-width:0; padding:18px clamp(18px,3.2vw,46px) 36px; scrollbar-gutter:stable; overscroll-behavior:contain; }
 .artifact-open .panel-content > .artifact-cover { display:block; width:100%; height:clamp(112px,20dvh,220px); border-radius:12px; object-fit:cover; margin:0 0 15px; }
 .artifact-open .artifact-meta { margin:0 0 4px; }
-.artifact-open .artifact-toolbar { flex-wrap:wrap; padding-bottom:14px; margin-bottom:18px; border-bottom:1px solid var(--artifact-line); }
-.artifact-open .artifact-content,.artifact-open .artifact-source { max-width:72ch; margin-inline:auto; }
+.artifact-open .artifact-content { max-width:72ch; margin-inline:auto; }
 .artifact-open .artifact-content { font-size:clamp(15px,1.15vw,17px); }
 .artifact-open .artifact-content .markdown { line-height:1.9; }
 .artifact-open .artifact-content :is(h1,h2,h3) { font-family:var(--artifact-serif); color:var(--artifact-ink); }
@@ -78,8 +77,6 @@
   #artifact-reading-actions { flex-wrap:wrap; }
   #reading-selection:not(:empty) { flex-basis:100%; }
   #artifact-reading-actions button { min-height:44px; }
-  .artifact-open .artifact-toolbar { gap:4px; }
-  .artifact-toolbar .artifact-tabs button { min-width:0; padding-inline:8px; }
   .artifact-open .artifact-download span { display:none; }
 }
 @media (max-height:450px) {
