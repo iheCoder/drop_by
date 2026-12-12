@@ -49,6 +49,8 @@ func TestHostedToolSearchRecordsMemberVote(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
+		// 完整的函数声明随目录增长会超过模拟端默认的 32 KiB。
+		conn.SetReadLimit(-1)
 		var req discoveryRequest
 		if err := wsjson.Read(r.Context(), conn, &req); err != nil {
 			t.Error(err)
@@ -168,7 +170,7 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 				}
 			}
 			slices.Sort(deferred)
-			if !search || len(direct) != 14 || !slices.Contains(direct, "send_private") || !slices.Contains(direct, personalFocusTool) || !slices.Contains(direct, "group_chat") ||
+			if !search || len(direct) != 16 || !slices.Contains(direct, "search_capabilities") || !slices.Contains(direct, "load_skill") || !slices.Contains(direct, "send_private") || !slices.Contains(direct, personalFocusTool) || !slices.Contains(direct, "group_chat") ||
 				!slices.Equal(deferred, []string{"apply_instruction", "ask_question", "cancel_work", "chat_card", "save_artifact", "schedule_exploration", "schedule_followup", "set_wakeup_rhythm"}) {
 				t.Error("首个群聊请求的直接工具与目录不符", direct, deferred)
 			}

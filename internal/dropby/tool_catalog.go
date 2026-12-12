@@ -6,6 +6,7 @@ import (
 	"drop_by/internal/dropby/tools/artifact"
 	"drop_by/internal/dropby/tools/browser"
 	"drop_by/internal/dropby/tools/chat"
+	"drop_by/internal/dropby/tools/discovery"
 	"drop_by/internal/dropby/tools/member"
 	"drop_by/internal/dropby/tools/memory"
 	"drop_by/internal/dropby/tools/records"
@@ -144,7 +145,10 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 			}
 		}
 	}
-	return append(list, memberTool{chat.Read(), withArgs((*toolUse).readConversation), "", reread})
+	return append(list,
+		memberTool{chat.Read(), withArgs((*toolUse).readConversation), "", reread},
+		memberTool{discovery.Search(), withArgs((*toolUse).searchCapabilities), "正在查找工具与技能", reread},
+		memberTool{discovery.Load(), withArgs((*toolUse).loadSkill), "正在阅读技能", reread})
 }
 
 func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition {
