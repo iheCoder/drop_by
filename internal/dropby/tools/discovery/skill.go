@@ -30,6 +30,13 @@ func Inspect(dir string) (Skill, error) {
 		return Skill{}, err
 	}
 	defer root.Close()
+	info, err := root.Stat("SKILL.md")
+	if err != nil {
+		return Skill{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Skill{}, errors.New("SKILL.md 需要是普通文件")
+	}
 	file, err := root.Open("SKILL.md")
 	if err != nil {
 		return Skill{}, err

@@ -15,8 +15,8 @@ import (
 // 外部目录保留登记时的名字，防止文件改名后 /旧名 悄悄指向另一项能力。
 type skillEntry struct {
 	discovery.Skill
-	enabled, managed bool
-	issue            string
+	enabled, managed, installable bool
+	issue                         string
 }
 
 func (e skillEntry) available() bool { return e.enabled && e.issue == "" }
@@ -75,8 +75,28 @@ func (s *Store) skillIndex() (skillIndex, error) {
 	if err != nil {
 		return idx, err
 	}
+	idx.scan(base, false, enabled)
+	return idx, nil
+}
+
+// 技能库是用户指定的可安装来源。已登记（含已停用）的名字不允许由库覆盖。
+// 查找和安装前都重新扫描，成员不能传入任意主机路径。
+func (t *Toolbox) discoverSkills() (skillIndex, error) {
+	idx, err := t.Store.skillIndex()
+	if err != nil || t.Config.Capabilities.SkillLibrary == "" {
+		return idx, err
+	}
+	base, err := discovery.Directory(t.Config.Capabilities.SkillLibrary)
+	if err != nil {
+		return idx, err
+	}
+	idx.scan(base, true, nil)
+	return idx, nil
+}
+
+func (idx *skillIndex) scan(base string, library bool, enabled map[string]bool) {
 	dirs, err := os.ReadDir(base)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && (library || !errors.Is(err, os.ErrNotExist)) {
 		idx.issues = append(idx.issues, err.Error())
 	}
 	for _, dir := range dirs {
@@ -89,14 +109,16 @@ func (s *Store) skillIndex() (skillIndex, error) {
 			continue
 		}
 		if existing, ok := idx.entries[skill.Name]; ok {
+			if library && !existing.installable {
+				continue
+			}
 			existing.issue = fmt.Sprintf("技能 %s 重名，另一个目录为 %s", skill.Name, skill.Root)
 			idx.entries[skill.Name] = existing
 			continue
 		}
 		on, set := enabled[skill.Name]
-		idx.entries[skill.Name] = skillEntry{Skill: skill, enabled: !set || on}
+		idx.entries[skill.Name] = skillEntry{Skill: skill, enabled: !library && (!set || on), installable: library}
 	}
-	return idx, nil
 }
 
 func (s *Store) importSkill(path string) error {

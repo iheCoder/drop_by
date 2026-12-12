@@ -145,10 +145,14 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 			}
 		}
 	}
-	return append(list,
+	list = append(list,
 		memberTool{chat.Read(), withArgs((*toolUse).readConversation), "", reread},
 		memberTool{discovery.Search(), withArgs((*toolUse).searchCapabilities), "正在查找工具与技能", reread},
 		memberTool{discovery.Load(), withArgs((*toolUse).loadSkill), "正在阅读技能", reread})
+	if t.Config.Capabilities.SkillLibrary != "" {
+		list = append(list, memberTool{discovery.Install(), withArgs((*toolUse).installSkill), "正在安装技能", idempotent})
+	}
+	return list
 }
 
 func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition {

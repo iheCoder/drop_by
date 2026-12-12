@@ -27,7 +27,7 @@ func slashNames(text string) []string {
 		code := false
 		for word := range strings.FieldsSeq(line) {
 			if !code && strings.HasPrefix(word, "/") {
-				name := strings.TrimRight(word[1:], "，。！？；：、,!?;")
+				name := word[1:]
 				if name != "" && !strings.ContainsAny(name, "/\\`") {
 					names = append(names, name)
 				}
@@ -59,7 +59,11 @@ func (s *Store) requestedSkills(body string) []requestedSkill {
 	var selected []requestedSkill
 	for _, name := range names {
 		entry, exists := idx.entries[name]
-		if !exists && strings.HasSuffix(name, ".") {
+		// 先匹配完整名称（名字本身可能有标点），再识别中文连续书写。
+		if !exists {
+			if i := strings.IndexAny(name, "，。！？；：、,!?;"); i >= 0 {
+				name = name[:i]
+			}
 			name = strings.TrimSuffix(name, ".")
 			entry, exists = idx.entries[name]
 		}

@@ -36,7 +36,13 @@ func (cfg Config) windowPolicy() windowPolicy {
 	return cfg.Window
 }
 
+type capabilityConfig struct {
+	SkillLibrary string `yaml:"skill_library"`
+	Suggestions  *int   `yaml:"suggestions"`
+}
+
 type Config struct {
+	Capabilities           capabilityConfig
 	Browser                browser.Config
 	Window                 windowPolicy
 	Models                 modelConfig
@@ -58,7 +64,8 @@ type Config struct {
 }
 
 type configFile struct {
-	Browser struct {
+	Capabilities capabilityConfig `yaml:"capabilities"`
+	Browser      struct {
 		Enabled       bool    `yaml:"enabled"`
 		Profile       *string `yaml:"profile"`
 		TokenFile     *string `yaml:"token_file"`
@@ -143,6 +150,7 @@ func readConfigFile(file io.Reader) (configFile, error) {
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c := Config{
+		Capabilities:          raw.Capabilities,
 		Window:                raw.Window,
 		Models:                modelConfig{Providers: raw.Models.Providers, Scenes: make(map[modelScene]modelSettings), pools: make(map[modelScene][]modelCandidate)},
 		GroupReplyWaitPercent: 80,
@@ -152,6 +160,9 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
+	}
+	if n := c.Capabilities.Suggestions; n != nil && *n < 0 {
+		return c, errors.New("capabilities.suggestions 不能为负数")
 	}
 	// 服务启用与实际连接是两件事。未启用时不需要 Node、浏览器、扩展或配对值。
 	if raw.Browser.Enabled {

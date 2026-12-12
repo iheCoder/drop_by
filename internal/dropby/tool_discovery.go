@@ -2,6 +2,7 @@ package dropby
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 // 搜索结果不包含磁盘路径、技能正文或内部得分。排序只决定先展示什么，
 // 选不选、要不要补查另一种能力仍由当前行动的成员决定。
 type capabilityCard struct {
+	Installable  bool     `json:"installable,omitempty"`
 	ID           string   `json:"id"`
 	Kind         string   `json:"kind"`
 	Name         string   `json:"name"`
@@ -37,17 +39,19 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 		}
 	}
 	if a.Kind != "tool" {
-		idx, err := u.box.Store.skillIndex()
+		idx, err := u.box.discoverSkills()
 		if err != nil {
 			return nil, err
 		}
 		for _, name := range idx.names() {
 			e := idx.entries[name]
-			if !e.available() {
+			if e.issue != "" || (!e.available() && !e.installable) {
 				continue
 			}
-			available[name], available["skill:"+name] = true, true
-			cards = append(cards, capabilityCard{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Aliases: e.Aliases, Dependencies: e.Dependencies})
+			if e.available() {
+				available[name], available["skill:"+name] = true, true
+			}
+			cards = append(cards, capabilityCard{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Aliases: e.Aliases, Dependencies: e.Dependencies, Installable: e.installable})
 		}
 	}
 
@@ -126,4 +130,35 @@ func (u *toolUse) loadSkill(a discovery.LoadArgs) (any, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+// 不在排序时自动安装。成员选定技能后，登记与成功回执一起落库。
+// 旧回执重放不会重新打开用户随后停用或移除的技能。
+func (u *toolUse) installSkill(a discovery.InstallArgs) (any, error) {
+	idx, err := u.box.discoverSkills()
+	if err != nil {
+		return nil, err
+	}
+	e, ok := idx.entries[a.Name]
+	if !ok || e.issue != "" || !e.installable {
+		return nil, fmt.Errorf("%q 不在当前可安装的技能中", a.Name)
+	}
+	receipt := map[string]any{"installed": a.Name}
+	err = u.box.Store.Guard(u.room.ID, u.room.Revision, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(u.ctx, `INSERT INTO skill_settings(name,directory,enabled) VALUES(?,?,1) ON CONFLICT DO NOTHING`, e.Name, e.Root)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("技能 %q 已登记或已停用，请重新查找", e.Name)
+		}
+		_, err = tx.ExecContext(u.ctx, `UPDATE tool_runs SET result=?, status='succeeded' WHERE id=?`, asJSON(receipt), u.run.ID)
+		return err
+	})
+	u.receiptSaved = err == nil
+	return receipt, err
 }

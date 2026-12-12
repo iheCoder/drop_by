@@ -5,9 +5,9 @@ function capabilityRow(item, expanded) {
   const skill = item.kind === 'skill';
   const people = item.members?.map(id => member(id)?.name || id);
   const unavailable = item.issue || !item.enabled || people?.length === 0;
-  const status = item.issue ? '有异常' : !item.enabled ? (skill ? '已停用' : '不可用') :
+  const status = item.issue ? '有异常' : item.installable ? '可安装' : !item.enabled ? (skill ? '已停用' : '不可用') :
     people?.length === 0 ? '暂不可用' : skill ? '已启用' : people ? `${people.length} 位朋友` : '';
-  const actions = skill ? `<div class="capability-actions">
+  const actions = item.installable ? (item.issue ? '' : `<div class="capability-actions"><button type="button" class="secondary" data-change="install" data-source="${escapeHTML(item.source)}">安装</button></div>`) : skill ? `<div class="capability-actions">
     ${item.managed ? '<button type="button" class="quiet" data-change="remove">移除登记</button>' : ''}
     <button type="button" class="secondary" data-change="${item.enabled ? 'disable' : 'enable'}">${item.enabled ? '停用' : '启用'}</button></div>` : '';
   return `<details class="capability-row" data-id="${escapeHTML(item.id)}" data-name="${escapeHTML(item.name)}" ${expanded ? 'open' : ''}>
@@ -31,7 +31,7 @@ function openCapabilities() {
     <form id="skill-import" hidden>
       <label class="field"><span>本机技能目录或 SKILL.md 文件的路径</span>
         <input name="path" autocomplete="off" spellcheck="false" required></label>
-      <div class="capability-actions"><span class="empty-note">移除登记会保留原文件。</span><button type="submit" class="primary">导入</button></div>
+      <div class="capability-actions"><span class="empty-note">成员能读取此目录及子目录中的文件。移除登记会保留原文件。</span><button type="submit" class="primary">导入</button></div>
     </form>
     <label class="picker-search">${icon('search')}<input type="search" placeholder="搜索名称、用途或依赖" aria-label="搜索工具与技能" autocomplete="off"></label>
     ${room ? `<label class="capability-scope"><input type="checkbox">查看「${escapeHTML(room.name)}」中的可用情况</label>` : ''}
@@ -137,6 +137,9 @@ function openCapabilities() {
     const button = event.target.closest('[data-change]');
     if (!button) return;
     const {name, id} = button.closest('details').dataset;
+    if (button.dataset.change === 'install') {
+      return save(() => post('/api/skills', {path:button.dataset.source}), `已安装「${name}」。`, id);
+    }
     const remove = button.dataset.change === 'remove', enabled = button.dataset.change === 'enable';
     const options = remove ? {method:'DELETE'} : {method:'PATCH', body:JSON.stringify({enabled})};
     const result = remove ? '已移除登记，原文件保留。' : enabled ? '已启用。' : '已停用。';

@@ -33,6 +33,16 @@ func Search() model.ToolDefinition {
 	})
 }
 
+type InstallArgs struct {
+	Name string `json:"name"`
+}
+
+func Install() model.ToolDefinition {
+	return tools.Define("install_skill", "按名称安装用户提供的技能库里标记为 installable 的技能，供所有成员使用。安装后可用 load_skill 阅读。", map[string]any{
+		"name": tools.Text("技能库中的名称"),
+	}, "name")
+}
+
 type LoadArgs struct {
 	Name   string `json:"name"`
 	File   string `json:"file"`

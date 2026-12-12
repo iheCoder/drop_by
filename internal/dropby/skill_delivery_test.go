@@ -227,15 +227,15 @@ func TestRequestedSkillOverCapacity(t *testing.T) {
 // 已停用时显式说明状态，避免成员误认为看过技能。
 func TestRequestedSkillsOnlyFromExplicitText(t *testing.T) {
 	s, _, _ := fixture(t)
-	for _, name := range []string{"draft", "draft-review", "写作", "off", "example"} {
+	for _, name := range []string{"draft", "draft-review", "写作", "off", "example", "draft!"} {
 		writeSkill(t, filepath.Join(filepath.Dir(s.path), "skills", name), "---\nname: "+name+"\ndescription: 测试\n---\n内容 "+name)
 	}
 	if err := s.changeSkill("off", new(bool)); err != nil {
 		t.Fatal(err)
 	}
-	body := "请用 /draft-review /写作， /draft-review /off /missing\nhttps://test.local/example /example/path \x60foo /example bar\x60\n~~~md\n/example\n~~~\n@小禾 /draft"
+	body := "请用 /draft-review /写作，接着写 /draft-review /off /missing /draft!\nhttps://test.local/example /example/path \x60foo /example bar\x60\n~~~md\n/example\n~~~\n@小禾 /draft"
 	got := s.requestedSkills(body)
-	if len(got) != 4 || got[0].Name != "draft-review" || got[1].Name != "写作" || got[2].Issue == "" || got[2].Content != "" || got[3].Name != "draft" {
+	if len(got) != 5 || got[0].Name != "draft-review" || got[1].Name != "写作" || got[2].Issue == "" || got[2].Content != "" || got[3].Name != "draft!" || got[4].Name != "draft" {
 		t.Fatal(got)
 	}
 }
