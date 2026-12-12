@@ -47,13 +47,21 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     // 先点历史消息，再定位页面里已有的引用。等旧响应真正处理完再断言落点，
     // 防止只验证了中途滚动、没有发现最后被旧消息带走。
-    let release;
-    const gate = new Promise(resolve => { release = resolve; });
-    window.fetch = async (path, options) => {
-      const response = await originalFetch(path, options);
-      if (path.includes('around=item1')) await gate;
-      return response;
-    };
+    // 只挂起第一个匹配的请求，后一次即使也在打开同一群，仍能先完成。
+    function delayNext(part) {
+      let release, waiting = true;
+      const gate = new Promise(resolve => { release = resolve; });
+      window.fetch = async (path, options) => {
+        const response = originalFetch(path, options);
+        if (waiting && path.includes(part)) {
+          waiting = false;
+          await gate;
+        }
+        return response;
+      };
+      return release;
+    }
+    const release = delayNext('around=item1');
     const before = roomData;
     const refresh = loadConversation(room, true);
     const old = openSearchHit({type:'message', room, id:'item1'});
@@ -62,6 +70,28 @@ window.addEventListener('DOMContentLoaded', async () => {
     await Promise.all([old, refresh]);
     check(roomData !== before, '原地跳转不应丢掉同一会话的实时更新');
     check($('message-item60')?.classList.contains('highlight') && !$('message-item1'), '慢请求覆盖了后来选中的引用消息');
+
+    // 两次导航可能来自不同入口。按引用等待原文时，新打开的朋友资料不能被关掉。
+    const releaseQuote = delayNext('around=item1');
+    const quote = jumpToMessage('item1');
+    const friend = state.members[0].id;
+    await openSearchHit({type:'friend', id:friend});
+    releaseQuote();
+    await quote;
+    const keptProfile = panelView === 'profile:' + friend;
+
+    // 后来从侧栏选中相同目标群，也不能接着打开先前搜索的作品。
+    const releaseRoom = delayNext('/api/conversations/' + other + '?');
+    const work = openSearchHit({type:'product', room:other, id:'work', version:1});
+    await openRoom(other);
+    let requestedWork = false;
+    window.fetch = (path, options) => {
+      if (path.includes('/api/artifacts/work')) requestedWork = true;
+      return originalFetch(path, options);
+    };
+    releaseRoom();
+    await work;
+    check(keptProfile && !requestedWork, '旧请求覆盖朋友资料=' + !keptProfile + '，误开作品=' + requestedWork);
     window.fetch = originalFetch;
 
     // 首屏 60 条。新消息插到前面后，仍须能接上本轮的第 61 条。

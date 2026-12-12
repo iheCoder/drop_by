@@ -96,6 +96,15 @@ async function openMemoryNote(id,note) {
       const message=s.kind==='message',type=message?(chat?.name||'聊天'):(s.kind==='work'?'个人行动':'工具记录');
       return `<section class="recollection-source"><small>${escapeHTML(type)} · ${escapeHTML(authorName(s.author_id))} · ${escapeHTML(memoryDay(s.created_at))}</small><blockquote>${escapeHTML(s.body || (message?'这条消息没有文字正文。':'没有文字记录。'))}</blockquote>${message?`<button class="quiet" data-room="${escapeHTML(s.conversation_id)}" data-source="${escapeHTML(s.id)}">在聊天中查看 ${icon('chevron-right')}</button>`:''}</section>`;
     }).join('')}`;
-    host.onclick=async e=>{const b=e.target.closest('[data-source]');if(!b)return;try{closePanel();if(selected!==b.dataset.room)await openRoom(b.dataset.room);await jumpToMessage(b.dataset.source);}catch(err){toast(err.message);}};
+    host.onclick = async e => {
+      const b = e.target.closest('[data-source]');
+      if (!b) return;
+      try {
+        closePanel();
+        // 这次切群若已被新跳转取代，不能再去新会话中查找旧消息。
+        if (selected !== b.dataset.room && !await openRoom(b.dataset.room)) return;
+        await jumpToMessage(b.dataset.source);
+      } catch (err) { toast(err.message); }
+    };
   } catch(e){host.textContent=e.message;}
 }

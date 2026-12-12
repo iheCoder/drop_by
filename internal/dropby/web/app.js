@@ -276,18 +276,23 @@ function selectRoom(id) {
 
 // 打开聊天、作品所在的群和历史消息都先读目标会话。请求还在等待或失败时，
 // 画面、草稿、本地记录和发送地址必须一起留在原群。只有最后一次跳转能切换它们。
-async function openRoom(id, {around = '', closeDetails = false, current = () => true} = {}) {
-  const navigation = ++roomNavigation, sequence = loadSequence;
+async function openRoom(id, {around = '', closeDetails = false} = {}) {
+  // 读者可能改去看作品或朋友，聊天窗口仍是同一个。这些操作也要取消旧跳转，
+  // 但无需让该窗口内的正常翻页失效，所以分别检查会话与阅读请求。
+  const navigation = ++roomNavigation, request = ++readingRequest, sequence = loadSequence;
+  const current = () => navigation === roomNavigation && request === readingRequest;
   const query = new URLSearchParams({activity:'paged'});
   if (around) query.set('around', around);
   const data = await api(`/api/conversations/${id}?${query}`);
-  if (navigation !== roomNavigation || !current()) return null;
+  if (!current()) return null;
 
   // 等待期间若发生了实时更新，按即将显示的新窗口再同步一次。
   if (sequence !== loadSequence) scheduleRefresh();
   if (selected === id && panelView && (around || closeDetails)) closePanel();
   selectRoom(id);
-  return displayConversation(data, ++loadSequence, true, around);
+  const target = await displayConversation(data, ++loadSequence, true, around);
+  if (!current()) return null;
+  return around ? target : true;
 }
 
 async function loadConversation(id, preserve, signal) {
@@ -464,10 +469,10 @@ async function jumpToMessage(id) {
   // 引用也可能来自当前历史片段之后。已有行直接定位，未加载的行按 ID 读取上下文。
   // 加载中的作品也不能盖住这次跳转。页面内定位不会经过 openRoom，
   // 因此在这里让先前的会话请求失效，不必重新请求已有的消息。
-  readingRequest++;
   let target = $(`message-${id}`);
   if (target) {
     roomNavigation++;
+    readingRequest++;
     if (panelView.startsWith('artifact:')) closePanel();
     if (target.matches('details')) target.open = true;
     target.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
@@ -904,12 +909,12 @@ for (const tab of sidebarTabs) tab.addEventListener('keydown', event => {
 $('mobile-nav').onclick = () => { if (panelView) closePanel(); const open = $('sidebar').classList.toggle('open'); $('mobile-nav').setAttribute('aria-expanded',String(open)); };
 $('latest-messages').onclick = async () => {
   // 已经加载了最新一页时，直接滚到底部同样代表一次新的定位。
-  readingRequest++;
   if (hasLater) {
     try { await openRoom(selected); } catch (error) { toast(error.message); }
     return;
   }
   roomNavigation++;
+  readingRequest++;
   $('chat-body').scrollTop = $('chat-body').scrollHeight;
   updateLatestButton();
 };

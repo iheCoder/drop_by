@@ -158,27 +158,26 @@ function locateArtifactMatch(targets) {
 }
 
 async function openSearchHit(hit, trigger = $('chat-search')) {
-  // 消息和阅读器各有自己的异步加载。每次正式打开都使上次搜索的
-  // 两类请求失效，防止慢消息盖住朋友资料，或迟到的旧版本盖住新消息。
-  const request = ++readingRequest;
-  const current = () => request === readingRequest;
   const targets = hit.targets || [];
   CSS.highlights?.delete('search-match');
   if (hit.type === 'friend') {
+    readingRequest++;
     fullProfile(hit.id, {top:0, domains:[], introOpen:targets.some(t => t.field === 'profile')});
     locateSearchTargets(targets, t => t.field === 'profile' ? $('friend-introduction') : pane.querySelector('.friend-name h3'));
     return;
   }
   if (hit.type === 'chat') {
-    return openRoom(hit.room || hit.id, {closeDetails:true, current});
+    return openRoom(hit.room || hit.id, {closeDetails:true});
   }
   if (hit.version) {
     // 搜索的版本和阅读器的聊天范围必须一致。同一聊天中打开作品时保留聊天滚动位置。
-    if (selected !== hit.room || roomData?.conversation.id !== hit.room) await openRoom(hit.room, {current});
-    if (!current() || selected !== hit.room || roomData?.conversation.id !== hit.room) return;
+    // 必须是本次切换成功。用户随后从侧栏进了同一个群时，不能继续打开旧作品。
+    if (selected !== hit.room || roomData?.conversation.id !== hit.room) {
+      if (!await openRoom(hit.room)) return;
+    }
     return openArtifact(hit.id, hit.version, trigger, {searchTargets:targets});
   }
-  const node = await openRoom(hit.room, {around:hit.id, current});
+  const node = await openRoom(hit.room, {around:hit.id});
   if (!node) return;
   if (targets.length) locateMessageMatch(node, hit, targets);
   if (!targets.length || !CSS.highlights) {
