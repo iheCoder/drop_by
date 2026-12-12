@@ -382,7 +382,7 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 	if err != nil {
 		return err
 	}
-	return e.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
+	return e.Store.guardWorkChanges(c.ID, c.Revision, func(tx *sql.Tx) error {
 		if err := e.Store.applyResponsibilities(tx, c, w, control.ResponsibilityChanges); err != nil {
 			return err
 		}

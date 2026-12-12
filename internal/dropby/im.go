@@ -109,7 +109,7 @@ func (s *Store) UpdateGroup(c Conversation, edit GroupEdit) (Conversation, error
 	if len(edit.MemberIDs) == 0 || len(edit.MemberIDs) > 12 {
 		return c, fmt.Errorf("群里需要 1 到 12 位 AI 朋友")
 	}
-	err := s.Guard(c.ID, edit.Revision, func(tx *sql.Tx) error {
+	err := s.guardWorkChanges(c.ID, edit.Revision, func(tx *sql.Tx) error {
 		seen := map[string]bool{}
 		for _, id := range edit.MemberIDs {
 			var n int

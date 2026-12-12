@@ -184,10 +184,24 @@ func TestBrowserStopScope(t *testing.T) {
 	cfg, _ := browserHost(t)
 	for _, spec := range []struct{ kind, which, command string }{
 		{"explore", "personal", "暂停讨论"}, {"research", "other", "暂停讨论"}, {"research", "same", "暂停讨论"},
+		{"research", "same", "stop_ids"}, {"revisit", "same", "research=pause"}, {"research", "same", "移出群聊"},
 		{"research", "same", "停止研究"}, {"explore", "personal", "停止研究"}, {"research", "other", "停止研究"}, {"revisit", "same", "暂停讨论"}, {"revisit", "same", "停止研究"},
 	} {
 		t.Run(spec.which+"-"+spec.kind+"-"+spec.command, func(t *testing.T) {
 			s, c, m := fixture(t)
+			var peer Member
+			// 另一位成员可按真人指示停止研究。更改群成员时也要保留一个仍在群里的成员。
+			if spec.command == "stop_ids" || spec.command == "research=pause" || spec.command == "移出群聊" {
+				peer = Member{ID: "peer", Name: "同伴", CreatedAt: now()}
+				if err := s.AddMember(peer); err != nil {
+					t.Fatal(err)
+				}
+				room, err := s.CreateConversation("控制测试", "group", []string{m.ID, peer.ID}, time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c = room
+			}
 			who := c
 			switch spec.which {
 			case "personal":
@@ -260,8 +274,31 @@ func TestBrowserStopScope(t *testing.T) {
 				t.Fatal("点击未开始", status, workstatus, why)
 			}
 			time.Sleep(150 * time.Millisecond)
-			if err := e.Submit(userMessage(c, spec.command)); err != nil {
-				t.Fatal(err)
+			switch spec.command {
+			case "移出群聊":
+				if _, err := s.UpdateGroup(c, GroupEdit{Revision: c.Revision, Name: c.Name, MemberIDs: []string{peer.ID}}); err != nil {
+					t.Fatal(err)
+				}
+			case "stop_ids", "research=pause":
+				// 自然语言本身不触发快捷停止。必须等指令事务真正停下该工作。
+				msg := userMessage(c, "先停下这项工作吧。")
+				if err := e.Submit(msg); err != nil {
+					t.Fatal(err)
+				}
+				args := map[string]any{"source_id": msg.ID}
+				if spec.command == "stop_ids" {
+					args["stop_ids"] = []string{w.ID}
+				} else {
+					args["research"] = "pause"
+				}
+				receipt, err := e.Tools.Execute(ctx, c, peer, latestChatWork(t, s, c.ID), toolCall("apply_instruction", args))
+				if err != nil || !strings.Contains(receipt, "applied") {
+					t.Fatal(err, receipt)
+				}
+			default:
+				if err := e.Submit(userMessage(c, spec.command)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			time.AfterFunc(300*time.Millisecond, enable)
 			e.wg.Wait()
@@ -269,7 +306,7 @@ func TestBrowserStopScope(t *testing.T) {
 			if err := s.db.QueryRow(`SELECT t.status,coalesce(json_extract(t.result,'$.browser.execution'),json_extract(t.result,'$.execution'),''),w.status,w.result FROM tool_runs t JOIN work w ON w.id=t.work_id WHERE t.work_id=? AND json_extract(t.arguments,'$.action')='click'`, w.ID).Scan(&action, &execution, &workstatus, &why); err != nil {
 				t.Fatal(err)
 			}
-			stopped := spec.which == "same" && spec.command == "停止研究"
+			stopped := spec.which == "same" && spec.command != "暂停讨论"
 			<-hold
 			time.Sleep(200 * time.Millisecond)
 			if stopped {

@@ -252,6 +252,9 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 	}
 	// 停止是实际工作状态；同批后面的旧操作也不能越过停止。
 	if w.ID != "" {
+		var done func()
+		ctx, done = t.Store.watchTool(ctx, w.ID)
+		defer done()
 		var status string
 		err := t.Store.db.QueryRow(`SELECT status FROM work WHERE id=?`, w.ID).Scan(&status)
 		if err != nil && err != sql.ErrNoRows {
