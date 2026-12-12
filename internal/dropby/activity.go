@@ -118,6 +118,7 @@ func (s *Store) workSummary(w Work) (ActivitySummary, error) {
 }
 
 var actionTitles = map[string]string{
+	"browser":          "使用浏览器",
 	reactionTool:       "回应表情",
 	"organize_context": "整理思路", "delegate_work": "安排朋友协作", "close_responsibility": "结束临时分工", "cancel_work": "取消后续安排",
 	"search": "搜索网页", "read_page": "阅读网页", "save_artifact": "保存成果", "remember": "整理记忆",
@@ -184,6 +185,17 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		d.Detail = "这次操作未完成，可查看技术详情。"
 	}
 	switch run.Name {
+	case "browser":
+		step := browserActivity(run)
+		d.Title = step.Label
+		d.Detail = strings.TrimSpace(step.Target + "\n" + step.Page)
+		if step.Outcome != "" {
+			if run.Status == "cancelled" {
+				d.Status += " · " + step.Outcome
+			} else {
+				d.Status = step.Outcome
+			}
+		}
 	case "delegate_work", "schedule_exploration", "schedule_followup":
 		d.Detail = activityExcerpt(args.Instruction)
 		if run.Name == "delegate_work" {

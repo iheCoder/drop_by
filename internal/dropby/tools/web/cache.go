@@ -1,42 +1,51 @@
-package dropby
+package web
 
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"sync"
 	"time"
 )
 
-const webCacheTTL = 5 * time.Minute
+const defaultLifetime = 5 * time.Minute
 
 // 只缓存公开网页工具的成功结果。每个成员仍经过 Execute 留下自己的行动记录；
 // 这里复用的是服务返回的材料，不是成员的分析，也不缓存本地状态或写操作。
-type webCacheEntry struct {
+type cacheEntry struct {
 	done      chan struct{}
 	completed time.Time
 	result    map[string]any
 	err       error
 }
-type webResultCache struct {
+type Cache struct {
+	MaxAge  time.Duration // 省略时按五分钟复用，命中不续期。
 	mu      sync.Mutex
-	entries map[[32]byte]*webCacheEntry
+	entries map[[32]byte]*cacheEntry
 }
 
-func (t *Toolbox) cachedWeb(ctx context.Context, room, path string, body any, fetch func() (map[string]any, error), refresh ...bool) (any, error) {
+func (cache *Cache) Fetch(ctx context.Context, room, url, keyID string, request Request, fetch func() (map[string]any, error)) (any, error) {
 	// JSON 对象键顺序不影响身份；字符串、URL 查询参数原样保留。凭据只参与哈希，
 	// 防止换服务或换账户后复用旧结果，缓存不跨聊天共享。
-	key := sha256.Sum256([]byte(asJSON([]any{room, t.Config.SearchURL, t.Config.SearchKey, path, body})))
-	cache := &t.webCache
+	identity, err := json.Marshal([]any{room, url, keyID, request.Path, request.Body})
+	if err != nil {
+		return nil, err
+	}
+	key := sha256.Sum256(identity)
+	lifetime := cache.MaxAge
+	if lifetime == 0 {
+		lifetime = defaultLifetime
+	}
 	cache.mu.Lock()
 	if cache.entries == nil {
-		cache.entries = make(map[[32]byte]*webCacheEntry)
+		cache.entries = make(map[[32]byte]*cacheEntry)
 	}
 	for k, entry := range cache.entries {
-		if !entry.completed.IsZero() && time.Since(entry.completed) >= webCacheTTL {
+		if !entry.completed.IsZero() && time.Since(entry.completed) >= lifetime {
 			delete(cache.entries, k)
 		}
 	}
-	if entry := cache.entries[key]; entry != nil && !(len(refresh) > 0 && refresh[0]) {
+	if entry := cache.entries[key]; entry != nil && !request.Refresh {
 		cache.mu.Unlock()
 		// 等待者取消只结束自己的等待，不取消发起者的请求。发起者失败时所有等待者
 		// 都收到该次错误，错误不会留下缓存，之后的新调用可以重新尝试。
@@ -44,10 +53,10 @@ func (t *Toolbox) cachedWeb(ctx context.Context, room, path string, body any, fe
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-entry.done:
-			return cachedWebResult(entry, true)
+			return resultForCall(entry, true)
 		}
 	}
-	entry := &webCacheEntry{done: make(chan struct{})}
+	entry := &cacheEntry{done: make(chan struct{})}
 	cache.entries[key] = entry
 	cache.mu.Unlock()
 
@@ -60,10 +69,10 @@ func (t *Toolbox) cachedWeb(ctx context.Context, room, path string, body any, fe
 	}
 	close(entry.done)
 	cache.mu.Unlock()
-	return cachedWebResult(entry, false)
+	return resultForCall(entry, false)
 }
 
-func cachedWebResult(entry *webCacheEntry, reused bool) (any, error) {
+func resultForCall(entry *cacheEntry, reused bool) (any, error) {
 	if entry.err != nil {
 		return nil, entry.err
 	}

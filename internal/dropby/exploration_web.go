@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"unicode/utf8"
 )
 
 // 开场只处理工作窗口里的普通工具回执，以及和整理同时执行的工具回执。
@@ -41,7 +42,7 @@ func (s *Store) referencePreviousWebResults(ctx context.Context, w Work, history
 
 func (s *Store) previousWebReference(ctx context.Context, w Work, name, body string) string {
 	switch name {
-	case "read_page", "search", "read_tool_result":
+	case "read_page", "search", "browser", "read_tool_result":
 	default:
 		return body
 	}
@@ -52,18 +53,21 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 
 	// 从原调用取标题、链接和查询词。只有本人的其他自由活动里真正落库的结果
 	// 才能收起；若上次回读了整份网页，也找回同一个原件，保留专门读出的一小段。
-	var sourceID, title, url, query string
-	err := s.db.QueryRowContext(ctx, `SELECT src.id, coalesce(json_extract(src.result,'$.title'),''),
+	var sourceID, sourceStatus, title, url, query string
+	var browserArgs []byte
+	err := s.db.QueryRowContext(ctx, `SELECT src.id, src.status, coalesce(json_extract(src.result,'$.title'),''),
 		coalesce(json_extract(src.arguments,'$.url'),json_extract(src.result,'$.url'),''),
-		coalesce(json_extract(src.arguments,'$.query'),'')
+		coalesce(json_extract(src.arguments,'$.query'),''),
+		CASE WHEN src.name='browser' THEN src.arguments END
 		FROM tool_runs r JOIN work w ON w.id=r.work_id
 		JOIN tool_runs src ON src.id=CASE WHEN r.name='read_tool_result' THEN json_extract(r.result,'$.tool_run_id') ELSE r.id END
 		WHERE r.id=? AND r.name=? AND r.member_id=? AND w.kind='explore' AND w.conversation_id IS NULL AND w.id<>?
-		AND r.status='succeeded' AND src.status='succeeded'
-		AND (src.id=r.id OR json_extract(r.result,'$.content')=src.result)
-		AND ((src.name='read_page' AND length(json_extract(src.result,'$.content'))>0)
+		AND r.status='succeeded'
+		AND ((src.status='succeeded' AND (src.id=r.id OR json_extract(r.result,'$.content')=src.result))
+			OR (src.name='browser' AND r.name='read_tool_result' AND json_extract(r.result,'$.browser_image_id')=src.id))
+		AND (src.name='browser' OR (src.name='read_page' AND length(json_extract(src.result,'$.content'))>0)
 			OR (src.name='search' AND json_array_length(src.result,'$.results')>0))`,
-		receipt.ID, name, w.MemberID, w.ID).Scan(&sourceID, &title, &url, &query)
+		receipt.ID, name, w.MemberID, w.ID).Scan(&sourceID, &sourceStatus, &title, &url, &query, &browserArgs)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			slog.WarnContext(ctx, "无法核对旧网页的回读线索，沿用原回执", "work", w.ID, "tool_run_id", receipt.ID, "error", err)
@@ -74,6 +78,57 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 	ref["read_with"] = "read_tool_result"
 	if sourceID != receipt.ID {
 		ref["source_tool_run_id"] = sourceID
+	}
+	if browserArgs != nil {
+		// 截图回读交付的是去掉图片字节的正文和一份整图，不能与库中原图直接
+		// 比较。用回读的字符坐标辨认摘读，摘读保留原文，只撤下自动附带的整图。
+		result := string(receipt.Result)
+		if sourceID != receipt.ID {
+			var page struct {
+				Content       string
+				NextOffset    int     `json:"next_offset"`
+				HasMore       bool    `json:"has_more"`
+				ArgumentsPath *string `json:"arguments_path"`
+				ImageID       string  `json:"browser_image_id"`
+			}
+			if json.Unmarshal(receipt.Result, &page) != nil || page.ArgumentsPath != nil {
+				return body
+			}
+			// 截图完成与工作取消可能同时发生。回读成功不代表原操作成功，
+			// 保留原始失败说明和执行证据，和局部摘读一样只去掉附图。
+			if sourceStatus != "succeeded" || page.HasMore || page.NextOffset != utf8.RuneCountInString(page.Content) {
+				if page.ImageID != sourceID {
+					return body
+				}
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(receipt.Result, &fields) != nil {
+					return body
+				}
+				delete(fields, "browser_image_id")
+				receipt.Result = json.RawMessage(asJSON(fields))
+				return asJSON(receipt)
+			}
+			result = page.Content
+		}
+		// 和最近行动使用相同的页面、目标与反馈。引用不带快照、查找列表或
+		// browser_image_id，组装下一次模型请求时也就不会重新装入原图。
+		step := browserActivity(ToolRun{Status: receipt.Status, Arguments: browserArgs, Result: result})
+		ref["action"] = step.Label
+		if step.Target != "" {
+			ref["target"] = step.Target
+		}
+		if step.Outcome != "" {
+			ref["outcome"] = step.Outcome
+		}
+		if step.URL != "" {
+			url = step.URL
+		}
+		if step.Page != "" && step.Page != step.URL {
+			title = step.Page
+		}
+		if step.Destination != "" {
+			ref["destination"] = step.Destination
+		}
 	}
 	if title != "" {
 		ref["title"] = title

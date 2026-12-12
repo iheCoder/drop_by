@@ -8,6 +8,15 @@ search:
   base_url: https://api.deepseek.com/v1/tools
   # api_key: "在本机 config.yaml 中填写"
 
+# 使用已配对的本地 Chrome。启用后默认工具清单的成员可自主使用登录态。
+# 在仓库根目录执行 npm --prefix internal/dropby/tools/browser ci --ignore-scripts，并按 README 说明配对。
+browser:
+  enabled: false
+  # profile: Default
+  # token_file: data/browser-experiment.token  # 默认随 server.data_dir
+  # worker: internal/dropby/tools/browser/main.mjs
+  # shutdown_grace: 3s  # 仅用于中断后回收进程
+
 budget:
   weekly_usd: 20
   # 自主探索共用「当前生效」的周额度，不是另写一笔金额。省略时分别为 0.4、8h、0.25。

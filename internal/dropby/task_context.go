@@ -6,13 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"drop_by/internal/dropby/tools/work"
 )
 
 // 工作只存原件的地址。作品在安排时选定版本，过一天再打开仍是当时那份表。
-type workSourceRef struct {
-	ID      string `json:"id"`
-	Version int    `json:"version,omitempty"`
-}
+type workSourceRef = work.Source
 
 type workMaterial struct {
 	workSourceRef
@@ -48,7 +47,7 @@ func (s *Store) workMaterial(ctx context.Context, member string, ref workSourceR
 		if !errors.Is(err, sql.ErrNoRows) {
 			return item, err
 		}
-		var run ToolRun
+		run := ToolRun{ID: ref.ID}
 		err = s.db.QueryRowContext(ctx, `SELECT name,member_id,conversation_id,status,result FROM tool_runs WHERE id=? AND
 			((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`,
 			ref.ID, member, member).Scan(&run.Name, &run.MemberID, &run.ConversationID, &run.Status, &run.Result)
@@ -57,7 +56,7 @@ func (s *Store) workMaterial(ctx context.Context, member string, ref workSourceR
 				return item, sql.ErrNoRows
 			}
 			item.Kind, item.Room, item.Author, item.Status = "tool", run.ConversationID, run.MemberID, run.Status
-			item.Title, item.Preview, item.ReadWith = run.Name, clip(sharedToolResult(run.Result), recallPreviewChars), "read_tool_result"
+			item.Title, item.Preview, item.ReadWith = run.Name, clip(sharedToolResult(run.contextResult()), recallPreviewChars), "read_tool_result"
 			return item, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {

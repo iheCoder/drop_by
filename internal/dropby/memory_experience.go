@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"drop_by/internal/dropby/tools/memory"
 )
 
 // 每次保存笔记时，正文、本版出处和可回读的修订快照在同一个事务中写入。
@@ -87,15 +89,17 @@ func (s *Store) memorySource(member, id string, includeBody bool) (MemoryEvidenc
 	err := s.db.QueryRow(`SELECT conversation_id,author_id,created_at,CASE WHEN ? THEN body ELSE '' END FROM messages WHERE id=?`, includeBody, id).
 		Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.Body)
 	if errors.Is(err, sql.ErrNoRows) {
-		var name, status string
+		run := ToolRun{ID: id}
 		err = s.db.QueryRow(`SELECT conversation_id,member_id,created_at,reread_at,name,status,CASE WHEN ? THEN result ELSE '' END FROM tool_runs WHERE id=?`, includeBody, id).
-			Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.RereadAt, &name, &status, &e.Body)
+			Scan(&e.ConversationID, &run.MemberID, &e.CreatedAt, &e.RereadAt, &run.Name, &run.Status, &run.Result)
 		// 失败的行动和旧笔记也可以成为反思的来源，照实返回工具名称与状态。
 		if err == nil {
-			if !toolResultVisibleTo(ToolRun{Name: name, MemberID: e.AuthorID}, member) {
+			if !toolResultVisibleTo(run, member) {
 				return MemoryEvidence{}, fmt.Errorf("这不是本人的记忆记录：%s", id)
 			}
-			e.Kind = "tool:" + name + ":" + status
+			// 展开截图出处时保留网页信息和原图 ID，避免把整张图片的编码复制到记忆正文。
+			e.AuthorID, e.Body = run.MemberID, run.contextResult()
+			e.Kind = "tool:" + run.Name + ":" + run.Status
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -158,15 +162,7 @@ func (s *Store) readMemory(member, id string, revision *int, includeBodies bool)
 		"historical": current != m.Revision}, nil
 }
 
-type memoryWrite struct {
-	ID              string    `json:"id"`
-	Revision        *int      `json:"revision"`
-	Scope           string    `json:"scope"`
-	Body            string    `json:"body"`
-	SubjectIDs      *[]string `json:"subject_ids"`
-	SourceIDs       []string  `json:"source_ids"`
-	NextExploration *bool     `json:"next_exploration"`
-}
+type memoryWrite = memory.Write
 
 func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work, args memoryWrite) (any, error) {
 	var previous Memory

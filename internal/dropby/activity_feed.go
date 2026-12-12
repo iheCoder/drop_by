@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"drop_by/internal/dropby/tools/browser"
 	"drop_by/internal/observe"
 )
 
@@ -27,7 +28,7 @@ func activityScopeMember(c Conversation) string {
 	return ""
 }
 
-const listedActivityTools = `'search','read_page','save_artifact','send_message','send_private','ask_question','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
+const listedActivityTools = `'browser','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
 
 type activityKey struct {
 	At         string
@@ -74,6 +75,7 @@ type activityDetail struct {
 	Source         *activityMessage        `json:"source,omitempty"`
 	Messages       []activityMessage       `json:"messages,omitempty"`
 	Tools          []ToolRun               `json:"tools,omitempty"`
+	Browser        []browser.Step          `json:"browser,omitempty"`
 	Errors         []observe.ActivityEvent `json:"errors,omitempty"`
 	Work           *Work                   `json:"work,omitempty"`
 	ReplyReference bool                    `json:"reply_reference,omitempty"`
@@ -216,13 +218,18 @@ ORDER BY rowid`
 	if !detail {
 		query = `
 SELECT id,work_id,conversation_id,member_id,name,
- CASE WHEN json_valid(arguments) THEN json_object(
+ CASE WHEN name='browser' THEN arguments WHEN json_valid(arguments) THEN json_object(
   'id',json_extract(arguments,'$.id'),'query',json_extract(arguments,'$.query'),
   'url',json_extract(arguments,'$.url'),'title',json_extract(arguments,'$.title'),
   'instruction',json_extract(arguments,'$.instruction'),'text',json_extract(arguments,'$.text'),
   'conversation_id',json_extract(arguments,'$.conversation_id'),
   'options',json_extract(arguments,'$.options'),'member_id',json_extract(arguments,'$.member_id')) ELSE '{}' END,
- CASE WHEN json_valid(result) THEN json_object(
+ CASE WHEN name='browser' AND json_valid(result) THEN json_object(
+  'url',json_extract(result,'$.url'),'title',json_extract(result,'$.title'),'tab',json_extract(result,'$.tab'),
+  'activity',json_extract(result,'$.activity'),'execution',json_extract(result,'$.execution'),
+  'browser',json_object('activity',json_extract(result,'$.browser.activity'),'execution',json_extract(result,'$.browser.execution')),
+  'observation_error',json_extract(result,'$.observation_error'))
+ WHEN json_valid(result) THEN json_object(
   'id',json_extract(result,'$.id'),'message_id',json_extract(result,'$.message_id'),
   'artifact_id',json_extract(result,'$.artifact_id'),'title',json_extract(result,'$.title'),
   'work_id',coalesce(json_extract(result,'$.work_id'),json_extract(result,'$.work.id')),
@@ -431,7 +438,13 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 	var haveNote, freshSearch, freshPage bool
 	artifactIDs := map[string]bool{}
 	var failedSteps []string
+	var browsed bool
 	for _, tool := range tools {
+		if tool.Name == "browser" {
+			d.Browser = append(d.Browser, browserActivity(tool))
+			browsed = browsed || tool.Status == "succeeded"
+			continue
+		}
 		label := actionTitles[tool.Name]
 		if tool.Status == "failed" && label != "" && !slices.Contains(failedSteps, label) {
 			failedSteps = append(failedSteps, label)
@@ -556,6 +569,9 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		}
 		add(label, location, total(len(pages), "个网页"))
 	}
+	if len(d.Browser) > 0 {
+		d.Facts = append(d.Facts, browserFacts(d.Browser)...)
+	}
 	if len(saves) > 0 {
 		add("保存", saves[0], total(len(saves), "件"))
 	}
@@ -623,6 +639,12 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		d.Title = "阅读网页"
 	case len(queries) > 0:
 		d.Title = "搜索网页"
+	case browsed && replied:
+		d.Title = "浏览并回复"
+	case browsed && len(d.Messages) != 0:
+		d.Title = "浏览并发消息"
+	case browsed:
+		d.Title = "使用浏览器"
 	case replied:
 		d.Title = "回复消息"
 	case len(d.Messages) != 0:
@@ -666,6 +688,13 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 					d.Status = "进行中"
 				} else {
 					d.Status = "未完成"
+				}
+				if tool.Name == "browser" {
+					step := browserActivity(tool)
+					if step.Outcome != "" {
+						d.Status = step.Outcome
+					}
+					break
 				}
 				var args activityArgs
 				json.Unmarshal(tool.Arguments, &args)

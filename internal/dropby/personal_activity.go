@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"drop_by/internal/dropby/tools/member"
 )
 
 // PersonalActivity 只保存本人近期在意的事情，不建立另一套人格或群任务。
@@ -160,7 +162,7 @@ func (s *Store) personalConversation(member string) (Conversation, error) {
 	return c, nil
 }
 
-const personalFocusTool = "set_personal_focus"
+const personalFocusTool = member.FocusName
 
 // 空字符串是本人明确清空，缺少 body 的调用不能误删。关注和回执一起提交，
 // 中断后重放已完成的调用只取原回执，不会把后来改过的关注写回去。
@@ -224,7 +226,7 @@ func (e *Engine) personalContext(m Member, w Work) (map[string]any, error) {
 		return nil, err
 	}
 	// 个人活动同样不自动加载旧经历、工具索引和工作正文，按需使用已有读取工具。
-	return map[string]any{"time": now(), "local_time": time.Now().Format(time.RFC3339), "self": memberIdentity(m), "wakeup": rhythm.contextValue(time.Now()), "personal_focus": PersonalActivity{Body: a.Body, UpdatedAt: a.UpdatedAt}, "people": people, "conversations": destinations, "trigger": map[string]string{"id": w.ID, "kind": w.Kind}}, nil
+	return map[string]any{"time": now(), "local_time": time.Now().Format(time.RFC3339), "self": e.memberIdentity(m, Conversation{Kind: "personal"}), "wakeup": rhythm.contextValue(time.Now()), "personal_focus": PersonalActivity{Body: a.Body, UpdatedAt: a.UpdatedAt}, "people": people, "conversations": destinations, "trigger": map[string]string{"id": w.ID, "kind": w.Kind}}, nil
 }
 
 func (s *Store) personalToolRuns(member string) ([]ToolRun, error) {

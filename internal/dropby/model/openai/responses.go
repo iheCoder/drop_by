@@ -59,18 +59,18 @@ func (m *Client) Build(messages []model.ChatMessage, cacheEnd int, defs []model.
 		if i == cacheEnd {
 			shortEnd = len(input)
 		}
-		if msg.Role == "tool" {
-			input = append(input, map[string]any{"type": "function_call_output", "call_id": msg.ToolCallID, "output": msg.Content})
-			continue
-		}
 		var content any = msg.Content
-		if msg.Role == "user" && len(msg.Images) > 0 {
+		if (msg.Role == "user" || msg.Role == "tool") && len(msg.Images) > 0 {
 			parts := []map[string]any{{"type": "input_text", "text": msg.Content}}
 			for _, im := range msg.Images {
 				parts = append(parts, map[string]any{"type": "input_text", "text": im.Label},
 					map[string]any{"type": "input_image", "image_url": "data:" + im.MIME + ";base64," + base64.StdEncoding.EncodeToString(im.Data)})
 			}
 			content = parts
+		}
+		if msg.Role == "tool" {
+			input = append(input, map[string]any{"type": "function_call_output", "call_id": msg.ToolCallID, "output": content})
+			continue
 		}
 		input = append(input, map[string]any{"role": msg.Role, "content": content})
 	}

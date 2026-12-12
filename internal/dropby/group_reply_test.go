@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"drop_by/internal/dropby/tools/chat"
 )
 
 // 从正常群聊入口驱动三人。A 的失败只影响本人；B 真正发出的消息必须进入 C 的第一次请求。
@@ -78,7 +80,7 @@ func TestGroupReplyPredecessor(t *testing.T) {
 					}
 					return jsonReply(Outcome{}), nil
 				}
-				if !strings.Contains(asJSON(defs), groupChatGuidance) || !strings.Contains(ms[0].Content, "用你平时说话的口气聊天。") {
+				if !strings.Contains(asJSON(defs), chat.Guidance) || !strings.Contains(ms[0].Content, "用你平时说话的口气聊天。") {
 					t.Error("群聊首次请求缺少说明")
 				}
 				calls <- request{id, asJSON(ms)}
@@ -199,7 +201,7 @@ func TestGroupToolScope(t *testing.T) {
 			c.Kind = room
 			defs := e.Tools.Definitions(m, c, Work{Kind: kind})
 			want := room == "group" && (kind == "chat" || kind == "followup")
-			if strings.Contains(asJSON(defs), groupChatGuidance) != want {
+			if strings.Contains(asJSON(defs), chat.Guidance) != want {
 				t.Fatalf("工具场景 %s/%s", room, kind)
 			}
 		}

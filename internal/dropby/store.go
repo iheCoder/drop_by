@@ -20,6 +20,7 @@ import (
 type Store struct {
 	ids         shortid.Pool
 	inFlight    sync.Map   // 工具按工作、成员及调用号串行；资料问答按私聊串行，两者使用不同类型的键。
+	activeTools sync.Map   // *activeTool → struct{}，只在工具执行期间登记，同一工作可能有多位成员。
 	usageMu     sync.Mutex // 预留入账和登记处理者之间，扫描不能抢先接手。
 	activeUsage map[int64]bool
 	path        string
@@ -165,6 +166,14 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.recoverUsageAtStartup(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// 上一个服务在浏览器调用中退出，无法确认网站是否已经收到输入。恢复时交付
+	// 原调用的未确认回执，绝不把它当作还在运行或需要重发的操作。
+	if _, err = db.Exec(`UPDATE tool_runs SET status='unconfirmed',
+	    result='{"browser":{"execution":"unconfirmed"},"error":"浏览器操作因服务退出中断，结果未确认"}'
+	    WHERE name='browser' AND status='running' AND result=''`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -481,6 +490,12 @@ func insertMessage(tx *sql.Tx, m Message) error {
 // 普通新消息只追加待读内容与持久唤醒，不撤销正在形成的回复。
 // 明确停止仍在事务内提升控制修订，使旧执行无法越过用户控制。
 func (s *Store) AddUserMessage(m Message, interval time.Duration) error {
+	return s.addUserMessage(m, new(int64))
+}
+
+// 只把这次停止指令实际取得的修订号交给调度器。事务外另查当前版本可能把
+// 同时发生的人物或群设置变更也当成暂停讨论，导致旧工作跳过版本检查。
+func (s *Store) addUserMessage(m Message, stopRevision *int64) error {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
@@ -518,7 +533,7 @@ func (s *Store) AddUserMessage(m Message, interval time.Duration) error {
 		}
 	}
 	if discussion || research {
-		if _, e = tx.Exec(`UPDATE conversations SET revision=revision+1 WHERE id=?`, m.ConversationID); e != nil {
+		if e = tx.QueryRow(`UPDATE conversations SET revision=revision+1 WHERE id=? RETURNING revision`, m.ConversationID).Scan(stopRevision); e != nil {
 			return e
 		}
 		if discussion {
@@ -543,6 +558,51 @@ func (s *Store) AddUserMessage(m Message, interval time.Duration) error {
 		return e
 	}
 	return tx.Commit()
+}
+
+type activeTool struct {
+	workID string
+	cancel context.CancelFunc
+}
+
+// 先登记再查工作状态。停止事务若先完成，调用会读到终态；若后完成，
+// 事务能找到这次调用。执行结束即注销，复用同一个工作 ID 不会串到下一次调用。
+func (s *Store) watchTool(ctx context.Context, workID string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	active := &activeTool{workID, cancel}
+	s.activeTools.Store(active, struct{}{})
+	return ctx, func() {
+		s.activeTools.Delete(active)
+		cancel()
+	}
+}
+
+// 调整工作或群成员可能一次停止整个事项。以事务内最终的工作状态为准，
+// 不根据发出指令的人或所在群猜测有哪些调用该停。回滚不能中断正在进行的工具。
+func (s *Store) guardWorkChanges(room string, revision int64, fn func(*sql.Tx) error) error {
+	var stops []context.CancelFunc
+	err := s.Guard(room, revision, func(tx *sql.Tx) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		var err error
+		s.activeTools.Range(func(key, _ any) bool {
+			active := key.(*activeTool)
+			var stopped bool
+			err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM work WHERE id=? AND status='stopped')", active.workID).Scan(&stopped)
+			if stopped {
+				stops = append(stops, active.cancel)
+			}
+			return err == nil
+		})
+		return err
+	})
+	if err == nil {
+		for _, stop := range stops {
+			stop()
+		}
+	}
+	return err
 }
 
 func (s *Store) Guard(room string, revision int64, fn func(*sql.Tx) error) error {

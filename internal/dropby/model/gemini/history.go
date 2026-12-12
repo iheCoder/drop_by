@@ -28,11 +28,19 @@ func (m *Client) history(messages []model.ChatMessage) ([]any, []json.RawMessage
 	turns := make([]any, 0, len(messages))
 	// 用本地 ID 领取回执，按原生调用的顺序组装，包括多个同名、无 ID 的调用。
 	type pendingResponse struct {
-		call model.ToolCall
-		part json.RawMessage
+		call   model.ToolCall
+		part   json.RawMessage
+		images []model.InputImage
 	}
 	var batch []pendingResponse
 	var calls map[string]*pendingResponse
+	withImages := func(parts []json.RawMessage, images []model.InputImage) []json.RawMessage {
+		for _, im := range images {
+			part, _ := json.Marshal(map[string]any{"inlineData": map[string]any{"mimeType": im.MIME, "data": im.Data}})
+			parts = append(parts, textPart(im.Label), part)
+		}
+		return parts
+	}
 	flushResults := func() {
 		var parts []json.RawMessage
 		for i := range batch {
@@ -40,6 +48,11 @@ func (m *Client) history(messages []model.ChatMessage) ([]any, []json.RawMessage
 				parts = append(parts, batch[i].part)
 				batch[i].part = nil
 			}
+		}
+		// 同批函数回执先按原顺序配对，再追加各自带来源的图片。
+		for i := range batch {
+			parts = withImages(parts, batch[i].images)
+			batch[i].images = nil
 		}
 		if len(parts) > 0 {
 			turns = append(turns, content{Role: "user", Parts: parts})
@@ -85,21 +98,18 @@ func (m *Client) history(messages []model.ChatMessage) ([]any, []json.RawMessage
 					return nil, nil, err
 				}
 				pending.part = result
+				pending.images = msg.Images
 				delete(calls, msg.ToolCallID)
 				continue
 			}
 			flushResults()
-			appendText("user", "先前的工具结果（"+msg.ToolCallID+"）："+msg.Content)
+			msg.Content = "先前的工具结果（" + msg.ToolCallID + "）：" + msg.Content
+			fallthrough
 		case "user":
 			if len(msg.Images) == 0 {
 				appendText("user", msg.Content)
 			} else {
-				parts := []json.RawMessage{textPart(msg.Content)}
-				for _, im := range msg.Images {
-					part, _ := json.Marshal(map[string]any{"inlineData": map[string]any{"mimeType": im.MIME, "data": im.Data}})
-					parts = append(parts, textPart(im.Label), part)
-				}
-				turns = append(turns, content{Role: "user", Parts: parts})
+				turns = append(turns, content{Role: "user", Parts: withImages([]json.RawMessage{textPart(msg.Content)}, msg.Images)})
 			}
 			for _, text := range model.LegacyUserText(msg.ResponseItems) {
 				appendText("user", text)

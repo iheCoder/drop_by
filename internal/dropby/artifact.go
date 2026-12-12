@@ -1,7 +1,6 @@
 package dropby
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 )
 
 // 旧成果全部是 Markdown；增加一列即可保留旧版本、来源和原始正文。
@@ -61,35 +59,6 @@ func (s *Store) attachMessageArtifacts(messages []Message) error {
 		messages[positions[messageID]].Artifacts = append(messages[positions[messageID]].Artifacts, artifact)
 	}
 	return rows.Err()
-}
-
-type artifactEdit struct {
-	Old        string  `json:"old_text"`
-	New        *string `json:"new_text"`
-	Occurrence int     `json:"occurrence"`
-}
-
-// 所有替换先在内存里完成。任何一处定位失败都不写半份作品。
-func applyArtifactEdits(content string, edits []artifactEdit) (string, error) {
-	for i, e := range edits {
-		if e.Old == "" || e.New == nil {
-			return "", fmt.Errorf("第 %d 处需要 old_text 和 new_text", i+1)
-		}
-		n := strings.Count(content, e.Old)
-		if e.Occurrence == 0 && n == 1 {
-			e.Occurrence = 1
-		}
-		if e.Occurrence < 1 || e.Occurrence > n {
-			return "", fmt.Errorf("第 %d 处原文匹配 %d 次，请核对原件或指定 occurrence", i+1, n)
-		}
-		start := 0
-		for j := 1; j < e.Occurrence; j++ {
-			start += strings.Index(content[start:], e.Old) + len(e.Old)
-		}
-		start += strings.Index(content[start:], e.Old)
-		content = content[:start] + *e.New + content[start+len(e.Old):]
-	}
-	return content, nil
 }
 
 var errArtifactConflict = errors.New("作品已更新，原稿未覆盖，请核对最新内容")
@@ -181,68 +150,6 @@ func (a *API) editArtifact(w http.ResponseWriter, r *http.Request) {
 		a.engine.Hub.Publish(room)
 	}
 	respond(w, 200, next)
-}
-
-func (t *Toolbox) saveArtifact(ctx context.Context, c Conversation, m Member, w Work, a Artifact, edits ...artifactEdit) (any, error) {
-	newArtifact := a.ID == ""
-	if newArtifact {
-		a.ID = t.Store.ids.New("artifact")
-	}
-	a.ConversationID, a.MemberID, a.SourceID, a.CreatedAt = c.ID, m.ID, w.SourceID, now()
-	err := t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
-		if newArtifact {
-			a.Version = 1
-			if a.Format == "" {
-				a.Format = "markdown"
-			}
-			if len(edits) > 0 {
-				return fmt.Errorf("局部修改需要原作品 id")
-			}
-		} else {
-			// 旧调用省略依据时只接受初稿，不能把迟到的整稿当成基于最新内容的修改。
-			if a.Version == 0 {
-				a.Version = 1
-			}
-			old, err := artifactBase(tx, a.ID, c.ID, m.ID, a.Version)
-			if err != nil {
-				return err
-			}
-			if a.Format == "" {
-				a.Format = old.Format
-			}
-			if a.Title == "" {
-				a.Title = old.Title
-			}
-			if len(edits) > 0 {
-				if a.Content != "" {
-					return fmt.Errorf("请提供完整 content 或局部 edits 其中一种")
-				}
-				a.Content, err = applyArtifactEdits(old.Content, edits)
-				if err != nil {
-					return err
-				}
-			}
-			a.Version++
-		}
-		if strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Content) == "" {
-			return fmt.Errorf("成果需要有效标题和完整内容")
-		}
-		if a.Format != "markdown" && a.Format != "html" {
-			return fmt.Errorf("成果格式只支持 markdown 或 html")
-		}
-		return insertArtifact(tx, a)
-	})
-	if err != nil {
-		return nil, err
-	}
-	// 源码已经在工具参数和成果里保存。返回可验证的版本与入口即可，不把长 HTML
-	// 再复制一遍塞进模型上下文；需要核对时可调用 recall。
-	base := "/api/artifacts/" + a.ID
-	result := map[string]any{"artifact_id": a.ID, "title": a.Title, "version": a.Version, "format": a.Format, "url": base, "download_url": base + "/download?version=" + strconv.Itoa(a.Version)}
-	if a.Format == "html" {
-		result["preview_url"] = base + "/preview?version=" + strconv.Itoa(a.Version)
-	}
-	return result, err
 }
 
 func (a *API) artifactVersion(w http.ResponseWriter, r *http.Request) (Artifact, bool) {

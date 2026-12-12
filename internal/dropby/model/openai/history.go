@@ -51,7 +51,7 @@ func (m *Client) responsesHistory(history []model.ChatMessage, cacheEnd *int) []
 			continue
 		}
 		if name, ok := foreignCalls[msg.ToolCallID]; msg.Role == "tool" && ok {
-			msg = model.ChatMessage{Role: "user", Content: "先前的工具结果（" + name + "）：" + msg.Content, PendingDelivery: msg.PendingDelivery}
+			msg = model.ChatMessage{Role: "user", Images: msg.Images, Content: "先前的工具结果（" + name + "）：" + msg.Content, PendingDelivery: msg.PendingDelivery}
 		}
 		if result != nil {
 			if i == originalCacheEnd {

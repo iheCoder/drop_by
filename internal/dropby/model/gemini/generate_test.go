@@ -166,3 +166,31 @@ func TestMixedCallIDsSurviveCheckpointAndOutOfOrderReceipts(t *testing.T) {
 		t.Fatalf("原生请求或回执配对错误：%s", raw)
 	}
 }
+
+// 同一轮请求两次截图，回执倒序到达。按原生调用顺序回传两条结果，再按同样顺序附上图片和来源。
+func TestBrowserImagesStayWithNativeBatch(t *testing.T) {
+	client := &Client{}
+	calls := []model.ToolCall{{ID: "a"}, {ID: "b"}}
+	for i := range calls {
+		calls[i].Function.Name = "browser"
+	}
+	msg := model.ChatMessage{Role: "assistant", NativeSource: client.source(), ToolCalls: calls,
+		ResponseItems: []json.RawMessage{json.RawMessage(`{"role":"model","parts":[{"functionCall":{"name":"browser","id":"a"}},{"functionCall":{"name":"browser","id":"b"}}]}`)}}
+	result := func(id string) model.ChatMessage {
+		return model.ChatMessage{Role: "tool", ToolCallID: id, Content: "{}",
+			Images: []model.InputImage{{Label: "浏览器截图 " + id, MIME: "image/png", Data: []byte(id)}}}
+	}
+	raw, err := client.Build([]model.ChatMessage{msg, result("b"), result("a")}, -1, nil, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct{ Contents []content }
+	if err = json.Unmarshal(raw, &sent); err != nil || len(sent.Contents) != 2 || len(sent.Contents[1].Parts) != 6 {
+		t.Fatalf("缺少回执或视觉输入 %v %s", err, raw)
+	}
+	for i, want := range []string{`"id":"a"`, `"id":"b"`, "浏览器截图 a", `"data":"YQ=="`, "浏览器截图 b", `"data":"Yg=="`} {
+		if !strings.Contains(string(sent.Contents[1].Parts[i]), want) {
+			t.Fatalf("第 %d 项错位 %s", i, raw)
+		}
+	}
+}

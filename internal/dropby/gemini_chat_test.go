@@ -18,6 +18,7 @@ import (
 
 	"drop_by/internal/dropby/model/gemini"
 	"drop_by/internal/dropby/model/openai"
+	"drop_by/internal/dropby/tools"
 	"drop_by/internal/observe"
 )
 
@@ -395,7 +396,7 @@ func TestGeminiRecountsLongContextBeforeReplacingReadableHistory(t *testing.T) {
 				maxOutputTokens: 400, Options: map[string]any{"generationConfig": map[string]any{"maxOutputTokens": 400}}}
 			client := &HTTPModel{Config: cfg, Store: s, Client: server.Client()}
 			ctx := context.WithValue(t.Context(), modelSceneKey{}, sceneChat)
-			defs := []ToolDefinition{definition("recall", "查原话", map[string]any{"id": textField("消息 ID")})}
+			defs := []ToolDefinition{tools.Define("recall", "查原话", map[string]any{"id": tools.Text("消息 ID")})}
 			_, err := completeModel(ctx, client, &chain, defs, false)
 			usage, usageErr := s.Usage()
 			if !tc.supported && tc.counting != "local" {
@@ -471,7 +472,7 @@ func TestGeminiLocalEstimateKeepsSearchReceiptUntilItNeedsSegmenting(t *testing.
 					"tool_run_id": receiptID, "status": "succeeded", "result": map[string]string{"body": strings.Repeat(excerpt, tc.repeats)},
 				})},
 			}
-			defs := []ToolDefinition{definition("read_tool_result", "回读搜索结果", map[string]any{"id": textField("结果 ID")})}
+			defs := []ToolDefinition{tools.Define("read_tool_result", "回读搜索结果", map[string]any{"id": tools.Text("结果 ID")})}
 			_, err := completeModel(ctx, client, &chain, defs, false)
 			wantRequests := int32(1)
 			if tc.rejection != "" && tc.wantDeferred {

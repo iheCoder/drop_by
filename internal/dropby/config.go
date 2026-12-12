@@ -8,10 +8,12 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"drop_by/internal/dropby/tools/browser"
 	"gopkg.in/yaml.v3"
 )
 
@@ -35,6 +37,7 @@ func (cfg Config) windowPolicy() windowPolicy {
 }
 
 type Config struct {
+	Browser                browser.Config
 	Window                 windowPolicy
 	Models                 modelConfig
 	Address, DataDir       string
@@ -55,6 +58,13 @@ type Config struct {
 }
 
 type configFile struct {
+	Browser struct {
+		Enabled       bool    `yaml:"enabled"`
+		Profile       *string `yaml:"profile"`
+		TokenFile     *string `yaml:"token_file"`
+		Worker        *string `yaml:"worker"`
+		ShutdownGrace *string `yaml:"shutdown_grace"`
+	} `yaml:"browser"`
 	UserMemory struct {
 		ReviewInterval *string `yaml:"review_interval"`
 		BatchSize      *int    `yaml:"batch_size"`
@@ -110,17 +120,25 @@ func LoadConfig() (Config, error) {
 }
 
 func decodeConfig(file io.Reader, getenv func(string) string) (Config, error) {
+	raw, err := readConfigFile(file)
+	if err != nil {
+		return Config{}, err
+	}
+	return raw.resolve(getenv)
+}
+
+func readConfigFile(file io.Reader) (configFile, error) {
 	raw := configFile{Window: defaultWindowPolicy()}
 	decoder := yaml.NewDecoder(file)
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&raw); err != nil {
 		// YAML 的类型错误可能回显原始值，配置允许密钥，日志只显示行/字段校验提示。
-		return Config{}, fmt.Errorf("需要有效的 YAML，请检查重复字段、字段名和类型")
+		return configFile{}, fmt.Errorf("需要有效的 YAML，请检查重复字段、字段名和类型")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return Config{}, fmt.Errorf("只接受一份 YAML 文档")
+		return configFile{}, fmt.Errorf("只接受一份 YAML 文档")
 	}
-	return raw.resolve(getenv)
+	return raw, nil
 }
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {
@@ -134,6 +152,20 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
+	}
+	// 服务启用与实际连接是两件事。未启用时不需要 Node、浏览器、扩展或配对值。
+	if raw.Browser.Enabled {
+		grace, err := time.ParseDuration(fileValue(raw.Browser.ShutdownGrace, "3s"))
+		if err != nil || grace <= 0 {
+			return c, fmt.Errorf("browser.shutdown_grace 须为正时长")
+		}
+		c.Browser = browser.Config{
+			Enabled:       true,
+			Endpoint:      "extension://chrome/" + fileValue(raw.Browser.Profile, "Default"),
+			Worker:        fileValue(raw.Browser.Worker, "internal/dropby/tools/browser/main.mjs"),
+			TokenFile:     fileValue(raw.Browser.TokenFile, getenv("DROPBY_BROWSER_TOKEN_FILE"), filepath.Join(c.DataDir, "browser-experiment.token")),
+			ShutdownGrace: grace,
+		}
 	}
 	p := c.Window
 	if !(0 <= p.ReminderPercent && p.ReminderPercent < p.CompactPercent && p.CompactPercent <= 100 && p.ReminderGrowth > 0 && !math.IsInf(p.ReminderGrowth, 0) && p.ConsecutiveLimit > 0) {

@@ -375,3 +375,10 @@ body:has(#crop-dialog[open]) #workspace-page::backdrop { background:transparent;
 .message-content > .work-notice { display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin:4px 0 0 auto; padding:6px 9px; border-radius:9px; }
 .message-content > .work-notice:hover { background:var(--hover); }
 .activity-source-list { margin:0; padding-left:20px; font-size:13px; color:var(--muted); line-height:1.7; overflow-wrap:anywhere; }
+.browser-timeline { list-style:none; margin:0; padding:0; color:var(--muted); font-size:13px; line-height:1.6; }
+.browser-timeline li { display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px; padding:9px 0; overflow-wrap:anywhere; }
+.browser-timeline li + li { border-top:1px solid var(--line); }
+.browser-timeline time { color:var(--subtle); font-size:12px; font-variant-numeric:tabular-nums; }
+.browser-timeline strong { color:var(--ink); font-weight:600; }
+.browser-timeline small { display:inline-block; margin-left:5px; font-size:12px; }
+.browser-timeline a { text-underline-offset:3px; }

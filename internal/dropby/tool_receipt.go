@@ -18,7 +18,7 @@ type toolReceipt struct {
 }
 
 func (run ToolRun) receipt() toolReceipt {
-	raw := json.RawMessage(run.Result)
+	raw := json.RawMessage(run.contextResult())
 	if run.Status == "failed" {
 		raw = factualToolFailure(raw)
 	}

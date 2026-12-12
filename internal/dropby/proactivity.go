@@ -12,25 +12,6 @@ import (
 // 这些状态只描述调度和资源边界，不为性格、兴趣或情绪打分。
 type autonomyKey struct{}
 
-// 自然语言里的“明早九点”由模型根据当前时区转成绝对时刻，执行层只核对
-// 时间格式与真实未来时间，不用字符串猜日期。现有相对预约仍然兼容。
-func followupTime(at time.Time, delay int, absolute string) (time.Time, error) {
-	if absolute == "" {
-		if delay <= 0 {
-			return time.Time{}, fmt.Errorf("预约延时必须为正数")
-		}
-		return at.Add(time.Duration(delay) * time.Second), nil
-	}
-	if delay != 0 {
-		return time.Time{}, fmt.Errorf("定时时刻和相对延时只能填写一个")
-	}
-	due, err := time.Parse(time.RFC3339, absolute)
-	if err != nil || !due.After(at) {
-		return time.Time{}, fmt.Errorf("定时需要带时区的未来时刻，请重新核对时间")
-	}
-	return due, nil
-}
-
 func autonomousWork(w Work) bool {
 	return w.Autonomous || (w.Kind != "chat" && w.SourceID == "")
 }

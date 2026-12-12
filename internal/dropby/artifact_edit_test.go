@@ -13,6 +13,7 @@ import (
 
 	"drop_by/internal/dropby/model/gemini"
 	"drop_by/internal/dropby/model/openai"
+	"drop_by/internal/dropby/tools/artifact"
 )
 
 // 同一聊天里，真人和两个成员依次修改同一篇，故意让迟到的请求使用旧版本。
@@ -43,7 +44,7 @@ func TestArtifactCollaborativeEdits(t *testing.T) {
 	requestChat(t, h, "GET", "/api/artifacts/"+id+"?room=elsewhere", "", 404)
 	// 不完整的组合修改、重复而未指定位置的原文、以及过期工具调用都不能产生版本。
 	w2 := addWork(t, s, c, people[1], "research")
-	edit := func(base int, edits []artifactEdit, success bool) {
+	edit := func(base int, edits []artifact.Edit, success bool) {
 		t.Helper()
 		result, err := b.Execute(context.Background(), c, people[1], w2, toolCall("save_artifact", map[string]any{"id": id, "base_version": base, "edits": edits}))
 		if err != nil || strings.Contains(result, "succeeded") != success {
@@ -51,10 +52,10 @@ func TestArtifactCollaborativeEdits(t *testing.T) {
 		}
 	}
 	word, empty := "落日", ""
-	edit(1, []artifactEdit{{"尾声", &word, 0}}, false)
-	edit(2, []artifactEdit{{"重复", &word, 0}}, false)
-	edit(2, []artifactEdit{{"尾声", &word, 0}, {"没有", &word, 0}}, false)
-	edit(2, []artifactEdit{{"重复", &word, 2}, {"尾声", &empty, 0}}, true)
+	edit(1, []artifact.Edit{{Old: "尾声", New: &word}}, false)
+	edit(2, []artifact.Edit{{Old: "重复", New: &word}}, false)
+	edit(2, []artifact.Edit{{Old: "尾声", New: &word}, {Old: "没有", New: &word}}, false)
+	edit(2, []artifact.Edit{{Old: "重复", New: &word, Occurrence: 2}, {Old: "尾声", New: &empty}}, true)
 	history, err := s.ArtifactVersions(id)
 	if err != nil || len(history) != 3 || history[0].Content != "重复，落日。" || history[0].MemberID != people[1].ID || history[0].Title != "手稿" {
 		t.Fatalf("工具保存 %+v %v", history, err)
@@ -145,7 +146,7 @@ func TestHTMLArtifactEditAndRestore(t *testing.T) {
 	}
 	id := out.(map[string]any)["artifact_id"].(string)
 	next := "收起"
-	if _, err = b.saveArtifact(context.Background(), c, m, Work{}, Artifact{ID: id, Version: 1}, artifactEdit{Old: "关闭", New: &next}); err != nil {
+	if _, err = b.saveArtifact(context.Background(), c, m, Work{}, Artifact{ID: id, Version: 1}, artifact.Edit{Old: "关闭", New: &next}); err != nil {
 		t.Fatal(err)
 	}
 	path := "/api/conversations/" + c.ID + "/artifacts/" + id

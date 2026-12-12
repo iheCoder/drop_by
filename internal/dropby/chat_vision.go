@@ -16,6 +16,10 @@ func (s *Store) attachVision(ordered []ChatMessage) ([]ChatMessage, error) {
 	if s == nil {
 		return ordered, nil
 	}
+	ordered, err := s.attachBrowserImages(ordered)
+	if err != nil {
+		return nil, err
+	}
 	index := -1
 	var source Message
 	for i := len(ordered) - 1; i >= 0 && index < 0; i-- {

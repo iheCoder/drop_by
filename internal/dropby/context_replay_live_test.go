@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"drop_by/internal/dropby/tools"
 )
 
 // 用简化的历史材料走真实成员行动和工具。对照只切换整理相关说明；
@@ -150,7 +152,7 @@ func TestLiveMemberContextReplay(t *testing.T) {
 							if defs[i].Function.Name == "organize_context" {
 								defs[i].Function.Description = "整理本人在当前场景的工作上下文。用续接便笺和选中的完整原文替换旧窗口，随后继续行动；不删除历史、不修改人物或任务状态。省略引用则不保留旧原文；同批新工具结果仍正常交付。"
 								fields := defs[i].Function.Parameters.(map[string]any)["properties"].(map[string]any)
-								fields["note"] = textField("接下来仍有用的理解、分歧、更正或未完打算，自由撰写")
+								fields["note"] = tools.Text("接下来仍有用的理解、分歧、更正或未完打算，自由撰写")
 								fields["keep_message_ids"].(map[string]any)["description"] = "需要保留原话的消息 ID，可来自本人参与的其他聊天"
 								fields["keep_tool_run_ids"].(map[string]any)["description"] = "需要继续保留完整结果的可见工具记录 ID"
 							}

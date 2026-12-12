@@ -1,10 +1,7 @@
 package dropby
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -51,57 +48,11 @@ func (t *Toolbox) toolIndex(room, member, query string, offset, limit int) (any,
 			break
 		}
 		// 索引只负责发现入口；正文由同一工具按 id、query、offset、length 回读。
-		item := map[string]any{"id": run.ID, "member_id": run.MemberID, "name": run.Name, "arguments": arguments, "created_at": run.CreatedAt, "status": run.Status, "result": sharedToolResult(strings.TrimSpace(run.Result))}
+		item := map[string]any{"id": run.ID, "member_id": run.MemberID, "name": run.Name, "arguments": arguments, "created_at": run.CreatedAt, "status": run.Status, "result": sharedToolResult(strings.TrimSpace(run.contextResult()))}
 		if run.RereadAt != "" {
 			item["reread_at"] = run.RereadAt
 		}
 		items = append(items, item)
 	}
 	return map[string]any{"records": items, "next_offset": offset + len(items), "has_more": more}, rows.Err()
-}
-
-// 路径按 JSON Pointer 定位对象键或数组元素。保留非字符串节点的 JSON
-// 原貌（含大整数）；字符串则先解码，换行和中文都按正文本身分页。
-func toolArgumentText(raw, path string) (string, error) {
-	value := json.RawMessage(raw)
-	if !json.Valid(value) {
-		return "", fmt.Errorf("原调用入参不是有效 JSON")
-	}
-	if path != "" {
-		if !strings.HasPrefix(path, "/") {
-			return "", fmt.Errorf("入参路径应以 / 开头")
-		}
-		for _, token := range strings.Split(path[1:], "/") {
-			key := strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
-			switch bytes.TrimSpace(value)[0] {
-			case '{':
-				var fields map[string]json.RawMessage
-				if err := json.Unmarshal(value, &fields); err != nil {
-					return "", err
-				}
-				value = fields[key]
-			case '[':
-				var items []json.RawMessage
-				if err := json.Unmarshal(value, &items); err != nil {
-					return "", err
-				}
-				index, err := strconv.Atoi(key)
-				if err != nil || index < 0 || index >= len(items) || strconv.Itoa(index) != key {
-					return "", fmt.Errorf("入参数组下标无效：%s", token)
-				}
-				value = items[index]
-			default:
-				return "", fmt.Errorf("该入参值没有子字段：%s", path)
-			}
-			if len(value) == 0 {
-				return "", fmt.Errorf("入参路径不存在：%s", path)
-			}
-		}
-	}
-	if bytes.TrimSpace(value)[0] == '"' {
-		var body string
-		err := json.Unmarshal(value, &body)
-		return body, err
-	}
-	return string(value), nil
 }

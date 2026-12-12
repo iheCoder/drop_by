@@ -250,7 +250,7 @@ func (a *API) createMember(w http.ResponseWriter, r *http.Request) {
 	}
 	// 只填名字也生成具体起点。模型成功后一次保存；重开资料、换群与重启不再生成。
 	// 工具是产品能力，生成性格不同时替成员改变工具配置。
-	m := Member{ID: a.engine.Store.ids.New("member"), Name: in.Name, Direction: in.Direction, Color: in.Color, Avatar: in.Avatar, AvatarIcon: in.AvatarIcon, CreatedAt: now(), Questions: in.Questions, Answers: in.Answers, Tools: []string{"search", "read_page", "save_artifact"}}
+	m := Member{ID: a.engine.Store.ids.New("member"), Name: in.Name, Direction: in.Direction, Color: in.Color, Avatar: in.Avatar, AvatarIcon: in.AvatarIcon, CreatedAt: now(), Questions: in.Questions, Answers: in.Answers, Tools: defaultMemberTools()}
 	var err error
 	m, err = generateMemberProfile(r.Context(), a.engine.Model, m)
 	if err != nil {

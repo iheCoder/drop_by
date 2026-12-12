@@ -1,0 +1,1357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Drop By 本地浏览器开发手记。沿真实的 49 次调用、55 笔用量和 31 次提交，回看一次配对、按需加载、多成员并发、停止与回读。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23214cdb%27 rx=%278%27/%3E%3Cpath d=%27M9 8h7a8 8 0 0 1 0 16H9v-5h7a3 3 0 0 0 0-6H9Z%27 fill=%27white%27/%3E%3C/svg%3E">
+<title>让成员自己操作浏览器 · Drop By 工程手记</title>
+<style>
+:root {
+ --paper:#f9f9f6;--ink:#141f33;--quiet:#536077;--hair:#cfd5df;--blue:#214cdb;--deep:#153391;
+ --ice:#edf2ff;--light:#f2f4f7;--orange:#f4642d;--rust:#ac421d;--green:#096757;
+ --mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace;--sans:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:90px;scroll-behavior:smooth}
+body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.8 var(--sans);-webkit-font-smoothing:antialiased}
+main,footer{overflow:clip}
+h1,h2,h3,h4,p,pre,figure,ul,ol,dl,dd,blockquote{margin:0}
+h1,h2,h3,h4{font-weight:700;line-height:1.3;text-wrap:pretty}
+h2{font-size:clamp(30px,3.3vw,46px);letter-spacing:-.045em}
+h3{font-size:23px;letter-spacing:-.025em}
+p,li{overflow-wrap:anywhere;text-wrap:pretty}
+p+p{margin-top:.85em}
+p a,li a,td a,.source{color:var(--blue);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px;text-decoration-color:#9aacdf}
+a{color:inherit;text-decoration:none}
+a:hover{color:var(--blue);text-decoration-color:currentColor}
+button,input,select{color:inherit;font:inherit}
+button,summary,select,input[type=range]{cursor:pointer}
+button{background:none;border:0;padding:0}
+:focus-visible{outline:3px solid var(--orange);outline-offset:3px}
+button:disabled{opacity:.35;cursor:default}
+[hidden]{display:none!important}
+::selection{color:white;background:var(--blue)}
+code,kbd,.mono,time{font-family:var(--mono);font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
+code{font-size:.9em;word-break:break-word;color:var(--deep);background:#eaf0fb;padding:.1em .32em;border-radius:4px}
+pre{font:13px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+svg{display:block;max-width:100%;height:auto}
+.wrap{width:min(1192px,88.4%);margin:auto}
+.mini,.label,.tag,.chapter,.small,.file{font-size:13px;line-height:1.65}
+.mini,.small,.file{color:var(--quiet)}
+.label,.chapter{font-weight:650;color:var(--blue);display:flex;align-items:center;gap:11px;letter-spacing:.065em}
+.label .mono,.chapter .mono{font-weight:650;font-size:12px}
+.chapter:before{content:"";width:25px;height:3px;background:var(--blue)}
+.chapter{margin-bottom:15px}
+.icon{width:18px;height:18px;flex:none;display:inline-block;vertical-align:middle;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.btn,.circle{display:inline-flex;justify-content:center;align-items:center;gap:10px;min-height:44px;padding:0 19px;border:1px solid var(--hair);border-radius:8px;background:#fff;color:var(--ink);font-size:14px;font-weight:600;transition:.17s}
+.btn:hover,.circle:not(:disabled):hover{color:var(--blue);border-color:var(--blue);background:var(--ice)}
+.btn.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+.btn.primary:hover{background:var(--deep);transform:translateY(-2px)}
+.circle{width:42px;min-height:42px;padding:0;border-radius:50%}
+.actions,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.between{justify-content:space-between}
+.tag{display:inline-flex;gap:7px;align-items:center;font-size:12px;color:var(--deep);font-weight:600;background:var(--ice);padding:4px 9px;border-radius:5px}
+.tag.red{color:var(--rust);background:#fff0e8}.tag.good{color:var(--green);background:#e4f4ef}
+.dot{width:7px;height:7px;border-radius:20px;background:currentColor;display:inline-block;flex:none}
+.jump{position:fixed;left:-1000px}.jump:focus{left:8px;top:5px;z-index:80;background:#fff;padding:10px}
+header{position:sticky;top:0;background:rgba(249,249,246,.97);border-bottom:1px solid var(--hair);z-index:40}
+#progress{height:2px;width:0;background:var(--blue);position:absolute;bottom:-1px;left:0}
+.head{display:flex;align-items:center;justify-content:space-between;gap:22px;min-height:72px}
+.brand{display:flex;align-items:center;gap:10px;white-space:nowrap;font-size:23px;letter-spacing:-1px;font-weight:750}
+.brand b{font-weight:550;font-size:13px;letter-spacing:.04em;margin-left:5px;padding-left:16px;border-left:1px solid var(--hair);color:var(--quiet)}
+.brand svg{width:32px}
+nav{display:flex;gap:clamp(15px,2.4vw,36px);align-self:stretch;align-items:stretch;white-space:nowrap}
+nav a{display:flex;align-items:center;color:var(--quiet);font-size:14px;font-weight:560;position:relative}
+nav a.active{color:var(--blue)}
+nav a.active:after{content:"";position:absolute;bottom:0;left:0;right:0;height:3px;background:var(--blue)}
+.head .btn{font-size:13px;min-height:35px;background:transparent;gap:8px;padding:0 13px}
+.hero{position:relative;overflow:clip;border-bottom:1px solid var(--hair);isolation:isolate}
+.cover{display:grid;grid-template-columns:46% 54%;align-items:center;min-height:clamp(493px,40vw,610px);padding:46px 0 52px}
+.eyebrow{display:flex;gap:12px;align-items:center;color:var(--blue);font:600 12px var(--mono);letter-spacing:.065em}
+.eyebrow i{width:36px;border-bottom:1px solid #aab7db}
+.eyebrow time{color:var(--quiet)}
+h1{font-size:clamp(52px,5.6vw,79px);letter-spacing:-.053em;line-height:1.14;margin:25px 0 23px}
+h1 strong{font-weight:inherit;color:var(--blue)}
+h1 strong:after{content:"";display:inline-block;width:.18em;height:.18em;background:var(--orange);border-radius:50%;margin-left:.12em}
+.dek{max-width:435px;font-size:clamp(16px,1.32vw,18px);color:#435169;line-height:1.86}
+.cover .actions{margin-top:30px;gap:23px}
+.cover .btn{min-height:48px;padding:0 21px;font-size:15px}
+.txtlink{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--quiet)}
+.figure{position:relative;isolation:isolate;margin:-18px -26px -18px -18px}
+.figure:before{position:absolute;inset:-85px -60vw -100px -62px;content:"";background-image:radial-gradient(#acc0e8 1px,transparent 1.25px);background-size:17px 17px;mask-image:linear-gradient(90deg,transparent,#000 14%,#000 55%,transparent);opacity:.67;z-index:-1}
+.figure svg{width:100%}
+.dash{animation:march 12s linear infinite}
+@keyframes march {to{stroke-dashoffset:-200}}
+.lede{max-width:800px;margin-top:17px;color:var(--quiet);font-size:17px}
+section{padding:80px 0 88px;border-bottom:1px solid var(--hair)}
+#replay{padding-top:60px}
+.intro{margin-bottom:32px}
+.intro.flex{display:flex;align-items:end;justify-content:space-between;gap:25px}
+.intro.flex .lede{max-width:590px}
+.metrics{display:flex;align-items:center;gap:25px;flex-shrink:0}
+.metrics div{padding-left:20px;border-left:1px solid var(--hair)}
+.metrics dt{font-weight:500;font-size:13px;color:var(--quiet)}
+.metrics dd{font-size:clamp(25px,2.3vw,35px);line-height:1.25;letter-spacing:-.055em;font-variant-numeric:tabular-nums;font-weight:650}
+.metrics dd small{font-size:14px;letter-spacing:0;margin-left:3px;font-weight:500}
+.panel{background:#fff;border:1px solid var(--hair);border-radius:16px;overflow:clip;min-width:0}
+.diagnostic{position:relative;background:var(--ice);padding:22px 26px;border-left:3px solid var(--blue);margin:24px 0 0;color:#25395c;font-size:15px}
+.diagnostic h4{margin-bottom:7px;font-size:17px}
+h3.sub{margin:46px 0 18px;font-size:25px}
+.double{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.triple{display:grid;grid-template-columns:repeat(3,1fr);gap:30px}
+.double>*,.triple>*,.grid>*,.split>*{min-width:0}
+.note{font-size:15px;color:#3f4f68;line-height:1.85}
+.tablist{display:flex;flex-wrap:wrap;gap:6px}
+.tablist button,.chip{display:inline-flex;justify-content:center;border:1px solid var(--hair);border-radius:7px;align-items:center;padding:7px 14px;gap:7px;min-height:38px;font-size:14px;background:#fff;font-weight:560;color:#42506a}
+.tablist button:hover,.chip:hover{color:var(--blue);border-color:var(--blue)}
+.tablist button[aria-pressed=true],.chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.under{border-bottom:1px solid var(--hair);gap:22px}
+.under button,.under button[aria-pressed=true]{border:0;border-bottom:3px solid transparent;background:transparent;border-radius:0;padding:12px 0;color:var(--quiet)}
+.under button[aria-pressed=true]{color:var(--blue);border-bottom-color:var(--blue)}
+.rule{border-top:1px solid var(--hair);padding-top:19px}
+details{border-top:1px solid var(--hair);min-width:0}
+summary{list-style:none;display:flex;align-items:center;gap:16px;padding:20px 0;font-weight:620;line-height:1.55}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";font:400 23px/1 var(--mono);color:var(--blue);margin-left:auto}
+details[open]>summary:after{content:"−"}
+summary:hover{color:var(--blue)}
+details .body{padding:0 0 23px;font-size:15px}
+details:last-child{border-bottom:1px solid var(--hair)}
+.ink{color:var(--blue)}
+.ink2{color:var(--rust)}
+.printOnly{display:none}
+
+/* 现场回放。刻度按调用顺序排列，时间单独取自实验库。 */
+.deck{background:#152443;color:#f7f9ff;border-radius:16px 16px 0 0;padding:25px 30px 21px}
+.deck .label{color:#c7d4fc;font-weight:550;letter-spacing:.04em}.deck .label i{color:#86a8ff}
+.deck .small{color:#d6def0}
+.deck .circle{background:transparent;border-color:#596987;color:#fff;width:37px;min-height:37px}
+.deck .circle:not(:disabled):hover{background:#38578c;color:#fff}
+.deck .btn{border:none;min-height:38px;padding:0 16px;font-size:13px}
+#track{display:grid;grid-template-columns:repeat(49,minmax(0,1fr));gap:0;height:67px;align-items:center;margin:15px -3px 4px;position:relative;touch-action:pan-y}
+#track button{height:100%;display:flex;align-items:center;justify-content:center;position:relative}
+#track button:before{content:"";width:calc(100% - 5px);min-width:3px;max-width:18px;height:var(--h);background:var(--c);border-radius:3px;opacity:.83;transition:.16s}
+#track button[aria-current=true]:before,#track button:hover:before{opacity:1;box-shadow:0 0 0 2px #152443,0 0 0 3px white}
+#track button[aria-current=true]:after{content:"";position:absolute;top:-4px;width:7px;height:7px;transform:rotate(45deg);background:white}
+#track button:nth-child(47){border-left:1px dashed #dae1ef}
+.legend{display:flex;gap:20px;color:#d8e2fa;font-size:12px;flex-wrap:wrap;align-items:center}
+.legend span{display:flex;align-items:center;gap:7px}
+.legend .dot{background:var(--c);width:8px;height:8px;border-radius:2px}
+#seek{display:block;width:100%;height:15px;accent-color:#a7befd;margin:1px 0 13px}
+.jumpRow{display:flex;flex-wrap:wrap;gap:5px 19px;border-bottom:1px solid var(--hair);padding:12px 30px;background:#fff}
+.jumpRow button{font-size:13px;font-weight:520;color:var(--quiet);line-height:2.1}
+.jumpRow button[aria-pressed=true],.jumpRow button:hover{color:var(--blue);text-decoration:underline;text-underline-offset:4px}
+.jumpRow .mono{margin-right:5px;font-size:12px}
+.replayBody{display:grid;grid-template-columns:1.06fr 1fr;min-height:319px}
+.stage{background:#eef2fb;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 8%;position:relative;gap:18px}
+.terminal{width:100%;background:#fff;border:1px solid #c2cde4;border-radius:11px;box-shadow:0 9px 24px #1938740d;overflow:hidden}
+.winbar{background:#f9fafe;border-bottom:1px solid #dbe1ee;display:flex;gap:5px;align-items:center;padding:10px 14px}
+.winbar i{width:7px;height:7px;border-radius:50%;background:#c5cee1}
+.winbar span{margin-left:10px;color:#536583;font:11px var(--mono)}
+.scene{min-height:165px;padding:19px 22px;display:flex;flex-direction:column;justify-content:center;gap:12px;font-size:14px;line-height:1.6}
+.speech{font-weight:500;background:#ecf1ff;border-radius:12px 12px 2px 12px;padding:10px 14px;max-width:94%;align-self:end}
+.speech+p{margin:0}.abstract{display:flex;align-items:center;gap:10px;color:#425273;font-size:13px}
+.lines{height:30px;background:linear-gradient(#e2e8f3,#e2e8f3) 0 0 /95% 6px,linear-gradient(#e2e8f3,#e2e8f3) 0 12px /75% 6px,linear-gradient(#b3c5ef,#b3c5ef) 0 24px /44% 6px;background-repeat:no-repeat}
+.cap{font-size:12px;color:#536485}
+.playDetail{padding:30px 36px;display:flex;flex-direction:column;align-items:start;justify-content:center;gap:12px}
+.playDetail h3{font-size:clamp(19px,1.9vw,25px)}
+.playDetail .evidence{border-top:1px solid #e1e6ef;padding-top:11px;color:var(--quiet);font-size:13px;width:100%}
+.playDetail .row{width:100%;margin-bottom:2px}
+.actionNo{font:600 13px var(--mono);letter-spacing:.035em;color:var(--deep)}
+#replay .panel{border-radius:0 0 16px 16px}
+.twoNotes{display:grid;grid-template-columns:1fr 1fr;gap:6%;margin:30px 0 0}
+.twoNotes h3{font-size:19px;margin-bottom:10px}
+.twoNotes p{font-size:15px;color:#45526a}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:30px}
+#system,#evidence,#verify{background:#fff}
+.flowBox{background:linear-gradient(130deg,#eff3ff,#e5edfc);padding:28px;margin-top:27px}
+.flow{display:grid;grid-template-columns:repeat(6,1fr);gap:20px;align-items:stretch}
+.flow button{display:flex;flex-direction:column;align-items:flex-start;padding:15px 14px 17px;background:white;box-shadow:0 3px 0 #c8d5ed;border:1px solid #bfcdea;min-width:0;border-radius:8px;font-size:15px;font-weight:630;position:relative;text-align:left}
+.flow button:not(:last-child):after{content:"→";font:18px var(--mono);position:absolute;right:-19px;top:calc(50% - 10px);color:#6277a8}
+.flow button[aria-pressed=true]{background:var(--blue);color:white;border-color:var(--blue);box-shadow:0 3px 0 var(--deep)}
+.flow button .mono{font-size:12px;opacity:.8;margin-bottom:15px}
+.flow button:hover{border-color:var(--blue)}
+.archData{margin-top:27px;display:grid;grid-template-columns:1fr .92fr;gap:6%;align-items:center}
+.archData h3{margin-bottom:10px}
+.archData .file{display:inline-block;margin-top:9px}
+.console{font:13px/1.7 var(--mono);background:#152443;border-radius:10px;color:#f2f6ff;padding:21px 24px;overflow-wrap:anywhere;min-width:0}
+.console .label{color:#9dbbff;margin-bottom:12px}
+.console code{color:#d1dcff;background:transparent}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:17px 0 28px}
+.mod{border:1px solid var(--hair);border-radius:10px;padding:14px 16px;background:white}
+.mod h4{font-size:15px;display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.mod h4 span{font:12px var(--mono);color:var(--quiet)}
+.mod p{font:12px/1.8 var(--mono);margin-top:9px;color:#485771}
+.mod.browser{background:var(--ice);border-color:#91acfd}
+.commands{display:flex;flex-wrap:wrap;gap:7px;margin:20px 0}
+.commands button{font:13px/1 var(--mono);border-radius:6px;min-height:34px;padding:8px 12px}
+#cmdCode{background:#f1f4fb;border-radius:9px;padding:14px 18px;color:#22365d;margin-top:10px;width:100%}
+.laboratory{margin-top:24px;padding:30px}
+.labResult{margin-top:24px;display:grid;grid-template-columns:1.1fr 1fr;gap:5%;align-items:center;min-height:242px}
+.labFrame{border-radius:11px;background:#f0f4ff;padding:22px;display:flex;flex-direction:column;gap:13px}
+.mocktab{border:1px solid #ced7eb;border-radius:7px;background:#fff;padding:10px 14px;color:#405177}
+.mocktab.active{border:1.5px solid var(--blue);color:var(--blue);box-shadow:0 0 0 3px #284ec712}
+.mocktab.alert{border-color:#dd7e5a;color:var(--rust);background:#fff6ef}
+.labExplain h3{margin:9px 0 12px}
+.labExplain p{font-size:15px;color:#465670}
+.labExplain .actions{margin-top:16px}
+.tablewrap{overflow:auto}table{width:100%;text-align:left;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{padding:13px 12px;border-bottom:1px solid #dee2eb}
+th{font-size:13px;color:var(--quiet);font-weight:580;background:#edf1f8}
+td:first-child,th:first-child{padding-left:16px}
+td strong{font-weight:620}
+.feedback{padding:24px 26px;background:#f3f5fb;border-radius:12px}
+.feedback .terminal{margin-top:18px}
+.feedback .scene{min-height:135px}
+.feedback .note{margin-top:14px}
+.ledger{font-size:15px}.ledger li{padding:12px 0 16px;border-bottom:1px solid #dde3ed}
+.ledger strong{display:block;margin-bottom:4px}
+.ledger li::marker{font-family:var(--mono);color:var(--blue)}
+.ctxLine{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 10px}
+.ctxLine span{font-size:12px;padding:5px 10px;border-radius:5px;border:1px solid #c7d4eb;color:#344666}
+.ctxLine .keep{background:var(--blue);color:#fff;border-color:var(--blue)}
+.ctxLine .omit{border-style:dashed;color:#6a7386;text-decoration:line-through}
+.logTools{display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap;align-items:center;margin:26px 0 18px}
+.searchBox{position:relative;flex:1;max-width:430px;min-width:240px}
+.searchBox svg{position:absolute;top:13px;left:13px;color:var(--quiet)}
+input[type=search]{width:100%;padding:9px 13px 9px 40px;border:1px solid #bec8da;background:#fff;border-radius:8px;font-size:14px}
+#journal{margin-top:24px}
+.logGroup{display:grid;grid-template-columns:23% 1fr;gap:6%;padding:34px 0;border-top:1px solid #b8c2d4}
+.logGroup:last-child{padding-bottom:0}
+.logHeading{align-self:start;position:sticky;top:100px}
+.logHeading h3{font-size:22px;margin:8px 0 10px}
+.logHeading p{font-size:14px;line-height:1.75;color:var(--quiet)}
+.entry{display:grid;grid-template-columns:70px 1fr;column-gap:14px;position:relative;padding-bottom:30px}
+.entry:last-child{padding-bottom:0}
+.entry time{color:var(--quiet);font-size:12px;margin-top:3px;border-right:1px solid var(--hair);position:relative}
+.entry time:after{content:"";position:absolute;top:5px;right:-5px;width:8px;height:8px;border-radius:50%;border:1px solid var(--blue);background:var(--paper)}
+.logGroup>*,.entry .copy{min-width:0}
+.entry .copy{padding-left:9px;overflow-wrap:anywhere}
+.entry h4{font-size:18px;margin:2px 0 8px}
+.entry p{font-size:15px;line-height:1.8;color:#414f67}
+.entry details{border:none;margin-top:9px}
+.entry summary{padding:3px 0;display:inline-flex;gap:6px;color:var(--blue);font-weight:520;font-size:13px}
+.entry summary:after{order:-1;font-size:16px}
+.entry .body{padding:11px 14px;margin-top:8px;color:#3a4a68;background:#eef2fa;border-radius:8px;font-size:14px;line-height:1.75}
+.commit{font:12px var(--mono);color:#425879;letter-spacing:.01em}
+.matchRow{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.noResults{padding:32px 10px;text-align:center;color:var(--quiet)}
+#bill{margin-top:14px}
+#billPlot{display:grid;grid-template-columns:repeat(55,minmax(0,1fr));align-items:end;gap:0;background:repeating-linear-gradient(to bottom,#e2e6f0 0 1px,transparent 1px 25%);height:164px;border-bottom:1px solid var(--hair);padding-top:7px;margin:22px 0 10px}
+#billPlot button{height:100%;display:flex;align-items:center;justify-content:end;flex-direction:column;position:relative}
+#billPlot i{background:var(--blue);border-radius:2px 2px 0 0;width:75%;min-height:2px}
+#billPlot button b{width:75%;background:#a1b9ff}
+#billPlot .pick{background:#dae5ff;border-radius:6px 6px 0 0}
+#billPlot .pick i,#billPlot button:hover i{background:var(--deep)}
+#billPlot button:nth-child(51){border-left:1.5px dashed var(--ink)}
+#billPlot button.compact i{background:var(--orange)}
+.plotPanel{background:#f5f7fc;border:1px solid #dce3f2;border-radius:14px;margin-top:25px;padding:25px 28px}
+.tally{text-align:right;font:13px var(--mono);white-space:nowrap}
+#billInfo{margin-top:16px;background:#fff;border-radius:8px;padding:15px 18px;color:#263956;font-size:14px}
+.case{padding:23px;border:1px solid var(--hair);border-radius:12px;display:flex;flex-direction:column;gap:13px}
+.case h3{font-size:19px}.case .mono{font-size:12px;color:var(--blue)}
+.case .note{flex:1}.case .small{border-top:1px solid var(--hair);padding-top:12px}
+.visualTag{display:flex;gap:8px}.visualTag span{display:flex;align-items:center;gap:7px;font:13px var(--mono);margin-right:12px}.visualTag i{width:19px;height:19px;background:#205ad6}.visualTag span+span i{background:#d83e3e}
+#guide{padding-bottom:72px}
+.steps{padding-left:25px}.steps li{padding:3px 0 12px 6px;font-size:15px}
+.steps li::marker{font:bold 16px var(--mono);color:var(--blue)}
+.sources{display:flex;flex-wrap:wrap;gap:14px 26px;border-top:1px solid var(--hair);padding-top:24px;margin-top:38px;font-size:14px}
+footer{background:var(--ink);color:white;padding:28px 0}
+footer a:hover{color:#adc4ff}
+footer .mono{font-size:12px;color:#cbd6ef}
+
+@media(max-width:1080px){
+ .wrap{width:91%}.head{gap:16px}.brand b{display:none}.intro.flex{align-items:start;flex-direction:column}.intro.flex .lede{max-width:780px}
+ .metrics div:first-child{border:none;padding:0}.cards{grid-template-columns:1fr 1fr}
+ .flow{gap:18px}.flow button{font-size:14px;padding:12px 9px}
+ .cover{min-height:480px}.figure{margin:0 -12px}.dek{font-size:16px}
+ .triple{gap:15px}.case{padding:17px}.logGroup{grid-template-columns:22% 1fr;gap:4%}
+}
+@media(max-width:800px){
+ html{scroll-padding-top:110px}.head{padding-top:11px;display:grid;grid-template-columns:1fr auto;gap:3px}
+ .brand b{display:inline}.brand{font-size:20px}.brand svg{width:29px}.head .btn{grid-area:1/2}
+ nav{grid-column:1/-1;gap:22px;overflow:auto;scrollbar-width:none}nav a{font-size:13px;height:42px}
+ .cover{grid-template-columns:1fr;padding-top:44px;padding-bottom:12px}.dek{max-width:530px}
+ .figure{margin:10px auto 0;width:min(100%,550px)}.figure:before{inset:0 -10% -50px;mask-image:linear-gradient(180deg,transparent,#000 17%,#000)}
+ h1{font-size:clamp(50px,9vw,68px);margin:20px 0}.figure svg{max-height:384px}
+ section,#replay{padding:55px 0}.intro{margin-bottom:25px}
+ .replayBody,.archData,.labResult,.double,.triple,.twoNotes,.split,.logGroup{grid-template-columns:1fr;gap:24px}
+ .logHeading{position:static}.logGroup{padding:26px 0}.logHeading p{max-width:590px}
+ .replayBody{gap:0}.stage{padding:22px 7%;gap:12px}.terminal{max-width:485px}.scene{min-height:136px}
+ .playDetail{padding:24px}.deck{padding:20px}.jumpRow{padding:10px 20px}
+ .flow{grid-template-columns:repeat(3,1fr)}.flow button:nth-child(3):after{content:"↙";bottom:-19px;top:auto;right:50%}.flow button .mono{margin-bottom:5px}
+ .laboratory,.feedback,.flowBox,.plotPanel{padding:21px}
+ .tablewrap table{min-width:560px}.triple .case{padding:20px}.case .note{flex:none}
+}
+@media(max-width:510px){
+ body{font-size:15px}.wrap{width:90%}.label,.chapter{font-size:12px}
+ nav{gap:0;justify-content:space-between}nav a{font-size:12.5px}
+ .brand{gap:7px}.brand b{font-size:12px;padding-left:10px}.head .btn{padding:0 10px;min-height:32px}
+ .cover{padding:33px 0 3px}.cover .actions{margin-top:22px;gap:20px}
+ .cover .btn{padding:0 15px;font-size:14px;min-height:43px}
+ .figure{width:106%;margin:6px -3%}.dek,.lede{font-size:15px}.eyebrow{font-size:11px}
+ h1{font-size:clamp(44px,12.3vw,58px)}h2{font-size:28px}h3.sub{font-size:21px;margin-top:36px}
+ .metrics{gap:14px;width:100%;justify-content:space-between}.metrics div{padding-left:13px}.metrics dt{font-size:12px}.metrics dd{font-size:24px}
+ .deck{padding:16px 15px 15px}.deck .row{gap:9px}.deck>.row{gap:14px}.deck>.row>.row{width:100%;justify-content:space-between}
+ #track button:before{width:calc(100% - 2px)}#track button[aria-current=true]:before{box-shadow:0 0 0 1px white}
+ .deck .legend{gap:7px 12px;font-size:11px}.legend span{gap:4px}.jumpRow{gap:2px 13px;padding:10px 14px}
+ .jumpRow button{font-size:12px}.playDetail,.feedback,.laboratory,.plotPanel,.diagnostic{padding:18px}
+ .flowBox{padding:14px}.flow{gap:12px}.flow button{padding:10px 7px;font-size:13px}.flow button:not(:last-child):after{right:-12px;font-size:12px}
+ .flow button:nth-child(3):after{display:none}.flow button .mono{font-size:10px}
+ .flowBox .console,.console{font-size:12px;padding:15px}
+ .cards{gap:8px}.mod{padding:12px}.mod h4{font-size:14px}.mod p{font-size:11.5px}
+ .labFrame{padding:14px}.mocktab{padding:10px}.tablist button{font-size:13px;padding:7px 11px}
+ .under{gap:17px}.under button{padding:10px 0}.entry{grid-template-columns:1fr;gap:5px}
+ .entry time{border:0;color:var(--blue)}.entry time:after{display:none}.entry .copy{padding:0}
+ .entry h4{font-size:17px}.matchRow{gap:9px}.ledger{padding-left:23px}
+ .mini{font-size:12px}.logTools{gap:12px}#billPlot{height:132px}.plotPanel .tablist button{font-size:12px}
+}
+@media(max-width:370px){
+ .eyebrow{gap:8px;font-size:10px;white-space:nowrap}.eyebrow i{width:20px}
+ .metrics{gap:7px}.metrics div{padding-left:8px}.metrics dt{font-size:11px}.metrics dd{font-size:21px}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
+@page{size:A4;margin:16mm}
+@media print{
+ html,body{background:#fff;font-size:10.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ header,.noPrint,.actions,.logTools,.tablist,.commands,.deck,.jumpRow,#progress,.btn,footer a,summary:after,.flow,.replayBody,.archData,.labResult,#billPlot,#billInfo,.labFrame,#activityView,.interactive,#cmdView{display:none!important}
+ .wrap{width:100%}.cover{display:grid;grid-template-columns:1fr 1fr;min-height:0;padding:0 0 20px}
+ .figure:before{inset:0}h1{font-size:36pt}.figure svg{max-height:210px}.dek,.lede{font-size:11pt}
+ section,#replay,#guide{padding:24px 0}.printOnly{display:block}h2{font-size:23pt}h3.sub{margin-top:20px}
+ .panel,.laboratory,.flowBox,.plotPanel,.feedback{border:0;background:transparent;overflow:visible;padding:0}
+ .logGroup,.triple,.split,.double,.twoNotes,.intro.flex{display:block}.logHeading{position:static;margin-bottom:15px;break-inside:avoid}
+ .entry,.case,.diagnostic,.mod,tr,.printUnit,pre,.console,.feedback,summary{break-inside:avoid}
+ .entry{padding-bottom:17px;grid-template-columns:46px 1fr}.entry p,.entry .body,.note,td,th,.case .note,.steps li,.twoNotes p,.diagnostic{font-size:10pt}
+ .entry .body{margin-top:3px;padding:7px 12px}.entry h4{font-size:12pt}.entry summary{display:none}
+ .entry[hidden],.logGroup[hidden]{display:grid!important}.logGroup[hidden]{display:block!important}
+ h2,h3,h4,.logHeading,summary,.chapter{break-after:avoid}
+ .case,.console,.metrics,.split>*,.double>*,.twoNotes>*,.printUnit{margin:12px 0}
+ .tablewrap,main{overflow:visible}.cards{grid-template-columns:1fr 1fr}
+ a,.source{color:var(--deep);text-decoration:none}.printOnly h4{margin:12px 0 3px}
+ #journal{margin:0}.plotPanel{margin-top:0}footer{padding:10px;background:#fff;color:var(--ink)}footer .mono{color:inherit}
+ .printIndex{padding:28px 0 0}.printIndex a{display:block;color:var(--ink);padding:11px 0;border-top:1px solid var(--hair);font-size:10.5pt}
+ .printIndex b{display:inline-block;width:31%;color:var(--blue)}
+ .printIndex p{margin:12px 0 19px;color:var(--quiet)}
+ .printIndex .chapter{font-size:10pt}
+ #replay,#history,#verify,#guide,.decisions{break-before:page}
+ #verify .tablewrap:last-child,.decisions p{break-inside:avoid}
+ .logGroup{padding:15px 0}.logHeading,.intro,.steps li,.ledger li,.twoNotes article,.plotPanel{break-inside:avoid}
+ .logHeading,.intro{break-after:avoid}
+ #memView,.noResults,.feedback>h3,.plotPanel>.row:first-child{display:none!important}
+ .tablewrap table{min-width:0}.tablewrap td,.tablewrap th{font-size:9.5pt;padding:10px 7px}
+ #verify th{font-size:9pt}#verify .intro+.tablewrap :is(td,th){white-space:nowrap}
+ #billPaper{margin:19px 0 14px}
+ #billPaper .bars{border-bottom:1px solid var(--hair);height:108px;display:flex;align-items:end;gap:3px;margin:9px 0 5px}
+ #billPaper i{flex:1;background:var(--blue)}#billPaper i:nth-child(46){background:var(--orange)}
+ #billPaper i:nth-child(51){margin-left:6px}
+ .printUnit p,.printUnit pre,.steps li{line-height:1.65}
+ .printUnit pre{font-size:8.5pt;color:var(--deep);margin-top:3px}
+ .limits{break-inside:avoid}
+}
+</style>
+</head>
+<body id="top">
+<a class="jump" href="#replay">跳到操作实录</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path d="M6 3.8v16.4L20 12z" stroke="none" fill="currentColor"/></symbol>
+ <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+ <symbol id="print" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H3v-7a2 2 0 012-2h14a2 2 0 012 2v7h-3M6 14h12v7H6zM17 11h1"/></symbol>
+ <symbol id="glass" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
+</svg>
+<header>
+ <div class="wrap head">
+  <a class="brand" href="#top" aria-label="Drop By 工程手记，返回开头">
+   <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#214cdb" d="M3 7Q3 3 7 3h12a14 14 0 0 1 0 28h-5l-8 4v-5a4 4 0 0 1-3-4Z"/><path fill="white" d="M10 10h8a7 7 0 1 1 0 14h-8v-5h8a2 2 0 0 0 0-4h-8Z"/></svg>
+   Drop By <b>工程手记</b>
+  </a>
+  <nav aria-label="章节导航"><a href="#replay">实录</a><a href="#system">架构</a><a href="#lab">故障实验</a><a href="#evidence">行动记录</a><a href="#history">开发历程</a><a href="#verify">验收</a><a href="#guide">接入</a></nav>
+  <button class="btn" id="printPage"><svg class="icon"><use href="#print"/></svg>打印手记</button>
+ </div><div id="progress"></div>
+</header>
+<main>
+<div class="hero"><div class="wrap cover">
+ <div>
+  <div class="eyebrow">ENGINEERING NOTES &nbsp;/&nbsp; 04 <i></i><time datetime="2026-12-12">2026.12.12</time></div>
+  <h1>让成员自己<br><strong>操作浏览器</strong></h1>
+  <p class="dek">从一次配对，到成员自己打开网页、翻评论、截图，再回到上一次的对话。沿着 31 个提交，回看 Drop By 怎样接入你的 Chrome。</p>
+  <div class="actions"><a class="btn primary" href="#replay"><svg class="icon"><use href="#play"/></svg>回放 49 次操作</a><a class="txtlink" href="#history">查看开发历程 <svg class="icon" style="transform:rotate(90deg)"><use href="#arrow"/></svg></a></div>
+ </div>
+
+ <figure class="figure" aria-label="插图。三张叠放的浏览器页面，最上层的页面显示蓝色山峰和橙色落日，指针指向带有元素引用的按钮。">
+ <svg viewBox="0 0 660 466" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="figtitle">
+  <title id="figtitle">从网页快照到一次点击</title>
+  <defs>
+   <pattern id="weave" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><path d="M0 0V5" stroke="#597ef1" stroke-width="1.4"/></pattern>
+   <pattern id="sky" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2.5" cy="2.5" r=".7" fill="#90b2fb"/></pattern>
+   <pattern id="waves" patternUnits="userSpaceOnUse" width="49" height="8"><path d="M2 1h27m13 0h4M14 5h6m5 0h14" stroke="#648df2" stroke-width=".9"/></pattern>
+   <clipPath id="land"><rect x="17" y="59" width="380" height="151" rx="5"/></clipPath>
+   <g id="cross"><path d="M-6 0H6M0-6V6" fill="none" stroke="#5375c1" stroke-width="1.3"/></g>
+   <g id="frame"><rect x="0" y="0" width="414" height="273" rx="12" stroke="#1b43b7" stroke-width="1.8"/><path d="M0 41H414" stroke="#2049bc" stroke-width="1.35"/></g>
+   <path id="pointer" d="M0 0L9 90 31 68 49 103 66 94 47 59 79 55Z"/>
+  </defs>
+  <use href="#cross" x="47" y="87"/><use href="#cross" x="609" y="26"/><use href="#cross" x="606" y="410"/><use href="#cross" x="38" y="395"/>
+  <g fill="none" stroke="#6889dc" stroke-width="1.3" stroke-dasharray="4 5">
+   <path d="M32 289L144 274M257 57L257 411M37 374L615 292M565 60V291"/>
+   <ellipse cx="330" cy="235" rx="299" ry="150" transform="rotate(-23 330 235)" class="dash"/>
+  </g>
+  <g transform="translate(145 91) skewY(-8)">
+   <use href="#frame" x="17" y="17" fill="#d6e0ff"/>
+   <use href="#frame" x="17" y="17" fill="url(#weave)"/>
+   <use href="#frame" x="12" y="12" fill="#315fe8"/>
+   <use href="#frame" fill="#e8efff"/>
+   <path d="M31 22h87M134 22h49" stroke="#7596f3" stroke-width="7" stroke-linecap="round"/>
+   <use href="#frame" x="-30" y="37" fill="#214cdb"/>
+   <use href="#frame" x="-36" y="31" fill="#a7bdff"/>
+   <circle cx="-16" cy="51" r="4" fill="#214cdb"/><circle cx="-2" cy="51" r="4" fill="#214cdb"/>
+   <path d="M38 52h306" stroke="#e6edff" stroke-width="13" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(77 159) skewY(-8)">
+   <use href="#frame" x="11" y="11" fill="#224ad4"/>
+   <use href="#frame" x="6" y="6" fill="#6893ff"/>
+   <use href="#frame" fill="#fff"/>
+   <g fill="#224acc"><circle cx="21" cy="20" r="4.3"/><circle cx="35" cy="20" r="4.3" fill="#698fff"/><circle cx="49" cy="20" r="4.3" fill="#b6cbff"/></g>
+   <rect x="77" y="10" width="277" height="21" rx="10" fill="#eff4ff" stroke="#b9cafa"/>
+   <path d="M92 17h6v6h-6zM93 17v-1a2 2 0 0 1 4 0v1M380 17h13m-13 4h13m-13 4h13" stroke="#2850b7" stroke-width="1.4" fill="none"/>
+   <path d="M107 20h93" stroke="#9eb5ef" stroke-width="4" stroke-linecap="round"/>
+   <g clip-path="url(#land)">
+    <rect width="414" height="210" fill="#e4edff"/>
+    <rect width="414" height="210" fill="url(#sky)" opacity=".7"/>
+    <circle cx="282" cy="110" r="32" fill="#ff733a"/>
+    <path d="M20 98h57q5-11 18-7 10-21 32-3 18-3 21 10h32M310 115h11q10-9 15-6 11-13 25 1 10-2 16 5h26" fill="white"/>
+    <path d="M-4 154l51-42 41 19 46-26 62 24 38-21 59 32 43-31 31 17 46-28v99H-4Z" fill="#a6c0ff"/>
+    <path d="M9 163l104-41 18 9 44-38 19 9 17-15 55 54 58 7 84-12v52H9Z" fill="#5d87ee"/>
+    <path d="M70 175l59-41 48-43 13 8 21-15 19 24 39 35 42 32Z" fill="#fff"/>
+    <path d="M177 91l-3 24 13-8-17 28 46-32-5-19 19 24 39 35-8 12-96 15 27-46-32 19 11-32-25 16Z" fill="#3361e1"/>
+    <path d="M211 84l19 24 39 35-12 1-30-22 8 21-19-32 4 1Z" fill="#183fb7"/>
+    <path d="M10 112l31 15 30-12 58 37 19 8 22 13H10Z" fill="#234fd1"/>
+    <path d="M13 127l47 16 50 10 35 19H13Z" fill="#153993"/>
+    <path d="M196 172l64-23 24-4 31-24 23-6 44-30 19 12v79Z" fill="#345fdc"/>
+    <path d="M196 173l66-19 36 7 58-36 21-1 30-23v74Z" fill="#123684"/>
+    <path d="M17 172H397V212H17Z" fill="#b3cdfd"/><path fill="url(#waves)" d="M17 172H397V212H17Z"/>
+    <path d="M129 172l74 8-48 13 72 17h86l-124-17 28-14-59-7Z" fill="#ebf3ff"/>
+    <path d="M19 173l74 4 67 16 35 19H15Z" fill="#103591"/>
+    <path d="M397 178l-47 6-93 29h143" fill="#214dc0"/>
+    <path d="M237 185h30m-18 5h29m-48 6h22m17-21h21" stroke="#ff8748" stroke-width="2"/>
+    <path d="M86 82l6 3 8-5m47 4 6 3 8-5m-39-9 5 2 6-3" fill="none" stroke="#2a53c2" stroke-width="1.6"/>
+   </g>
+   <path d="M20 228h119" stroke="#1c48ba" stroke-width="8" stroke-linecap="round"/>
+   <path d="M20 243h168m-168 10h128" stroke="#c7d8fa" stroke-width="5" stroke-linecap="round"/>
+   <rect x="292" y="222" width="104" height="33" rx="5" fill="#204ddf"/>
+   <path d="M315 238h50m-8-7 8 7-8 7" fill="none" stroke="white" stroke-width="2.3"/>
+  </g>
+  <g transform="translate(441 346) rotate(-10)">
+   <use href="#pointer" x="5" y="6" fill="#102968" stroke="#102968" stroke-width="4" stroke-linejoin="round"/>
+   <use href="#pointer" fill="#ff733a" stroke="#102968" stroke-width="3" stroke-linejoin="round"/>
+   <path d="M6 10l7 66" fill="none" stroke="#ffcc9f" stroke-width="3"/>
+   <path d="M-10 4l-14 2M-9-9l-11-9M4-10l2-14" stroke="#ef602b" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+  <g fill="none" stroke="#234fc7" stroke-width="1.45"><path d="M44 197H18V86h138"/><circle cx="44" cy="197" r="3" fill="#214cdb"/><path d="M521 248h79v69h-43"/><circle cx="521" cy="248" r="3" fill="#214cdb"/></g>
+  <g font-family="SFMono-Regular,Consolas,monospace" font-size="14" font-weight="600">
+   <rect x="47" y="69" width="113" height="32" rx="5" fill="#214cdb"/>
+   <text x="103" y="90" text-anchor="middle" fill="#fff">01 · tabs</text>
+   <rect x="510" y="302" width="113" height="32" rx="5" fill="#fff" stroke="#2450db" stroke-width="1.3"/>
+   <text x="566.5" y="323" text-anchor="middle" fill="#1641c1">ref → e7</text>
+  </g>
+ </svg></figure>
+</div></div>
+<noscript><div class="wrap diagnostic">请允许这份本地文件运行 JavaScript，以使用实录、开发日志、费用图和交互实验。所有数据随文档保存，无需联网。</div></noscript>
+
+<div class="printOnly printIndex wrap">
+ <div class="chapter">Drop By　/　浏览器接入手记　·　MR #4</div>
+ <p>当初想要的很具体。配对一次，成员就能带着登录态自己逛网页。隔几分钟再问「刚才第三条评论」，它还能找到原来的讨论。沿着这两个要求，浏览器从一次性的测试脚本，变成了成员可以按需加载、跨工作接着用的工具。</p>
+ <a href="#replay"><b>01　真实任务回放</b>两轮提问、一次断开，怎样确认没把问题发两遍</a>
+ <a href="#system"><b>02　执行架构</b>一次点击经过的六个环节，附 16 个操作的参数示例</a>
+ <a href="#lab"><b>03　故障实验</b>弹窗、旧草稿和停止指令，怎样改变提交结果</a>
+ <a href="#evidence"><b>04　行动与上下文</b>如何判断点赞，哪些网页内容留到下一场探索</a>
+ <a href="#history"><b>05　开发历程</b>四轮原型实验、五个阶段和 31 条带提交号的记录</a>
+ <a href="#verify"><b>06　实验与账本</b>一次网页对话的成本、对照试验与当时的验收范围</a>
+ <a href="#guide"><b>07　将来再接一次</b>安装、配对、复验与排查，哪些决定仍要回头看</a>
+ <p>这份归档以 4023f6f 为准。点击目录可跳到对应章节。配套 HTML 中可以逐步回放、切换故障前后的版本、搜索提交和查阅每一笔结算。</p>
+</div>
+<section id="replay"><div class="wrap">
+ <div class="intro flex">
+  <div><div class="chapter"><span class="mono">01</span> 真实任务回放</div>
+  <h2>断开之后，还能找回原对话吗？</h2>
+  <p class="lede">第一项工作让成员打开已登录的 ChatGPT，问 Cerebras 与英伟达的竞争，再追问 HBM 的长期需求。断开连接后，第二项工作只要求回原页核对第一答。</p></div>
+  <dl class="metrics"><div><dt>浏览器调用</dt><dd>49<small>次</small></dd></div><div><dt>两项工作用时</dt><dd>10:04</dd></div><div><dt>本地结算 · 美元</dt><dd>0.539508</dd></div></dl>
+ </div>
+ <div class="deck">
+  <div class="row between"><div class="label"><i class="dot"></i><span id="stepCount">01 / 49</span><span id="workName">工作一 · 提问与追问</span></div>
+   <div class="row"><button id="prevEvent" class="circle" aria-label="上一步"><svg class="icon" style="transform:rotate(180deg)"><use href="#arrow"/></svg></button>
+    <button class="btn" id="autoPlay"><svg class="icon"><use href="#play"/></svg>播放关键步骤</button>
+    <button id="nextEvent" class="circle" aria-label="下一步"><svg class="icon"><use href="#arrow"/></svg></button></div>
+  </div>
+  <div id="track" aria-label="操作序列，点击任一竖条定位步骤"></div>
+  <input id="seek" aria-label="逐步回看浏览器操作" type="range" min="1" max="49" value="1">
+  <div class="legend"><span><i class="dot" style="--c:#83abff"></i>页面与观察</span><span><i class="dot" style="--c:#55dccb"></i>填写与点击</span><span><i class="dot" style="--c:#c5ceee"></i>等待</span><span><i class="dot" style="--c:#ff9161"></i>失败</span><span style="margin-left:auto">一格一次调用 · 虚线后重连</span></div>
+ </div>
+ <div class="panel">
+  <div class="jumpRow" id="eventLinks" aria-label="跳到任务转折点"></div>
+  <div class="replayBody">
+   <div class="stage"><div class="terminal"><div class="winbar"><i></i><i></i><i></i><span id="windowHint">ChatGPT</span></div><div id="reconstruction" class="scene"></div></div>
+    <span class="cap">据实录绘制的示意画面 · 已隐去原文与页面地址</span></div>
+   <div class="playDetail" aria-live="polite" id="eventDetail"></div>
+  </div>
+ </div>
+ <p class="small noPrint" style="margin-top:11px">拖动进度条可看全部 49 步。自动播放会跳过部分重复等待，按阅读节奏演示。时间取自每项工作创建后到调用登记时的秒数，向下取整。</p>
+ <p class="small printOnly">以下为关键步骤，省略部分重复的等待和观察。编号保留原顺序，时间从各自工作创建起算，记到操作登记的整秒。</p>
+ <div id="printReplay" class="printOnly"></div>
+ <div class="twoNotes">
+  <article><h3>第一次成功，靠什么判断？</h3><p>第一轮生成控件消失后，还要在<strong>这一条回答</strong>里找到复制按钮和正文末段。第二答也做了末段核对。旧回复的复制按钮仍在页面上，单看「页面上有复制按钮」会误判。网页能加载完，回答却可能只写了一半。</p></article>
+  <article><h3>重连后成功，靠什么证明？</h3><p>两次工作的末次快照指向同一个站内对话地址，标签编号已经变化。两个问题在每份快照里各出现一次，两段回答的末尾均匹配，第二项工作没有重新发送问题。验证覆盖操作与转述，产业判断仍需另外核实。</p></article>
+ </div>
+ <div class="diagnostic"><h4>第 7 步和第 8 步只隔了约 3 秒，明明请求等待 20 秒。</h4>
+ <p>旧 Worker 把无条件的 <code>{"time":20000}</code> 走成了等待页面加载。已加载的页面会立刻返回。首项工作发出了 25 次这样的 20 秒请求，它们都有成功回执，却没实现预期的等待。现在单独给 <code>time</code> 才走定时等待，<code>timeout</code> 只表示等某个条件的最长时间。临时 Chrome 复测为 20.007 秒，中途取消另一次等待约 0.23 秒返回。<a href="#b-9b8356d">看修复记录</a></p></div>
+ <details style="margin-top:25px"><summary>回到现场，怎样重查当时的事实？</summary><div class="body note">
+  <p>当时用独立实验库和人格副本执行 <code>engine-daily</code>。工作一约 9 分 23 秒，成员在第 33 个浏览器调用后还做过一次主动整理，最后发回一条私聊消息。工作二约 41 秒，也发回一条消息。上方仅按执行顺序列出 <code>browser</code>，不把整理和两次发消息混进分母。</p>
+  <p>以后若还有原实验库，可按 <code>work.id</code> 对齐 <code>tool_runs</code>、<code>messages</code> 和 <code>usage_calls</code>。先看参数、回执和实际页面，再核对成员最后说了什么。以下查询只返回时序与状态，避免把网页和账号内容带进报告。</p>
+  <pre class="console" style="margin-top:14px">SELECT w.created_at AS work_start, t.created_at,
+       json_extract(t.arguments, '$.action') AS action,
+       t.status, coalesce(json_extract(t.result, '$.execution'),
+       json_extract(t.result, '$.browser.execution')) AS execution
+FROM tool_runs t JOIN work w ON w.id = t.work_id
+WHERE t.name = 'browser' ORDER BY t.rowid;</pre>
+ </div></details>
+</div></section>
+<section id="system"><div class="wrap">
+ <div class="intro"><div class="chapter"><span class="mono">02</span> 执行架构</div><h2>成员说「看一下」，谁真的点了网页？</h2>
+ <p class="lede">拿一次打开评论区的点击为例。成员根据快照选目标，Drop By 核对工作身份，Node 执行器连接本地 Chrome。页面反馈会沿原路回到成员的下一轮输入。</p></div>
+ <div class="panel flowBox">
+  <div id="flow" class="flow" aria-label="点击架构节点查看调用过程"></div>
+  <div class="archData" aria-live="polite"><article id="archText"></article><div class="console"><div class="label" id="archCaption"></div><pre id="archCode"></pre></div></div>
+  <div id="printFlow" class="printOnly"></div>
+ </div>
+ <div class="twoNotes">
+  <article><h3>为什么走扩展这条路？</h3><p>起点是「一次配对，后面有事自己跑」，还要复用日常登录态。最后选用 <code>playwright-core</code> 的 <code>chromium.connectOverCDP</code>，接到 <code>extension://chrome/Default</code>。Chrome 管理登录，扩展分配能操作的页面。服务不用逐站接 API，也不用自己搬运 Cookie。</p></article>
+  <article><h3>为什么仍然保留搜索和读页？</h3><p>公开资料用 <code>search</code> 和 <code>read_page</code> 就能获得时，成员可以跳过浏览器。登录页、延迟出现的评论、画布里的内容才显出浏览器的价值。三个入口同时开放，让成员按现场选择。没有把演示里的选择顺序写进人格。</p></article>
+ </div>
+ <h3 class="sub">一次发现，两次按需发生的事</h3>
+ <div class="split">
+  <div><p class="note">工具目录先按成员配置、会话的研究暂停状态和工作类型列出可用能力。支持托管发现的 Responses 接入点会将 <code>browser</code> 标为延迟加载，组名为 <code>local_browser</code>。模型先看到下面这句用途说明。</p>
+  <blockquote class="diagnostic" style="margin-top:15px">需要操作网页、查看截图或访问已登录的网站时，可用本地浏览器。</blockquote></div>
+  <div><p class="note"><b>第一层是模型上下文。</b> 托管 <code>tool_search</code> 按需展开参数，后续可连续调用。整理和压缩后按当下仍允许的工具恢复。Gemini 及未启用发现的兼容接入点沿用完整函数声明。</p><p class="note"><b>第二层是本机资源。</b> 服务启动时建立管理器，首次真实调用才启动对应成员的 Node Worker。Worker 收到操作才读配对值并连接浏览器。仅展开工具不会打开网页。</p></div>
+ </div>
+ <details style="margin-top:30px"><summary>回到代码里，从哪一行开始追？</summary><div class="body note">
+  <p>第一版曾经出现过最有迷惑性的情况。临时网页、真实 Chrome 和模型全都跑通了。换成正常启动的 Drop By，成员却拿不到浏览器。当时由测试文件负责拉起进程，正式入口没有给工具箱执行器。以后再遇到「测试能用，聊天里不能用」，可以沿着这条路径逐站核对。</p>
+  <ol class="steps">
+   <li><b>启动时有没有装上？</b> 从 <a class="src" data-path="engine.go#L39-L46">engine.go 的 NewEngine</a> 跟进 <a class="src" data-path="tool_sessions.go#L29-L39">tool_sessions.go 的 newToolbox</a>。开关打开，工具箱才有浏览器管理器和调用函数。此时还没有启动 Chrome 连接。</li>
+   <li><b>成员这轮能看见吗？</b> <a class="src" data-path="tool_catalog.go#L23-L34">memberTools</a> 在运行时计算清单。接着看 <a class="src" data-path="tool_catalog.go#L120-L121">工具目录中的 browser</a>，一处登记了工具声明、执行入口、活动文案和中断后的重放策略。给成员编辑清单无法弥补上一步缺失的执行器。</li>
+   <li><b>一次模型回复里有几条指令？</b> <a class="src" data-path="engine.go#L996-L1015">行动循环</a> 在遍历调用之前创建一个批次。<a class="src" data-path="tool_sessions.go#L80-L94">toolBatch.Execute</a> 交给 <a class="src" data-path="tools/browser/batch.go">browser.Batch</a> 记住前一条失败。若把批次放到循环内部，第二条调用就会忘记第一条填表失败。</li>
+   <li><b>请求去了谁的页面？</b> <a class="src" data-path="tools/browser/manager.go">manager.go</a> 按成员选进程，<a class="src" data-path="tools/browser/worker.go">worker.go</a> 按工作取默认页。正式 Node 入口 <a class="src" data-path="tools/browser/main.mjs">main.mjs</a> 指定 <code>resume: true</code> 与 <code>closeTabs: false</code>。<a class="src" data-path="tools/browser/session.mjs">session.mjs</a> 负责配对，<a class="src" data-path="tools/browser/worker.mjs">worker.mjs</a> 分派网页动作。两个同名 Worker 分别在通信管道两端。</li>
+   <li><b>回来的证据去哪了？</b> <a class="src" data-path="tools.go#L151-L201">tools.go</a> 保存原始结果。失败时，已经拿到的网页证据在 <code>result.browser</code> 下。<a class="src" data-path="tool_receipt.go#L20-L26">tool_receipt.go</a> 给模型回执，<a class="src" data-path="tools/browser/receipt.go">浏览器的 receipt.go</a> 负责把截图原件和文字里的来源分开。</li>
+   <li><b>什么时候算这次工作结束？</b> <a class="src" data-path="engine.go#L296-L300">工作保存成功后</a>，<a class="src" data-path="tool_sessions.go#L47-L64">finishWork</a> 再查工作状态。运行中、重新排队、暂停和等待预算都保留当前选择。进入终态才移除对应工作 ID 的选择，标签本身仍在。</li>
+  </ol>
+  <p class="small">入口均固定到本次交付的提交。可在仓库中从 <code>internal/dropby/</code> 起按文件名离线查找。<a href="#b-198f681">回看正式入口是怎样补上的</a></p>
+ </div></details>
+ <details><summary>展开工具目录 · 8 个包，25 项工具</summary><div class="body">
+  <p class="note">这里列出整个目录的并集。群聊、个人探索、暂停状态与分工都会改变一次请求中的可用清单。早期一个 <code>tools.go</code> 既声明参数又处理执行，现在工具包定义各自的行为，宿主接入数据库、成员身份与账本。</p>
+  <div class="cards" id="modules"></div>
+  <p class="note">例如提问工具的 <code>options</code> 是选项数组，浏览器的 <code>options</code> 是 JSON 字符串。各自解码可以避免同名字段彼此干扰。<a class="src" data-path="tool_catalog.go">查看统一目录</a>　<a class="src" data-path="tools.go">查看统一执行流程</a></p>
+ </div></details>
+ <details open><summary>试读 browser 的 16 个动作与参数</summary><div class="body">
+  <p class="note"><span class="noPrint">点击动作查看参数。</span>下方每个示例都只描述一次调用，所有编号都用于示意，不会在这份手记里执行。</p>
+  <div class="commands tablist" id="commands"></div><div id="cmdView" aria-live="polite"><p id="cmdText" class="note"></p><pre id="cmdCode"></pre></div>
+  <div id="printCommands" class="printOnly"></div>
+  <p class="small" style="margin-top:15px"><code>options</code> 和 <code>snapshot_options</code> 都是 JSON 字符串。多数动作默认附带快照，可按需关闭。截图默认不附结构快照，文件由工具记录管理。<a class="src" data-path="tools/browser/definition.go">完整声明</a></p>
+ </div></details>
+</div></section>
+<section id="lab"><div class="wrap">
+ <div class="intro"><div class="chapter"><span class="mono">03</span> 故障实验</div><h2>下一次按下 Enter，谁会收到？</h2>
+ <p class="lede">最早的 Worker 里只有一个 <code>current</code>。新窗口弹出、页面重绘、成员中途被叫停，都可能改变下一步的含义。把同一个意外分别放进早期和现行逻辑，看看差别。</p></div>
+ <div class="panel laboratory">
+  <div class="row between interactive"><div id="labOptions" class="tablist under" aria-label="故障场景"></div><span class="tag">离线推演 · 不会真的提交</span></div>
+  <div class="labResult">
+   <div><div class="tablist" id="labVersions" aria-label="切换实现版本"><button data-v="0">早期实现</button><button data-v="1" aria-pressed="true">现行实现</button></div>
+    <div class="labFrame" style="margin-top:14px" id="labView"></div></div>
+   <div class="labExplain" aria-live="polite"><span class="label" id="labStage"></span><h3 id="labTitle"></h3><p id="labNote"></p><div class="actions"><button id="labNext" class="btn primary"></button><button id="labReset" class="txtlink">从头演示</button></div></div>
+  </div><div class="printOnly" id="printLab"></div>
+ </div>
+ <div class="twoNotes">
+  <article><h3>连接跟着成员，默认页跟着工作</h3><p>假设裴船读视频评论，梁野查同一个项目的 MR。两人各用自己的 Worker 和标签组，可以并发。裴船名下的两次调用共用一条管道，按顺序收发 JSON。组名来自成员 ID 和数据路径摘要，改名也能继续找原组。两人登录的仍是同一个账号。</p></article>
+  <article><h3>保留网页，也要舍得丢掉旧编号</h3><p>工作结束只清掉默认选择，另一项工作用 <code>tabs</code> 重新选择目标。研究尚在等待、暂停或重新排队时保留现场。断线后重新接管，会换一批页号。按旧编号操作会被拒绝，原页面中的草稿仍可能完好。用户改组名、标签组冲突或 Chrome 退出后，恢复没有保证。</p></article>
+ </div>
+ <h3 class="sub">如果我只想让这个群停下来</h3>
+ <div class="tablewrap" tabindex="0" aria-label="停止范围，可横向滚动"><table><thead><tr><th>单独发送的指令</th><th>当前聊天的讨论、分享</th><th>当前聊天的研究、回访</th><th>其他聊天与个人探索</th></tr></thead>
+ <tbody><tr><td><strong>暂停讨论</strong></td><td class="ink2">中断</td><td>继续</td><td>继续</td></tr>
+ <tr><td><strong>停止研究</strong></td><td class="ink2">中断</td><td class="ink2">中断</td><td>继续</td></tr></tbody></table></div>
+ <p class="small" style="margin-top:10px">日常补充如「等一下，换个说法」不能保证触发即时取消。上表只描述明确指令。已发出的提交没有撤回机制。</p>
+ <details style="margin-top:18px"><summary>从停止指令到真正断开连接，中间发生了什么？</summary>
+ <div class="body note">
+ <ol class="steps"><li>引擎按工作所在的聊天和类型判断范围。只暂停讨论时，允许正在研究的工作跟进本次暂停产生的修订号，其他变更仍须重新核对。</li>
+ <li>执行前先登记活跃调用，再查数据库中的工作状态。指令或成员调整可能一次停止多项工作。事务提交后才对已停止或被替代的相关调用发出取消，事务回滚不误伤。</li>
+ <li>Go 正在等待 Node 回包也能收到 <code>context.AfterFunc</code> 通知。Go 关闭标准输入，Node 读到 EOF 便主动断开 Playwright。默认 3 秒是退出宽限期，逾时才回收进程。它不限制一次网页等待可以有多长。</li>
+ <li>取消一个调用会终止这位成员的当前连接。其余成员仍可操作。该成员后续有新操作时重建连接并重选页面。断线不是网页被用户关闭的证据。</li></ol>
+ <p>验收时先让提交按钮保持不可点击，发出停止指令，再让按钮可点。由本地目标服务器统计到达的提交数，期望为 0。另做保留组，暂停别处的讨论时，本项任务应能继续。<a class="src" data-path="browser_stop_test.go">停止测试</a>　<a class="src" data-path="tool_stop_test.go">事务提交与回滚</a></p>
+ </div></details>
+</div></section>
+<section id="evidence"><div class="wrap">
+ <div class="intro"><div class="chapter"><span class="mono">04</span> 行动与上下文</div><h2>点过按钮，就能说「点了赞」吗？</h2><p class="lede">成员可以说自己想做什么。网页实际给了什么反馈，要看操作前后留存的证据。两者在「最近行动」里各有位置。</p></div>
+ <div class="split">
+  <div class="feedback"><h3 style="font-size:19px;margin-bottom:14px">试着改变按钮的反馈</h3>
+   <div id="reactionChoices" class="tablist" aria-label="点赞按钮的不同情况"></div>
+   <div id="activityView" aria-live="polite"></div><div id="printReaction" class="printOnly"></div>
+   <p class="small" style="margin-top:13px">这里重现的是本地测试页的状态变化。真实 YouTube 只读查看过频道和点赞按钮，没有在该站点执行点赞。</p>
+  </div>
+  <ol class="ledger">
+   <li><strong>先记录操作发生在哪里</strong>工具可带 <code>description</code> 表达意图。执行前尽量提取页面、标题、按钮文字、所在内容及作者。点击跳走时，同时记录起点和目标地址。读不到的字段留空。</li>
+   <li><strong>再记录执行器能证实的变化</strong>同页、同一控件、可识别的点赞名称，且 <code>aria-pressed</code> 从 false 变成 true，才展示「点赞」。反向是「取消点赞」。文字匹配只用于展示，不决定能否点击，也不触发重试。</li>
+   <li><strong>最后按成员和工作聚合</strong>「朋友动态」或「成员动态」中的「最近行动」显示摘要，打开后按先后看每一步。个人探索即使没有发言，也能从该成员私聊回看。原始参数与结果可在技术细节中核实。</li>
+  </ol>
+ </div>
+ <h3 class="sub">工作停了，网页也一定停了吗？</h3>
+ <div class="tablewrap" tabindex="0" aria-label="执行状态说明，可横向滚动"><table><thead><tr><th>执行证据</th><th>比如</th><th>怎样处理</th></tr></thead><tbody>
+ <tr><td><code>not_executed</code></td><td>旧标签页号无效，或前序失败而跳过</td><td>明确写成未执行，跳过的操作保留触发它的调用 ID。</td></tr>
+ <tr><td><code>completed</code></td><td>点击已返回，读取随后快照失败</td><td>保留动作完成和观察错误，先查清页面再决定下一步。</td></tr>
+ <tr><td><code>unconfirmed</code></td><td>执行时断线、进程退出、没有有效确认</td><td>无法推断网站有没有收到。保留已有证据，同一调用不自动重放。</td></tr>
+ </tbody></table></div>
+ <p class="note" style="margin-top:17px">工作的终态、工具回执的 <code>status</code>、浏览器的 <code>execution</code> 和网站最终是否保存是四件事。同一工作、成员、调用 ID、工具名与参数一致时，已完成回执可复用。成员用新 ID 再发一次，仍可能重复提交。</p>
+ <h3 class="sub">今天看过一页长评论，明天还要全带上吗？</h3>
+ <div class="tablist" id="memoryChoices" aria-label="切换上下文场景"></div>
+ <div class="diagnostic" style="margin-top:12px"><div id="memView" aria-live="polite"></div><div id="printMemory" class="printOnly"></div></div>
+ <p class="note" style="margin-top:16px">原图和详细结果随 <code>tool_runs</code> 保留。模型文字里只传图片引用，到组装请求时再按原调用或真实回读关系恢复图像。网页正文里写一段长得像图片 ID 的文字不会让服务附图。已归档的回执保留页面标题、网址、动作和记录编号等已有线索，可以用 <code>read_tool_result</code> 取回。</p>
+ <p class="small" style="margin-top:14px">对应实现　<a class="src" data-path="tools/browser/activity.go">页面反馈识别</a>　<a class="src" data-path="tool_images.go">图片交付</a>　<a class="src" data-path="exploration_web.go">新探索的历史处理</a></p>
+</div></section>
+<section id="history"><div class="wrap">
+ <div class="intro"><div class="chapter"><span class="mono">05</span> 开发历程 · 2026.12.12</div><h2>从第一次连上 Chrome，到第 31 个提交</h2>
+ <p class="lede">最早只关心「配一次对，之后能自己跑吗？」等成员开始操作登录后的网页，真正难回答的变成了「刚才那一下发生在哪儿，结果能证实到什么程度？」</p></div>
+ <article class="panel laboratory">
+  <h3>提交之前，先做了四轮实验</h3>
+  <p class="note" style="margin-top:11px">当时最怕把两件事混在一起。人写的脚本能驱动浏览器，不能证明一个只收到自然语言目标的成员也能完成任务。于是每轮只往前多问一个问题。</p>
+  <div class="twoNotes">
+   <article><h3><span class="ink mono">01</span>　能不能不用再挑标签？</h3><p>先在临时配置上由原页建立 HttpOnly 登录态。两个扩展连接各开新页，站点都认出已登录，各自搜索 Alpha 和 Bravo，滚动嵌套评论。再用日常 Chrome 重连，配对值可复用。后台采样时原前台应用和选中的标签 ID 没变，采样未覆盖瞬时切换或冷启动。</p></article>
+   <article><h3><span class="ink mono">02</span>　只给目标，成员会怎么走？</h3><p>复制裴船的人格到独立私聊，网页能力只给浏览器。临时网站每次生成新的回信编号。模型自己填关键词、点结果、滚动评论两次、展开并等待，最后答对随机编号。再试 Ask HN，第一屏自选讨论，核对回传的评论链接和作者。初版还在测试入口启动 Worker。</p></article>
+  </div>
+  <div class="twoNotes">
+   <article><h3><span class="ink mono">03</span>　它真的看见了图片吗？</h3><p>把两个随机编号画进不同标签的 Canvas。成员猜「显影完成」并等待超时，重新观察发现页面写的是「已显影」，改走截图。两张图的颜色和数字都回答正确。剔除截图字节后，工具返回文字里没有两个编号。</p><div class="visualTag" style="margin-top:14px"><span><i></i>甲 · 650042</span><span><i></i>乙 · 602796</span></div><p class="small" style="margin-top:8px;font-size:12px">按验收记录重绘的色样与编号</p></article>
+   <article><h3><span class="ink mono">04</span>　有三件工具，它会自己选吗？</h3><p>地铁图史料任务只用了搜索和正文。NASA 每日一图任务先推算日期网址，观察跳转，再读正文、截主图。YouTube 任务只截频道缩略图。看到这些差异后保留三个入口，并把连接延后到第一次浏览器操作，避免纯搜索也留下空白页。</p></article>
+  </div>
+ </article>
+ <details class="decisions" style="margin-top:22px"><summary>回头看，有哪些决定差一点就走了另一条路？</summary><div class="body note">
+  <p><b>先证明成员能做，再看哪些操作需要干预。</b> 讨论过让另一个 AI 结合真实网页、用户要求和成员意图评估高风险动作，也讨论过对某个域名连点击都单独询问。如果浏览、翻评论、搜索每一步都叫一次模型，最普通的任务也会反复打断。我们先把问题换成「成员实际上做了多少次这类操作，能查清每次做了什么吗？」于是先补<a href="#evidence">行动证据</a>。这一版没有请求独立审查模型。</p>
+  <p><b>同一个点赞，要分开看动机和事实。</b> 「给这个视频点个赞」说明用户想做什么。「去找个有趣的视频」只给出了探索目标。两种场景中，同一个按钮都可能从未选中变成选中。这个变化能作为行动证据，无法从中推出授权或成员偏好。暂时保留记录，后续看实际案例，再决定是否要在执行前增加判断。</p>
+  <p><b>让登录态共享，让操作对象明确。</b> 用户愿意让不同成员看到同一账号里的内容。每个成员单独建立连接，解决的是键盘落点和回包归属。它们仍然能改到同一份账号数据。要接着看用户手里的页面，另有<a href="#b-8f81746">主动移入标签组</a>的交接方式。</p>
+  <p><b>只留一句提示，还是直接放进所有参数？</b> 最初验证能力时允许成员直接拿到操作说明。确认能用后，考虑到浏览器使用频率和参数体量，选择<a href="#b-30fac9c">按需发现</a>。没有做两种加载方式的成本对跑。后来账本上那次高输入量发生在网页已经打开后，继续精简发现提示解决不了那 25 次多余的等待。</p>
+  <p><b>代码放到哪里，决定了以后改哪里。</b> 最初的实验目录便于隔离测试，正式化后浏览器搬到了项目根目录。后来明确它属于工具体系，先<a href="#b-93c5d40">把 Node 文件迁入工具目录</a>，再<a href="#b-6f4841a">把 Go 端职责归进同一个包</a>，最后<a href="#b-8896ee8">重整所有现有工具</a>。只有需要业务身份、数据库或模型请求格式的部分留在宿主。</p>
+  <p><b>分支有过两次不同的基线问题。</b> 初次提 MR 前，本地 main 已领先远端 23 个提交，图片输入和工具发现也在里面。先快进发布基线，避免把已有改动混进浏览器差异。后来做全工具重整，main 又新增七个提交。这一次涉及相同文件，必须把聊天媒体、作品编辑与新工具目录一起<a href="#b-4023f6f">合并复验</a>。</p>
+ </div></details>
+ <div class="logTools">
+  <label class="searchBox"><svg class="icon"><use href="#glass"/></svg><input type="search" id="findLog" placeholder="搜现象、工具名、测试名或提交号" aria-label="搜索开发记录"></label>
+  <div class="row"><span id="match" class="small mono" aria-live="polite"></span><button class="btn" id="expandLogs">展开全部验证</button><button id="cleanLog" class="txtlink">重置筛选</button></div>
+ </div>
+ <div class="tablist" id="logFilters" aria-label="按阶段筛选"></div>
+ <p class="small" style="margin-top:13px">按分支提交时间排列，时区为上海。阶段是事后归纳。一个提交可能处理多个问题，也有只补验证或调整结构的提交。<span class="noPrint">展开「复验与边界」，</span>可以看到当时怎样验收、还有哪些问题没解决。</p>
+ <div id="journal"></div>
+</div></section>
+<section id="verify"><div class="wrap">
+ <div class="intro"><div class="chapter"><span class="mono">06</span> 实验与账本</div><h2>一段网页对话，为什么用了 55 次模型请求？</h2>
+ <p class="lede">成员要读页面、判断下一步、处理失败，再把结果带回聊天。一次模型响应可以包含多个调用，整理或压缩也会占用模型请求。两种计数不能直接相减来推断额外步骤。</p></div>
+ <div class="tablewrap" tabindex="0" aria-label="两次工作账本，可横向滚动"><table>
+ <thead><tr><th>ChatGPT 工作</th><th>操作成功 / 总数</th><th>请求</th><th>输入 token</th><th>其中命中缓存</th><th>输出 token</th><th>本地结算 / 美元</th></tr></thead>
+ <tbody><tr><td>提问与追问</td><td>44 / 46</td><td>50</td><td>1,945,153</td><td>1,632,029</td><td>3,552</td><td class="tally">0.470801</td></tr>
+ <tr><td>重连并核对</td><td>2 / 3</td><td>5</td><td>407,039</td><td>370,097</td><td>805</td><td class="tally">0.068707</td></tr>
+ <tr><td><strong>合计</strong></td><td>46 / 49</td><td>55</td><td>2,352,192</td><td>2,002,126</td><td>4,357</td><td class="tally"><strong>0.539508</strong></td></tr></tbody></table></div>
+ <div class="plotPanel">
+  <div class="row between"><h3 style="font-size:19px">逐笔看这 55 次请求</h3><div id="billMode" class="tablist"><button data-m="0" aria-pressed="true">结算金额</button><button data-m="1">输入与缓存</button></div></div>
+  <div id="billPlot" class="interactive" aria-label="每根柱代表一笔模型调用"></div>
+  <div id="billPaper" class="printOnly"><h4>55 笔请求的本地结算</h4><div class="bars"></div><p class="small">由左到右按账本顺序排列，柱高代表金额。第 46 笔橙色为上下文压缩，间隔后的五笔属于重连核对。</p></div>
+  <div class="row between interactive small"><span id="billLegend"></span><span>虚线后为工作二</span></div>
+  <div id="billInfo" class="interactive" aria-live="polite"></div>
+  <div class="row interactive" style="margin:14px 0"><button id="billPrev" class="circle" aria-label="上一笔"><svg class="icon" style="transform:rotate(180deg)"><use href="#arrow"/></svg></button><input id="billSeek" type="range" min="1" max="55" value="46" aria-label="选择模型请求" style="width:100%;flex:1;accent-color:var(--blue)"><button id="billNext" class="circle" aria-label="下一笔"><svg class="icon"><use href="#arrow"/></svg></button></div>
+  <p class="note">54 笔聊天请求合计 <b>$0.456494</b>。第 46 笔是上下文压缩，单笔 <b class="ink2">$0.083014</b>，约占两项工作总费用的 15.4%。55 笔均已结算。输入中约 85.1% 命中缓存，命中比例不能直接当成省钱比例。</p>
+ </div>
+ <p class="small" style="margin-top:15px">实验模型为 OpenAI gpt-6.1-terra。金额按实验库已结算的 cost_micros 计算，不含网页账号的订阅或额度，未与供应商发票对账。包含旧版等待引起的额外往返。修复后没有向日常账号重复提交同一任务，不据此估算新版费用。</p>
+ <h3 class="sub">另外三条很有用的对照</h3>
+ <div class="triple">
+  <article class="case"><span class="mono">ENGINE / 09 ACTIONS</span><h3>受控页面 · 随机回信</h3><p class="note">正式引擎走了 9 次浏览器操作。第 6 步截图，第 7 步继续滚动，第 8 步展开，第 9 步等待。回复里的编号可以和本轮随机生成值精确比对。</p><p class="small">11 次模型请求 · $0.037077<br>与早期 8 步脚本接入实验分开统计。</p></article>
+  <article class="case"><span class="mono">ENGINE / 02 ACTIONS</span><h3>公开页面 · Ask HN</h3><p class="note">成员从 Ask HN 自选一篇<a href="https://news.ycombinator.com/item?id=50854831">讨论</a>，回传<a href="https://news.ycombinator.com/item?id=50863743">评论</a>的作者、链接和大意。只操作了两次，累计输入仍有 139,790 token，成本高于控制页。</p><p class="small">5 次模型请求 · $0.133132<br>操作少，单次带回的材料也可能很多。</p></article>
+  <article class="case"><span class="mono">MIXED / 03 ACTIONS</span><h3>混合工具 · 每日一图</h3><p class="note">成员先在浏览器打开<a href="https://apod.nasa.gov/apod/ap240409.html">原页</a>，再读正文、截取图像。能核对剪影、三脚架和水面反光，但画面不足以确认举起的设备就是手机。</p><p class="small">4 次模型请求 · $0.039701<br>含一次读页费用 $0.000750。</p></article>
+ </div>
+ <details style="margin-top:25px"><summary>各轮实验为什么不能直接比价格？</summary><div class="body note"><p>第二轮使用实验入口，只给浏览器作为网页工具。受控页和 Ask HN 各跑一次，合计 14 次模型请求、$0.054944。第三、四轮在视觉、史料、频道和每日一图这四项任务中共用 21 次模型请求，模型 $0.215411，搜索与读页 $0.005250，共 $0.220661。</p>
+ <p>正式引擎的受控页和 Ask HN 是另外两次实验，两笔场景小计 $0.170209。页面长度、任务、上下文、缓存命中和模型轮次都不同。不能用这些样本推断哪一种工具一定便宜，也没有做直接加载和渐进式加载的费用对跑。</p></div></details>
+
+ <h3 class="sub">交付时核对过哪些事情</h3>
+ <div class="tablewrap" tabindex="0" aria-label="最终验收"><table><thead><tr><th>2026 年 12 月 12 日验收项目</th><th>结果与范围</th></tr></thead><tbody>
+ <tr><td>工具目录对照</td><td>720 组配置与工作场景。浏览器沿用拆分前声明，24 个已有工具与最新主分支的声明、顺序和发现信息一致。</td></tr>
+ <tr><td>首次调用与恢复</td><td>25 项工具分别首次执行，再预置运行中状态模拟恢复。50 组结果逐一对照。</td></tr>
+ <tr><td>供应商格式</td><td>关闭浏览器，24 个场景分别组装 OpenAI、Gemini 和 OpenAI 按需发现请求，共 72 份 JSON 与主分支相同。没有实际发往供应商。</td></tr>
+ <tr><td>图片组合</td><td>原标注消息或回复，直接截图或回读，两种模型格式共 8 种组合。每份请求两张图各出现一次，历史文字没有混入图像字节。</td></tr>
+ <tr><td>独立归档复验</td><td>普通 Go 测试、构建、go vet、JS 语法及 Worker、扩展、重启和导航测试通过。含临时 Chrome 的全量竞态测试通过 420 个顶层测试，按条件跳过 26 个，0 失败。</td></tr>
+ <tr><td>合并交叉核对</td><td>主分支先快进到 <code>2950f3b</code>，MR 更新至 <code>4023f6f</code>。GitHub 试合并的文件树 <code>dd67aa86</code> 与验收副本相同。当时 GitHub 显示 0 项 CI 检查。这里记录的是该版验收，不代表当前部署。</td></tr>
+ </tbody></table></div>
+</div></section>
+<section id="guide"><div class="wrap">
+ <div class="intro"><div class="chapter"><span class="mono">07</span> 将来再接一次</div><h2>换一台电脑，从哪里开始？</h2>
+ <p class="lede">按 <code>4023f6f</code> 的实现整理。浏览器默认关闭。安装和验收分开进行，先验证本地页面，再决定是否让真实账号参与。</p></div>
+ <div class="split"><div><ol class="steps">
+ <li><b>准备日常 Chrome。</b> 在要复用登录的配置中安装 <a href="https://github.com/microsoft/playwright/blob/main/packages/extension/README.md">Playwright 扩展</a>。从扩展管理页复制配对值，放进本机数据目录的 <code>browser-experiment.token</code>，仅允许本人读取。默认文件在 <code>data/</code> 下。令牌不进入对话、源码或这份报告。</li>
+ <li><b>准备运行时。</b> 在仓库根目录使用 Node.js 20 或更新版本执行右侧安装命令。服务运行时保留整个工具目录及安装的依赖。若从早期分支迁移，旧的 <code>browser.worker</code> 路径应更新或移除。</li>
+ <li><b>启用并重启服务。</b> 在本机 <code>config.yaml</code> 中将 <code>browser.enabled</code> 改为 true。使用其他 Profile 时改 <code>profile</code>，配对值也应属于该配置。默认工具清单会自动获得能力，定制清单须包含 <code>browser</code>。未启用时无需启动 Node。</li>
+ <li><b>给成员一个可核对的目标。</b> 比如从已知公开讨论里找一条回复，带回作者和链接。检查「最近行动」中的页面、执行结果和原件。若要接续自己当前打开的页，先让成员调用 <code>tabs</code> 获取组名，再把该页拖进相应标签组，最后重新观察。</li>
+ </ol></div>
+ <div><div class="console"><div class="label">仓库根目录 · 安装</div><pre>npm --prefix internal/dropby/tools/browser ci --ignore-scripts</pre></div>
+ <div class="console" style="margin-top:14px"><div class="label">config.yaml · 配置片段</div><pre>browser:
+  enabled: true
+  # profile: Default
+  # token_file: data/browser-experiment.token
+  # worker: internal/dropby/tools/browser/main.mjs
+  # shutdown_grace: 3s</pre></div>
+ <p class="small" style="margin-top:13px">配对值优先取 <code>DROPBY_BROWSER_TOKEN</code>，其次 <code>PLAYWRIGHT_MCP_EXTENSION_TOKEN</code>，最后读取文件。Playwright Core 1.66.0 连接扩展时会把含令牌的地址交给 Chrome。分享进程诊断前需去掉该地址，令牌泄露后可在扩展管理页轮换。</p></div></div>
+ <details style="margin-top:24px"><summary>怎么复验，才不会误用日常账号？</summary><div class="body note">
+  <p>使用临时 Chrome for Testing、本机已安装的扩展程序文件和本地回环站点。默认从 Chrome Default 提取扩展程序文件，测试用户资料另建。以下是原仓库中的测试入口。<code>test:profile</code>、<code>test:live</code> 和 <code>engine-daily</code> 会进入不同的真实环境，不在这组命令里。</p>
+  <pre class="console" style="margin:15px 0"># 在仓库根目录，已安装依赖后
+dir=internal/dropby/tools/browser
+PLAYWRIGHT_SKIP_BROWSER_GC=1 "$dir/node_modules/.bin/playwright-core" install chromium --no-shell
+npm --prefix "$dir" run test:worker
+npm --prefix "$dir" test
+npm --prefix "$dir" run test:restart
+npm --prefix "$dir" run test:navigation
+DROPBY_BROWSER_ACTIVITY_TEST=1 go test -race -count=1 -run '^TestBrowser' ./internal/dropby</pre>
+  <p>实测基线为 macOS、Node 23.11.0、Playwright Core 1.66.0、扩展 0.7.0。测试浏览器为有窗口的 Chrome for Testing。环境不同可用 <code>DROPBY_EXTENSION_DIR</code> 和 <code>DROPBY_TEST_CHROME</code> 指定本机路径。真实模型实验另外需要独立目录和明确的账号范围，会产生费用，细节见下方实验手册。</p>
+ </div></details>
+ <details><summary>工具看不见、连不上、原页找不到，分别查哪里？</summary><div class="body note">
+  <p><b>看不见工具。</b> 先查功能开关、成员清单与当前会话的研究暂停状态。再区分「只给出发现提示」和「服务没有提供能力」。支持发现的模型没看到完整参数是正常情况。</p>
+  <p><b>只有 EOF。</b> 先在服务工作目录检查 Node 命令能否运行、入口是否仍在旧的根目录、是否安装了该包的依赖。随后核对实际 Profile、配对来源和扩展状态。不要把完整连接地址贴进日志。</p>
+  <p><b>找不到刚才的页面。</b> 重列 <code>tabs</code>，核对组名与实际地址，取新快照。页面可能被用户移出、关闭，或弹窗根本没分给扩展。只有原浏览器保有可匹配的组时才可能恢复。找回网页后，先核实上一步有没有真的提交。</p>
+ </div></details>
+ <details open class="limits"><summary>我们当时决定先不做什么？</summary><div class="body note">
+  <p><b>没有加逐步 AI 审批和域名黑名单。</b> 最早讨论过对点赞、评论、删除及金融操作做不同判断，也讨论过为特定域名单独设限。后来决定先补行动记录，观察成员到底会怎样使用。现有记录用于追溯，不会拦截危险点击。成员共享登录态，页面、输入和截图可能进入本地记录及模型请求。</p>
+  <p><b>没有承诺「某站点绝对收不到请求」。</b> 本地双站实验中，直接访问和 iframe 导航能按实验规则拦下；常规放行后遇到 302，目标服务器实际收到了请求。观察到目标和有机会在到达前干预是两件事。这套实验没有成为线上过滤器。</p>
+  <p><b>没有按数量或时间强制关闭页面。</b> 自动关闭能节省资源，也可能抹去未提交草稿或用户交接的现场。目前只增量报告标签变化，成员可主动关闭，用户也可移出。长期累积仍待观察。局部查找命中很多项时，反复恢复父区域引用的开销也仍存在。</p>
+ </div></details>
+ <div class="sources"><a class="source" href="https://github.com/iheCoder/drop_by/pull/4">MR #4 ↗</a><a class="src" data-path="../../README.md">项目启用说明 ↗</a><a class="src" data-path="tools/browser/test/README.md">原始实验手册 ↗</a><a class="src" data-path="../../docs/tool-contracts.md">工具接入规则 ↗</a><a class="src" data-path="tools/browser/manager.go">成员会话管理 ↗</a><a class="src" data-path="tools/browser/worker.mjs">网页执行器 ↗</a></div>
+ <p class="small" style="margin-top:17px">手记依据 2026 年 12 月 12 日的代码、提交、审查意见及独立实验记录整理。时间线和柱图只内嵌必要的匿名数值。示意场景均在本页计算。访问源码及外部案例链接需要联网和相应仓库权限。</p>
+</div></section>
+</main>
+<footer><div class="wrap row between"><strong>Drop By　/　工程手记 04</strong><span class="mono">2026.12.12　·　4023f6f</span><a class="txtlink" style="color:#fff" href="#top">回到开头 ↑</a></div></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const git='https://github.com/iheCoder/drop_by/';
+const revision='4023f6fd8f9d887886bfb13acf78c34d511a1bcf';
+const src=path=>new URL(path,git+'blob/'+revision+'/internal/dropby/').href;
+const pad=n=>String(n).padStart(2,'0');
+const f=n=>n.toLocaleString('en-US');
+const usd=micros=>'$'+(micros/1e6).toFixed(6);
+const time=n=>pad(Math.floor(n/60))+':'+pad(n%60);
+const btns=(id,labels,key='i')=>{$(id).innerHTML=labels.map((v,i)=>`<button data-${key}="${i}">${v}</button>`).join('')};
+function select(id,i){[...$(id).querySelectorAll('button')].forEach((b,k)=>b.setAttribute('aria-pressed',k===i))}
+function bind(id,change){$(id).querySelectorAll('button').forEach((b,i)=>b.addEventListener('click',()=>change(i)))}
+const printBlock=(h,body)=>`<article class="printUnit"><h4>${h}</h4><p>${body}</p></article>`;
+document.querySelectorAll('a[data-path]').forEach(a=>{a.href=src(a.dataset.path);a.classList.add('source')});
+document.querySelectorAll('a[href^="https://"]').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer'});
+
+// 只保留两份独立工作中与复盘有关的字段。时间均为相对该项工作创建的整秒。
+// 依次为工作序号、登记秒数、浏览器动作、工具调用状态、执行证据。
+const events=[[1,5,"tabs","succeeded","completed"],
+[1,8,"goto","succeeded","completed"],
+[1,12,"wait","succeeded","completed"],
+[1,17,"click","succeeded","completed"],
+[1,25,"fill","succeeded","completed"],
+[1,28,"click","succeeded","completed"],
+[1,32,"wait","succeeded","completed"],
+[1,35,"wait","succeeded","completed"],
+[1,38,"wait","succeeded","completed"],
+[1,42,"wait","succeeded","completed"],
+[1,45,"wait","succeeded","completed"],
+[1,48,"wait","succeeded","completed"],
+[1,54,"wait","succeeded","completed"],
+[1,58,"wait","succeeded","completed"],
+[1,61,"wait","succeeded","completed"],
+[1,64,"wait","succeeded","completed"],
+[1,68,"wait","succeeded","completed"],
+[1,75,"wait","succeeded","completed"],
+[1,78,"wait","succeeded","completed"],
+[1,87,"wait","succeeded","completed"],
+[1,90,"wait","succeeded","completed"],
+[1,95,"wait","succeeded","completed"],
+[1,101,"wait","succeeded","completed"],
+[1,106,"wait","succeeded","completed"],
+[1,121,"wait","succeeded","completed"],
+[1,132,"wait","succeeded","completed"],
+[1,139,"observe","succeeded","completed"],
+[1,142,"wait","succeeded","completed"],
+[1,145,"observe","succeeded","completed"],
+[1,149,"wait","succeeded","completed"],
+[1,163,"observe","succeeded","completed"],
+[1,166,"wait","succeeded","completed"],
+[1,169,"observe","succeeded","completed"],
+[1,177,"observe","succeeded","completed"],
+[1,179,"wait","succeeded","completed"],
+[1,182,"wait","succeeded","completed"],
+[1,185,"wait","failed","unconfirmed"],
+[1,188,"wait","succeeded","completed"],
+[1,191,"wait","failed","unconfirmed"],
+[1,314,"observe","succeeded","completed"],
+[1,317,"wait","succeeded","completed"],
+[1,394,"fill","succeeded","completed"],
+[1,398,"click","succeeded","completed"],
+[1,401,"observe","succeeded","completed"],
+[1,421,"wait","succeeded","completed"],
+[1,542,"observe","succeeded","completed"],
+[2,3,"observe","failed","not_executed"],
+[2,12,"tabs","succeeded","completed"],
+[2,17,"observe","succeeded","completed"]];
+// 工作序号、发起秒数、用途、输入、命中缓存、输出、已结算微美元。按账本行序。
+const bills=[[1,2,"chat",6021,0,38,7531],
+[1,7,"chat",6148,4856,37,2043],
+[1,11,"chat",7340,5723,27,2442],
+[1,14,"chat",8938,6915,37,3059],
+[1,20,"chat",10986,8513,103,4032],
+[1,26,"chat",12716,10561,35,3397],
+[1,30,"chat",14442,12291,27,3438],
+[1,33,"chat",16445,14017,27,3871],
+[1,37,"chat",18439,16020,27,3959],
+[1,40,"chat",20504,18014,27,4148],
+[1,43,"chat",23137,20079,27,4961],
+[1,47,"chat",25402,22712,27,4633],
+[1,51,"chat",27671,24977,27,4751],
+[1,56,"chat",29938,27246,27,4862],
+[1,59,"chat",32741,29513,27,5645],
+[1,63,"chat",35408,32316,27,5616],
+[1,66,"chat",38072,34983,27,5745],
+[1,71,"chat",40162,37647,27,5161],
+[1,77,"chat",42257,39737,27,5272],
+[1,83,"chat",44907,41832,27,6070],
+[1,89,"chat",47011,44482,27,5520],
+[1,92,"chat",49115,46586,27,5625],
+[1,99,"chat",51810,48690,27,6469],
+[1,104,"chat",54505,51385,27,6604],
+[1,114,"chat",57201,54080,27,6740],
+[1,129,"chat",59479,56776,31,6372],
+[1,137,"chat",59711,59054,18,3864],
+[1,141,"chat",62552,59286,31,7202],
+[1,144,"chat",62782,62127,18,4015],
+[1,147,"chat",65711,62357,31,7465],
+[1,157,"chat",65941,65286,18,4173],
+[1,165,"chat",68789,65516,31,7522],
+[1,168,"chat",69017,68364,18,4324],
+[1,171,"chat",71411,68592,260,8253],
+[1,176,"chat",6174,4710,42,2275],
+[1,178,"chat",9056,5084,51,5474],
+[1,180,"chat",12008,8664,49,4858],
+[1,183,"chat",15086,11616,67,5253],
+[1,186,"chat",15339,14694,56,1821],
+[1,189,"chat",19395,14947,70,6657],
+[1,313,"chat",19781,19003,43,2137],
+[1,315,"chat",37113,19389,65,23449],
+[1,388,"chat",60429,36721,206,32501],
+[1,396,"chat",84211,60037,58,33509],
+[1,399,"chat",84425,83771,55,5281],
+[1,403,"compact",79074,0,788,83014],
+[1,417,"chat",30970,5084,74,32981],
+[1,538,"chat",31250,30578,43,2584],
+[1,543,"chat",66732,30858,584,49305],
+[1,560,"chat",67401,66340,55,4918],
+[2,1,"chat",67575,67009,64,4378],
+[2,10,"chat",67747,67156,27,4231],
+[2,15,"chat",67930,67328,47,4354],
+[2,24,"chat",101560,67511,628,49077],
+[2,38,"chat",102227,101093,39,6667]];
+
+// 实录上的注解与示意图独立保存，避免用重绘内容充当原始网页证据。
+const moments={
+ 1:['先看这位成员有哪些页面','配对已经完成。成员先调用 tabs，获取扩展实际分给自己的页面。拿到的是成员标签组的清单，无法据此遍历日常 Chrome 的全部标签。','目标是新开一段对话。工作二将再次用到这条命令。'],
+ 2:['打开 ChatGPT 网页版','沿用已配对用户的登录态，进入网页。用户不必再挑一个标签页交给成员，也没有为这个网站单独写 API。','这是浏览器访问记录。网页账号的订阅和额度不在模型账本里。'],
+ 3:['尝试等页面稳定','请求中给出了 time 为 2,000 毫秒。当时的实现对这个选项理解有误，后续 25 个请求也遇到了同样的问题。','这一次是 2 秒请求，不计入后文的 25 次 20 秒请求。'],
+ 4:['先点「新对话」','在页面快照中找到新对话控件，按引用点击。新建一段对话可以让后续核对聚焦这两次提问。','此处点击新对话，尚未发送问题。'],
+ 5:['把第一个问题写进输入区','询问 Cerebras 与英伟达的竞争关系。这一步验证富文本输入框能被定位并填写。','填写和提交是两次独立操作。'],
+ 6:['第一次点击发送','成员点击发送按钮。点击返回后网页可能还在流式生成。能确定提交动作已完成，还不能断言已读到完整回答。','问题一只在这个步骤点击发送。'],
+ 27:['主动重看第一答','前一步关闭了随操作返回的快照。成员单独 observe 获取此刻的结构。这是观察，页面没有被刷新。','当前操作页仍属于同一工作。'],
+ 33:['生成过程中再次观察','反复等待和读取形成了很长的工作窗口。下一项实际工具是 organize_context，随后成员继续观察同一对话。','主动整理不是浏览器调用。回放中不另占一格。'],
+ 34:['整理后按页号继续观察','成员显式选回目标标签，读取当前对话。整理工作窗口和移除 Chrome 页面是两件独立的事。','整理以后，原始工具记录仍能按编号回读。'],
+ 37:['加载条件写错了','模型试图用 selector 和 hidden 走等待加载的路径。这里没有提供工具的 ref 或 text，加载状态不接受 hidden。旧版回执报告失败。','等元素消失要给元素引用，不能把元素条件塞进页面加载选项。'],
+ 38:['换成等待页面文字隐藏','这次以文字为条件，等待上限 120 秒。文字可能从一开始就不存在，图标按钮的无障碍名称也未必是页面正文。','满足文字条件仍不能单独证明回答完成。'],
+ 39:['等待元素消失，超时','这次改用引用定位，最长等 120 秒。目标没有在上限内满足条件。成员下一轮选择重新看页面。','下一次观察登记在工作开始后第 314 秒。'],
+ 40:['先看现场，再重新选控件','前一个等待已失败。成员重新观察，核对页面中的生成控件与本轮回答。换成新的模型调用批次后，可以继续尝试。','当前对话未换页，也没有重发第一个问题。'],
+ 41:['第一答有了结束的证据','等待生成控件消失。复核快照时还看到本轮回答的复制按钮和正文末段，才有依据继续追问。','这套判断来自当时页面的结构。其他网站需要观察自己的完成信号。'],
+ 42:['在同一段对话填写追问','输入第二个问题，转向 HBM 的长期需求。这里继续使用原对话，让网页版保留上一轮语境。','先填写，再提交。'],
+ 43:['第二次点击发送','成员关闭了这次点击自动附带的结构快照，下一步另行观察。两次工作里，只有第 6 步和这一步属于点击发送问题。','点击新对话也叫 click。仅统计 click 会高估发送次数。'],
+ 44:['查看第二轮的页面结构','通过 snapshot_options 调整这次观察。第 46 笔模型请求在这个阶段做了上下文压缩，和浏览器的第 46 步各自编号。','压缩请求单独结算 $0.083014。'],
+ 45:['等第二轮的生成控件消失','再次依据页面引用等状态变化。关闭了随操作返回的快照，所以还需要单独观察，才能读到当前回答的末段。','条件等待的 timeout 是上限。'],
+ 46:['读到末段，回到实验私聊','最后一次 observe 获得第二段回答及相应操作按钮。成员在工作开始约 556 秒时调用 send_message 汇报。第一项工作结束后，测试主动断开连接。','首项工作共 46 步浏览器操作，44 步成功。用时约 9 分 23 秒。'],
+ 47:['旧编号被拒绝，网页没有被操作','第二项工作要求回原对话核对第一答。成员先带着旧 tab 与 ref 请求观察。重连已产生新编号，执行器明确返回未执行。','这是预期的拒绝。阻止旧引用落到一个恰好同号的新页面。'],
+ 48:['重新列出成员标签组','成员改用 tabs 获取新编号，按真实页面选择原对话。重连时已有的页不能武断地认定为本次工作新建。','原组仍在 Chrome 中，普通断开没有关闭网页。'],
+ 49:['回到原对话，核对完就走','用新页号 observe，重新读到两次问题和两段回答末尾。工作二只读页面，在约第 35 秒调用 send_message，没有再次给网站发问。','总计 49 条浏览器调用，46 条成功。两项工作分别给实验私聊发回一条回复。']
+};
+const jumpPoints=[[1,'列出页面'],[6,'首次提交'],[7,'等待异常'],[37,'参数错误'],[39,'超时'],[43,'追问'],[47,'重连'],[49,'核对成功']];
+const highlights=[1,2,3,4,5,6,7,8,26,27,33,34,37,38,39,40,41,42,43,44,45,46,47,48,49];
+const previousAttempts=n=>events.slice(6,n).filter((e,i)=>i+7<=36&&e[2]==='wait').length;
+function describe(n){
+ if(moments[n])return moments[n];
+ if(events[n-1][2]==='wait'){
+  const gap=events[n][1]-events[n-1][1];
+  return ['请求等 20 秒 · 第 '+previousAttempts(n)+' / 25 次','旧实现等的是加载状态。已加载的页面很快就会返回。'+([26,28,30,32].includes(n)?'本次关闭了操作后的快照，随后单独观察。':'该步的工具状态显示成功，不能证明定时要求得到满足。'),'距下一次浏览器调用登记约 '+gap+' 秒。这个间隔包含模型往返，不等于等待本身耗时。']
+ }
+ return ['重新观察页面结构','成员交替使用等待和观察。当前任务需要确认本轮回复何时完成，历史回复中已经存在的控件无法代替本轮证据。','当时尚未填写第二个问题。']
+}
+function scene(n){
+ const block=(heading,label,cl='')=>`<div class="mocktab ${cl}"><b>${heading}</b><br><span class="small">${label}</span></div>`;
+ const bubble=s=>`<div class="speech">${s}</div>`;
+ const status=s=>`<div class="abstract"><i class="dot"></i>${s}</div>`;
+ if(n===1)return block('成员标签组','只列出当前连接可操作的页面','active')+status('待办 · 新建一段网页对话');
+ if(n<5)return status(n===4?'已选择「新对话」':'已打开网页')+block('今天想问什么？','输入区等待填写');
+ if(n===47)return block('原对话 · 旧页号','observe  →  not_executed','alert')+status('重新连接后，页号已变更');
+ if(n===48)return block('原对话 · 新页号','tabs  →  已找到可接续的页面','active')+status('下一步指定页面重新 observe');
+ if(n===49)return status('第一答末段 · 匹配')+status('第二答末段 · 匹配')+block('同一对话地址','原问题各出现一次 · 没有再次发送','active');
+ const second=n>=42;
+ return bubble(second?'追问 · HBM 的长期需求':'首问 · Cerebras 与英伟达的竞争关系')+
+ (n===5||n===42?status('已填写 · 尚未点击发送'):'<div class="lines"></div>'+status(n===37?'等待参数无效':n===39?'等待超时 · 需要重新观察':n===41||n===46?'本轮正文末段与回答控件已可核对':n===6||n===43?'已点击发送 · 等候页面反馈':'仍在核对本轮回答的生成状态'));
+}
+let step=1,playing=false,timer;
+$('track').innerHTML=events.map((e,i)=>{
+ const [w,t,a,s]=e,failed=s==='failed',write=['click','fill'].includes(a);
+ const c=failed?'#ff9161':write?'#55dccb':a==='wait'?'#c5ceee':'#83abff';
+ const title='第 '+(i+1)+' 步 · '+a+' · 工作'+w+' +'+time(t)+(failed?' · 失败':'');
+ return `<button tabindex="-1" style="--c:${c};--h:${failed?48:write?42:a==='wait'?22:34}px" aria-label="${title}" title="${title}"></button>`
+}).join('');
+$('eventLinks').innerHTML=jumpPoints.map(([n,s])=>`<button><span class="mono">${pad(n)}</span>${s}</button>`).join('');
+function drawStep(n){
+ step=n;
+ const [w,t,a,s,proof]=events[n-1],[head,body,extra]=describe(n);
+ $('stepCount').textContent=pad(n)+' / 49';
+ $('workName').textContent=w===1?'工作一 · 提问与追问':'工作二 · 回原页核对';
+ $('seek').value=n;$('seek').setAttribute('aria-valuetext','第 '+n+' 步，'+head);
+ $('prevEvent').disabled=n===1;$('nextEvent').disabled=n===49;
+ [...$('track').children].forEach((b,i)=>b.setAttribute('aria-current',n===i+1));
+ select('eventLinks',jumpPoints.findLastIndex(([i])=>i<=n));
+ $('windowHint').textContent=n===1||n===48?'Drop By / tabs':'ChatGPT / '+(w===1?'01':'02');
+ $('reconstruction').innerHTML=scene(n);
+ $('eventDetail').innerHTML=`<div class="row between"><span class="actionNo">#${pad(n)}　${a}　+${time(t)}</span><span class="tag ${s==='failed'?'red':'good'}">${s==='failed'?'失败':'成功'} · ${proof}</span></div><h3>${head}</h3><p class="note">${body}</p><div class="evidence">${extra}</div>`
+}
+function stopPlay(){clearTimeout(timer);playing=false;$('autoPlay').innerHTML='<svg class="icon"><use href="#play"/></svg>'+(step===49?'重新播放':'播放关键步骤')}
+function goStep(n){drawStep(Math.max(1,Math.min(49,n)));stopPlay()}
+function advance(){
+ if(!playing)return;
+ const next=highlights.find(n=>n>step);
+ if(next)drawStep(next);
+ if(step===49)return stopPlay();
+ timer=setTimeout(advance,3200)
+}
+$('autoPlay').onclick=()=>{
+ if(playing)return stopPlay();
+ playing=true;$('autoPlay').innerHTML='<svg class="icon"><use href="#pause"/></svg>暂停回放';
+ if(step===49){drawStep(1);timer=setTimeout(advance,3000)}else advance()
+};
+$('prevEvent').onclick=()=>goStep(step-1);$('nextEvent').onclick=()=>goStep(step+1);
+$('seek').oninput=e=>goStep(+e.target.value);
+bind('track',i=>goStep(i+1));bind('eventLinks',i=>goStep(jumpPoints[i][0]));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlay()});
+$('printReplay').innerHTML=highlights.map(n=>{let [h,d]=describe(n);return printBlock('#'+pad(n)+' · 工作'+events[n-1][0]+' +'+time(events[n-1][1])+' · '+h,d)}).join('');
+drawStep(1);
+
+
+// 一次点击的六段路径。下列入参是缩写示例，无任何真实凭据或帐号字段。
+const flow=[
+ ['成员','01 / MODEL','先让成员看到能力','以群聊里一句「看看展开后的第三条回复」为例。成员可以自行发现本地浏览器，打开链接，用 observe 找到当前回复区的控件。探索顺序和是否需要截图由成员判断。','tools/browser/definition.go','模型收到的发现提示','local_browser\\n需要操作网页、查看截图或访问已登录的网站时，可用本地浏览器。'],
+ ['工具箱','02 / GO','核对身份，再认领调用','引擎为同一轮模型输出创建一批工具调用。工具箱按当前场景查询目录，检查工作与参与关系，用工作、成员和调用 ID 配对记录，再核对函数名与原始参数。重放已完成调用就返回原回执。','tools.go','示例 · 成员只提供工具参数','browser\\n{\\n  "action": "click",\\n  "ref": "doc7_e12",\\n  "description": "展开评论中的回复"\\n}'],
+ ['成员会话','03 / GO','选择成员连接和工作现场','以成员 ID 选择 Worker。同一成员在同一时刻只处理一条请求，其他成员可以并行。Worker 另按工作 ID 保存最近确认存在的默认页。成员和工作身份来自服务，不让网页输入决定连接归属。','tools/browser/manager.go','示意 · 连接与默认操作页','裴船 / Worker A\\n  工作甲   →  a-p1   讨论\\n  工作乙   →  a-p2   资料\\n梁野 / Worker B\\n  工作丙   →  b-p1   项目页'],
+ ['执行进程','04 / NODE','在本地进程里执行','Go 通过标准输入发送一行 JSON，包含 input、work 和可选 current。Node 按本次请求恢复默认页。首次连接使用扩展配对值，以稳定组名尝试接续。正式入口启用 resume，断开时保留标签。','tools/browser/worker.mjs','示例 · 管道里的一行请求','{\\n  "work": "甲",\\n  "current": "a-p1",\\n  "input": {"action":"click", "ref":"doc7_e12"}\\n}'],
+ ['本地网页','05 / CHROME','拿着引用找到那个按钮','扩展只暴露分给当前连接的页面。定位器把工具引用拆成文档前缀和原生编号。核对所属页面或子框架仍对应当前文档后，才在选定页上点击。新弹窗会登记，默认页不会跟着改变。','tools/browser/tabs.mjs','示例 · 观察与定位','原生快照   button "展开回复" [ref=e12]\\n成员看到   button "展开回复" [ref=doc7_e12]\\n\\n同页同文档 → 定位 e12\\n导航换文档 → 重新 observe'],
+ ['回执','06 / STORE','把结果送回下一轮','Node 返回执行证据、发生变化的标签页和可选快照。Go 保存原始参数与结果，再给模型一份可回读的回执。成员可能继续滚动、读取第三条回复，或发消息汇报。网页原文不会被替换成行动摘要。','tool_images.go','示例 · 省略长字段的回执','{\\n  "tool_run_id":"tool_示例",\\n  "status":"succeeded",\\n  "result":{ "execution":"completed",\\n    "tab":"a-p1", "snapshot":"…" }\\n}']
+];
+function setFlow(i){
+ const [name,seq,h,d,file,caption,example]=flow[i];
+ select('flow',i);
+ $('archText').innerHTML=`<h3>${h}</h3><p class="note">${d}</p><a class="file source" href="${src(file)}" target="_blank" rel="noopener noreferrer">${file} ↗</a>`;
+ $('archCaption').textContent=caption;$('archCode').textContent=example.replaceAll('\\n','\n')
+}
+$('flow').innerHTML=flow.map(([n,seq])=>`<button><span class="mono">${seq}</span>${n}</button>`).join('');
+bind('flow',setFlow);setFlow(2);
+$('printFlow').innerHTML=flow.map(([n,seq,h,d,file])=>printBlock(seq+' · '+n+' · '+h,d+' 见 '+file+'。')).join('');
+const modules=[
+ ['chat','聊天','group_chat send_message send_private ask_question react_to_message chat_card read_conversation'],
+ ['member','成员','apply_instruction set_wakeup_rhythm set_personal_focus read_domain_profile'],
+ ['work','工作','schedule_followup schedule_exploration read_work cancel_work delegate_work close_responsibility'],
+ ['memory','记忆','recall remember'],['artifact','作品','save_artifact'],['records','记录','organize_context read_tool_result'],['web','公开网页','search read_page'],['browser','浏览器','browser']
+];
+$('modules').innerHTML=modules.map(([id,n,list])=>`<article class="mod ${id}"><h4>${n}<span>${id} / ${list.split(' ').length}</span></h4><p>${list.split(' ').join('<br>')}</p></article>`).join('');
+const cmds=[
+ ['tabs','列出连接获分配的页面、组名与来源。先查清页号，重连后尤其如此。'],
+ ['new','主动创建一个标签页，可以同时打开网址。',{url:'https://example.org/'}],
+ ['close','关闭指定页。关闭默认页后不会擅自改用另一页。',{tab:'a-p2'}],
+ ['goto','导航到目标地址。没有默认页且未指定 tab 时会新建页，保留其他工作的页面。',{url:'https://example.org/'}],
+ ['back','在选定的页面后退。',{tab:'a-p1'}],['forward','在选定的页面前进。',{tab:'a-p1'}],['reload','刷新页面，随后使用新文档的元素引用。'],
+ ['observe','取回结构快照。可用 ref 只读某一段，也可以只指定 tab 切换到该页观察。',{tab:'a-p1',ref:'doc7_e12'}],
+ ['find','按文字搜索，可限定在某个评论区。命中项返回局部快照。',{text:'展开回复',ref:'doc7_e12'}],
+ ['screenshot','取回截图。示例只截取某个元素，原图随记录保存。',{ref:'doc7_e23',options:'{"type":"jpeg","quality":85}'}],
+ ['click','按快照里的元素编号点击，可在回执保留意图描述。',{ref:'doc7_e12',description:'展开评论里的回复'}],
+ ['fill','在可编辑元素里填写内容。填写和提交是两个动作。',{ref:'doc7_e9',text:'浏览器如何恢复上一次对话？'}],
+ ['press','向指定元素按键，省略 ref 时在当前页面按键。',{ref:'doc7_e9',key:'Enter'}],
+ ['hover','将指针移到控件上，可用来显露悬浮菜单。',{ref:'doc7_e3'}],
+ ['scroll','滚动页面或指定可滚动区域。示例在评论区向下移动 640 像素。',{ref:'doc7_e12',dy:640}],
+ ['wait','等待本轮区域出现文字。timeout 只设最长等待时间。若要定时等待，去掉 ref 和 text，仅传 options 字符串 {"time":20000}。',{ref:'doc7_e10',text:'已完成',options:'{"state":"visible","timeout":30000}'}]
+];
+btns('commands',cmds.map(c=>c[0]));
+function showCmd(i){let [action,note,arg]=cmds[i];select('commands',i);$('cmdText').textContent=note;$('cmdCode').textContent=JSON.stringify({action,...arg},null,2)}
+bind('commands',showCmd);showCmd(7);
+$('printCommands').innerHTML=cmds.map(([action,note,arg])=>{
+ const row=document.createElement('article');
+ row.className='printUnit';
+ for(const [el,content] of [['h4',action],['p',note],['pre',JSON.stringify({action,...arg})]]){
+  const part=document.createElement(el);part.textContent=content;row.append(part)
+ }
+ return row.outerHTML
+}).join('');
+
+
+// 这三组小实验有意使用固定的假页面。用户可以切换旧版与现行版，逐个观察触发条件。
+const labs=[
+ {label:'弹窗抢页',start:'在 p1 看到评论区',first:'第一次观察返回了 p1 的快照。成员点开一条链接，网页稍后弹出 p2。',signal:'弹出 p2',act:'按下 Enter',
+  origin:[['p1 · 评论区','成员刚读到的快照'],['p2 · 外部链接','尚未弹出']],
+  old:['新页面变成默认操作页','旧逻辑在 page 事件上写入全局 current，成员还在依据 p1 的快照做决定。','Enter 发到了 p2','页面事件悄悄改写了操作对象。若关闭当时的当前页，旧实现还可能自行挑选另一个仍开的标签。'],
+  now:['登记弹窗，保留 p1','p2 会出现在 changed_tabs 或清单中。能确定来源时记录 opener，成员可以显式选择它。','Enter 仍然发到 p1','默认操作页延续上一步。若想进入 p2，先指定 tab 观察。当 p1 已关闭时，会要求重新选择。'],
+  proof:'0a2c0a2'},
+ {label:'填写失败',start:'输入框里有 old draft',first:'同一轮模型输出给出两条调用。先填入 new draft，再按 Enter。此时输入框恰好被页面重绘成只读。',signal:'执行 fill',act:'处理同批 Enter',
+  origin:[['输入框','old draft'],['本轮调用','fill → press Enter']],
+  old:['fill 失败，队列仍往下走','即使工具拒绝了过期引用，输入框里还留着旧内容。普通工具失败不会自动删掉剩余调用。','示意页收到了 old draft','下一条按键没有依赖已失败的元素引用，直接作用在当前页。每个动作单独看都说得通，组合起来却发错了内容。'],
+  now:['先给首个失败留下编号','浏览器批次记录本轮第一个失败或无法确认的调用。其他工具仍然可以执行。','提交数为 0，旧稿仍在','同批剩余浏览器调用落盘为 not_executed，并注明 blocked_by_call_id。下轮成员看到原因后可以重新观察、填写和发送。'],
+  proof:'d533273'},
+ {label:'等待时停止',start:'网页上的发送按钮暂不可用',first:'浏览器已收到点击请求，正在等待按钮变得可点击。现在停止这项工作，随后网页才把按钮启用。',signal:'停止工作',act:'让按钮可用',
+  origin:[['发送按钮','禁用 · 点击等待中'],['本地测试服务器','已收到 0 次提交']],
+  old:['调用方被取消，执行端仍在等','旧通信在开始前和回包后检查取消。阻塞等待回包时，Node 里的点击仍有机会继续。','页面仍可能提交','旧路径下可能出现工作已停、网站收到请求的矛盾。示意图展示的是其中一种时序。'],
+  now:['让取消抵达执行端','关闭对应进程输入，让 Node 断开 Playwright。数据库停止只有在事务成功提交后才触发取消。','本地服务器收到 0 次提交','这个对照特意在停止之后才让按钮可点击。对已经发出的请求，仍只能核对页面或标记未确认。'],
+  proof:'a303ac1'}
+];
+let experiment=0,version=1,phase=0;
+btns('labOptions',labs.map(l=>l.label));
+function displayLab(){
+ const l=labs[experiment],way=version?l.now:l.old,now=version===1;
+ select('labOptions',experiment);select('labVersions',version);
+ $('labStage').textContent=['01 / 初始现场','02 / 发生意外','03 / 实际影响'][phase];
+ $('labTitle').textContent=phase?way[(phase-1)*2]:l.start;
+ $('labNote').textContent=phase?way[(phase-1)*2+1]:l.first;
+ $('labNext').textContent=phase===0?l.signal:phase===1?l.act:'换一个版本对照';
+ let boxes=l.origin.map(x=>x.slice()),highlight=0;
+ if(phase>0){
+  if(experiment===0){
+   highlight=now?0:1;
+   boxes[0][1]=now?'仍是本项工作的默认页':'快照来自这里';
+   boxes[1][1]=now?'新弹窗 · 未切换':'新弹窗 · 获得默认选择';
+   if(phase===2)boxes[highlight][1]='收到 Enter ↵'
+  }else if(experiment===1){
+   highlight=1;boxes[0][1]='old draft · 只读';
+   boxes[1][1]=phase===1?'fill 失败 → Enter 尚未处理':now?'Enter · 未执行，提交 0 次':'已发出 old draft · 提交 1 次'
+  }else{
+   highlight=phase===2?1:0;boxes[0][1]=phase===2?'已启用':now?'禁用 · 中断等待':'禁用 · 仍在等待';
+   if(phase===2)boxes[1][1]=now?'收到 0 次提交':'可能收到 1 次提交'
+  }
+ }
+ $('labView').innerHTML=boxes.map(([n,t],i)=>`<div class="mocktab ${i===highlight?(phase&&!now?'alert':'active'):''}"><strong>${n}</strong><div class="small">${t}</div></div>`).join('')+`<a class="file source" href="#b-${l.proof}">查看当时的修复 · ${l.proof} ↓</a>`;
+}
+bind('labOptions',i=>{experiment=i;phase=0;displayLab()});bind('labVersions',i=>{version=i;displayLab()});
+$('labNext').onclick=()=>{if(phase===2)version=1-version;else phase++;displayLab()};
+$('labReset').onclick=()=>{phase=0;displayLab()};displayLab();
+$('printLab').innerHTML=labs.map(l=>printBlock(l.label,l.first+
+ '<br><b>早期实现</b>　'+l.old[2]+'。'+l.old[1]+
+ '<br><b>修复之后</b>　'+l.now[2]+'。'+l.now[1]+l.now[3]+' <a href="#b-'+l.proof+'">'+l.proof+'</a>')).join('');
+const reactions=[
+ ['选中','false → true','点赞','按钮已选中','同一个点赞控件的状态发生了变化。记录能说明当时页面的反馈，不能证明服务器已持久保存。'],
+ ['取消','true → false','取消点赞','按钮已取消选中','即使成员的描述仍写着「点赞」，可观察到的方向是取消。'],
+ ['无变化','false → false','点击','没有明确的选中变化','可能是反馈晚，也可能没有生效。记录保留点击目标，不能为了补出结论再自动点一次。'],
+ ['重绘','旧控件 → 新控件','点击','不能连续比较','同样的文字出现在新控件上，无法证明它继承了原按钮状态。保留点击，不推断点赞。'],
+ ['断线','false → 未知','点击','无法确认操作是否生效','保留操作前的页面和目标。直接说成功或失败都缺少证据。']
+];
+btns('reactionChoices',reactions.map(r=>r[0]));
+function drawReaction(i){select('reactionChoices',i);let [,state,verb,outcome,desc]=reactions[i];
+ $('activityView').innerHTML=`<div class="terminal"><div class="winbar"><span>最近行动 / 本地测试页</span></div><div class="scene">
+ <div class="row between"><strong>${verb} · 视频下方的按钮</strong><span class="tag ${i>1?'red':'good'}">${outcome}</span></div>
+ <div class="small">操作意图　希望给视频点赞</div><div class="mono small">aria-pressed　${state}</div></div></div><p class="note">${desc}</p>`}
+bind('reactionChoices',drawReaction);drawReaction(0);
+$('printReaction').innerHTML=reactions.map(([n,s,v,o,d])=>printBlock(n+' · '+v+' / '+o,d)).join('');
+const memories=[
+ ['同一工作恢复',[0,1,2,3],'从断点恢复，延续原有任务窗口。仍在窗口中的截图按记录重新取回，不在这里执行新探索的归档逻辑。'],
+ ['新一场自由探索',[0,1],'对本人上一场个人探索中，已成功交付且能核实来源的旧浏览器回执，改为可回读的引用。不会把整页和整图自动重新送入下一场。'],
+ ['主动保留原件',[0,1,2,3],'成员明确选留在整理便笺里的原始工具记录，照原选择保留。未交付的新结果也不会被当成已经读完的旧材料。'],
+ ['局部摘读',[0,1,4],'如果上一轮只读了一小段，摘读文字保留。随截图回读附带的整张图不必自动进入下一场。'],
+ ['按编号回读',[0,1,2,3],'成员发起新的 read_tool_result。可分页读回完整的网页结果，若来源是截图则按原件交付图像。回读不重新访问网站，看到的是当时的证据。']
+];
+btns('memoryChoices',memories.map(m=>m[0]));
+function displayMem(i){
+ select('memoryChoices',i);let [,indices,d]=memories[i];$('memView').innerHTML=`<h4>模型此刻收到的材料</h4><div class="ctxLine">${['记录 ID','网址与动作','完整快照','原图','摘读段落'].map((s,k)=>`<span class="${indices.includes(k)?'keep':'omit'}">${s}</span>`).join('')}</div><p>${d}</p><p class="small">以一组含网页快照和截图的记录为例。蓝色代表交付给模型，划线只表示这次不附带。原件仍留在本地。</p>`
+}
+bind('memoryChoices',displayMem);displayMem(1);
+$('printMemory').innerHTML=memories.map(([n,unused,d])=>printBlock(n,d)).join('');
+
+
+// 每条对应一次提交。阶段按当时要解决的用户问题整理，时间取自 Git 作者时间。
+const stages=[
+ ['原型','先让一个成员走完一趟','初期把影响范围放在实验库内。先分清扩展能不能连、角色会不会用、以及产品有没有把它真正提供出去。',[
+ ['e0ec7b0','从脚本探针走进成员行动循环','直接写 Playwright 脚本可以人为指定每一步，掩盖了模型读不懂页面的问题。先把临时 Worker 接到真实 memberAction，独立库只复制人物所需资料，任务只给目标。最早的随机标签组和断线关页让每次实验容易清理，代价是下一次工作接不上。','可从 TestLiveBrowserMember 追到实验入口。控制页有异步评论、随机回信编号，公开页取真实评论核对。早期方案验证的是行动循环，不能据此宣称服务端 NewEngine 已接入。'],
+ ['30fac9c','不常用的工具，先让成员知道它存在','浏览器是一个工具，但有十几种动作和多项参数。把完整声明延迟展开，只留下 local_browser 的一句用途提示。补上截图回读和行动展示，让「为什么想点」和「点完网页怎么变」能分开查看。','TestBrowserHostedDiscovery 观察实际请求。TestBrowserActivityFeed 和 TestBrowserActivityChrome 区分取消点赞、未变化和超时。第一版 MR 在这个阶段仍依赖测试代码注入执行器，随后审查揭出了正式入口缺失。']
+ ]],
+ ['正式接入','把实验放进多人服务','第一轮审查最关键的提醒是，即使脚本实验全成功，正式成员仍可能看不到工具。先把页面归属、取消和并发补齐，再让引擎接管。',[
+ ['0a2c0a2','弹窗一出现，按键就可能落到另一页','原逻辑在 page 事件里直接改 current，关页又自动选最后一页。点击过程中或返回后才开的 p2，都会让成员拿着 p1 的快照去操作 p2。新页只登记，选择跟着已确认的操作结果走。关了当前页就清空，不替成员猜下一页。','最初是审查者离线构造的事件顺序。后续 tabs-test.mjs、worker-test.mjs 与 TestBrowserWorkSelection 覆盖新页、显式切换和失效页号。弹窗的 opener 可能晚一个回执才知道，所以来源也允许增量更新。'],
+ ['d44ad05','Go 已经取消，Node 却还可能在等按钮','旧版只在发命令之前和收到结果之后看 Context。卡在解码回包时，等待中的点击仍可能发出。用 AfterFunc 在等待期间关闭该 Worker 的输入，Node 接收 EOF 并断开浏览器。把明确未执行、已完成和结果未知分开。','TestBrowserStopPendingClick 故意先禁用发送按钮，停止后再让它可点，核对本地服务收到 0 次提交。TestBrowserCrashDuringClick 模拟执行中断，恢复时不把未知行动当成待重试。'],
+ ['13792a4','讨论结束后，刚才展开的回复还在吗？','一个任务一个随机组，结束就关页。若隔几分钟再问「第三条评论」，重新打开时排序可能已经变了。改用稳定组名，断开保留标签，恢复时重发页号。元素引用同时带上所属文档的前缀。','resume-test.mjs 在普通断开与强制结束执行进程后各找回三张页和未提交草稿。旧页号必须失效。同一地址也可能有两张不同的草稿，不能只看 URL。没有验证整机重启。'],
+ ['1fd34dc','共享工具箱不能共享当前操作页','真实群聊允许两个成员并发。把一根标准输入输出管道直接塞进共享工具箱，可能把一个人的回包交给另一个人。按成员维护 Worker、同一连接顺序收发、不同成员并行。任务尚未终结时保留当前页映射。','TestBrowserMembersConcurrent 让两名成员从同一个 Engine 行动，分别核对草稿和页面，重连一人不影响另一人。TestBrowserResearchContinuation 检查重新排队的工作仍能接续。标签归属没有改变站点账号。'],
+ ['8f81746','「看我打开的 MR」需要一个交接动作','配对允许自主开网页，扩展却只交付当前连接所属的页面。tabs 因而返回组名，用户可以把自己正在看的页移入该组，成员拿新清单再观察。普通链接还尽量保留目标网址，便于遇到未分配的新窗口时判断。','临时 Chrome 中手动交接的行为由试验程序模拟。成员续写已有草稿，断开后页面和草稿仍在。没有让成员枚举用户的全部标签，也没有替用户搬动其他页面。'],
+ ['198f681','真正补上 NewEngine 里的入口','当时 tools.go 要求执行器存在才声明 browser，但正式构造函数没有装配它。现在按配置在启动路径构造工具箱。默认成员在运行时获得浏览器，定制清单尊重显式选择，研究暂停按所在聊天处理。','TestBrowserEngineLifecycle 从用户消息、调度到回执和退出回收逐段检查。正式引擎又在临时 Chrome 分别走完随机编号与真实 Ask HN，16 次模型调用合计 $0.170209。功能默认关闭。'],
+ ['069bcd5','整理上下文时，截图从哪一条记录回来？','整理时，同批回执可能被合在一个结构里。只认普通 tool 消息会丢图，按正文搜图片标记又可能把引用文字当真。改为读取明确的回执结构，再依照实际落库的工具和来源核对。','TestBrowserImagesAlongsideOrganization 覆盖同批、回读与明确保留的原件。TestBrowserImageSourcesIgnoreQuotedReferences 检查引用文本不触发附图。原始结果留库，文字路径不重复携带图片编码。'],
+ ['b3af45d','iframe 刷新后，另一个按钮也叫 e2','只看顶层页面没法识别内嵌文档已经替换。每个框架绑定自己的引用前缀，导航或移除时只撤掉相应映射。解析只匹配快照的真实节点属性，网页正文和地址里的同形文字不改写。','frame-test.mjs 检验子框架换文档、主页面控件仍可用、普通文字里的引用样式不受影响。主文档替换则需要重新观察整个页面。'],
+ ['7515997','把配对和停止的真实边界写明','配对值由本机读取，模型无需传入。联调时发现当前 Playwright 版本仍会把连接地址传给 Chrome 进程。另一个误区是将任意自然语言补充都视为即时停止。把两处限制写进启用说明。','复查时核对 session.mjs 与根 README 的安装约定。不要分享含完整命令行的进程诊断。即时中断要核对显式停止指令以及目标工作的范围。']
+ ]],
+ ['停止与接续','一步成功，整件事也可能错','第二轮审查直接构造旧草稿、长期留页和跨群误停。验收依据从工具有没有返回，改成页面最终发生了什么。',[
+ ['d533273','填新稿失败，下一步却可能提交旧稿','旧版把普通工具失败交还模型，然后继续执行同批下一条。fill 遇到只读框或失效引用后，press Enter 仍可能把 old draft 发出去。现在同批内首个失败或未确认会拦住后续浏览器调用，其他工具仍可运行。','TestBrowserBatchSubmission 在只读输入、失效引用和显式页号下都核对旧稿提交为 0。正常填写与下一轮主动重试各成功一次。TestBrowserBatchRecovery 保留已执行过的历史结果，跳过调用用 blocked_by_call_id 指向前因。'],
+ ['685b438','群里暂停讨论，误伤个人探索','原本按参与成员 ID 取消任务。一个群的暂停可能打断同一成员在别处的浏览。现在先看所属聊天，再看讨论、分享、研究或回访类型。只暂停讨论时，后台研究可跟进这一次修订并保留现场。','TestBrowserStopScope、TestRunningResearchPauseRevisions、TestResearchPausedDuringReply 对照本群研究、异群工作与个人探索。防止把别的编辑产生的修订也误当成暂停而跳过检查。'],
+ ['e9409d9','标签全留下，回执也跟着越写越长','审查者从 3 张初始页开始离线模拟 100 次独立工作，得到 103 张页、累计回传 5,350 条清单。每次都回全量，令上下文随页面数反复膨胀。改为普通操作只带 changed_tabs 和 closed_tabs，显式 tabs 再列全量。','这组 100 次数据是旧逻辑推演，不是正式账号观测。新测试增加 12 页后，未变化的观察不重复带整份清单，显式列举仍可见全部。断线造成的 Page close 通知不能当成用户真关了页。'],
+ ['f8813f8','怎样辨认可以收尾的页面？','工具知道自己刚刚创建了哪张页，也知道有的窗口从哪里弹出。于是为页标明 this_work、other_work、popup 或 unknown。用户移入或重连后，无法还原的来源就保持未知。','close 留给成员自行决定，用户也能手动关闭或移出。没有按时长或数量做强制清理。这里解决的是判断依据，长期占用的资源仍会随保留页数增加。']
+ ]],
+
+ ['动态网页','页面加载完，回答还在生成','这次把验收放回最初的真实任务。要对付流式文本、控件替换、重连换号，也要为一次没等够的等待找到证据。',[
+ ['96fdb3a','给流式回答制造四个假终点','在本地测试页让第一轮先出现复制按钮，第二轮分段生成。页面 load、首段文字可见、上一轮复制按钮可见，甚至本轮旧生成按钮消失，都可以早于真正结束。控件可能只是重绘了。','TestBrowserStreamObservation 用 ref 限定第二轮区域，在区域里等文字，再局部 observe 核对随机尾句或重试状态。测试证明工具能拿到完成证据，没有发明一个适用所有网站的完成条件。'],
+ ['9b8356d','形同虚设的 20 秒等待','实际任务里 25 次 time=20000 都误走页面加载路径，产生额外模型往返。把 wait 分为文字、元素、定时和加载四类。定时要单独给 time，避免与条件混用时被忽略。回执记录 type 和 elapsed_ms。','临时 Chrome 请求 20 秒，进程外计到 20.007 秒。另一次中途取消，约 0.23 秒返回。这项修复在实验后整理，账单仍然对应经历缺陷的那一趟。'],
+ ['8fab261','一段真实 ChatGPT 对话，故意拆成两项工作','使用配对的 Chrome、独立库、成员人格副本和正式 NewEngine。第一项新建对话、填写并发送两次、等两段答案末尾、回私聊。主动断开连接后再提交核对工作，观察是否重问或认错。','原库第一项 44/46 步成功，另两步分别是加载参数错误和元素等待超时。第二项 2/3 步成功，旧页号被拒绝后重新列页并观察。实际消息与原网页抽查相符。没有验证网页回答中的产业观点，本次复验只在原对话中查看，未重复发送问题。'],
+ ['69f3325','一次局部查看，让先前的引用突然失效','Playwright 原生定位表和最近一次快照相关。局部观察或文字快照覆盖表后，另一个区域里的旧引用可能还属于当前文档，却暂时找不到。标记局部状态，下次按引用定位时再恢复完整表。','worker-test.mjs 验证多项文字命中、局部 observe 之后仍能定位已有控件。重建原生表只用于本地定位，不把一整页额外结果塞给成员。'],
+ ['5d331e9','同一句文字，页面里同时有可见版和隐藏版','只检查第一个匹配项，在等待出现时可能漏掉后面的可见项，等待隐藏时也可能过早结束。可见性等待改看全部匹配中是否还有可见项。attached 与 detached 仍依据元素是否留在文档中。','全页与指定区域都做过隐藏和可见并存的对照。最后一份文字隐藏后，hidden 可以结束，attached 仍可能为真。等待条件要与实际想判断的事情对应。'],
+ ['2436260','区域内有 100 条评论时，快照会反复重建','局部 find 对第一个命中取快照后，会覆盖父区域定位表。下一项必须重新解析父引用，否则可能漏项或跑到其他区域。先确保范围正确。','独立离线计数在局部命中 1、10、100 项时，分别多生成 0、9、99 次整页快照，普通全页查找均为 0。主要影响本机耗时，这些重建不直接交给模型。性能优化仍保留为后续问题。'],
+ ['a2168eb','重启时关了浏览器，上一条回执怎么办？','操作可能已经保存到 tool_runs，但同批回执还没写回工作窗口。服务重启时如果关闭浏览器，不能因此抹掉刚才的事实。先核对原工作、成员、调用号、名称和参数，只允许交付匹配的历史结果。','TestBrowserDisabledOnResume 验证禁用后取回旧回执不会启动 Worker，也不能伪装成新调用。残留 running 且结果未知的操作不盲目重发。'],
+ ['8972504','一个月后最容易忘的坑，旧截图又回来了','原先新一场自由探索只归档 search、read_page 及其整体回读。browser 回执若仍留在历史窗口，快照和原图又会进入下一轮。把同来源的成功浏览器记录也转换成带动作与页面的可回读线索。','TestExplorationWebBrowserOpeningAndReread 和 TestExplorationWebBrowserExcerpts 检查新场开头、同场恢复、整图回读和局部摘读。明确选留的原件、尚未交付的内容、供应商原生压缩记录不被一刀切。']
+ ]],
+ ['模块化与合并','把浏览器放回工具体系','最后一次审查从目录位置开始，又找出了执行和证据上的漏洞。收尾还得追上主分支在同一天增加的媒体和作品协作能力。',[
+ ['93c5d40','根目录里的 browser 到底属于谁？','浏览器只是一种成员工具。把根目录的 Node 入口、模块、依赖清单和实验移到 internal/dropby/tools/browser。同步改默认 Worker 路径、配对文件相对位置、安装说明和测试入口。','在干净副本安装依赖，回查运行目录、配置默认值和临时站点。已有配对文件仍可用。若显式覆盖过旧 worker，需修改或删掉旧配置。'],
+ ['933b17d','截图成功了，遮罩却可能没生效','画面不变不代表节点还在。若页面在截图前或过程中替换了输入框，原来的 mask 引用可能遮不到新节点。截图前后都要检查目标，无法确认时不交付图像。','临时 Chrome 分别触发两种重绘。截图前失效为 not_executed，过程中失效则底层已截图，保留 completed 与错误，但两种情况都不返回图片。用新快照里的引用可恢复。'],
+ ['a303ac1','除了暂停按钮，还有别的停止路径','成员指令、工作调整和移除群成员也可能停止工作。仅靠原调度器持有的取消函数会漏掉部分入口。在 Store 登记活跃工具，检查真实工作终态，只在事务成功提交后中断对应调用。','TestToolStopAfterCommit 对比提交与回滚。指定工作停止、暂停研究和成员移除的等待点击对照，修复前本地服务器各收到一次，修复后均为零。另有同群保留任务和异群控制组。'],
+ ['e1fceff','空 JSON 回包曾被当作操作成功','管道里读到了 JSON，不能推断按钮已点完。缺少 execution 或空结果改为未确认，保留已有的活动信息和截图证据。没有可靠确认，不放行同批下一次网页提交。','TestBrowserWorkerConfirmation 覆盖空回包与未知结果。动作已完成、随后快照读取失败时保留已完成事实。自定义 Worker 要明确报告 execution，错误信息和执行证据要分开看。'],
+ ['6f4841a','移动脚本之后，Go 执行器也要独立','将声明、成员会话、进程通信、同批失败、截图与行动解析收进 Go 的 browser 包。Engine 只与工具箱协作。涉及成员身份、持久化和工作终态的判断仍由服务层提供。','重构复审还抓到子进程在首条握手前退出时，父进程保留写端导致的等待。关闭多余管道端后，TestStartupWithoutGreeting 能及时收到 EOF。真实成员接入和实验握手是不同入口。'],
+ ['8896ee8','25 项工具一起梳理，避免新旧两套入口','拆出 8 个业务包，目录统一声明、场景、处理函数和恢复方式。工具用各自的参数结构。对照时发现 search.query 错传数组、数字、对象或布尔值，会在拆分后穿透到供应商。恢复原有字符串解码，继续透传原生扩展参数。','TestSearchRejectsMalformedQueryBeforeBilling 让模拟供应商即使收到错误请求也返回成功。修复前 4 次请求、4 条用量，修复后两项都是 0。另比对 25 项首次执行与模拟中断，核查同 ID 不重复收费或写入。'],
+ ['3dc87f6','有页面标题，却显示一片空白','执行器有时只拿到操作现场的标题，没有网址。展示层随后用空的导航结果作回退，把已有标题也抹掉。让只有标题的证据保留下来，缺失的网址继续留空。','TestActivityKeepsTitleWithoutURL 用「评论列表」分别构造成功与失败回执。原版两种都丢标题，修复后两种都保留。没有凭空填补网页地址。'],
+ ['4023f6f','开发期间主分支多了七个提交','聊天加入媒体表达，作品加入 base_version 与 edits。试合并在 tools.go 和 artifact.go 冲突。将媒体说明放入 chat，新版局部替换与参数放入 artifact，版本、归属及写入仍在原事务内检查。','先验收并快进主分支到 2950f3b，再更新 MR。分别从两个分支建旧库恢复，媒体消息不重发，原卡仍指向第 1 版，另一成员能修改出第 3 版。过期与越权修改被拒。GitHub 试合并树和本地验收树一致。']
+ ]]
+];
+
+const commits={
+ "e0ec7b0": [
+  "e0ec7b08e2753e92af48fb10ce90add369afcee4",
+  "13:11"
+ ],
+ "30fac9c": [
+  "30fac9cc11d7f3e48a468e33274dbfee0ba6bac9",
+  "16:05"
+ ],
+ "0a2c0a2": [
+  "0a2c0a2eda626f4d344d23664f085bb8f15ac083",
+  "16:46"
+ ],
+ "d44ad05": [
+  "d44ad058b7f88e7ff3fa3e0775f36c0847115f0a",
+  "16:52"
+ ],
+ "13792a4": [
+  "13792a4688e0b6f9dd112415333acde81dc53a09",
+  "16:58"
+ ],
+ "1fd34dc": [
+  "1fd34dcd9ba3f0827cdaa1d2e51f519476d2552a",
+  "17:02"
+ ],
+ "8f81746": [
+  "8f817468312f157b985a79b512bbd2d1d394282f",
+  "17:04"
+ ],
+ "198f681": [
+  "198f681d3ca481e76ac0482168d7fe9bd762eca8",
+  "17:09"
+ ],
+ "069bcd5": [
+  "069bcd5265b25465cc9d4c3dcbaa5026bc595fc3",
+  "17:17"
+ ],
+ "b3af45d": [
+  "b3af45ddcf1b50789c27f052079f74aff2b27cea",
+  "17:21"
+ ],
+ "7515997": [
+  "751599740385f605c0269c3b0b2a7e4db52fc602",
+  "17:22"
+ ],
+ "d533273": [
+  "d5332738d0b8f30f6e3a3ad340a610facabfd35b",
+  "18:14"
+ ],
+ "685b438": [
+  "685b4387aefe72910da0c30bf6d0a48a97e84e99",
+  "18:19"
+ ],
+ "e9409d9": [
+  "e9409d9fe454042e7f04cb819294b8050ccf050c",
+  "18:21"
+ ],
+ "f8813f8": [
+  "f8813f8bf1a101d3be82aa9da7b361e54ac29ef6",
+  "18:22"
+ ],
+ "96fdb3a": [
+  "96fdb3ac48519ee88aee14a5549e69097bf9b438",
+  "18:24"
+ ],
+ "9b8356d": [
+  "9b8356da0a75d6c4688648bf9cde889e0e7c08ae",
+  "18:29"
+ ],
+ "8fab261": [
+  "8fab261a20a52c2eeca6f5f46cab44df88a70c8a",
+  "18:37"
+ ],
+ "69f3325": [
+  "69f3325ff4eceac83e4059412a1bbe770e226580",
+  "18:41"
+ ],
+ "5d331e9": [
+  "5d331e9eb08af959cc1268f22bd1e923181c5547",
+  "18:43"
+ ],
+ "2436260": [
+  "2436260ef59475335f2b8b99cfc23c7bab6919b1",
+  "18:44"
+ ],
+ "a2168eb": [
+  "a2168eb92a8a58e85dfb5834db2641f0ac0a502a",
+  "18:46"
+ ],
+ "8972504": [
+  "89725047f89e12a8d3d248ed53a4f5a374dfe753",
+  "19:27"
+ ],
+ "93c5d40": [
+  "93c5d40aa050720007b0a343f3b643a6a2a7b7cc",
+  "19:59"
+ ],
+ "933b17d": [
+  "933b17d76c64c362d98394d98697e3672cdcc0bc",
+  "20:06"
+ ],
+ "a303ac1": [
+  "a303ac15852ce6762873dbb13fa2eb76b9a2912e",
+  "20:08"
+ ],
+ "e1fceff": [
+  "e1fceff34d7fc646292fa3c38ef3ce81e65e52ab",
+  "20:13"
+ ],
+ "6f4841a": [
+  "6f4841a05c45c09df455f076fb5aad87387bfc99",
+  "20:16"
+ ],
+ "8896ee8": [
+  "8896ee86c02435bfe5f2c0bf98d56e9b503b6830",
+  "20:31"
+ ],
+ "3dc87f6": [
+  "3dc87f605608da3b9ca1f2a1e40ab9d225c8567e",
+  "20:31"
+ ],
+ "4023f6f": [
+  "4023f6fd8f9d887886bfb13acf78c34d511a1bcf",
+  "20:36"
+ ]
+};
+let group=0,allOpen=false;
+$('journal').innerHTML=stages.map(([short,title,why,entries],k)=>`
+ <div class="logGroup"><div class="logHeading"><span class="mono small">0${k+1} / 05　·　${short}</span>
+ <h3>${title}</h3><p>${why}</p></div>
+ <div>${entries.map(([id,h,p,verify])=>`
+ <article class="entry" id="b-${id}">
+  <time datetime="2026-12-12T${commits[id][1]}:00+08:00">${commits[id][1]}</time>
+  <div class="copy"><h4>${h}</h4><p>${p}</p>
+  <details id="d-${id}"><summary>复验与边界</summary><div class="body">${verify}</div></details>
+  <div><a class="commit" href="${git}commit/${commits[id][0]}" target="_blank" rel="noopener noreferrer" aria-label="查看提交 ${id}">${id} ↗</a></div></div>
+ </article>`).join('')}</div></div>`).join('')+'<p class="noResults" hidden>没有找到相符的记录。换个关键词，或者重置筛选。</p>';
+btns('logFilters',['全部阶段',...stages.map(s=>s[0])]);
+const logGroups=[...document.querySelectorAll('.logGroup')];
+function filterLog(){
+ let matches=0;
+ const words=$('findLog').value.toLowerCase().trim().split(/\s+/);
+ logGroups.forEach((box,k)=>{
+  let n=0;
+  box.querySelectorAll('.entry').forEach(row=>{
+   const haystack=(row.textContent+' '+stages[k][0]+' '+commits[row.id.slice(2)][0]).toLowerCase();
+   row.hidden=(group!==0&&group!==k+1)||!words.every(w=>haystack.includes(w));
+   if(!row.hidden)n++;
+  });
+  box.hidden=n===0;matches+=n;
+ });
+ select('logFilters',group);$('match').textContent=matches+' / 31 条';
+ $('journal').querySelector('.noResults').hidden=matches>0;
+ $('expandLogs').disabled=matches===0
+}
+function resetLog(){group=0;$('findLog').value='';filterLog()}
+bind('logFilters',i=>{group=i;filterLog()});$('findLog').oninput=filterLog;$('cleanLog').onclick=resetLog;
+$('expandLogs').onclick=()=>{
+ allOpen=!allOpen;
+ document.querySelectorAll('#journal details').forEach(d=>d.open=allOpen);
+ $('expandLogs').textContent=allOpen?'收起全部验证':'展开全部验证'
+};
+filterLog();
+function visitCommit(hash){
+ if(!hash.startsWith('#b-'))return;
+ const node=$(hash.slice(1));if(!node)return;
+ if(node.hidden)resetLog();
+ node.querySelector('details').open=true;
+ requestAnimationFrame(()=>node.scrollIntoView({block:'start'}));
+}
+document.addEventListener('click',e=>{
+ const a=e.target.closest('a[href^="#b-"]');if(a)visitCommit(a.hash)
+});
+window.addEventListener('hashchange',()=>visitCommit(location.hash));
+if(location.hash.startsWith('#b-'))visitCommit(location.hash);
+
+// 金额按已结算微美元展示。缓存输入是全部输入中的一部分，两者不重复累加。
+let billMode=0,billNo=46;
+function chooseBill(n){
+ billNo=Math.min(bills.length,Math.max(1,n));
+ const [w,t,pur,input,cache,out,cost]=bills[billNo-1];
+ [...$('billPlot').children].forEach((b,j)=>{b.classList.toggle('pick',j===billNo-1);b.setAttribute('aria-current',j===billNo-1)});
+ $('billSeek').value=billNo;
+ $('billPrev').disabled=billNo===1;$('billNext').disabled=billNo===55;
+ $('billInfo').innerHTML=`<div class="row between"><div><b>第 ${pad(billNo)} 笔</b>　工作${w===1?'一':'二'} +${time(t)}　<span class="tag ${pur==='compact'?'red':''}">${pur==='compact'?'上下文压缩':'成员对话'}</span></div><b class="mono">${usd(cost)}</b></div><div class="note" style="margin-top:8px">输入 ${f(input)}　其中命中缓存 ${f(cache)}　未命中 ${f(input-cache)}　输出 ${f(out)} token</div>`;
+ $('billSeek').setAttribute('aria-valuetext','第 '+billNo+' 笔，'+usd(cost)+' 美元')
+}
+function renderBill(i){
+ billMode=i;select('billMode',i);
+ const top=Math.max(...bills.map(b=>b[i?3:6]));
+ $('billLegend').textContent=i?'深蓝为未命中，浅蓝为缓存命中，橙色为压缩输入。最高 '+f(top)+' token。':'蓝色为聊天，橙色为压缩。最高 '+usd(top)+'。';
+ $('billPlot').innerHTML=bills.map(([w,t,pur,input,cache,out,cost],j)=>{
+  const p=i?(input-cache):cost,tip='第 '+(j+1)+' 笔 · '+(i?f(input)+' token':usd(cost));
+  return `<button class="${pur==='compact'?'compact':''}" title="${tip}" aria-label="${tip}" tabindex="-1"><i style="height:${100*p/top}%"></i>${i?'<b style="height:'+100*cache/top+'%"></b>':''}</button>`
+ }).join('');
+ bind('billPlot',j=>chooseBill(j+1));chooseBill(billNo)
+}
+bind('billMode',renderBill);renderBill(0);
+const maxCost=Math.max(...bills.map(row=>row[6]));
+$('billPaper').querySelector('.bars').innerHTML=bills.map(row=>'<i style="height:'+100*row[6]/maxCost+'%"></i>').join('');
+$('billSeek').oninput=e=>chooseBill(+e.target.value);
+$('billPrev').onclick=()=>chooseBill(billNo-1);$('billNext').onclick=()=>chooseBill(billNo+1);
+
+// 短屏下仍让锚点留在章节标题附近。打印时展开所有验证，打印后还原原阅读状态。
+const pages=[...document.querySelectorAll('main section')],navs=[...document.querySelectorAll('nav a')];
+function onScroll(){
+ const y=window.scrollY,extent=document.documentElement.scrollHeight-innerHeight;
+ $('progress').style.width=(extent>0?Math.min(100,100*y/extent):0)+'%';
+ const index=y>=extent-2?pages.length-1:pages.findLastIndex(p=>p.getBoundingClientRect().top<=140);
+ navs.forEach((a,i)=>{
+  a.classList.toggle('active',index===i);
+  if(index===i)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')
+ })
+}
+let pending=false;
+function queueScroll(){if(!pending){pending=true;requestAnimationFrame(()=>{onScroll();pending=false})}}
+addEventListener('scroll',queueScroll,{passive:true});addEventListener('resize',queueScroll);
+new ResizeObserver(queueScroll).observe(document.body);onScroll();
+let wasOpen=null;
+window.addEventListener('beforeprint',()=>{
+ stopPlay();
+ if(!wasOpen)wasOpen=[...document.querySelectorAll('details:not([open])')];
+ wasOpen.forEach(d=>d.open=true)
+});
+window.addEventListener('afterprint',()=>{
+ if(wasOpen)wasOpen.forEach(d=>d.open=false);wasOpen=null
+});
+$('printPage').onclick=()=>window.print();
+</script>
+</body>
+</html>

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"drop_by/internal/dropby/model"
+	"drop_by/internal/dropby/tools/records"
 )
 
 // 工作上下文属于一个成员在一个场景中的连续理解；断点属于某次未完行动。
@@ -101,12 +102,7 @@ func (s *Store) contextSourceMessage(where string, args ...any) (Message, error)
 }
 
 func (s *Store) organizeContext(c Conversation, m Member, raw string) (organizedContext, error) {
-	var args struct {
-		Note                     string   `json:"note"`
-		MessageIDs               []string `json:"keep_message_ids"`
-		ToolIDs                  []string `json:"keep_tool_run_ids"`
-		NextExplorationMemoryIDs []string `json:"next_exploration_memory_ids"`
-	}
+	var args records.OrganizeArgs
 	result := organizedContext{}
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		return result, err
@@ -130,6 +126,7 @@ func (s *Store) organizeContext(c Conversation, m Member, raw string) (organized
 			return result, fmt.Errorf("不能读取其他成员的私有记录：%s", id)
 		}
 		run.Arguments = json.RawMessage(arguments)
+		run.Result = run.contextResult()
 		result.ToolRuns = append(result.ToolRuns, run)
 	}
 	return result, nil
