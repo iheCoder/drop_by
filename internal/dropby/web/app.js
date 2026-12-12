@@ -273,20 +273,21 @@ function selectRoom(id) {
   }
   localStorage.setItem('dropby-room', id); $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); renderSidebar();
 }
-async function openRoom(id) {
-  selectRoom(id);
-  await loadConversation(id, false);
-}
 
-// 先取原文和它所属会话，再切换草稿、收起详情和绘制。网络错误时留在原会话，
-// 较慢的跳转不能覆盖后来选中的结果；普通实时刷新不代表一次新的跳转。
-async function openMessageContext(id, messageID, current = () => true) {
-  const navigation = ++roomNavigation;
-  const data = await api(`/api/conversations/${id}?activity=paged&around=${encodeURIComponent(messageID)}`);
+// 打开聊天、作品所在的群和历史消息都先读目标会话。请求还在等待或失败时，
+// 画面、草稿、本地记录和发送地址必须一起留在原群。只有最后一次跳转能切换它们。
+async function openRoom(id, {around = '', closeDetails = false, current = () => true} = {}) {
+  const navigation = ++roomNavigation, sequence = loadSequence;
+  const query = new URLSearchParams({activity:'paged'});
+  if (around) query.set('around', around);
+  const data = await api(`/api/conversations/${id}?${query}`);
   if (navigation !== roomNavigation || !current()) return null;
-  if (selected === id && panelView) closePanel();
+
+  // 等待期间若发生了实时更新，按即将显示的新窗口再同步一次。
+  if (sequence !== loadSequence) scheduleRefresh();
+  if (selected === id && panelView && (around || closeDetails)) closePanel();
   selectRoom(id);
-  return displayConversation(data, ++loadSequence, true, messageID);
+  return displayConversation(data, ++loadSequence, true, around);
 }
 
 async function loadConversation(id, preserve, signal) {
@@ -465,7 +466,7 @@ async function jumpToMessage(id) {
     if (target.matches('details')) target.open = true;
     target.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   } else {
-    target = await openMessageContext(selected, id);
+    target = await openRoom(selected, {around:id});
     if (!target) return;
   }
   target.classList.add('highlight'); setTimeout(() => target.classList.remove('highlight'),1800);
