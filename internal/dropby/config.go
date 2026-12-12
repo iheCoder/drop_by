@@ -119,17 +119,25 @@ func LoadConfig() (Config, error) {
 }
 
 func decodeConfig(file io.Reader, getenv func(string) string) (Config, error) {
+	raw, err := readConfigFile(file)
+	if err != nil {
+		return Config{}, err
+	}
+	return raw.resolve(getenv)
+}
+
+func readConfigFile(file io.Reader) (configFile, error) {
 	raw := configFile{Window: defaultWindowPolicy()}
 	decoder := yaml.NewDecoder(file)
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&raw); err != nil {
 		// YAML 的类型错误可能回显原始值，配置允许密钥，日志只显示行/字段校验提示。
-		return Config{}, fmt.Errorf("需要有效的 YAML，请检查重复字段、字段名和类型")
+		return configFile{}, fmt.Errorf("需要有效的 YAML，请检查重复字段、字段名和类型")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return Config{}, fmt.Errorf("只接受一份 YAML 文档")
+		return configFile{}, fmt.Errorf("只接受一份 YAML 文档")
 	}
-	return raw.resolve(getenv)
+	return raw, nil
 }
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {

@@ -54,7 +54,14 @@ func TestLiveBrowserMember(t *testing.T) {
 	if dir == "" {
 		t.Skip("显式指定独立实验目录后才会调用收费模型")
 	}
-	cfg, err := LoadConfig()
+	mode := os.Getenv("DROPBY_BROWSER_MODE")
+	var cfg Config
+	var err error
+	if mode == "engine-daily" {
+		cfg, err = dailyTrialConfig()
+	} else {
+		cfg, err = LoadConfig()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +84,6 @@ func TestLiveBrowserMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	mode := os.Getenv("DROPBY_BROWSER_MODE")
 	task := os.Getenv("DROPBY_BROWSER_TASK")
 	if mode == "" {
 		mode = "local"
@@ -91,6 +97,10 @@ func TestLiveBrowserMember(t *testing.T) {
 	if mode == "engine" {
 		m.Tools = defaultMemberTools()
 		cfg.Browser, fixture = browserHost(t)
+	} else if mode == "engine-daily" {
+		// 只在显式选择本模式时复用已配对的 Chrome。测试从包目录运行，
+		// 浏览器走项目正式入口。实验库与日常数据使用不同的标签组。
+		m.Tools = defaultMemberTools()
 	} else {
 		cfg.Browser = browserConfig{}
 	}
@@ -106,6 +116,10 @@ func TestLiveBrowserMember(t *testing.T) {
 	c, err := s.CreateConversation("浏览器实验", "direct", []string{m.ID}, cfg.ExploreInterval)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == "engine-daily" {
+		testBrowserContinuation(t, cfg, s, m, c, task, os.Getenv("DROPBY_BROWSER_FOLLOWUP"))
+		return
 	}
 	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: &http.Client{Timeout: cfg.ModelRequestTimeout}}, cfg)
 	if mode == "engine" {
@@ -234,5 +248,113 @@ func TestLiveBrowserMember(t *testing.T) {
 	after, err := s.Member(m.ID)
 	if err != nil || after.Profile != m.Profile {
 		t.Fatal("未能核对原始人格", err)
+	}
+}
+
+// 从原 YAML 开启实验进程内的浏览器。即使正式服务关闭了浏览器，也要保留用户
+// 指定的 Profile、配对路径和超时。运行测试时相对路径仍以仓库根目录为基准。
+func dailyTrialConfig() (Config, error) {
+	file, err := os.Open(firstValue(os.Getenv("DROPBY_CONFIG"), "config.yaml"))
+	if err != nil {
+		return Config{}, err
+	}
+	defer file.Close()
+	raw, err := readConfigFile(file)
+	if err != nil {
+		return Config{}, err
+	}
+	raw.Browser.Enabled = true
+	cfg, err := raw.resolve(os.Getenv)
+	if err != nil {
+		return Config{}, err
+	}
+	if !filepath.IsAbs(cfg.Browser.Worker) {
+		cfg.Browser.Worker = filepath.Join("../..", cfg.Browser.Worker)
+	}
+	if !filepath.IsAbs(cfg.Browser.TokenFile) {
+		cfg.Browser.TokenFile = filepath.Join("../..", cfg.Browser.TokenFile)
+	}
+	return cfg, nil
+}
+
+// 两条真人消息分别经过正式提交和调度。中间主动收回 Worker，确保第二次
+// 只能依据已有记录与实际浏览器重新找回页面，不能沿用内存里的默认页。
+func testBrowserContinuation(t *testing.T, cfg Config, s *Store, m Member, c Conversation, task, followup string) {
+	t.Helper()
+	if task == "" || followup == "" {
+		t.Fatal("日常账号实验须提供首轮任务与下一项工作")
+	}
+	for index, text := range []string{task, followup} {
+		e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: &http.Client{Timeout: cfg.ModelRequestTimeout}}, cfg)
+		start := time.Now()
+		if err := e.Submit(userMessage(c, text)); err != nil {
+			t.Fatal(err)
+		}
+		job := latestChatWork(t, s, c.ID)
+		e.dispatch(t.Context())
+		e.wg.Wait()
+		e.browsers.close()
+		done, err := s.ReadWork(c.ID, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 完整网页、聊天内容和费用留在独立实验库。即使测试失败也避免把
+		// 日常账号的页面或私聊正文抄进终端、CI 输出或共享的验收说明。
+		var actions, replies, settled, micros, unknown int64
+		if err = s.db.QueryRow(`SELECT
+   (SELECT count(*) FROM tool_runs WHERE work_id=?1 AND name='browser' AND status='succeeded'),
+   (SELECT count(*) FROM messages WHERE work_id=?1 AND author_id=?2),
+   count(*) FILTER(WHERE status='settled'),coalesce(sum(cost_micros) FILTER(WHERE status='settled'),0),
+   count(*) FILTER(WHERE status IN ('running','unknown'))
+   FROM usage_calls WHERE work_id=?1`, job.ID, m.ID).Scan(&actions, &replies, &settled, &micros, &unknown); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("第 %d 项工作 %s，耗时 %s，成功浏览器调用 %d，回复 %d，已结算 %d 笔 %d 微美元，待核对 %d 笔", index+1, done.Status, time.Since(start).Round(time.Second), actions, replies, settled, micros, unknown)
+		if done.Status != "done" || actions == 0 || replies == 0 {
+			t.Fatal("本项工作缺少浏览器操作或成员回复，请查实验库核实结果")
+		}
+	}
+	after, err := s.Member(m.ID)
+	if err != nil || after.Profile != m.Profile {
+		t.Fatal("未能核对人物正文", err)
+	}
+}
+
+// 最终的日常账号实验与服务入口使用相同的路径解析和配置，测试本身不读取配对值。
+func TestBrowserTrialConfiguration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.yaml")
+	t.Setenv("DROPBY_CONFIG", path)
+	t.Setenv("DROPBY_BROWSER_TOKEN_FILE", filepath.Join(t.TempDir(), "example"))
+	load := func(yaml string) browserConfig {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := dailyTrialConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Browser
+	}
+	cfg := load("models: {}")
+	if !cfg.Enabled || cfg.TokenFile != os.Getenv("DROPBY_BROWSER_TOKEN_FILE") || cfg.Endpoint != "extension://chrome/Default" || cfg.Worker != "../../browser/main.mjs" || cfg.ShutdownGrace != 3*time.Second {
+		t.Fatal(cfg)
+	}
+	got := load(`browser:
+  enabled: false
+  profile: Profile 7
+  worker: test/worker.mjs
+  token_file: trial/pair
+  shutdown_grace: 6s`)
+	if !got.Enabled || got.Endpoint != "extension://chrome/Profile 7" || got.ShutdownGrace != 6*time.Second || got.Worker != "../../test/worker.mjs" || got.TokenFile != "../../trial/pair" {
+		t.Fatal(got)
+	}
+	normal, err := LoadConfig()
+	if err != nil || normal.Browser.Enabled {
+		t.Fatal("实验改变了正式配置", err)
+	}
+	t.Setenv("DROPBY_BROWSER_TOKEN_FILE", "")
+	if got := load("server: {data_dir: trial}"); got.TokenFile != "../../trial/browser-experiment.token" {
+		t.Fatal(got)
 	}
 }
