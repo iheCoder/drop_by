@@ -51,7 +51,7 @@ func (t *Toolbox) toolIndex(room, member, query string, offset, limit int) (any,
 			break
 		}
 		// 索引只负责发现入口；正文由同一工具按 id、query、offset、length 回读。
-		item := map[string]any{"id": run.ID, "member_id": run.MemberID, "name": run.Name, "arguments": arguments, "created_at": run.CreatedAt, "status": run.Status, "result": sharedToolResult(strings.TrimSpace(run.Result))}
+		item := map[string]any{"id": run.ID, "member_id": run.MemberID, "name": run.Name, "arguments": arguments, "created_at": run.CreatedAt, "status": run.Status, "result": sharedToolResult(strings.TrimSpace(run.contextResult()))}
 		if run.RereadAt != "" {
 			item["reread_at"] = run.RereadAt
 		}

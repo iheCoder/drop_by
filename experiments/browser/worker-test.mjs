@@ -1,0 +1,61 @@
+// 无模型费用，经过和 Go 实验入口相同的标准输入输出。只使用临时测试配置。
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const worker = fileURLToPath(new URL('./worker.mjs', import.meta.url));
+function start(args, env = process.env) {
+  const proc = spawn(process.execPath, [worker, ...args], { stdio: ['pipe', 'pipe', 'inherit'], env });
+  const ended = once(proc, 'exit');
+  const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
+  const read = async () => JSON.parse((await lines.next()).value);
+  return {
+    read,
+    async run(action, params = {}) {
+      proc.stdin.write(JSON.stringify({ action, ...params }) + '\n');
+      const response = await read();
+      assert.equal(response.error, undefined);
+      return response.result;
+    },
+    async close() {
+      proc.stdin.end();
+      assert.deepEqual(await ended, [0, null]);
+    },
+  };
+}
+
+// 没用 browser 时即使没有可用浏览器也应正常结束。
+await start([], { ...process.env, DROPBY_TEST_CHROME: '/nonexistent/dropby-browser' }).close();
+
+const { run, read, close } = start(['--visual']);
+try {
+  const site = await read();
+  const gallery = await run('goto', { url: site.url });
+  const card = await run('new', { url: site.url + 'card?card=0' });
+  assert.notEqual(gallery.tab, card.tab);
+  const found = await run('find', { text: '显影', options: '{"exact":true}' });
+  const button = found.matches[0].match(/\[ref=(\w+)\]/)[1];
+  assert.match((await run('observe', { ref: button })).snapshot, /button "显影"/);
+  await run('click', { ref: button, snapshot: false });
+  const ready = await run('wait', { text: '已显影' });
+  assert.ok(!ready.snapshot.includes(site.cards[0].number));
+
+  // 限定画布的 JPEG 与另一页的局部 PNG，核对实际编码、裁切和标签页选择。
+  const canvas = ready.snapshot.match(/img "画卡" \[ref=(\w+)\]/)[1];
+  const first = await run('screenshot', { ref: canvas, options: '{"type":"jpeg","quality":84}' });
+  assert.equal(first.screenshot.mime, 'image/jpeg');
+  assert.equal(Buffer.from(first.screenshot.data, 'base64').readUInt16BE(), 0xffd8);
+  const second = await run('screenshot', {
+    tab: gallery.tab,
+    options: '{"scale":"css","clip":{"x":0,"y":0,"width":120,"height":80}}',
+  });
+  assert.equal(second.tab, gallery.tab);
+  const png = Buffer.from(second.screenshot.data, 'base64');
+  assert.equal(png.readUInt32BE(16), 120);
+  assert.equal(png.readUInt32BE(20), 80);
+  console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots OK');
+} finally {
+  await close();
+}

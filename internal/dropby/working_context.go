@@ -130,6 +130,7 @@ func (s *Store) organizeContext(c Conversation, m Member, raw string) (organized
 			return result, fmt.Errorf("不能读取其他成员的私有记录：%s", id)
 		}
 		run.Arguments = json.RawMessage(arguments)
+		run.Result = run.contextResult()
 		result.ToolRuns = append(result.ToolRuns, run)
 	}
 	return result, nil

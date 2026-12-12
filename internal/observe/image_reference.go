@@ -53,6 +53,10 @@ func referenceSnapshotImages(raw []byte, verify imageVerifier) ([]byte, error) {
 		}
 		changed := false
 		for _, item := range items {
+			field := field
+			if key == "input" && string(item["type"]) == `"function_call_output"` {
+				field = "output"
+			}
 			var parts []map[string]json.RawMessage
 			if json.Unmarshal(item[field], &parts) != nil {
 				continue
@@ -65,7 +69,8 @@ func referenceSnapshotImages(raw []byte, verify imageVerifier) ([]byte, error) {
 					continue
 				}
 				message, pos, ok := chatImageReference(label)
-				if !ok {
+				browserID, browser := strings.CutPrefix(label, "浏览器截图 ")
+				if !ok && !browser {
 					continue
 				}
 				var value, encoded string
@@ -94,12 +99,16 @@ func referenceSnapshotImages(raw []byte, verify imageVerifier) ([]byte, error) {
 				default:
 					continue
 				}
-				if verify != nil {
-					if err := verify(message, pos, encoded); err != nil {
-						return nil, err
+				if browser {
+					dest[prop], _ = json.Marshal("[浏览器截图，原件见工具记录 " + browserID + "]")
+				} else {
+					if verify != nil {
+						if err := verify(message, pos, encoded); err != nil {
+							return nil, err
+						}
 					}
+					dest[prop], _ = json.Marshal("/api/chat-images/" + url.PathEscape(message) + "/" + strconv.Itoa(pos))
 				}
-				dest[prop], _ = json.Marshal("/api/chat-images/" + url.PathEscape(message) + "/" + strconv.Itoa(pos))
 				if inline != nil {
 					part["inlineData"], _ = json.Marshal(inline)
 				}

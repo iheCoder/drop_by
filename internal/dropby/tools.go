@@ -36,6 +36,9 @@ var toolActivityLabels = map[string]string{
 }
 
 type Toolbox struct {
+	// 试验时由独立的工作注入浏览器会话。正式引擎未连接浏览器时不向模型声明工具。
+	browser func(context.Context, json.RawMessage) (json.RawMessage, error)
+
 	webCache webResultCache
 	Store    *Store
 	Model    Model
@@ -140,6 +143,10 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 	}
 	for _, name := range m.Tools {
 		switch name {
+		case "browser":
+			if !c.ResearchPaused && t.browser != nil {
+				defs = append(defs, browserDefinition())
+			}
 		case "search":
 			if !c.ResearchPaused && t.Config.SearchKey != "" {
 				defs = append(defs, definition("search", "搜索公开网页，返回标题、链接和摘要。", map[string]any{"query": textField("1 到 128 个 Unicode 字符；支持 site:、-site:、lang:、after:、before: 等搜索语法"), "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "结果数量，省略默认 8"}, "need_content": map[string]any{"type": "boolean", "description": "是否获取正文，默认 false"}, "ori_question": map[string]any{"type": []string{"string", "null"}, "description": "原始问题，最多 128 字符"}, "localization": textField("本地化搜索使用的 IP 地址")}, "query"))
@@ -272,7 +279,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	}
 	runID := run.ID
 	if existed && run.Status != "running" {
-		noteReusedTool(ctx, run.ID, run.Name, call.Function.Arguments, run.Result)
+		noteReusedTool(ctx, run.ID, run.Name, call.Function.Arguments, run.contextResult())
 		return asJSON(run.receipt()), nil
 	}
 	if existed && !readOnlyTool(run.Name) && run.Name != "send_message" && run.Name != reactionTool && run.Name != "ask_question" && run.Name != "chat_card" && run.Name != personalFocusTool && !userWrite {
@@ -346,7 +353,8 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 			return "", saveErr
 		}
 	}
-	finishTool(ctx, toolStep, status, raw)
+	run.Status, run.Result = status, raw
+	finishTool(ctx, toolStep, status, run.contextResult())
 	if call.Function.Name != reactionTool {
 		t.Hub.Publish(c.ID)
 	}
@@ -354,11 +362,14 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	if errors.Is(err, ErrBudget) || errors.Is(err, ErrStale) || errors.Is(err, context.Canceled) {
 		return "", err
 	}
-	run.Status, run.Result = status, raw
 	return asJSON(run.receipt()), nil
 }
 
 func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, run ToolRun) (any, error) {
+	// 浏览器在自己的页面上执行，仍走统一的调用身份、停止、完整回执和失败回读路径。
+	if run.Name == "browser" {
+		return t.browser(ctx, run.Arguments)
+	}
 	runID := run.ID
 	// 所有本地工具都用参数对象。JSON 的空值可以被解到普通结构体且不报错，
 	// 用指针区分它与合法的空对象，参数异常时返回可回读的失败回执。
@@ -573,6 +584,13 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 			page["arguments_path"] = *args.ArgumentsPath
 		} else {
 			page["arguments"] = json.RawMessage(originalArguments)
+			if run.Name == "browser" {
+				summary := string(browserReceipt(args.ID, json.RawMessage(body)))
+				if summary != body {
+					page["browser_image_id"] = args.ID
+					body = summary
+				}
+			}
 		}
 		chars := []rune(body)
 		if args.Offset < 0 || args.Offset > len(chars) {
