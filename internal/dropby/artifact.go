@@ -115,11 +115,6 @@ func (t *Toolbox) saveArtifact(ctx context.Context, c Conversation, m Member, w 
 	return result, err
 }
 
-// 预览采用独立的不透明来源。脚本可以操作自己的页面，但不能读取宿主聊天、存储
-// 或 API，不能开弹窗、提交表单或导航父页面。CSP 同时限制常见资源与联网 API。
-// 浏览器沙箱仍允许页面导航自身，所以不能把这一边界宣传为完全网络隔离。
-const artifactPreviewCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
-
 func (a *API) artifactVersion(w http.ResponseWriter, r *http.Request) (Artifact, bool) {
 	version := 0
 	if raw := r.URL.Query().Get("version"); raw != "" {
@@ -153,8 +148,10 @@ func (a *API) artifactPreview(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusUnsupportedMediaType, map[string]string{"error": "这个版本是 Markdown 成果"})
 		return
 	}
-	w.Header().Set("Content-Security-Policy", artifactPreviewCSP)
-	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=()")
+	// 只有打开 HTML 预览才运行该版本的原稿。作品与聊天同源，使用普通网页的
+	// 资源加载行为；外站播放器可通过来源域识别嵌入方。
+	w.Header().Del("Content-Security-Policy")
+	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	io.WriteString(w, result.Content)
 }

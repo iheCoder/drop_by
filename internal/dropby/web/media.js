@@ -1,6 +1,6 @@
 'use strict';
 
-// 只有聊天和作品正文挂载媒体。侧栏摘要、引用、代码块和 HTML 作品沙箱仍走原来的路径。
+// 只有聊天和作品正文挂载媒体。侧栏摘要、引用、代码块和 HTML 作品预览仍走原来的路径。
 const media = (() => {
   const esc = escapeHTML;
   const external = 'target="_blank" rel="noopener noreferrer"';

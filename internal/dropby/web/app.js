@@ -88,7 +88,7 @@ function budgetResetLabel() {
 }
 
 // Markdown 先解析再用本地 DOMPurify 白名单清洗。聊天不是 HTML 执行环境；
-// 图片、表单和内联脚本不会被带入宿主页，作品页面仍走独立 sandbox 预览。
+// 图文消息由 media.markdown 处理，完整 HTML 作品在预览页运行。
 function richText(text) {
   return renderProse(marked.parse(String(text || ''), {gfm:true,breaks:true}));
 }

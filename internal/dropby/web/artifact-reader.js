@@ -28,7 +28,7 @@ function artifactPreview(a) {
   const description = doc.querySelector('meta[name="description"]')?.content?.trim();
   const text = el => el.textContent.replace(/\s+/g,' ').trim();
   const excerpt = description || [...doc.querySelectorAll('p,blockquote,li,figcaption,h2,h3')].map(text).find(t => t && t !== a.title) || '';
-  // 卡面只复用作品自己提供、宿主页已有权展示的静态图片。网页其余内容仍在原沙箱里。
+  // 卡面只取作品的静态封面，打开预览时再运行网页。
   const candidate = doc.querySelector('meta[property="og:image"]')?.content || doc.querySelector('img[src]')?.getAttribute('src') || '';
   let cover = '';
   if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,/i.test(candidate)) cover = candidate;
@@ -99,7 +99,7 @@ function renderArtifact(index = 0, quote) {
   currentArtifactIndex = index; pickedPassage = null; pickingPassage = false;
   const html = a.format === 'html', base = '/api/artifacts/' + encodeURIComponent(a.id);
   const tabs = html ? `<div class="artifact-tabs" role="tablist" aria-label="成果查看方式">${[['preview','预览'],['reading','正文'],['source','源代码']].map(([name,label]) => `<button id="artifact-${name}-tab" role="tab" data-action="artifact-tab" data-mode="${name}" aria-controls="artifact-${name}-pane">${label}</button>`).join('')}</div>` : '';
-  // 网页保留单个运行中的沙箱。供选句的正文取自保存时的静态文字，切换标签不重载作品。
+  // 网页保留同一个 iframe。供选句的正文取自保存时的静态文字，切换标签不重载作品。
   let prose;
   if (html) {
     const template = artifactMarkup(a);
@@ -107,7 +107,7 @@ function renderArtifact(index = 0, quote) {
     prose = renderProse(template.innerHTML,['div','section','article','main','figcaption']);
   } else prose = media.markdown(a.content);
   const reading = `<article id="artifact-quote-text" class="artifact-content">${prose}</article>`;
-  const content = html ? `<div id="artifact-preview-pane" role="tabpanel" aria-labelledby="artifact-preview-tab"><iframe class="artifact-preview" title="${escapeHTML(a.title)} · 第 ${a.version} 版预览" src="${base}/preview?version=${a.version}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><p class="artifact-preview-note">预览中的修改不会自动保存。</p></div><div id="artifact-reading-pane" role="tabpanel" aria-labelledby="artifact-reading-tab" hidden>${reading}</div><div id="artifact-source-pane" role="tabpanel" aria-labelledby="artifact-source-tab" hidden><button class="quiet" data-action="copy-artifact">复制源代码</button><pre class="artifact-source"><code>${escapeHTML(a.content)}</code></pre></div>` : reading;
+  const content = html ? `<div id="artifact-preview-pane" role="tabpanel" aria-labelledby="artifact-preview-tab"><iframe class="artifact-preview" title="${escapeHTML(a.title)} · 第 ${a.version} 版预览" src="${base}/preview?version=${a.version}"></iframe><p class="artifact-preview-note">预览中的修改不会自动保存。</p></div><div id="artifact-reading-pane" role="tabpanel" aria-labelledby="artifact-reading-tab" hidden>${reading}</div><div id="artifact-source-pane" role="tabpanel" aria-labelledby="artifact-source-tab" hidden><button class="quiet" data-action="copy-artifact">复制源代码</button><pre class="artifact-source"><code>${escapeHTML(a.content)}</code></pre></div>` : reading;
   const versions = currentVersions.length > 1 ? `<details class="version-menu"><summary id="version-trigger" aria-label="选择成果版本">第 ${a.version} 版 ${icon('chevron-down')}</summary><div class="version-options" role="group" aria-label="已保存的版本">${currentVersions.map((v,i) => `<button data-action="artifact-version" data-index="${i}" aria-pressed="${i===index}"><span>${icon(i === index ? 'check' : 'notebook')}<strong>第 ${v.version} 版${i === 0 ? ' · 最新' : ''}</strong></span><time>${dateLabel(v.created_at)} ${timeLabel(v.created_at)}</time></button>`).join('')}</div></details>` : `<span class="single-version">第 ${a.version} 版</span>`;
   showPanel(a.title,'',`${tabs}<button id="artifact-new-version" class="artifact-update" data-action="artifact" data-id="${escapeHTML(a.id)}" hidden></button>${content}`,'artifact:' + a.id);
   presentArticle(a, versions);
