@@ -5,6 +5,7 @@ import { startVisualFixture } from './visual-fixture.mjs';
 import { dailyProfile, isolatedProfile } from './profile.mjs';
 import { startFixture } from './fixture.mjs';
 import { connect } from './session.mjs';
+import { trackTabs } from './tabs.mjs';
 import { inspectTarget } from './activity.mjs';
 
 const daily = process.argv.includes('--profile');
@@ -19,19 +20,8 @@ try {
     site = await startFixture({ reply: answer });
     reply({ url: site.home, answer });
   }
-  const tabs = new Map();
-  let next = 0,
-    current;
-  function track(page) {
-    const id = 'p' + ++next;
-    tabs.set(id, page);
-    current = id;
-    page.once('close', () => {
-      tabs.delete(id);
-      if (current === id) current = [...tabs.keys()].at(-1);
-    });
-  }
-  const inventory = () => Array.from(tabs, ([tab, page]) => ({ tab, url: page.url() }));
+  let tabs, current;
+  const inventory = () => tabs?.inventory() ?? [];
 
   async function perform(input, activity) {
     // 同时开放三种工具时，纯搜索任务无需连接 Chrome，也不应留下空白标签页。
@@ -39,18 +29,18 @@ try {
       profile ??= await (daily ? dailyProfile() : isolatedProfile());
       browser = await connect({ ...profile, name: 'Drop By · ' + randomUUID(), closeTabs: true });
       context = browser.contexts()[0];
-      context.pages().forEach(track);
-      context.on('page', track);
+      tabs = trackTabs(context);
+      current = tabs.initial;
     }
     const { action, tab = current, ref } = input;
+    // 关闭其他页不改变焦点。切换或新建一旦失败（包括选项解析），后续按键不能送回旧页。
+    if (action === 'new' || (action !== 'tabs' && action !== 'close' && tab !== current)) current = undefined;
     const opts = JSON.parse(input.options ?? '{}');
     const view = { mode: 'ai', ...JSON.parse(input.snapshot_options ?? '{}') };
-    if (action === 'tabs') return { current, tabs: inventory() };
-    if (action === 'new') await context.newPage({ background: true, ...opts });
-    const id = action === 'new' ? current : tab;
+    if (action === 'tabs') return { current: tabs.get(current) && current };
+    const id = action === 'new' ? await tabs.create(opts) : tab;
     const page = tabs.get(id);
-    if (!page) throw new Error('标签页不存在，可用 tabs 查看当前页面');
-    current = id;
+    if (!page) throw new Error('标签页已关闭或未选择，请从 tabs 选择目标或 new 新建页面');
     const locator = ref ? page.getByRef(ref) : undefined;
     // 即使 snapshot=false 或调用失败，仍能把交互归到当时的标签页和页面。
     activity.tab = id;
@@ -61,6 +51,7 @@ try {
     let result;
     try {
       result = await operate(input, id, page, locator, opts, view);
+      if (action !== 'close') current = id;
       if (result.url) result.title = await page.title().catch(() => undefined);
       return result;
     } finally {
@@ -94,7 +85,7 @@ try {
         break;
       case 'close':
         await page.close(opts);
-        return { current, tabs: inventory() };
+        return { current: tabs.get(current) && current };
       case 'screenshot': {
         // 本地文件由实验库管理，图片以二进制附件交给 Go，避免在工具文字中重复编码。
         if ('path' in opts) throw new Error('截图由实验库保存，path 是本地文件选项，请省略。');
@@ -106,7 +97,7 @@ try {
         const matches = page.getByText(text, opts);
         const found = [];
         for (const item of await matches.all()) found.push(await item.ariaSnapshot(view));
-        return { tab: id, tabs: inventory(), url: page.url(), matches: found };
+        return { tab: id, url: page.url(), matches: found };
       }
       case 'observe':
         Object.assign(view, opts);
@@ -138,7 +129,7 @@ try {
         throw new Error('未知操作 ' + action);
     }
     // 动作和观察分开报告。点击已返回而页面仍在变化时，观察失败不应让成员误以为需要再点一次。
-    const result = { tab: id, tabs: inventory(), url: page.url(), status: response?.status() };
+    const result = { tab: id, url: page.url(), status: response?.status() };
     if (action === 'observe' || snapshot) {
       try {
         result.snapshot = await (action === 'observe' && locator ? locator : page).ariaSnapshot(view);
@@ -155,7 +146,7 @@ try {
     const activity = {};
     try {
       const result = await perform(JSON.parse(line), activity);
-      reply({ result: { ...result, activity } });
+      reply({ result: { ...result, tabs: inventory(), activity } });
     } catch (error) {
       const message = profile?.token ? error.message.replaceAll(profile.token, '[hidden]') : error.message;
       reply({ error: message, tabs: inventory(), result: { activity } });

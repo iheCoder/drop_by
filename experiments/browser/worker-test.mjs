@@ -11,11 +11,14 @@ function start(args, env = process.env) {
   const ended = once(proc, 'exit');
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
   const read = async () => JSON.parse((await lines.next()).value);
+  const call = async (action, params = {}) => {
+    proc.stdin.write(JSON.stringify({ action, ...params }) + '\n');
+    return read();
+  };
   return {
-    read,
+    read, call,
     async run(action, params = {}) {
-      proc.stdin.write(JSON.stringify({ action, ...params }) + '\n');
-      const response = await read();
+      const response = await call(action, params);
       assert.equal(response.error, undefined);
       return response.result;
     },
@@ -29,7 +32,7 @@ function start(args, env = process.env) {
 // 没用 browser 时即使没有可用浏览器也应正常结束。
 await start([], { ...process.env, DROPBY_TEST_CHROME: '/nonexistent/dropby-browser' }).close();
 
-const { run, read, close } = start(['--visual']);
+const { run, read, call, close } = start(['--visual']);
 try {
   const site = await read();
   const gallery = await run('goto', { url: site.url });
@@ -55,6 +58,21 @@ try {
   const png = Buffer.from(second.screenshot.data, 'base64');
   assert.equal(png.readUInt32BE(16), 120);
   assert.equal(png.readUInt32BE(20), 80);
+  // 非当前页关闭不应影响默认目标。当前页消失后，绝不能在幸存页输入。
+  const before = await run('new', { url: site.url });
+  await run('observe', { tab: gallery.tab });
+  await run('close', { tab: before.tab });
+  assert.equal((await run('tabs')).current, gallery.tab);
+  await run('close');
+  assert.match((await call('press', { key: 'Enter' })).error, /标签页/);
+  assert.equal((await run('observe', { tab: card.tab })).tab, card.tab);
+  assert.equal((await run('press', { key: 'End' })).tab, card.tab);
+  // 切换前解析选项或建页失败时，下一次未指定目标的提交不得传给上一页。
+  for (const action of ['new', 'observe']) {
+    assert.ok((await call(action, { tab: 'other', options: '{' })).error);
+    assert.match((await call('press', { key: 'Enter' })).error, /标签页/);
+    await run('observe', { tab: card.tab });
+  }
   console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots OK');
 } finally {
   await close();
