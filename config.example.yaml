@@ -14,7 +14,8 @@ capabilities:
   suggestions: 3  # 在正式行动的现场提示可能相关的已启用技能名。0 关闭，不影响主动搜索和 /点名。
   # 可选。这个目录中的技能允许成员按需安装，所有成员共享。填写受信任的本机目录。
   # skill_library: /path/to/skill-library
-  # 可选。仅填写受信任的本机 stdio 服务，成员可通过它们调用外部工具。
+  # 可选。预先接入远程 Streamable HTTP 或受信任的本机 stdio 服务。
+  # command 在宿主机运行。成员自行安装的命令型 MCP 则在 Docker 内运行。
   # mcp_servers:
   #   docs:
   #     url: https://example.org/mcp
