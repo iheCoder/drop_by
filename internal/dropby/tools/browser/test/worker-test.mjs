@@ -159,6 +159,20 @@ try {
   assert.match((await wait(region, 'visible')).error, /Timeout/);
   assert.equal((await wait(region, 'attached')).error, undefined);
   assert.match((await wait(region, 'detached')).error, /Timeout/);
+
+  // 遮罩失效时不能交付未遮挡的图片。换掉的只是输入框，另一个仍有效的遮罩不能掩盖错误。
+  const form = await run('goto', { url: site.url + 'mask' });
+  const textbox = snapshot => snapshot.match(/textbox [^\n]*?\[ref=(\w+)\]/)[1];
+  const field = textbox(form.snapshot);
+  const redraw = form.snapshot.match(/button "重绘" \[ref=(\w+)\]/)[1];
+  await run('click', { ref: redraw, snapshot: false });
+  const stale = await call('screenshot', { options: JSON.stringify({ mask: [redraw, field] }) });
+  assert.match(stale.error, /遮罩.*observe/);
+  assert.equal(stale.result.execution, 'not_executed');
+  assert.ok(!stale.result.screenshot);
+  const fresh = textbox((await run('observe')).snapshot);
+  assert.notEqual(fresh, field);
+  assert.ok(await shot([fresh]) !== await shot([]));
   console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots OK');
 } finally {
   await close();

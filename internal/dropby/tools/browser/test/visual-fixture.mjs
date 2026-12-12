@@ -19,6 +19,11 @@ export async function startVisualFixture() {
       return;
     }
     res.setHeader('Content-Type', 'text/html;charset=utf-8');
+    if (url.pathname === '/mask') {
+      // 模拟组件重绘。框内文字及布局不变，旧节点已经脱离页面。
+      res.end(`<!doctype html><input value="sample draft"><button onclick="const field=document.querySelector('input'); field.replaceWith(field.cloneNode(true))">重绘</button>`);
+      return;
+    }
     if (url.pathname === '/refs') {
       res.end(`<!doctype html><title>查找</title><section aria-label="甲"><button>确认甲</button></section>
       <section aria-label="乙"><button>确认乙</button><button>确认丙</button></section>

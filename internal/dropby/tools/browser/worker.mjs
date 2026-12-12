@@ -3,6 +3,18 @@ import { connect } from './session.mjs';
 import { trackTabs } from './tabs.mjs';
 import { inspectTarget } from './activity.mjs';
 
+// Playwright 会静默跳过匹配不到的遮罩。按原文档和节点编号逐项核对，
+// 截图期间如果发生重绘或导航，也要丢弃这份无法确认遮罩的图片。
+async function screenshotMasks(tabs, page, refs) {
+  const masks = [];
+  for (const ref of refs) {
+    const target = await tabs.locator(page, ref);
+    if (await target.count() !== 1) throw new Error('截图遮罩目标已失效，请重新 observe 获取引用');
+    masks.push(target);
+  }
+  return masks;
+}
+
 // 每个 Worker 只接管一个成员的标签组。请求中的 current 由 Go 按工作保存，
 // 和成员自己传的 input.tab 分开，避免切换工作时互相覆盖默认页面。
 export async function runWorker({ profileForConnection, name, resume, closeTabs }) {
@@ -62,11 +74,8 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       const page = tabs.get(id);
       if (!page) throw new Error('标签页已关闭或未选择，请从 tabs 选择目标或 new 新建页面');
       const locator = ref ? await tabs.locator(page, ref) : undefined;
-      if (action === 'screenshot' && opts.mask) {
-        const masks = [];
-        for (const id of opts.mask) masks.push(await tabs.locator(page, id));
-        opts.mask = masks;
-      }
+      const maskRefs = action === 'screenshot' && opts.mask;
+      if (maskRefs) opts.mask = await screenshotMasks(tabs, page, maskRefs);
       if (!locator && ['click', 'hover', 'fill'].includes(action)) throw new Error('此操作需要当前页面的元素 ref');
       // 即使 snapshot=false 或调用失败，仍能把交互归到当时的标签页和页面。
       activity.tab = id;
@@ -81,6 +90,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         // 仅凭中断异常无法确定点击是否已经发出。
         state.execution = 'unconfirmed';
         result = await operate(input, id, page, locator, opts, view, state);
+        if (maskRefs) await screenshotMasks(tabs, page, maskRefs);
         state.execution = 'completed';
         if (action !== 'close') current = id;
         if (result.url) result.title = await page.title().catch(() => undefined);
