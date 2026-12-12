@@ -10,7 +10,7 @@
   const person = id => id === 'user' ? state.profile : member(id);
   const byline = id => id === 'system' ? '系统消息' : authorName(id);
   const kindLabel = kind => cardKinds[kind] || ({html:'网页',markdown:'文稿'})[kind] || '产物';
-  let results = [], active = -1, total = 0, filter = '';
+  let results = [], active = -1, filter = '';
   let pending, detailRequest, timer, returning = false, savedTop = 0;
   launcher.querySelector('kbd').textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 
@@ -178,7 +178,16 @@
     }
   }
 
+  // 同一轮搜索的顺序固定，滚动和方向键都只追加这一批摘要的下一页。
+  // 跨页按键可能先于浏览器的 scroll 事件到达，要先创建对应的选项。
+  function appendRows() {
+    const start = list.childElementCount;
+    const batch = results.slice(start, start + 60);
+    list.insertAdjacentHTML('beforeend', batch.map((hit,i) => row(hit,start+i)).join(''));
+  }
+
   function select(index, scroll = true) {
+    if (index >= list.childElementCount) appendRows();
     list.children[active]?.setAttribute('aria-selected','false');
     active = index;
     const el = list.children[index];
@@ -198,7 +207,6 @@
   function clearResults() {
     list.inert = preview.inert = open.disabled = false;
     results = [];
-    total = 0;
     active = -1;
     input.removeAttribute('aria-activedescendant');
     list.replaceChildren();
@@ -209,26 +217,24 @@
   }
 
   // 每次输入或换类型都取消旧查询与旧预览，慢响应不能覆盖后来选中的结果。
-  async function load(append = false) {
+  async function load() {
     clearTimeout(timer);
     const request = pending = new AbortController();
-    const params = new URLSearchParams({q:input.value.trim(),type:filter,offset:append ? results.length : 0});
+    const params = new URLSearchParams({q:input.value.trim(),type:filter});
     list.setAttribute('aria-busy','true');
     try {
       const page = await api('/api/search?' + params,{signal:request.signal});
       if (request.signal.aborted) return;
-      if (!append) clearResults();
-      total = page.total;
-      const base = results.length;
-      results.push(...page.results);
-      list.insertAdjacentHTML('beforeend',page.results.map((hit,i) => row(hit,base+i)).join(''));
+      clearResults();
+      results = page.results;
+      const total = results.length;
       status.textContent = total ? `找到 ${total} 条结果` : input.value.trim() ? '没有找到，试试换个词或输入拼音。' : '还没有相关内容。';
       status.classList.toggle('sr-only',!!total);
-      if (!append && total) select(0);
+      if (total) select(0);
       return true;
     } catch (error) {
       if (request.signal.aborted) return;
-      if (!append) clearResults();
+      clearResults();
       status.classList.remove('sr-only');
       status.textContent = error.message;
     } finally {
@@ -314,7 +320,7 @@
   input.addEventListener('input',e => { if (!e.isComposing) update(130); });
   input.addEventListener('compositionend',() => update(130));
   list.addEventListener('scroll',() => {
-    if (!list.inert && !pending && results.length < total && list.scrollHeight-list.scrollTop-list.clientHeight < 160) void load(true);
+    if (!list.inert && list.childElementCount < results.length && list.scrollHeight-list.scrollTop-list.clientHeight < 160) appendRows();
   },{passive:true});
   list.onclick = e => {
     const el = e.target.closest('[data-index]');

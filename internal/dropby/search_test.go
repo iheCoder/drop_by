@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-func readSearch(t *testing.T, h http.Handler, q, filter string, offset int) ([]searchHit, int) {
+func readSearch(t *testing.T, h http.Handler, q, filter string) ([]searchHit, int) {
 	t.Helper()
-	path := fmt.Sprintf("/api/search?q=%s&type=%s&offset=%d", url.QueryEscape(q), filter, offset)
+	path := fmt.Sprintf("/api/search?q=%s&type=%s", url.QueryEscape(q), filter)
 	var page struct {
 		Results []searchHit
 		Total   int
@@ -48,7 +48,7 @@ func TestGlobalSearchResults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hits, total := readSearch(t, h, "阿苇", "", 0)
+	hits, total := readSearch(t, h, "阿苇", "")
 	if total != 4 || hits[0].Type != "friend" || hits[0].ID != m.ID {
 		t.Fatalf("综合排序 %+v", hits)
 	}
@@ -60,7 +60,7 @@ func TestGlobalSearchResults(t *testing.T) {
 		{"元蛋 迪斯尼", "product", poll.ID, "option", "0", "迪士尼"},
 		{"平凡之鹿", "product", chain.ID, "entry", m.ID, "平凡之路"},
 	} {
-		hits, total = readSearch(t, h, tc.query, tc.filter, 0)
+		hits, total = readSearch(t, h, tc.query, tc.filter)
 		if total != 1 || hits[0].ID != tc.id || hits[0].Type != tc.filter || len(hits[0].Targets) == 0 {
 			t.Fatalf("%s 缺少命中 %+v", tc.query, hits)
 		}
@@ -69,18 +69,18 @@ func TestGlobalSearchResults(t *testing.T) {
 			t.Fatalf("%s 落点错误 %+v", tc.query, hit)
 		}
 	}
-	// 空关键词按时间分页。卡片只算一次，隐藏提示不参与，也不能提前看到答案。
-	if hits, total = readSearch(t, h, "", "message", 60); total != 81 || len(hits) != 21 || hits[20].ID != old.ID {
-		t.Fatalf("分页 %d %+v", total, hits)
+	// 空关键词也应按时间返回整轮结果，包含首屏之后的命中。卡片只算一次，隐藏提示不参与，也不能提前看到答案。
+	if hits, total = readSearch(t, h, "", "message"); total != 81 || len(hits) != 81 || hits[80].ID != old.ID {
+		t.Fatalf("空查询结果 %d %+v", total, hits)
 	}
-	if _, total = readSearch(t, h, "", "product", 0); total != 2 {
+	if _, total = readSearch(t, h, "", "product"); total != 2 {
 		t.Fatalf("产物数 %d", total)
 	}
-	if hits, total = readSearch(t, h, "暗号红枫", "", 0); total != 0 {
+	if hits, total = readSearch(t, h, "暗号红枫", ""); total != 0 {
 		t.Fatalf("未投票提前看到结果 %+v", hits)
 	}
 	requestChat(t, h, "PUT", "/api/conversations/"+c.ID+"/messages/"+poll.ID+"/card-entry", `{"option":1}`, 200)
-	if hits, total = readSearch(t, h, "暗号红枫", "", 0); total != 1 || hits[0].Targets[0].Field != "reveal" {
+	if hits, total = readSearch(t, h, "暗号红枫", ""); total != 1 || hits[0].Targets[0].Field != "reveal" {
 		t.Fatalf("投票后未找到结果 %+v", hits)
 	}
 }
@@ -122,7 +122,7 @@ func TestGlobalSearchArtifactVersions(t *testing.T) {
 	}{
 		{"随笔", "article", 2}, {"最新的潮汐", "article", 2}, {"海浪 晨钟", "article", 1}, {"共享原文", "own", 1},
 	} {
-		hits, total := readSearch(t, h, tc.query, "product", 0)
+		hits, total := readSearch(t, h, tc.query, "product")
 		if total != 1 || hits[0].Room != c.ID || hits[0].ID != tc.id || hits[0].Version != tc.version {
 			t.Fatalf("版本不符 %s %+v", tc.query, hits)
 		}
@@ -131,7 +131,7 @@ func TestGlobalSearchArtifactVersions(t *testing.T) {
 		}
 	}
 	for _, q := range []string{"隐形样式", "无效脚本", "隐形段落", "invisible", "未公开的手稿"} {
-		if hits, total := readSearch(t, h, q, "", 0); total != 0 {
+		if hits, total := readSearch(t, h, q, ""); total != 0 {
 			t.Fatalf("错误地返回了 %s %+v", q, hits)
 		}
 	}

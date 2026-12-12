@@ -3,7 +3,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   let error = '';
   try {
     const check = (ok, message) => { if (!ok) throw new Error(message); };
-    while (!roomData) await new Promise(requestAnimationFrame);
+    const waitFor = async (test, message) => {
+      const start = performance.now();
+      while (!test()) {
+        check(performance.now() - start < 5000, message);
+        await new Promise(requestAnimationFrame);
+      }
+    };
+    await waitFor(() => roomData, '未载入聊天');
     const room = state.conversations.find(c => c.name === '测试群').id;
     const other = state.conversations.find(c => c.id !== room).id;
     await openRoom(room);
@@ -56,6 +63,36 @@ window.addEventListener('DOMContentLoaded', async () => {
     check(roomData !== before, '原地跳转不应丢掉同一会话的实时更新');
     check($('message-item60')?.classList.contains('highlight') && !$('message-item1'), '慢请求覆盖了后来选中的引用消息');
     window.fetch = originalFetch;
+
+    // 首屏 60 条。新消息插到前面后，仍须能接上本轮的第 61 条。
+    const path = '/api/conversations/' + other + '/messages';
+    const input = $('search-query'), list = $('search-results');
+    const rows = () => [...list.querySelectorAll('strong')].map(el => el.textContent);
+    $('chat-search').click();
+    async function search(count) {
+      input.value = '半导体';
+      input.dispatchEvent(new Event('input'));
+      await waitFor(() => !list.inert && $('search-status').textContent === '找到 ' + count + ' 条结果', '未刷新到 ' + count + ' 条');
+      check(list.childElementCount === 60, '首屏应按需渲染');
+    }
+    await search(61);
+    await post(path, {body:'半导体 62'});
+    list.scrollTop = list.scrollHeight;
+    await waitFor(() => list.childElementCount > 60, '未加载下一页');
+    check(rows().length === 61 && new Set(rows()).size === 61 && rows().at(-1) === '半导体 1', '插入新消息后翻页重漏 ' + rows().slice(-3));
+
+    // 用接龙作为首条命中。改掉接龙内容后，用方向键跨页仍能逐条选到原有消息。
+    const chain = await post(path, {body:'行业接龙', card:{kind:'chain',first_entry:'半导体 63'}});
+    await search(63);
+    await api(path + '/' + chain.id + '/card-entry', {method:'PUT',body:JSON.stringify({entry:'别的行业'})});
+    list.children[59].click();
+    for (let i = 60; i < 63; i++) {
+      input.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown',bubbles:true}));
+      check(list.children[i]?.getAttribute('aria-selected') === 'true', '键盘跨页丢失第 ' + (i+1) + ' 个结果');
+    }
+    check(new Set(rows()).size === 63 && rows().at(-1) === '半导体 1', '接龙改动后翻页重漏');
+    await search(62);
+    check(rows()[0] === '半导体 62', '再次搜索没有反映新增消息和接龙修改');
   } catch (e) {
     error = e.stack || String(e);
   }

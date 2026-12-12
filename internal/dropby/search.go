@@ -5,7 +5,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -194,9 +193,7 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// 按相关度排好再分页。仅限制一次传输的行数，后续结果仍可继续向下浏览。
-	const pageSize = 60
-	offset, _ := strconv.Atoi(params.Get("offset"))
-	offset = min(len(hits), max(0, offset))
-	respond(w, 200, map[string]any{"results": hits[offset:min(len(hits), offset+pageSize)], "total": len(hits)})
+	// 一次查询只排序一次，返回同一批摘要和定位信息。前端分批展示这份结果，
+	// 避免新消息或接龙修改使下次查询的行号错位。原文仍在预览或打开时单独读取。
+	respond(w, 200, map[string]any{"results": hits, "total": len(hits)})
 }

@@ -17,6 +17,7 @@ func TestGlobalSearchBrowser(t *testing.T) {
 		for i := 1; i <= 61; i++ {
 			msg := userMessage(room, fmt.Sprintf("半导体 %d", i))
 			msg.ID = fmt.Sprintf("item%d", i)
+			msg.CreatedAt = time.Unix(int64(i), 0).UTC().Format(time.RFC3339)
 			if err := insertMessage(tx, msg); err != nil {
 				return err
 			}
