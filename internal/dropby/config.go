@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"drop_by/internal/dropby/tools/browser"
+	"drop_by/internal/dropby/tools/mcptools"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,8 +38,9 @@ func (cfg Config) windowPolicy() windowPolicy {
 }
 
 type capabilityConfig struct {
-	SkillLibrary string `yaml:"skill_library"`
-	Suggestions  *int   `yaml:"suggestions"`
+	MCP          map[string]mcptools.Config `yaml:"mcp_servers"`
+	SkillLibrary string                     `yaml:"skill_library"`
+	Suggestions  *int                       `yaml:"suggestions"`
 }
 
 type Config struct {
@@ -160,6 +162,14 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
+	}
+	for name, server := range c.Capabilities.MCP {
+		if server.Timeout != nil && *server.Timeout < 0 {
+			return c, errors.New("MCP 服务 timeout 不能为负数")
+		}
+		if strings.TrimSpace(name) == "" || strings.Contains(name, ":") || strings.TrimSpace(server.Command) == "" {
+			return c, errors.New("capabilities.mcp_servers 需要不含冒号的服务名和可执行的 command")
+		}
 	}
 	if n := c.Capabilities.Suggestions; n != nil && *n < 0 {
 		return c, errors.New("capabilities.suggestions 不能为负数")

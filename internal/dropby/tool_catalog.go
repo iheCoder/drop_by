@@ -7,6 +7,7 @@ import (
 	"drop_by/internal/dropby/tools/browser"
 	"drop_by/internal/dropby/tools/chat"
 	"drop_by/internal/dropby/tools/discovery"
+	"drop_by/internal/dropby/tools/mcptools"
 	"drop_by/internal/dropby/tools/member"
 	"drop_by/internal/dropby/tools/memory"
 	"drop_by/internal/dropby/tools/records"
@@ -151,6 +152,9 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		memberTool{discovery.Load(), withArgs((*toolUse).loadSkill), "正在阅读技能", reread})
 	if t.Config.Capabilities.SkillLibrary != "" {
 		list = append(list, memberTool{discovery.Install(), withArgs((*toolUse).installSkill), "正在安装技能", idempotent})
+	}
+	if len(t.Config.Capabilities.MCP) > 0 && (all || !c.ResearchPaused) {
+		list = append(list, memberTool{mcptools.Definition(), withArgs((*toolUse).callMCP), "正在调用外部工具", noReplay})
 	}
 	return list
 }

@@ -1,6 +1,9 @@
 package dropby
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 type capability struct {
 	ID           string   `json:"id"`
@@ -74,6 +77,14 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 			item.Members = append([]string{}, byTool[f.Name]...)
 		}
 		items = append(items, item)
+	}
+	if room == "" || len(byTool["call_mcp_tool"]) > 0 {
+		external, issues := box.externalTools(r.Context())
+		idx.issues = append(idx.issues, issues...)
+		for _, card := range external {
+			server, _, _ := strings.Cut(strings.TrimPrefix(card.ID, "mcp:"), ":")
+			items = append(items, capability{ID: card.ID, Kind: "tool", Name: card.Name, Description: card.Description, Enabled: true, Source: "MCP · " + server, Members: byTool["call_mcp_tool"]})
+		}
 	}
 	respond(w, 200, map[string]any{"items": items, "issues": idx.issues})
 }

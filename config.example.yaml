@@ -9,6 +9,13 @@ capabilities:
   suggestions: 3  # 在正式行动的现场提示可能相关的已启用技能名。0 关闭，不影响主动搜索和 /点名。
   # 可选。这个目录中的技能允许成员按需安装，所有成员共享。填写受信任的本机目录。
   # skill_library: /path/to/skill-library
+  # 可选。仅填写受信任的本机 stdio 服务，成员可通过它们调用外部工具。
+  # mcp_servers:
+  #   notes:
+  #     command: /path/to/notes-mcp
+  #     args: ["--stdio"]
+  #     env: {}
+  #     timeout: 2m  # 省略时查目录等 30 秒，调用跟随行动。设为 0 时两者都跟随上层取消。
 
 search:
   base_url: https://api.deepseek.com/v1/tools

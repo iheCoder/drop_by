@@ -93,10 +93,10 @@ func (batch *toolBatch) Execute(ctx context.Context, c Conversation, m Member, w
 }
 
 func (t *Toolbox) unavailable(ctx context.Context, w Work, m Member, call ToolCall) (string, error) {
-	// 服务可能恰好在网页操作落盘、整批回执写回工作窗口之前退出。
-	// 重启后关闭浏览器只影响新操作。按原工作、成员、调用、名称和参数
+	// 服务可能恰好在外部操作落盘、整批回执写回工作窗口之前退出。
+	// 重启后关闭浏览器或更改工具来源只影响新操作。按原工作、成员、调用、名称和参数
 	// 核对旧记录，仍交付当时的结果。这里不登记新调用，也不启动 Worker。
-	if call.Function.Name == "browser" && w.ID != "" {
+	if (call.Function.Name == "browser" || call.Function.Name == "call_mcp_tool" || call.Function.Name == "install_skill") && w.ID != "" {
 		run := ToolRun{WorkID: w.ID, MemberID: m.ID, CallID: call.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments)}
 		if err := t.Store.recordedToolRun(&run); err == nil {
 			if run.Status == "running" {

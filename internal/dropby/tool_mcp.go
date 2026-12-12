@@ -1,0 +1,69 @@
+package dropby
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+
+	"drop_by/internal/dropby/tools/mcptools"
+)
+
+// 仅查目录时才启动已配置的服务。一个服务离线不遮蔽其他服务或本机工具。
+// 服务名和原生工具名共同标识一项能力，不用展示名猜测调用目标。
+func (t *Toolbox) externalTools(ctx context.Context) ([]capabilityCard, []string) {
+	var cards []capabilityCard
+	var issues []string
+	servers := t.Config.Capabilities.MCP
+	for _, server := range slices.Sorted(maps.Keys(servers)) {
+		if ctx.Err() != nil {
+			break
+		}
+		items, err := mcptools.List(ctx, servers[server])
+		if err != nil {
+			slog.Warn("无法获取 MCP 工具目录", "server", server, "error", err)
+			issues = append(issues, fmt.Sprintf("MCP 服务 %s 未能载入目录", server))
+			continue
+		}
+		for _, raw := range items {
+			var info struct {
+				Name, Description, Title string
+				InputSchema              json.RawMessage
+			}
+			if json.Unmarshal(raw, &info) != nil || info.Name == "" || len(info.InputSchema) == 0 {
+				issues = append(issues, fmt.Sprintf("MCP 服务 %s 返回了缺少名称或参数的工具", server))
+				continue
+			}
+			card := capabilityCard{Kind: "tool", ID: "mcp:" + server + ":" + info.Name, Name: info.Name,
+				Description: firstValue(info.Description, info.Title), Parameters: info.InputSchema, Declaration: raw}
+			if info.Title != "" {
+				card.Aliases = []string{info.Title}
+			}
+			cards = append(cards, card)
+		}
+	}
+	return cards, issues
+}
+
+// 业务参数是完整 JSON 对象，不能经过 float64 中转或在外层追加本机字段。
+// 读写语义由服务决定，中断后没有完整回执时，按结果未知的写操作处理。
+func (u *toolUse) callMCP(a mcptools.Args) (any, error) {
+	key, ok := strings.CutPrefix(a.ID, "mcp:")
+	server, name, _ := strings.Cut(key, ":")
+	cfg, configured := u.box.Config.Capabilities.MCP[server]
+	if !ok || !configured || name == "" {
+		return nil, fmt.Errorf("无法识别外部工具 %q，请用完整 MCP 工具 ID", a.ID)
+	}
+	if len(a.Arguments) == 0 || a.Arguments[0] != '{' {
+		return nil, fmt.Errorf("arguments 应为工具参数对象")
+	}
+	raw, err := mcptools.Call(u.ctx, cfg, name, a.Arguments)
+	if err != nil {
+		u.evidence = raw
+		return nil, err
+	}
+	return raw, nil
+}

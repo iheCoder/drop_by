@@ -3,6 +3,7 @@ package dropby
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -12,15 +13,16 @@ import (
 // 搜索结果不包含磁盘路径、技能正文或内部得分。排序只决定先展示什么，
 // 选不选、要不要补查另一种能力仍由当前行动的成员决定。
 type capabilityCard struct {
-	Installable  bool     `json:"installable,omitempty"`
-	ID           string   `json:"id"`
-	Kind         string   `json:"kind"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	Aliases      []string `json:"aliases,omitempty"`
-	Dependencies []string `json:"dependencies,omitempty"`
-	Missing      []string `json:"unavailable_dependencies,omitempty"`
-	Parameters   any      `json:"parameters,omitempty"`
+	Declaration  json.RawMessage `json:"declaration,omitempty"`
+	Installable  bool            `json:"installable,omitempty"`
+	ID           string          `json:"id"`
+	Kind         string          `json:"kind"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	Aliases      []string        `json:"aliases,omitempty"`
+	Dependencies []string        `json:"dependencies,omitempty"`
+	Missing      []string        `json:"unavailable_dependencies,omitempty"`
+	Parameters   any             `json:"parameters,omitempty"`
 }
 
 func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
@@ -55,6 +57,24 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 		}
 	}
 
+	// 查技能时只有显式依赖外部工具才需拉取 MCP 目录。
+	var issues []string
+	needExternal := a.Kind != "skill"
+	for _, c := range cards {
+		for _, dep := range c.Dependencies {
+			needExternal = needExternal || strings.HasPrefix(dep, "mcp:")
+		}
+	}
+	if available["call_mcp_tool"] && needExternal {
+		external, warnings := u.box.externalTools(u.ctx)
+		issues = append(issues, warnings...)
+		for _, tool := range external {
+			available[tool.ID] = true
+			if a.Kind != "skill" {
+				cards = append(cards, tool)
+			}
+		}
+	}
 	// 保留参数里的用途（如嵌入媒体），也索引单独提供的检索别名。
 	docs := make([]discovery.Document, len(cards))
 	for i, c := range cards {
@@ -68,8 +88,11 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 				cards[i].Missing = append(cards[i].Missing, dep)
 			}
 		}
-		if !a.Parameters {
+		if !a.Parameters || len(c.Declaration) > 0 {
 			cards[i].Parameters = nil
+		}
+		if !a.Parameters {
+			cards[i].Declaration = nil
 		}
 	}
 	semantic := u.box.Store.rankCapabilities
@@ -92,6 +115,9 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 		items = append(items, cards[i])
 	}
 	result := map[string]any{"items": items, "next_offset": end, "has_more": end < len(order)}
+	if len(issues) > 0 {
+		result["issues"] = issues
+	}
 	if warning != nil {
 		result["warning"] = "本地语义检索不可用，已按关键词返回：" + warning.Error()
 	}
