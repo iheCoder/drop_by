@@ -27,7 +27,6 @@ button { transition:background .15s,box-shadow .15s,color .15s; }
 .side-tabs [role=tab] { font-size:13px; padding:4px 8px; min-height:32px; }
 .side-tabs [role=tab][aria-selected=true] { box-shadow:none; color:var(--blue); }
 .side-search { margin:0 2px 20px; border-radius:22px; min-height:42px; background:rgb(255 255 255 / 44%); border-color:rgb(255 255 255 / 65%); }
-.side-search input { font-size:14px; }
 .room-button { gap:12px; padding:14px 10px; margin:0 0 8px; border-radius:20px; }
 .room-button.selected { background:rgb(64 151 156 / 13%); }
 .room-name { font-size:16px; font-weight:650; }

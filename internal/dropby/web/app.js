@@ -219,9 +219,7 @@ async function syncMessages(checkOnly = false) {
 
 function renderSidebar() {
   const today = new Date();
-  const query = $('chat-search').value.trim().toLocaleLowerCase();
-  const conversations = state.conversations.filter(c => `${c.name} ${c.last_message}`.toLocaleLowerCase().includes(query));
-  const people = state.members.filter(m => `${m.name} ${m.profile}`.toLocaleLowerCase().includes(query));
+  const {conversations, members:people} = state;
   $('conversation-list').innerHTML = conversations.length ? conversations.map(c => {
     const m = c.kind === 'direct' ? member(c.member_ids[0]) : null;
     const unread = c.last_seq > (seen[c.id] || 0) && c.id !== selected;
@@ -229,8 +227,8 @@ function renderSidebar() {
     const previewNode=document.createElement('div'); previewNode.innerHTML=richText(c.last_message);
     const preview=previewNode.textContent.replace(/\s+/g,' ').trim();
     return `<button class="room-button ${c.id === selected ? 'selected' : ''}" data-action="open-room" data-id="${c.id}" ${c.id === selected ? 'aria-current="page"' : ''}>${m ? avatar(m) : groupAvatar(c)}<span class="room-copy"><span class="room-heading"><span class="room-name">${escapeHTML(c.name)}</span><time class="room-time">${c.updated_at ? chatTimestamp(c.updated_at, today) : ''}</time></span><span class="room-preview">${escapeHTML(preview || '从一句随口的话开始')}</span></span>${unread ? '<span class="unread" aria-label="有新消息"></span>' : ''}</button>`;
-  }).join('') : `<p class="side-empty">${query ? '没有找到，换个词试试。' : '还没有聊天。<br>先认识一位新朋友吧。'}</p>`;
-  $('member-list').innerHTML = people.length ? people.map(m => `<button class="person-button" data-action="profile" data-id="${m.id}">${avatar(m)}<span class="person-copy"><span class="person-name">${escapeHTML(m.name)}</span><span class="person-note">${escapeHTML(memberIntroduction(m))}</span></span>${icon('chevron-right')}</button>`).join('') : `<p class="side-empty">${query ? '没有找到这位朋友。' : '一个名字，一个头像。<br>其余的，边聊边认识。'}</p>`;
+  }).join('') : `<p class="side-empty">还没有聊天。<br>先认识一位新朋友吧。</p>`;
+  $('member-list').innerHTML = people.length ? people.map(m => `<button class="person-button" data-action="profile" data-id="${m.id}">${avatar(m)}<span class="person-copy"><span class="person-name">${escapeHTML(m.name)}</span><span class="person-note">${escapeHTML(memberIntroduction(m))}</span></span>${icon('chevron-right')}</button>`).join('') : `<p class="side-empty">一个名字，一个头像。<br>其余的，边聊边认识。</p>`;
   $('conversation-list').hidden = sideTab !== 'chats';
   $('member-list').hidden = sideTab !== 'people';
   for (const name of ['chats','people']) {
@@ -282,10 +280,10 @@ async function openRoom(id) {
 
 // 先取原文和它所属会话，再切换草稿、收起详情和绘制。网络错误时留在原会话，
 // 较慢的跳转不能覆盖后来选中的结果；普通实时刷新不代表一次新的跳转。
-async function openMessageContext(id, messageID) {
+async function openMessageContext(id, messageID, current = () => true) {
   const navigation = ++roomNavigation;
   const data = await api(`/api/conversations/${id}?activity=paged&around=${encodeURIComponent(messageID)}`);
-  if (navigation !== roomNavigation) return null;
+  if (navigation !== roomNavigation || !current()) return null;
   if (selected === id && panelView) closePanel();
   selectRoom(id);
   return displayConversation(data, ++loadSequence, true, messageID);
@@ -891,7 +889,6 @@ $('room-details').onclick = () => panelView === 'room' ? dismissPanel() : roomDe
 $('close-sidebar').onclick = () => { $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); };
 $('chats-tab').onclick = () => { sideTab = 'chats'; renderSidebar(); };
 $('people-tab').onclick = () => { sideTab = 'people'; renderSidebar(); };
-$('chat-search').addEventListener('input',renderSidebar);
 const sidebarTabs = [$('chats-tab'),$('people-tab')];
 for (const tab of sidebarTabs) tab.addEventListener('keydown', event => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
