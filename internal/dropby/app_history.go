@@ -47,51 +47,6 @@ func (k appKey) history(tx *sql.Tx, after int64) ([]appEvent, error) {
 	return events, rows.Err()
 }
 
-// 两人基于同一份清单勾选不同物品可以同时成功。父对象覆盖、删除和回写同一项
-// 都会丢掉别人的修改，连同这次提交的其他修改一并退回。
-func (r appRequest) checkBase(tx *sql.Tx, rev int64) error {
-	// 显式 base 适用于整批，SDK 自动推导的依据与 changes 一一对应。
-	// 从最早的依据读取一次历史，再按各项自己的起点判断冲突。
-	earliest := rev
-	if r.Base != nil {
-		earliest = *r.Base
-		if earliest < 0 || earliest > rev {
-			return errAppConflict
-		}
-	} else {
-		if r.AutoBases == nil || len(r.AutoBases) != len(r.Changes) {
-			return errAppConflict
-		}
-		for _, base := range r.AutoBases {
-			if base < 0 || base > rev {
-				return errAppConflict
-			}
-			earliest = min(earliest, base)
-		}
-	}
-	if earliest == rev {
-		return nil
-	}
-	events, err := r.history(tx, earliest)
-	if err != nil {
-		return err
-	}
-	for _, event := range events {
-		for i, change := range r.Changes {
-			if r.Base == nil && event.Revision <= r.AutoBases[i] {
-				continue
-			}
-			for _, old := range event.Changes {
-				n := min(len(change.Path), len(old.Path))
-				if slices.Equal(change.Path[:n], old.Path[:n]) {
-					return errAppConflict
-				}
-			}
-		}
-	}
-	return nil
-}
-
 // 自动推导的路径进度只在首次写入时参与冲突检查。重开网页可能重新推导出
 // 不同的进度，已保存的操作仍是同一次。显式 base 和完整业务参数继续参与比对。
 func (r appRequest) receiptDigest() [sha256.Size]byte {
@@ -211,7 +166,7 @@ func (k appKey) at(tx *sql.Tx, target *int64) (any, int, error) {
 
 // 只有明确新建时才占用名字；两个同时发起的创建不能互相覆盖。
 // 复制时保留数据格式所属的程序版次，后续各自操作互不影响。
-func (r appRequest) createSlot(tx *sql.Tx, source Artifact, actor appActor) (int64, error) {
+func (s *Store) createAppSlot(tx *sql.Tx, r appRequest, source Artifact, actor appActor) (int64, error) {
 	if r.Version != source.Version {
 		return 0, errArtifactConflict
 	}
@@ -256,6 +211,6 @@ func (r appRequest) createSlot(tx *sql.Tx, source Artifact, actor appActor) (int
 	r.Action = "复制进度"
 	r.Base = &zero
 	r.Changes = []appChange{{Path: []string{}, Value: json.RawMessage(asJSON(value))}}
-	_, rev, err = r.update(tx, actor, source, map[string]any{}, 0, version)
+	_, rev, err = s.updateApp(tx, r, actor, source, map[string]any{}, 0, version)
 	return rev, err
 }

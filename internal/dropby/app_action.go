@@ -268,9 +268,9 @@ func (s *Store) appState(ctx context.Context, r appRequest, actor appActor, time
 		patch.Version = source.Version
 	}
 	if r.Op == "create" {
-		out.Revision, err = patch.createSlot(tx, source, actor)
+		out.Revision, err = s.createAppSlot(tx, patch, source, actor)
 	} else {
-		_, out.Revision, err = patch.update(tx, actor, source, root, rev, dataVersion)
+		_, out.Revision, err = s.updateApp(tx, patch, actor, source, root, rev, dataVersion)
 	}
 	if err != nil {
 		return out, err
@@ -295,6 +295,16 @@ func (s *Store) appState(ctx context.Context, r appRequest, actor appActor, time
 		}
 	}
 	err = tx.Commit()
+	// 持有同一存档的写锁直到索引更新。只登记已提交的事件，失败、空操作和
+	// 重放旧回执都不改变索引。新建副本有独立的键，首次遇到旧依据时自行加载。
+	if err == nil && out.Revision > rev && r.Op != "create" {
+		if cached, ok := s.appPaths.Load(r.appKey); ok {
+			index := cached.(*appPathIndex)
+			for _, change := range patch.Changes {
+				index.root.record(change.Path, out.Revision)
+			}
+		}
+	}
 	if u != nil {
 		u.receiptSaved = err == nil
 	}

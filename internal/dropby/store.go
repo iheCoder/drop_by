@@ -20,6 +20,7 @@ import (
 type Store struct {
 	ids         shortid.Pool
 	inFlight    sync.Map   // 工具按工作、成员及调用号串行；资料问答按私聊串行，两者使用不同类型的键。
+	appPaths    sync.Map   // appKey → *appPathIndex。每份索引由对应的存档写锁保护。
 	activeTools sync.Map   // *activeTool → struct{}，只在工具执行期间登记，同一工作可能有多位成员。
 	usageMu     sync.Mutex // 预留入账和登记处理者之间，扫描不能抢先接手。
 	activeUsage map[int64]bool
