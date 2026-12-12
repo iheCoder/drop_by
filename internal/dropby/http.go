@@ -66,6 +66,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/card-entry", a.cardEntry)
 	mux.HandleFunc("GET /api/conversations/{id}/messages/{message}/images/{position}", a.messageImage)
 	mux.HandleFunc("GET /api/chat-images/{message}/{position}", a.messageImage)
+	mux.HandleFunc("GET /api/workspace-files/{id}", a.downloadWorkspaceFile)
 	mux.HandleFunc("GET /api/chat-media/{kind}/{message}/{position}", a.messageMedia)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/reaction", a.messageReaction)
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)

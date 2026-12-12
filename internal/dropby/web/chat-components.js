@@ -4,9 +4,15 @@ let imageDraft = [];
 const pollDrafts = new Map(), openVoteLists = new Set();
 const openReveals = new Set(), chainDrafts = new Map(), savingCardEntries = new Set();
 
+function attachmentLabel(type) {
+  if (type.startsWith('audio/')) return '音频';
+  if (type.startsWith('video/')) return '视频';
+  return '文件';
+}
+
 function attachmentSummary(message) {
   const kinds = new Set(message.images?.length ? ['图片'] : []);
-  for (const file of message.media || []) kinds.add(file.mime.startsWith('audio/') ? '音频' : '视频');
+  for (const file of message.media || []) kinds.add(attachmentLabel(file.mime));
   return [...kinds].map(kind => `[${kind}]`).join('');
 }
 
@@ -19,10 +25,20 @@ function chatAttachments(message) {
   message.media.forEach((file, i) => {
     const end = file.position - i;
     html += imageGallery(images.slice(start, end));
-    html += `<div class="markdown media-attachment"><p><a href="${escapeHTML(file.url)}">${escapeHTML(file.name)}</a></p></div>`;
+    if (attachmentLabel(file.mime) === '文件') {
+      html += fileDownload(file);
+    } else {
+      html += `<div class="markdown media-attachment"><p><a href="${escapeHTML(file.url)}">${escapeHTML(file.name)}</a></p></div>`;
+    }
     start = end;
   });
   return html + imageGallery(images.slice(start));
+}
+
+// 只使用下载地址和元数据，列表里不预读原文件。长名称保持可换行。
+function fileDownload(file) {
+  const n = file.size, size = n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  return `<a class="chat-file" href="${escapeHTML(file.url)}" download>${icon('arrow-down')}<span>${escapeHTML(file.name)}<small>下载 · ${escapeHTML(size)}</small></span></a>`;
 }
 
 function imageGallery(images) {
@@ -101,7 +117,7 @@ function setImageDraft(images) {
   strip.hidden = !images.length;
   strip.innerHTML = images.map((file, i) => {
     const name = escapeHTML(file.name);
-    const kind = file.type.startsWith('audio/') ? '音频' : file.type.startsWith('video/') ? '视频' : '';
+    const kind = ['image/png', 'image/jpeg'].includes(file.type) ? '' : attachmentLabel(file.type);
     const preview = kind ? `<span><b>${kind}</b>${name}</span>` : `<img src="${URL.createObjectURL(file)}" alt="${name}">`;
     return `<div class="image-draft-item${kind ? ' file-preview' : ''}" title="${name}">${preview}<button type="button" data-remove-image="${i}" aria-label="移除 ${name}">${icon('x')}</button></div>`;
   }).join('');
@@ -109,10 +125,10 @@ function setImageDraft(images) {
 function addDraftFiles(files) {
   if (sending || !selected || !files.length) return;
   const next = [...imageDraft];
-  let bytes = next.filter(f => f.type.startsWith('image/')).reduce((n, file) => n + file.size, 0);
+  let bytes = next.filter(f => ['image/png','image/jpeg'].includes(f.type)).reduce((n, file) => n + file.size, 0);
   for (const file of files) {
-    if (/^(audio|video)\//.test(file.type)) { next.push(file); continue; }
-    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 8 * 1024 * 1024) { toast('请选择音视频或 8 MB 以内的 PNG、JPEG 图片。'); continue; }
+    if (!['image/png', 'image/jpeg'].includes(file.type)) { next.push(file); continue; }
+    if (file.size > 8 * 1024 * 1024) { toast('单张 PNG、JPEG 图片不能超过 8 MB。'); continue; }
     if (bytes + file.size > 24 * 1024 * 1024) { toast('每条消息的图片合计最多 24 MB。'); continue; }
     next.push(file); bytes += file.size;
   }
@@ -121,7 +137,7 @@ function addDraftFiles(files) {
 $('attach-image').onclick = () => $('image-file').click();
 $('image-file').onchange = event => { addDraftFiles(event.target.files); event.target.value = ''; };
 $('message-input').addEventListener('paste', event => {
-  const files = Array.from(event.clipboardData.files).filter(file => /^(image|audio|video)\//.test(file.type));
+  const files = Array.from(event.clipboardData.files);
   if (!files.length) return;
   // Finder 等来源会同时提供文件和文件名文本。附件只粘贴一次，不让浏览器再插入文件名。
   event.preventDefault();

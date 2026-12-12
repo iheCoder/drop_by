@@ -87,8 +87,9 @@ function budgetResetLabel() {
   }
 }
 
-// 识别站内附件的两种原图地址和音视频地址，交给正文与作品共用的播放器。
+// 识别站内原图、音视频和文件下载地址，供聊天与作品正文使用。
 function attachmentKind(path) {
+  if (/^\/api\/(?:chat-media\/file\/[^/]+\/\d+|workspace-files\/tool_[a-zA-Z0-9_-]+)$/.test(path)) return 'file';
   if (/^\/api\/(?:chat-images\/[^/]+|conversations\/[^/]+\/messages\/[^/]+\/images)\/\d+$/.test(path)) return 'image';
   return path.match(/^\/api\/chat-media\/(audio|video)\/[^/]+\/\d+$/)?.[1] || '';
 }
