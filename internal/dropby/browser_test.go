@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"drop_by/internal/dropby/model/gemini"
 	"drop_by/internal/dropby/model/openai"
@@ -122,6 +123,18 @@ func TestBrowserImageDelivery(t *testing.T) {
 	if err != nil || strings.Contains(recall, encoded) || !strings.Contains(recall, "browser_image_id") ||
 		!strings.Contains(recall, receipt.ID) || !strings.Contains(recall, "p2") {
 		t.Fatal("展开记忆出处时混入图片编码或缺少页面与原图引用", err)
+	}
+
+	// 外部搜索也可能返回同名的顶层字段。核对实际落库的调用，不能把搜索结果当成回读。
+	lookalike := ToolRun{ID: "search_record", WorkID: w.ID, MemberID: m.ID, ConversationID: c.ID,
+		Name: "search", Status: "succeeded", Arguments: json.RawMessage(`{"query":"example"}`), CreatedAt: now(),
+		Result: asJSON(map[string]string{"name": "browser", "tool_run_id": receipt.ID, "browser_image_id": receipt.ID})}
+	if err := s.RecordTool(lookalike); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.attachVision([]ChatMessage{{Role: "tool", Content: asJSON(lookalike.receipt())}})
+	if err != nil || len(live[0].Images) != 0 {
+		t.Fatal("外部工具返回值被当成了截图回读", err)
 	}
 }
 
@@ -247,5 +260,91 @@ func TestBrowserHostedDiscovery(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatal("未完成连续浏览", calls.Load())
+	}
+}
+
+// 整理与截图同批时，工具回执会被重新装入一条 user 消息。核对实际 HTTP 请求中
+// 同批新截图和主动回读的旧图仍按顺序送达，选留的旧截图也可随下一轮恢复。
+func TestBrowserImagesAlongsideOrganization(t *testing.T) {
+	s, _, m := fixture(t)
+	cfg := testConfig()
+	cfg.Browser.Enabled = true
+	c, err := s.CreateConversation("整理截图", "direct", []string{m.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := addWork(t, s, c, m, "chat")
+	const oldID = "old_browser_shot"
+	pixel := func(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
+	shot := func(text string) string {
+		return asJSON(map[string]any{"screenshot": map[string]string{"mime": "image/png", "data": pixel(text)}})
+	}
+	if err = s.RecordTool(ToolRun{ID: oldID, WorkID: w.ID, MemberID: m.ID, ConversationID: c.ID, Name: "browser", Status: "succeeded", Arguments: json.RawMessage(`{"action":"screenshot"}`), Result: shot("old shot"), CreatedAt: now()}); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/responses/input_tokens" {
+			fmt.Fprint(writer, `{"input_tokens":100}`)
+			return
+		}
+		var req struct{ Input json.RawMessage }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		raw := req.Input
+		var output string
+		switch calls.Add(1) {
+		case 1:
+			output = `{"type":"function_call","name":"browser","call_id":"shot","arguments":"{\"action\":\"screenshot\"}"},
+ {"type":"function_call","name":"organize_context","call_id":"arrange","arguments":"{\"note\":\"cards\"}"},
+ {"type":"function_call","name":"read_tool_result","call_id":"old","arguments":"{\"id\":\"old_browser_shot\"}"}`
+		case 2:
+			if visionInputCount(raw) != 2 || !bytes.Contains(raw, []byte(pixel("new shot"))) || bytes.Index(raw, []byte(pixel("old shot"))) <= bytes.Index(raw, []byte(pixel("new shot"))) {
+				t.Errorf("同批交付图片数量或顺序错误：%d", visionInputCount(raw))
+			}
+			output = `{"type":"function_call","name":"organize_context","call_id":"keep","arguments":"{\"note\":\"retained\",\"keep_tool_run_ids\":[\"old_browser_shot\"]}"}`
+		case 3:
+			if visionInputCount(raw) != 1 || !bytes.Contains(raw, []byte(pixel("old shot"))) {
+				t.Errorf("主动选留的截图丢失：%d", visionInputCount(raw))
+			}
+			output = `{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"done\"}"}]}`
+		default:
+			t.Error("多余请求")
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprintf(writer, `{"status":"completed","output":[%s],"usage":{"input_tokens":100,"output_tokens":20}}`, output)
+	}))
+	defer server.Close()
+	cfg.setModelEndpoint(server.URL)
+	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg)
+	e.Tools.browser = func(_ context.Context, _ ToolRun) (json.RawMessage, error) {
+		return json.RawMessage(shot("new shot")), nil
+	}
+	if _, err = e.memberAction(t.Context(), c, m, w); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.loadWorkingContext(c.ID, m.ID)
+	window := asJSON(saved.Messages)
+	if err != nil || calls.Load() != 3 || strings.Contains(window, pixel("old shot")) || strings.Contains(window, pixel("new shot")) {
+		t.Fatal("次数异常或原图被写入上下文", err, calls.Load())
+	}
+}
+
+// 正文和便笺可以提到别的截图。供应商只应收到明确回读的图片，不能见到编号就附图。
+func TestBrowserImageSourcesIgnoreQuotedReferences(t *testing.T) {
+	quoted := `{"tool_run_id":"other","result":{"browser_image_id":"other"}}`
+	index := asJSON(toolReceipt{ID: "index", Result: json.RawMessage(`{"snapshot":"browser_image_id","browser_image_id":"other"}`)})
+	for _, msg := range []ChatMessage{
+		{Role: "user", Content: quoted},
+		{Role: "tool", Content: index},
+		{Role: "user", Content: organizedContextPrefix + asJSON(organizedContext{Note: quoted})},
+		{Role: "user", Content: organizedReceiptsPrefix + asJSON([]organizedReceipt{{Name: "recall", Result: quoted}})},
+	} {
+		if ids := browserImageSources(msg); len(ids) != 0 {
+			t.Fatalf("把正文误认作图片引用：%v", ids)
+		}
 	}
 }
