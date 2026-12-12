@@ -78,3 +78,23 @@
 @media(prefers-reduced-motion:reduce){
   :root .app.artifact-open #inspector .panel-heading,:root .app.artifact-open #artifact-reading-actions{transition:none}
 }
+
+/* 编辑区与阅读区共用栏宽和字体。整篇只使用阅读器的滚动条。 */
+#artifact-quote-text .manuscript{background:transparent;font:inherit;color:inherit;letter-spacing:.02em;line-height:1.9;outline:0}
+#artifact-quote-text .manuscript .cm-scroller{font:inherit;overflow:visible}
+#artifact-quote-text .manuscript .cm-content{padding:0;min-width:0;caret-color:#187478;line-height:1.9}
+#artifact-quote-text .manuscript .cm-line{padding:0}
+.manuscript .cm-line:has(>br:only-child){line-height:.94em}
+.manuscript .cm-line:focus-within{outline:none}
+.manuscript .cm-content ::selection{background:#b9dfe2;color:#14393f}
+.manuscript .prose-heading{font-weight:650;line-height:1.6;font-size:1.1em;color:#193844;font-family:var(--artifact-serif)}
+.manuscript .level-1{font-size:1.55em}
+.manuscript .level-2{font-size:1.28em}
+.manuscript .prose-quote{padding-left:1em!important;box-shadow:inset 3px 0 #b7d2d6;color:#506672}
+.manuscript .prose-strong{font-weight:700}
+.manuscript .prose-em{font-style:italic}
+.manuscript .prose-code{font: .9em/1.7 ui-monospace,monospace;background:#edf3f4;border-radius:4px}
+.manuscript .prose-del{text-decoration:line-through}
+.manuscript .prose-link{color:#246779;text-decoration:underline}
+#artifact-quote-text .story-head .block-editor{height:1.55em;font:650 clamp(26px,2.25vw,34px)/1.48 var(--artifact-serif);margin-bottom:12px}
+#artifact-quote-text .empty-manuscript::before{content:'点击继续写作';color:#749098}

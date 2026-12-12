@@ -28,24 +28,24 @@ function refreshBadges(){
   $('show-artifacts').title=label;
   $('show-artifacts').setAttribute('aria-label',label);
   $('artifact-count').textContent=count||'';
-  const cards=new Map(roomData.artifacts.map(a=>[readingKey(a),a]));
-  for(const message of messages){
-    for(const a of message.artifacts||[])cards.set(readingKey(a),a);
-  }
+  // 保存回执与会话更新可能先后到达。卡片追随作品，版次只用于下载、历史和未读。
+  const latest=new Map(roomData.artifacts.map(a=>[a.id,a]));
   for(const el of document.querySelectorAll('.artifact-card')){
-    const a=cards.get(readingKey(el.dataset));
+    const a=latest.get(el.dataset.id);
     if(!a)continue;
+    if(el.closest('.message-artifacts')&&Number(el.dataset.version)<a.version)refreshArtifactCard(el,a);
     const unread=unseen(a);
     el.classList.toggle('unseen',unread);
     if(!unread)el.querySelector('.shelf-aside em')?.remove();
     const text=el.querySelector('.artifact-read');
-    const open=activePage&&readingKey(activePage)===readingKey(a);
+    const open=activePage?.id===a.id;
     el.classList.toggle('current-page',!!open);
     const action=open?'正在阅读':resumeLabel(a);
     if(text&&text.textContent!==action)text.innerHTML=action+(open?'':icon('chevron-right'));
     const title=el.querySelector('[data-shared-title]');
     if(title&&title.textContent!==displayTitle(a.title))title.textContent=displayTitle(a.title);
-    el.setAttribute('aria-label',a.title+'，第 '+a.version+' 版，'+(unread?'未读，':'')+action);
+    const accessibleName=a.title+'，第 '+a.version+' 版，'+(unread?'未读，':'')+action;
+    if(el.ariaLabel!==accessibleName)el.ariaLabel=accessibleName;
   }
 }
 // 每一栏只沿自己的边界伸缩。消失的一栏在对应的边缘留一个空的终点，
@@ -239,7 +239,7 @@ function presentArticle(a){
 // 段落与视口的相对距离共同定位，避免窗口宽度变化后仍然按照旧像素数滚动。
 function paragraphNodes(){return [...pane.querySelectorAll('#artifact-quote-text .story-head,#artifact-quote-text .markdown > :not([hidden])')]}
 function rememberReading(){
-  if(!activePage||!$('artifact-quote-text')?.offsetHeight)return;
+  if(!activePage||!$('artifact-quote-text')?.offsetHeight||editSession?.editor)return;
   const top=pane.getBoundingClientRect().top;
   const nodes=paragraphNodes();
   const index=nodes.findIndex(el=>el.getBoundingClientRect().bottom>top+2);
@@ -250,7 +250,7 @@ function rememberReading(){
   localStorage.setItem(placeKey(activePage),JSON.stringify(place));
 }
 function resumeReading(force=false){
-  if(!activePage||!$('artifact-quote-text')?.offsetHeight)return;
+  if(!activePage||!$('artifact-quote-text')?.offsetHeight||editSession?.editor)return;
   const p=readingPlace(activePage);
   if(!p||(!force&&!p.scrolled))return;
   const el=paragraphNodes()[p.index];
@@ -321,13 +321,45 @@ function quoteInPlace(){
   if(shell.classList.contains('artifact-expanded'))glide(()=>{setWide(false);focusDraft()});
   else focusDraft();
 }
-document.addEventListener('keydown',e=>{
-  if(e.key==='Escape' && activePage && dismissEditing()){e.stopImmediatePropagation();return}
-  if(['PageDown','PageUp','Home','End'].includes(e.key)&&activePage&&topBar.contains(document.activeElement)){
-    e.preventDefault();
-    if(e.key==='Home'||e.key==='End')pane.scrollTop=e.key==='Home'?0:pane.scrollHeight;
-    else pane.scrollTop+=(e.key==='PageDown'?1:-1)*(pane.clientHeight-40);
+
+// 阅读器与内嵌网页共用快捷键。输入框、媒体和网页自己处理的按键保持原生行为。
+function readerKey(e){
+  if(!activePage||e.defaultPrevented||e.isComposing||e.keyCode===229||document.querySelector('dialog[open]'))return;
+  const wide=shell.classList.contains('artifact-expanded');
+  const inPage=e.currentTarget!==document;
+  const target=e.target;
+  const editing=editSession?.box;
+  const input=target.isContentEditable||target.closest?.('input,textarea,select,video,audio,[role="slider"]');
+  if(inPage&&input)return;
+  if(!inPage&&!inspector.contains(target)&&target!==document.body)return;
+  const take=()=>{e.preventDefault();e.stopImmediatePropagation()};
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'&&!e.altKey&&!e.shiftKey&&editing){
+    take();flushEdits(editSession);return;
   }
-  if(e.key==='Escape'&&!$('selection-tools').hidden){e.stopImmediatePropagation();clearPickedPassage();getSelection().removeAllRanges()}
-  else if(e.key==='Escape'&&shell.classList.contains('artifact-expanded')){e.stopImmediatePropagation();toggleWide()}
-},true);
+  if(e.key==='Escape'){
+    if($('edit-history')){take();$('edit-history').remove();syncArtifact();return}
+    if(webMarks){take();webMarks.stop();return}
+    if(editing||wide||!$('selection-tools').hidden){
+      take();
+      if(editing)editing.blur();
+      clearPickedPassage();getSelection().removeAllRanges();
+      if(wide)toggleWide();
+      else pane.focus({preventScroll:true});
+    }else if(inPage){take();dismissPanel(true)}
+    return;
+  }
+  if(input||editing||$('edit-history')||e.metaKey||e.altKey||e.ctrlKey)return;
+  if(inPage&&target.closest?.('button,a,[role="button"],[role="application"],[tabindex]'))return;
+  if(e.shiftKey&&e.key!==' ')return;
+  const frame=shell.classList.contains('web-preview')&&pane.querySelector('iframe');
+  const scroller=frame?frame.contentDocument?.scrollingElement:pane;
+  if(!scroller)return;
+  const step=Math.max(1,scroller.clientHeight-48);
+  const distances={ArrowDown:54,ArrowUp:-54,PageDown:step,PageUp:-step,' ':e.shiftKey?-step:step};
+  if(!['Home','End'].includes(e.key)&&!Object.hasOwn(distances,e.key))return;
+  take();
+  const behavior=matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth';
+  if(e.key==='Home'||e.key==='End')scroller.scrollTo({top:e.key==='End'?scroller.scrollHeight:0,behavior:'instant'});
+  else scroller.scrollBy({top:distances[e.key],behavior});
+}
+document.addEventListener('keydown',readerKey,true);

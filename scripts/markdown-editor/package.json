@@ -1,0 +1,15 @@
+{
+  "name": "dropby-markdown-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/markdown": "1.8.3",
+    "esbuild": "0.28.2"
+  }
+}

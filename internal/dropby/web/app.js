@@ -338,7 +338,7 @@ function renderMessages(scrollToBottom) {
   const body = $('chat-body'), previousTop = body.scrollTop;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 110;
   const today = new Date();
-  const signature = JSON.stringify([today.toDateString(), roomData.artifacts.map(a=>[a.id,a.version]), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
+  const signature = JSON.stringify([today.toDateString(), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
   // SSE 也会报告后台活动。聊天内容没变时保留 DOM 和键盘焦点，避免打断正在点选的问题。
   if (signature === renderedMessages && !scrollToBottom) { syncLoadedReactions(); return; }
   // 输入法选词靠浏览器持有原编辑行；等这一段上屏再刷新，才能保住候选词。

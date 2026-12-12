@@ -53,6 +53,28 @@ function artifactCard(a) {
   const preview = artifactPreview(a);
   return `<button type="button" class="artifact-card" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}" ${preview ? '' : 'data-needs-preview'}>${cardContents(a,preview)}</button>`;
 }
+// 仅更新有变化的摘要，保留原按钮、焦点、阅读状态以及聊天滚动位置。
+function refreshArtifactCard(button,a) {
+  button.dataset.version=a.version;
+  button.removeAttribute('data-needs-preview');
+  const preview=artifactPreview(a), copy=button.querySelector('.artifact-card-copy');
+  const kind=copy.querySelector('.artifact-kind'),html=a.format==='html';
+  if(kind.textContent!==(html?'网页作品':'文稿'))kind.innerHTML=icon(html?'external-link':'notebook')+(html?'网页作品':'文稿');
+  let excerpt=copy.querySelector('.artifact-excerpt');
+  if(!preview?.excerpt)excerpt?.remove();
+  else {
+    if(!excerpt){
+      excerpt=document.createElement('span');excerpt.className='artifact-excerpt';
+      copy.querySelector('.artifact-read').before(excerpt);
+    }
+    if(excerpt.textContent!==preview.excerpt)excerpt.textContent=preview.excerpt;
+  }
+  const cover=button.querySelector('[data-shared-cover]');
+  if(cover?.getAttribute('src')!==(preview?.cover||undefined)){
+    cover?.remove();
+    if(preview?.cover)button.insertAdjacentHTML('beforeend',coverImage(preview));
+  }
+}
 async function fillArtifactPreview(button) {
   const {id, version} = button.dataset;
   let pending = fetchingPreviews.get(id);
@@ -66,7 +88,7 @@ async function fillArtifactPreview(button) {
   }
   try {
     const a = (await pending).find(v => v.version === Number(version));
-    if (!a || !button.isConnected) return;
+    if (!a || !button.isConnected || button.dataset.version!==version) return;
     // 补齐旧版摘录时不替换用户正在触碰的标题、按钮或焦点节点。
     const preview = artifactPreview(a);
     if (preview?.excerpt && !button.querySelector('.artifact-excerpt')) {

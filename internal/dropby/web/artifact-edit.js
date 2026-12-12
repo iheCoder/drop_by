@@ -74,9 +74,7 @@ function readerToolbar(a) {
       doc.addEventListener('pointerdown', (e) => {
         if (e.pointerType === 'touch') readerPointer(0);
       });
-      doc.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !dismissEditing() && shell.classList.contains('artifact-expanded')) toggleWide();
-      });
+      doc.addEventListener('keydown', readerKey);
     }
     frame.onload = bindPage;
     bindPage();
@@ -135,6 +133,7 @@ function beginReading(a, quote) {
 }
 function endReading() {
   const s = editSession;
+  if (s?.editor) closeMarkdown(s);
   s?.box?.blur();
   if (s?.dirty && !s.error) flushEdits(s);
   editSession = null;
@@ -144,15 +143,6 @@ function endReading() {
   $('edit-history')?.remove();
   shell.classList.remove('web-preview', 'picking-quote', 'marking');
   inspector.classList.remove('tools-up', 'tools-down');
-}
-function dismissEditing() {
-  if ($('edit-history')) {
-    $('edit-history').remove();
-    syncArtifact();
-  } else if (webMarks) webMarks.stop();
-  else if (editSession?.box) editSession.box.blur();
-  else return false;
-  return true;
 }
 function editStatus(label, ...actions) {
   const bar = $('edit-status');
@@ -202,10 +192,9 @@ async function showEditHistory() {
       if (prev?.format === 'markdown' && v.format === 'markdown' && prev.content !== v.content) {
         const changes = document.createElement('details');
         changes.innerHTML = '<summary>查看改动</summary>';
-        changes.ontoggle = async () => {
+        changes.ontoggle = () => {
           if (!changes.open || changes.childElementCount > 1) return;
           try {
-            await readerLibrary('diff');
             const lines = Diff.diffLines(prev.content, v.content);
             for (let j = 0; j < lines.length; j++) {
               const l = lines[j];
@@ -309,7 +298,7 @@ async function syncArtifact() {
 
 // 使用与预览相同的分词器。原文切片保留块间空行、链接定义和 CRLF，
 // 永远不把播放器或浏览器生成的标签反向序列化为 Markdown。
-function mapMarkdown(s, root = pane.querySelector('.markdown')) {
+function mapMarkdown(s, root = pane.querySelector('.markdown'), bindHeading = true) {
   const title = $('story-heading');
   // 记录换行规范化前的下标，避免混合换行的旧稿发生偏移。
   const offsets = [];
@@ -336,12 +325,6 @@ function mapMarkdown(s, root = pane.querySelector('.markdown')) {
   }
   for (const node of root.childNodes) node.beforeMount = node.outerHTML ?? node.data;
   const blocks = [...root.children];
-  if (!blocks.length) {
-    const empty = document.createElement('p');
-    empty.textContent = '点击继续写作';
-    root.append(empty);
-    blocks.push(empty);
-  }
   const bind = (el, part) => {
     el.tabIndex = 0;
     el.classList.add('editable-block');
@@ -349,7 +332,15 @@ function mapMarkdown(s, root = pane.querySelector('.markdown')) {
   };
   const aligned = blocks.length === tokens.length && pieces.length === tokens.length;
   blocks.forEach((el, i) => bind(el, aligned ? pieces[i] : { start: 0, end: s.content.length }));
-  bind(title, { title: true, heading: aligned && blocks[0].hidden ? pieces[0] : null });
+  if (!bindHeading) return;
+  bind(title, { heading: aligned && blocks[0]?.hidden ? pieces[0] : null });
+  // 正文被全部删除后仍留一个输入落点。提示用 CSS 绘制，不会成为引用或保存内容。
+  if (!blocks.some((el) => !el.hidden)) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-manuscript';
+    root.append(empty);
+    bind(empty, { start: s.content.length, end: s.content.length });
+  }
 }
 function repaintMarkdown(s) {
   const old = pane.querySelector('.markdown');
@@ -379,109 +370,50 @@ function repaintMarkdown(s) {
   for (const node of [...root.childNodes]) old.insertBefore(node, children[end] || null);
   updateProgress();
 }
-function openBlock(el, event) {
-  const s = editSession;
-  if (
-    !s ||
-    s.box ||
-    s.recover ||
-    $('edit-history') ||
-    pickingPassage ||
-    !getSelection().isCollapsed ||
-    event.target.closest('a,button,.media-ui,input,video,audio,textarea')
-  )
-    return;
-  const part = el.partRange,
-    original = s.content,
+// 标题是作品的独立字段。若首个 Markdown 标题与之重复，改名时同步原始标题。
+function editTitle(s) {
+  const title = $('story-heading'),
+    { heading } = title.partRange;
+  const original = s.content,
     originalTitle = s.title;
-  const raw = part.title ? originalTitle : original.slice(part.start, part.end);
-  // 以点击处前面的可见字符定位光标，跳过井号、强调等语法。
-  let cursor = 0;
-  const caret = event.type === 'click' && document.caretPositionFromPoint?.(event.clientX, event.clientY);
-  if (caret && el.contains(caret.offsetNode)) {
-    const r = document.createRange();
-    r.selectNodeContents(el);
-    r.setEnd(caret.offsetNode, caret.offset);
-    for (const ch of r.toString()) {
-      const i = raw.indexOf(ch, cursor);
-      if (i >= 0) cursor = i + ch.length;
+  const input = (s.box = document.createElement('input'));
+  input.className = 'block-editor';
+  input.ariaLabel = '编辑标题';
+  input.value = s.title;
+  title.hidden = true;
+  title.before(input);
+  input.focus({ preventScroll: true });
+  input.oninput = (e) => {
+    s.title = input.value;
+    if (heading) {
+      const { start, end } = heading,
+        raw = original.slice(start, end);
+      const next = raw.includes(originalTitle) ? raw.replace(originalTitle, () => s.title) : '# ' + s.title;
+      s.content = original.slice(0, start) + next + original.slice(end);
     }
-  }
-  const box = (s.box = document.createElement('textarea'));
-  box.rows = 1;
-  box.spellcheck = false;
-  box.className = 'block-editor';
-  box.ariaLabel = part.title ? '编辑标题' : '编辑 Markdown';
-  box.value = raw;
-  const style = getComputedStyle(el);
-  box.style.fontFamily = style.fontFamily;
-  box.style.fontWeight = style.fontWeight;
-  box.style.fontSize = style.fontSize;
-  box.style.lineHeight = style.lineHeight;
-  box.style.marginBlock = style.marginTop + ' ' + style.marginBottom;
-  el.hidden = true;
-  el.before(box);
-  function fit() {
-    box.style.height = 'auto';
-    box.style.height = box.scrollHeight + 'px';
-  }
-  fit();
-  box.focus({ preventScroll: true });
-  box.setSelectionRange(cursor, cursor);
-  let lastWidth = box.clientWidth;
-  const resize = new ResizeObserver(() => {
-    if (box.isConnected && box.clientWidth !== lastWidth) {
-      lastWidth = box.clientWidth;
-      fit();
-    }
-  });
-  resize.observe(box);
-  box.oninput = (input) => {
-    fit();
-    const rawText = original.includes('\r\n') ? box.value.replace(/\n/g, '\r\n') : box.value;
-    if (part.title) {
-      s.title = box.value;
-      if (part.heading) {
-        const { start, end } = part.heading;
-        const heading = original.slice(start, end);
-        s.content =
-          original.slice(0, start) +
-          (heading.includes(originalTitle) ? heading.replace(originalTitle, () => s.title) : '# ' + s.title) +
-          original.slice(end);
-      }
-    } else s.content = original.slice(0, part.start) + rawText + original.slice(part.end);
-    s.dirty = true;
-    rememberEdit(s);
-    clearTimeout(s.timer);
-    if (!s.error && !input.isComposing) s.timer = setTimeout(() => flushEdits(s), 950);
+    queueEdit(s, e.isComposing);
   };
-  box.onblur = () => {
-    resize.disconnect();
+  input.onkeydown = (e) => {
+    if (!e.isComposing && e.key === 'Enter') {
+      e.preventDefault();
+      input.blur();
+    }
+  };
+  input.onblur = () => {
+    input.remove();
+    title.hidden = false;
     s.box = null;
     if (s !== editSession) return;
-    // 先恢复预览再等保存结果，连续点下一段时不必等网络。
-    el.hidden = false;
-    box.remove();
-    if (s.content !== original || s.title !== originalTitle) repaintMarkdown(s);
+    if (s.title !== originalTitle) repaintMarkdown(s);
     if (!s.error) flushEdits(s).then(syncArtifact);
   };
-  box.onkeydown = (e) => {
-    if (!e.isComposing && e.key === 'Enter' && (part.title || e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      box.blur();
-    }
-  };
 }
-pane.addEventListener('click', (e) => {
-  const block = e.target.closest('.editable-block');
-  if (block) openBlock(block, e);
-});
-pane.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches('.editable-block')) {
-    e.preventDefault();
-    openBlock(e.target, e);
-  }
-});
+function queueEdit(s, composing) {
+  s.dirty = true;
+  rememberEdit(s);
+  clearTimeout(s.timer);
+  if (!s.error && !composing) s.timer = setTimeout(() => flushEdits(s), 950);
+}
 function rememberEdit(s) {
   try {
     sessionStorage.setItem(
