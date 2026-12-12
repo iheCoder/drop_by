@@ -32,6 +32,7 @@ type SendArgs struct {
 	Messages       []string `json:"messages"`
 	ReplyTo        string   `json:"reply_to"`
 	Evidence       []string `json:"evidence"`
+	Inline         bool     `json:"inline"`
 	Notify         bool     `json:"notify"`
 }
 
@@ -40,7 +41,8 @@ func Send() model.ToolDefinition {
 		"conversation_id": tools.Text("目的聊天 ID，普通聊天省略则发在当前聊天"),
 		"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息。" + messageMediaGuide},
 		"reply_to":        tools.Text("平常接话直接发，默认不填。需要让读者知道你特指哪一条消息时，再填那条消息的 ID。"),
-		"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选成果 tool_run ID"},
+		"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "分享成果时填 save_artifact 返回的 tool_run_id"},
+		"inline":          map[string]any{"type": "boolean", "description": "适合在聊天中直接操作时，设为 true 内嵌 evidence 中的 HTML。默认显示普通卡片，多条消息仅最后一条内嵌。"},
 		"notify":          map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"},
 	}, "messages")
 }

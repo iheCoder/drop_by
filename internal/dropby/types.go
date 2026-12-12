@@ -55,6 +55,7 @@ type Conversation struct {
 
 type Message struct {
 	workID         string   // Only set at delivery; never exposed as part of a chat message.
+	inlineHTML     bool     // 随消息写入，读取时映射到该条消息分享的 HTML 上。
 	Seq            int64    `json:"seq"`
 	ID             string   `json:"id"`
 	ConversationID string   `json:"conversation_id"`
@@ -154,6 +155,8 @@ type Participation struct {
 }
 
 type Artifact struct {
+	// 同一版作品可以在不同消息中分别内嵌或显示卡片。原稿和成果列表不带此字段。
+	Inline bool `json:"inline,omitempty"`
 	// 每个版本保存自己的格式，避免修改 HTML 时悄悄变成 Markdown。
 	Format         string `json:"format"`
 	ID             string `json:"id"`

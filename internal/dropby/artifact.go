@@ -78,7 +78,8 @@ func (s *Store) attachMessageArtifacts(messages []Message) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT DISTINCT m.id,a.id,coalesce(a.conversation_id,''),a.member_id,a.title,a.version,a.source_id,a.created_at,a.format
+	rows, err := s.db.Query(`SELECT DISTINCT m.id,a.id,coalesce(a.conversation_id,''),a.member_id,a.title,a.version,a.source_id,a.created_at,a.format,
+	(m.inline_html AND a.format='html')
 	FROM json_each(?) selected JOIN messages m ON m.id=selected.value
 	JOIN json_each(m.evidence) evidence
 	JOIN tool_runs t ON t.id=evidence.value AND (t.conversation_id=m.conversation_id OR t.member_id=m.author_id) AND t.status='succeeded' AND t.name='save_artifact'
@@ -92,7 +93,7 @@ func (s *Store) attachMessageArtifacts(messages []Message) error {
 	for rows.Next() {
 		var messageID string
 		var artifact Artifact
-		if err := rows.Scan(&messageID, &artifact.ID, &artifact.ConversationID, &artifact.MemberID, &artifact.Title, &artifact.Version, &artifact.SourceID, &artifact.CreatedAt, &artifact.Format); err != nil {
+		if err := rows.Scan(&messageID, &artifact.ID, &artifact.ConversationID, &artifact.MemberID, &artifact.Title, &artifact.Version, &artifact.SourceID, &artifact.CreatedAt, &artifact.Format, &artifact.Inline); err != nil {
 			return err
 		}
 		messages[positions[messageID]].Artifacts = append(messages[positions[messageID]].Artifacts, artifact)
