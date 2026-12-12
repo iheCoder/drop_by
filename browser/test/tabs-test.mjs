@@ -39,7 +39,7 @@ context.emit('page', late);
 const firstSeen = tabs.changes().changed_tabs[0];
 assert.equal(firstSeen.opener, undefined);
 origin.emit('popup', late);
-assert.deepEqual(tabs.changes().changed_tabs, [{ ...firstSeen, opener: tabs.initial }]);
+assert.deepEqual(tabs.changes().changed_tabs, [{ ...firstSeen, opener: tabs.initial, source: 'popup' }]);
 assert.deepEqual(tabs.changes(), {});
 
 // 初始标签组里即使有很多旧页面，第一条普通操作也不枚举它们。

@@ -102,6 +102,10 @@ func TestBrowserMembersConcurrent(t *testing.T) {
 				finished.Add(1)
 				return jsonReply(map[string]string{"outcome": "已填写"}), nil
 			}
+			// 确认 Go 传给 Worker 的是真实工作身份，模型只收到刚刚新建的页面。
+			if !strings.Contains(last.Content, `"source":"this_work"`) || strings.Contains(last.Content, `"tabs":`) {
+				return ChatMessage{}, fmt.Errorf("缺少新建页归属或意外返回全组页面 %s", last.Content)
+			}
 			ref := regexp.MustCompile(`textbox [^\n]*?\[ref=(\w+)\]`).FindStringSubmatch(page.Snapshot)
 			if len(ref) < 2 {
 				return ChatMessage{}, fmt.Errorf("找不到输入框")

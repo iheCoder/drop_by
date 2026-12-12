@@ -21,8 +21,8 @@ function open() {
   const ended = once(proc, 'exit');
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
   return {
-    async call(input, current, expectError = false) {
-      proc.stdin.write(JSON.stringify({ input, current }) + '\n');
+    async call(input, current, expectError = false, work = 'A') {
+      proc.stdin.write(JSON.stringify({ input, current, work }) + '\n');
       const reply = JSON.parse((await lines.next()).value);
       if (expectError) {
         assert.ok(reply.error);
@@ -56,7 +56,10 @@ try {
   assert.equal(await blank.getByRole('textbox').inputValue(), 'keep this draft');
   const ref = origin.snapshot.match(/textbox [^\n]*?\[ref=(\w+)\]/)[1];
   await worker.call({ action: 'fill', ref, text: draft }, origin.current);
-  const peer = await worker.call({ action: 'goto', url: site.home + '/second' });
+  const peer = await worker.call({ action: 'goto', url: site.home + '/second' }, undefined, false, 'B');
+  assert.equal(origin.changed_tabs[0].source, 'this_work');
+  const owned = await worker.call({ action: 'tabs' }, peer.current, false, 'B');
+  assert.deepEqual(owned.tabs.map(t => t.source), ['unknown', 'other_work', 'this_work']);
   assert.notEqual(peer.current, origin.current);
   assert.ok((await worker.call({ action: 'observe' }, origin.current)).snapshot.includes(draft));
 
@@ -65,6 +68,7 @@ try {
     worker = open();
     const result = await worker.call({ action: 'tabs' });
     assert.equal(result.tabs.length, 3);
+    assert.ok(result.tabs.every(t => t.source === 'unknown'));
     assert.equal(result.current, undefined);
     // 旧页面编号以及未选择页面时的按键都不能误中恢复后的标签页。
     await worker.call({ action: 'press', key: 'Enter', tab: origin.tab }, undefined, true);
@@ -99,7 +103,7 @@ try {
     handed = list.tabs.find(t => t.url === original.url());
     if (!handed) await delay(100);
   }
-  assert.ok(handed);
+  assert.equal(handed?.source, 'unknown');
   const view = await worker.call({ action: 'observe', tab: handed.tab }, chosen);
   assert.ok(view.snapshot.includes('original ' + draft));
   const field = view.snapshot.match(/textbox [^\n]*?\[ref=(\w+)\]/)[1];

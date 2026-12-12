@@ -83,7 +83,8 @@ func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage,
 	err := json.NewEncoder(w.in).Encode(struct {
 		Input   json.RawMessage `json:"input"`
 		Current any             `json:"current,omitempty"`
-	}{run.Arguments, current})
+		Work    string          `json:"work"`
+	}{run.Arguments, current, run.WorkID})
 	if err == nil {
 		err = w.dec.Decode(&reply)
 	}

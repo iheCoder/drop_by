@@ -12,9 +12,9 @@ import (
 
 // 页面引用来自 Playwright 当前快照。成员自行决定查看、操作、切页和重新观察的时机。
 func browserDefinition() ToolDefinition {
-	return definition("browser", "操作本地浏览器。goto 打开网址，observe 查看结构，find 按文字查找，screenshot 查看画面或指定元素原图，点击、输入、按键、滚动等按当前快照里的 ref 定位。页面变化后用新引用。tabs 查看成员标签组和可操作页面（可接续用户移入组的网页），new 新建，close 关闭，其他操作可直接指定标签页。", map[string]any{
+	return definition("browser", "操作本地浏览器。goto 打开网址，observe 查看结构，find 按文字查找，screenshot 查看画面或指定元素原图，点击、输入、按键、滚动等按当前快照里的 ref 定位。页面变化后用新引用。tabs 查看成员标签组和可操作页面（可接续用户移入组的网页），new 新建，close 关闭。标签页会跨工作保留。用完且无需接续的页面可以关闭，需要后续接续的可以保留。", map[string]any{
 		"action":           map[string]any{"type": "string", "enum": []string{"tabs", "new", "close", "goto", "back", "forward", "reload", "observe", "find", "screenshot", "click", "fill", "press", "hover", "scroll", "wait"}},
-		"tab":              textField("默认延续本项工作的操作页。弹窗不切页，跨工作或重连可从 tabs 选择标签页 ID 再 observe。无当前页时 goto 会新建页"),
+		"tab":              textField("默认延续本项工作的操作页。弹窗不切页，跨工作或重连可从 tabs 选择标签页 ID 再 observe。无当前页时 goto 会新建页。changed_tabs 标明新页和来源变化，source 为 this_work 本工作创建、other_work 其他工作创建、popup 弹窗、unknown 来源未确认（含用户移入或重连的页）"),
 		"description":      textField("可选，简述这一步想对什么对象做什么，供最近行动回看"),
 		"url":              textField("goto 目标地址，new 时可选"),
 		"ref":              textField("元素编号。observe 可指定局部，scroll 可指定滚动区域，press 省略则在页面按键"),

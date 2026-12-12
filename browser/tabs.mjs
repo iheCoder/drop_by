@@ -13,7 +13,15 @@ export function trackTabs(context) {
   // 只积累上次回执以后的变化。初次接管时已有的页面留给显式 tabs 查看。
   const changed = new Set();
   const closed = new Set();
-  const describe = (tab, page) => ({ tab, url: page.url(), opener: openers.get(page) });
+  // 只认领这条连接实际 newPage 返回的对象。手动移入的页面和重连后的
+  // 旧页面都可能有用户草稿，不能从网址或组内顺序推断是谁创建的。
+  const creators = new WeakMap();
+  const describe = (tab, page, work) => {
+    const creator = creators.get(page);
+    const opener = openers.get(page);
+    const source = creator ? (creator === work ? 'this_work' : 'other_work') : opener ? 'popup' : 'unknown';
+    return { tab, url: page.url(), opener, source };
+  };
   // 每次重新接管都分配新的编号。即使浏览器重排了同网址的页面，旧页号也不会指向另一页。
   const key = () => randomUUID().slice(0, 12).replace('-', '');
   const prefix = key();
@@ -100,14 +108,15 @@ export function trackTabs(context) {
         throw new Error('元素编号不属于当前页面，请重新 observe 获取引用');
       return page.getByRef(match[2]);
     },
-    async create(options) {
+    async create(options, work) {
       const page = await context.newPage({ background: true, ...options });
+      creators.set(page, work);
       return track(page);
     },
-    inventory: () => Array.from(pages, ([tab, page]) => describe(tab, page)),
-    changes() {
+    inventory: work => Array.from(pages, ([tab, page]) => describe(tab, page, work)),
+    changes(work) {
       const changes = {};
-      if (changed.size) changes.changed_tabs = Array.from(changed, tab => describe(tab, pages.get(tab)));
+      if (changed.size) changes.changed_tabs = Array.from(changed, tab => describe(tab, pages.get(tab), work));
       if (closed.size) changes.closed_tabs = Array.from(closed);
       changed.clear();
       closed.clear();
