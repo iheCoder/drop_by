@@ -145,8 +145,14 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
           const started = performance.now();
           const type = text !== undefined ? 'text' : locator ? 'element' : opts.time !== undefined ? 'duration' : 'load';
           try {
-            if (type === 'text') await (locator ?? page).getByText(text).first().waitFor(opts);
-            else if (type === 'element') await locator.waitFor(opts);
+            if (type === 'text') {
+              // 同名控件可以同时有隐藏版和可见版。等待显示只需有一项可见，
+              // 等待隐藏则要到最后一项不可见。挂载和移除仍按文档中的全部匹配判断。
+              let matches = (locator ?? page).getByText(text);
+              if (!opts.state || opts.state === 'visible' || opts.state === 'hidden')
+                matches = matches.filter({ visible: true });
+              await matches.first().waitFor(opts);
+            } else if (type === 'element') await locator.waitFor(opts);
             else if (type === 'duration') await page.waitForTimeout(opts.time);
             else await page.waitForLoadState(opts.state, opts);
           } finally {

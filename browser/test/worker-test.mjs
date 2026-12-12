@@ -138,6 +138,25 @@ try {
   assert.match((await run('click', { ref: a, options: '{"timeout":1500}' })).snapshot, /点击了确认甲/);
   await run('observe', { options: '{"mode":"default"}' });
   assert.match((await run('click', { ref: b, options: '{"timeout":1500}' })).snapshot, /点击了确认乙/);
+
+  // 响应式页面可能先放一份隐藏的控件，后面的同名控件仍可见。
+  // 全页和局部等待都要看到它。全部隐藏之后，两个元素仍然留在文档中。
+  const region = controls.snapshot.match(/region "进度" \[ref=(\w+)\]/)[1];
+  const generating = controls.snapshot.match(/button "生成中" \[ref=(\w+)\]/)[1];
+  const wait = (ref, state) => call('wait', {
+    ref, text: '生成中', snapshot: false, options: JSON.stringify({ state, timeout: 350 }),
+  });
+  for (const scope of [undefined, region]) {
+    assert.match((await wait(scope, 'hidden')).error, /Timeout/);
+    assert.equal((await wait(scope)).error, undefined);
+    assert.equal((await wait(scope, 'visible')).error, undefined);
+  }
+  const finished = await run('click', { ref: generating });
+  assert.ok(finished.snapshot.includes('region "进度" [ref=' + region + ']'));
+  assert.equal((await wait(region, 'hidden')).error, undefined);
+  assert.match((await wait(region, 'visible')).error, /Timeout/);
+  assert.equal((await wait(region, 'attached')).error, undefined);
+  assert.match((await wait(region, 'detached')).error, /Timeout/);
   console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots OK');
 } finally {
   await close();
