@@ -1,0 +1,130 @@
+/* 正文沿用原站字色和气泡，媒体在自己的容器里随分栏缩放。 */
+.message-content:has(.frames,.film,.whole-page){width:536px}
+.message-content:has(.song){width:435px}
+.message-bubble:has(.frames,.film,.whole-page,.song){width:100%;padding:11px 14px 14px}
+.markdown:has(.frames,.song,.film){container-type:inline-size}
+.markdown :is(.frames,.song,.film,.whole-page){margin:11px 0;line-height:1.4;text-align:left;max-width:100%}
+.markdown :is(.frames,.song,.film,.whole-page):last-child{margin-bottom:0}
+.markdown :is(.frames,.song,.film,.whole-page):first-child{margin-top:0}
+.frames{display:grid;overflow:hidden;aspect-ratio:16/9;border-radius:15px;background:#e4eff3}
+.frames.three{grid-template-columns:1.94fr 1fr;grid-template-rows:1fr 1fr;gap:4px;aspect-ratio:2.36}
+.frames.three button:first-child{grid-row:span 2}
+.frames button,.screen button{cursor:zoom-in;overflow:hidden;padding:0;min-height:0;min-width:0;position:relative}
+.markdown .frames img,.markdown .screen img,.markdown .album img{display:block;position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover;transition:transform .5s;border-radius:0;margin:0}
+.frames button:hover img,.screen button:hover img{transform:scale(1.035)}
+.markdown a[data-peek],.markdown a[data-seek]{color:#166d74;text-decoration:underline;text-decoration-color:#8cb7bb;text-underline-offset:4px;text-decoration-thickness:1px}
+.markdown a[data-peek]:hover{background:#e1f1f2;border-radius:5px}
+a[data-peek] .icon,.film-row .icon,#linkpeek .icon,.whole-page .icon,#loupe a .icon{display:inline;width:13px;height:13px;vertical-align:-1px;margin-left:3px}
+.markdown a[data-seek]{font-variant-numeric:tabular-nums;border-radius:6px;background:#e3f2f1;padding:2px 6px;text-decoration:none;font-weight:550}
+#linkpeek{z-index:900;position:fixed;width:min(310px,calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow:auto;padding:6px;border:1px solid #fff;border-radius:21px;background:#f7fbfdef;box-shadow:0 14px 50px #19343929,0 1px 5px #12282b13;backdrop-filter:blur(22px);animation:appear .18s ease-out}
+@keyframes appear{from{opacity:0;transform:translateY(4px) scale(.98)}}
+a.peek-body,.markdown a.peek-body{display:flex;flex-direction:column;color:var(--ink);text-decoration:none;font-size:13px}
+.peek-body img,.markdown .peek-body img{border-radius:15px;width:100%;aspect-ratio:2;object-fit:cover}
+.peek-body>span{padding:12px;display:grid;gap:5px;line-height:1.6}
+.peek-body small{color:var(--blue);font-size:12px}
+.peek-body strong{font-size:17px}
+.peek-body span span{color:var(--muted)}
+.markdown .whole-page .peek-body{flex-direction:row-reverse;align-items:stretch;background:#edf4f6;border-radius:14px;overflow:hidden}
+.markdown .whole-page img{width:32%;margin:0;border-radius:0}
+.film{overflow:hidden;border-radius:15px;background:#edf4f6;color:var(--ink)}
+.screen{position:relative;aspect-ratio:16/9;background:#091115}
+.screen>*{display:block;width:100%;height:100%;border:none}
+.screen button{cursor:pointer}
+.screen button b,.album>span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border:1px solid #ffffffa8;backdrop-filter:blur(12px);background:#f7ffff40;display:grid;place-items:center;box-shadow:0 4px 12px #00141d22;border-radius:50%;width:54px;height:54px;color:white;transition:background .2s}
+.screen button:hover b,.album:hover>span{background:#f7ffff68}
+.screen button small{position:absolute;bottom:12px;right:12px;color:white;padding:4px 8px;border-radius:6px;background:#101518a6;font-size:12px;font-weight:600}
+.markdown .film-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 14px}
+.markdown .film-row a{font-size:15px;color:var(--ink);text-decoration:none;font-weight:600}
+.markdown .film-row button,.film-row small{color:#21686f;padding:4px 0;font-size:13px}
+.play-mark{width:14px;height:16px;display:block;background:currentColor;clip-path:polygon(12% 0,100% 50%,12% 100%);border-radius:2px}
+.playing .play-mark{clip-path:polygon(6% 0,36% 0,36% 100%,65% 100%,65% 0,95% 0,95% 100%,6% 100%)}
+.song{position:relative;isolation:isolate;display:flex;align-items:center;gap:15px;color:var(--ink);padding:13px 17px 13px 13px;border-radius:18px;background:linear-gradient(117deg,#e0e9f5,#edf6f2 58%,#d9eeec);box-shadow:inset 0 0 0 1px #3b6e760d}
+.song:before{content:"";position:absolute;inset:0;z-index:-1;opacity:0;border-radius:inherit;background:radial-gradient(ellipse at 10% 45%,#e4b1c67d,transparent 61%),radial-gradient(ellipse at 92% 88%,#7adaca80,transparent 65%);transition:opacity .6s}
+.song.playing:before{animation:breathe 5s ease-in-out infinite alternate}
+@keyframes breathe{from{opacity:.35}to{opacity:1}}
+.album{width:86px;flex:none;aspect-ratio:1;position:relative;overflow:hidden;border-radius:13px;padding:0;box-shadow:0 5px 13px #33595932}
+.album>span{width:40px;height:40px;background:#10262f52}
+.album .play-mark{width:13px;height:14px}
+.mix{flex:1;min-width:0}
+.songtitle{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.markdown .songtitle strong{font-size:16px;font-weight:620;letter-spacing:.02em}
+.songtitle time,.credit{font-size:12px;color:#47646b;font-variant-numeric:tabular-nums}
+.credit{margin-top:2px}
+.wave{height:34px;position:relative;margin-top:6px}
+.wave .bars,.wave input{position:absolute;inset:0;margin:0;height:100%;width:100%;display:flex;align-items:center;justify-content:space-between;color:#7ca6a8}
+.wave i{width:2px;max-width:.67%;border-radius:2px;background:currentColor}
+.wave .ink{color:#115d65;clip-path:inset(0 100% 0 0)}
+.wave input{opacity:0;cursor:pointer;touch-action:pan-y}
+.wave:focus-within{outline:1px solid #337e89;outline-offset:3px;border-radius:5px}
+.wave output{position:absolute;bottom:108%;transform:translateX(-50%);padding:4px 7px;border-radius:7px;background:#163a40;color:white;font:12px system-ui;pointer-events:none}
+#dock{position:fixed;z-index:78;left:64px;bottom:96px;display:flex;align-items:center;background:#f2faf9f2;box-shadow:0 6px 32px #28484626,inset 0 0 0 1px #fff;border-radius:30px;padding:7px 9px;backdrop-filter:blur(25px);animation:appear .22s ease-out;overflow:hidden;gap:6px}
+#dock:after{content:'';position:absolute;bottom:1px;height:2px;left:0;width:var(--p);background:var(--blue)}
+#dock button{height:40px;min-width:38px;display:grid;place-items:center}
+#dock [data-toggle]{border-radius:50%;width:40px;color:white;background:linear-gradient(130deg,#648995,#115962)}
+#dock #locate{justify-items:start;min-width:120px;font-size:14px}
+#locate small{color:#497077;font-size:11px}
+#stop-song{color:var(--muted)}
+#loupe{width:100vw;max-width:none;height:100dvh;max-height:none;border:0;background:rgb(8 16 20 / 96%);color:white;padding:0}
+#loupe::backdrop{backdrop-filter:blur(20px)}
+#frame{position:absolute;inset:55px 0 74px;overflow:auto;cursor:zoom-in}
+#frame img{display:block;width:100%;height:100%;object-fit:contain}
+#frame.large{cursor:zoom-out}
+#frame.large img{width:max(175%,1200px);height:auto;min-height:100%}
+#loupe>button{position:absolute;top:48%;right:20px;background:#4a52556e;backdrop-filter:blur(10px);border-radius:50%;width:43px;height:43px;display:grid;place-items:center}
+#loupe>button:hover{background:#ffffff36}
+#loupe #exit-photo{top:14px}
+#loupe #back-photo{right:auto;left:20px;transform:rotate(180deg)}
+#loupe footer{position:absolute;bottom:0;left:0;width:100%;padding:20px;display:flex;align-items:center;justify-content:center;gap:24px;font-size:14px}
+#loupe footer a,#zoom{color:#a5e5eb;flex:none;padding:0}
+@container(max-width:350px){
+ .song{padding:10px;gap:10px}
+ .album{width:65px}
+ .songtitle time{font-size:10px}
+ .markdown .songtitle strong{font-size:14px}
+ .wave{height:26px}
+ .wave i:nth-child(odd){display:none}
+ .wave i{max-width:1.25%}
+ .frames.three{aspect-ratio:1.84}
+ .whole-page .peek-body span span{display:none}
+ .markdown .film-row a{font-size:13px}
+}
+@media(max-width:760px){
+ #dock{left:50%;bottom:136px;translate:-50% 0;max-width:94vw}
+ body:has(.artifact-open) #dock{bottom:80px}
+ #loupe footer{font-size:12px;gap:13px}
+ .message-bubble:has(.frames,.film,.whole-page,.song){padding:10px}
+}
+@media(prefers-reduced-motion:reduce){.song.playing:before,#dock,#linkpeek{animation:none}}
+@media(prefers-reduced-transparency:reduce){#dock,#linkpeek{background:#f3fafa}}
+
+@media(min-width:1151px){#dock{left:max(150px,calc((100vw - 1840px)/2 + 135px));bottom:106px}}
+@media(min-width:761px) and (max-width:1150px){#dock{left:94px}}
+@media(max-width:450px){.markdown .film-row{padding-inline:10px}.markdown .film-row button{font-size:12px}}
+@media(max-width:365px){.songtitle time{font-size:9px}.album{width:56px}.song{gap:6px;padding:7px}.markdown .songtitle strong{font-size:13px}}
+.media-ui:is(.whole-page,.film),.screen,.wave,.credit{display:block}
+.markdown .album,#dock [data-toggle]{background:radial-gradient(ellipse at 30% 0,#aadacf,transparent 58%),linear-gradient(145deg,#287f87,#192c52)}
+.markdown .frames.grid{grid-template-columns:repeat(2,minmax(0,1fr));aspect-ratio:auto}
+.frames.grid>*{aspect-ratio:1.55}
+.frames>a{display:grid;place-items:center;overflow-wrap:anywhere;padding:12px}
+.frames:not(.grid,.three) button img{object-fit:contain}
+.frames:not(.grid,.three){background:#dfe9ee}
+.markdown .song .credit,.markdown .film-row a,.markdown .songtitle strong,#dock strong,.peek-body strong,.peek-body small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.markdown .song .credit,.markdown .film-row a,.markdown .whole-page .peek-body,.markdown .frames>a{color:#24656c}
+.markdown .credit .icon{display:inline;width:12px;height:12px}
+.songtitle time{flex:none}
+.markdown .peek-body>span,.markdown .film-row small{min-width:0;overflow:hidden}
+.markdown .film-row small{max-width:44%;white-space:nowrap;text-overflow:ellipsis}
+.peek-body span span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+#dock #locate{max-width:165px}
+#dock strong{max-width:100%}
+.wave .bars:empty:before{content:"";height:3px;width:100%;border-radius:3px;background:currentColor}
+.markdown .film video{object-fit:contain}
+.user-message .markdown a[data-peek]:hover{background:#ffffff20}
+:root .user-message .message-bubble a[data-seek]{color:var(--ink)}
+.markdown .whole-page .peek-body>span{flex:1}
+/* 预览图片加载失败或原始标题极长时，仍能从卡片访问来源。 */
+#loupe footer span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.markdown .frames>a{padding:8px;overflow:auto;text-align:center}
+.wave input:disabled{cursor:default}
+#dock #locate{grid-template-columns:minmax(0,1fr)}
+.markdown .film-row a{flex:1}

@@ -105,12 +105,13 @@ function renderArtifact(index = 0, quote) {
     const template = artifactMarkup(a);
     template.content.querySelectorAll('title,head,button,form').forEach(el => el.remove());
     prose = renderProse(template.innerHTML,['div','section','article','main','figcaption']);
-  } else prose = richText(a.content);
+  } else prose = media.markdown(a.content);
   const reading = `<article id="artifact-quote-text" class="artifact-content">${prose}</article>`;
   const content = html ? `<div id="artifact-preview-pane" role="tabpanel" aria-labelledby="artifact-preview-tab"><iframe class="artifact-preview" title="${escapeHTML(a.title)} · 第 ${a.version} 版预览" src="${base}/preview?version=${a.version}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><p class="artifact-preview-note">预览中的修改不会自动保存。</p></div><div id="artifact-reading-pane" role="tabpanel" aria-labelledby="artifact-reading-tab" hidden>${reading}</div><div id="artifact-source-pane" role="tabpanel" aria-labelledby="artifact-source-tab" hidden><button class="quiet" data-action="copy-artifact">复制源代码</button><pre class="artifact-source"><code>${escapeHTML(a.content)}</code></pre></div>` : reading;
   const versions = currentVersions.length > 1 ? `<details class="version-menu"><summary id="version-trigger" aria-label="选择成果版本">第 ${a.version} 版 ${icon('chevron-down')}</summary><div class="version-options" role="group" aria-label="已保存的版本">${currentVersions.map((v,i) => `<button data-action="artifact-version" data-index="${i}" aria-pressed="${i===index}"><span>${icon(i === index ? 'check' : 'notebook')}<strong>第 ${v.version} 版${i === 0 ? ' · 最新' : ''}</strong></span><time>${dateLabel(v.created_at)} ${timeLabel(v.created_at)}</time></button>`).join('')}</div></details>` : `<span class="single-version">第 ${a.version} 版</span>`;
   showPanel(a.title,'',`${tabs}<button id="artifact-new-version" class="artifact-update" data-action="artifact" data-id="${escapeHTML(a.id)}" hidden></button>${content}`,'artifact:' + a.id);
   presentArticle(a, versions);
+  media.mount($('artifact-quote-text').querySelector('.markdown'));
   $('artifact-reading-actions').hidden = false;
   const readable = !!$('artifact-quote-text').textContent.trim();
   $('artifact-reading-actions').querySelector('[data-action="pick-artifact-quote"]').hidden = !readable;
@@ -170,18 +171,19 @@ function toggleArtifactPicking() {
   if ($('artifact-reading-tab') && artifactMode !== 'reading') selectArtifactTab('reading');
   pickingPassage = true;
   root.classList.add('picking');
-  const blocks = [...root.querySelectorAll(passageBlocks)].filter(el => !el.closest('.story-head,[hidden]') && el.textContent.trim() && !el.querySelector(passageBlocks));
+  const blocks = [...root.querySelectorAll(passageBlocks)].filter(el => !el.closest('.story-head,[hidden],.media-ui') && el.textContent.trim() && !el.querySelector(passageBlocks));
   for (const el of blocks) { el.dataset.pickBlock = ''; el.tabIndex = 0; }
   updateReadingActions();
 }
 function pickRange(range) {
   const root = $('artifact-quote-text')?.querySelector('.markdown');
   if (!root || !root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
-  const raw = range.toString(), text = raw.trim();
+  // 播放进度与动态摘要不属于作者原文，不能改变选句或历史定位的字符偏移。
+  const raw = media.rangeText(range), text = raw.trim();
   if (!text) return;
   // Range 和 JS 字符串都按 UTF-16 计数。记录前缀长度，让相同句子出现两次时也能回到所选的那一次。
   const prefix = document.createRange(); prefix.selectNodeContents(root); prefix.setEnd(range.startContainer,range.startOffset);
-  pickedPassage = {text,start:prefix.toString().length + raw.length - raw.trimStart().length};
+  pickedPassage = {text,start:media.rangeText(prefix).length + raw.length - raw.trimStart().length};
   updateReadingActions();
   showSelection(range);
 }
@@ -207,13 +209,14 @@ function carryArtifactQuote() {
   quoteInPlace();
 }
 function highlightPassage(q) {
-  const root = $('artifact-quote-text').querySelector('.markdown'), all = root.textContent;
+  const root = $('artifact-quote-text').querySelector('.markdown'), all = media.sourceText(root);
   let start = q.start || 0;
   if (all.slice(start,start + q.text.length) !== q.text) start = all.indexOf(q.text);
   if (start < 0) { $('reading-selection').textContent = '当时引用的原文：“' + q.text + '”'; return; }
   const end = start + q.text.length, walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
   const pieces = []; let offset = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if(node.parentElement.closest('.media-ui'))continue;
     const next = offset + node.length;
     if (next > start && offset < end) pieces.push([node,Math.max(0,start-offset),Math.min(node.length,end-offset)]);
     offset = next; if (next >= end) break;

@@ -94,7 +94,7 @@ function richText(text) {
 }
 function renderProse(markup, extraTags = []) {
   const fragment = DOMPurify.sanitize(markup, {
-    RETURN_DOM_FRAGMENT:true,
+    RETURN_DOM_FRAGMENT:true, ALLOW_DATA_ATTR:false,
     ALLOWED_TAGS:['p','br','strong','em','del','blockquote','ul','ol','li','pre','code','a','hr','h1','h2','h3','h4','h5','h6','table','thead','tbody','tr','th','td',...extraTags],
     ALLOWED_ATTR:['href','title','start','align']
   });
@@ -361,7 +361,7 @@ function renderMessages(scrollToBottom) {
   const listOffsets = [...$('messages').querySelectorAll('.voter-fold:not([inert]) ul')].map(el => [el.id,el.scrollTop]);
   const voteFocus = document.activeElement.closest?.('[data-vote-option],.inline-voters')?.id;
   const relayPosition = rememberRelayPosition();
-  $('messages').innerHTML = messages.length ? messages.map(m => {
+  const threadHTML = messages.length ? messages.map(m => {
     // 隐藏的旧预算记录不占用当天的分隔线。
     if (m.author_id === 'system' && m.id.startsWith('budget_')) return '';
     const date = chatDateLabel(new Date(m.created_at), today);
@@ -380,10 +380,11 @@ function renderMessages(scrollToBottom) {
     const choices = open && options.length ? `<div class="question-options quick-answers">${options.map((option,i) => `<button class="question-option" data-action="answer-question" data-id="${m.id}" data-option="${i}"><span>${escapeHTML(option)}</span>${icon('message-circle')}</button>`).join('')}</div>` : '';
     const hint = open ? `<span class="question-hint">${options.length ? '点一句直接回复，也可以自己写。' : '可以直接写下你的回答。'}</span>` : '';
     const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${choices}${hint}${m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
-    const prose = m.body && m.card?.kind !== 'chain' ? richText(m.body) : '';
+    const prose = m.body && m.card?.kind !== 'chain' ? media.markdown(m.body) : '';
     const caption = m.card?.kind === 'reveal' ? '<div class="reveal-caption">'+cardGlyph('reveal')+'揭晓</div>' : '';
     return `${divider}<article class="message ${isUser ? 'user-message' : ''}${continues(m) ? ' together' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${imageGallery(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
   }).join('') : `<div class="empty-chat"><div class="empty-avatars">${roomData.conversation.member_ids.map(id => avatar(member(id))).join('')}</div><strong>${roomData.conversation.kind === 'direct' ? `和 ${escapeHTML(authorName(roomData.conversation.member_ids[0]))} 打个招呼` : '人到齐了，随便聊聊'}</strong><p>一个念头、一件小事、一个好奇的问题。<br>从哪里开始，都可以。</p></div>`;
+  media.renderThread(threadHTML);
   for (const [id,top] of listOffsets) if ($(id)) $(id).scrollTop = top;
   if (voteFocus) $(voteFocus)?.focus({preventScroll:true});
   refreshBadges();
