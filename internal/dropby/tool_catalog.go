@@ -154,7 +154,7 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 	if t.Config.Capabilities.Workspace.Enabled && (all || !c.ResearchPaused) {
 		list = append(list, memberTool{workspace.Command(), withArgs((*toolUse).runCommand), "正在运行命令", noReplay}, memberTool{workspace.File(), withArgs((*toolUse).workspaceFile), "正在传递文件", idempotent})
 	}
-	if t.Config.Capabilities.SkillLibrary != "" {
+	if all || !c.ResearchPaused || t.Config.Capabilities.SkillLibrary != "" {
 		list = append(list, memberTool{discovery.Install(), withArgs((*toolUse).installSkill), "正在安装技能", idempotent})
 	}
 	if len(t.Config.Capabilities.MCP) > 0 && (all || !c.ResearchPaused) {

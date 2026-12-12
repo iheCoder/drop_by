@@ -54,13 +54,25 @@ func Search(online bool) model.ToolDefinition {
 }
 
 type InstallArgs struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	ID      string `json:"id"`
+	Path    string `json:"path"`
+	Ref     string `json:"ref"`
+	Update  bool   `json:"update"`
+	Restore string `json:"restore"`
 }
 
 func Install() model.ToolDefinition {
-	return tools.Define("install_skill", "按名称安装用户提供的技能库里标记为 installable 的技能，供所有成员使用。安装后可用 load_skill 阅读。", map[string]any{
-		"name": tools.Text("技能库中的名称"),
-	}, "name")
+	return tools.Deferred(tools.Define("install_skill", "安装技能供成员复用。安装后可 load_skill 阅读，workspace_file 的 skill 动作可把整包复制到工作区。", map[string]any{
+		"name":    tools.Text("安装已配置的本机库条目时提供技能名"),
+		"source":  map[string]any{"type": "string", "enum": []string{"skills.sh", "github", "workspace"}, "description": "在线目录或工作区自建技能"},
+		"id":      tools.Text("skills.sh 的 owner/repo/slug，或 github 的 owner/repo"),
+		"path":    tools.Text("仓库内技能目录，或 workspace 下自建的技能目录"),
+		"ref":     tools.Text("Git 版本，默认 HEAD"),
+		"update":  map[string]any{"type": "boolean", "description": "更新同一来源的已安装版本"},
+		"restore": tools.Text("恢复某个已保存的安装记录 ID"),
+	}), "skill_packages", "从技能市场、GitHub、工作目录或本机库安装、更新及恢复技能。")
 }
 
 type LoadArgs struct {

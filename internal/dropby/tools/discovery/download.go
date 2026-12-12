@@ -1,0 +1,106 @@
+package discovery
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"strings"
+)
+
+// skills.sh 只负责定位项目。一次下载同一提交的整棵树，从中选出实际包，
+// 避免正文和脚本碰巧来自更新前后的两个不同版本。
+func (a InstallArgs) Download(ctx context.Context, dest string) (string, error) {
+	parts := strings.Split(a.ID, "/")
+	var slug string
+	switch a.Source {
+	case "skills.sh":
+		if len(parts) != 3 || parts[2] == "" {
+			return "", fmt.Errorf("skills.sh 需要 owner/repo/slug")
+		}
+		slug = parts[2]
+	case "github":
+		if len(parts) != 2 {
+			return "", fmt.Errorf("github 需要 owner/repo")
+		}
+	default:
+		return "", fmt.Errorf("找不到安装来源 %q", a.Source)
+	}
+	ref := a.Ref
+	if ref == "" {
+		ref = "HEAD"
+	}
+	endpoint := "https://codeload.github.com/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/zip/" + url.PathEscape(ref)
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载 %s 失败，HTTP %s", a.ID, resp.Status)
+	}
+	f, err := os.CreateTemp("", "dropby-skill-*.zip")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(f, hash), resp.Body)
+	if err != nil {
+		return "", err
+	}
+	z, err := zip.NewReader(f, size)
+	if err != nil {
+		return "", err
+	}
+	version := z.Comment
+	if version == "" {
+		version = fmt.Sprintf("sha256:%x", hash.Sum(nil))
+	}
+	var matches []string
+	for _, file := range z.File {
+		if path.Base(file.Name) != "SKILL.md" {
+			continue
+		}
+		_, rel, ok := strings.Cut(file.Name, "/")
+		if !ok || !fs.ValidPath(rel) {
+			continue
+		}
+		dir := path.Dir(rel)
+		if a.Path != "" && dir != path.Clean(a.Path) {
+			continue
+		}
+		if slug != "" && a.Path == "" && path.Base(dir) != slug {
+			// 有的目录按分类命名，市场使用的是 YAML 里的正式名称。
+			r, err := file.Open()
+			if err != nil {
+				return "", err
+			}
+			info, parseErr := metadata(r)
+			r.Close()
+			if parseErr != nil || info.Name != slug {
+				continue
+			}
+		}
+		matches = append(matches, path.Dir(file.Name))
+	}
+	if len(matches) != 1 {
+		return "", fmt.Errorf("找到 %d 个匹配的 SKILL.md，请指定仓库内的 path。匹配目录 %v", len(matches), matches)
+	}
+	tree, err := fs.Sub(z, matches[0])
+	if err != nil {
+		return "", err
+	}
+	return version, os.CopyFS(dest, tree)
+}

@@ -171,7 +171,7 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 			}
 			slices.Sort(deferred)
 			if !search || len(direct) != 16 || !slices.Contains(direct, "search_capabilities") || !slices.Contains(direct, "load_skill") || !slices.Contains(direct, "send_private") || !slices.Contains(direct, personalFocusTool) || !slices.Contains(direct, "group_chat") ||
-				!slices.Equal(deferred, []string{"apply_instruction", "ask_question", "cancel_work", "chat_card", "save_artifact", "schedule_exploration", "schedule_followup", "set_wakeup_rhythm"}) {
+				!slices.Equal(deferred, []string{"apply_instruction", "ask_question", "cancel_work", "chat_card", "install_skill", "save_artifact", "schedule_exploration", "schedule_followup", "set_wakeup_rhythm"}) {
 				t.Error("首个群聊请求的直接工具与目录不符", direct, deferred)
 			}
 			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server","arguments":{"paths":["chat_extras"]}},{"type":"tool_search_output","execution":"server","id":"search1","provider_extra":"recover-me","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","namespace":"chat_extras","call_id":"card-once","name":"chat_card","arguments":%q}],"usage":{"input_tokens":200,"output_tokens":30}}`, asJSON(map[string]string{"kind": "reveal", "text": "猜一猜", "reveal": "原始答案"}))
@@ -342,10 +342,14 @@ func TestDiscoverySceneDefaultsAndCompatibleProviders(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, f := range change.Tools {
+			// 暂停时仍可查本机目录。恢复时，在线目录参数随新声明一起追加。
+			if f.Name == "search_capabilities" && !strings.Contains(string(f.Parameters), `"online"`) {
+				t.Error("恢复后没有在线目录参数")
+			}
 			added = append(added, f.Name)
 		}
 	}
-	if !slices.Equal(added, []string{"search", "read_page"}) {
+	if !slices.Equal(added, []string{"search", "read_page", "search_capabilities"}) {
 		t.Fatal("恢复研究后的实际追加不符", added)
 	}
 }

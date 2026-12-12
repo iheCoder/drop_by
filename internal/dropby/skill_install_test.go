@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-func TestMemberInstallsOnlyFromConfiguredLibrary(t *testing.T) {
+func TestLocalInstallUsesConfiguredLibrary(t *testing.T) {
 	s, c, m := fixture(t)
 	cfg := testConfig()
 	e := NewEngine(s, nil, cfg)
 	work := addWork(t, s, c, m, "chat")
-	if _, ok := e.Tools.lookup(m, c, work, "install_skill"); ok {
-		t.Fatal("没有安装来源时不应暴露安装工具")
+	if _, ok := e.Tools.lookup(m, c, work, "install_skill"); !ok {
+		t.Fatal("没有本机库也能从公开目录安装")
 	}
 	lib := t.TempDir()
 	dir := filepath.Join(lib, "pkg")

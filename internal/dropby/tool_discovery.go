@@ -226,6 +226,12 @@ func (u *toolUse) loadSkill(a discovery.LoadArgs) (any, error) {
 // 不在排序时自动安装。成员选定技能后，登记与成功回执一起落库。
 // 旧回执重放不会重新打开用户随后停用或移除的技能。
 func (u *toolUse) installSkill(a discovery.InstallArgs) (any, error) {
+	if a.Source != "" || a.Restore != "" {
+		if u.room.ResearchPaused {
+			return nil, fmt.Errorf("此聊天已暂停研究")
+		}
+		return u.obtainSkill(a)
+	}
 	idx, err := u.box.discoverSkills()
 	if err != nil {
 		return nil, err
