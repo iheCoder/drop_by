@@ -61,7 +61,7 @@ function openCapabilities(slash) {
     const known = featured.find(s => s.id === sourceID);
     const own = record && installed().find(s => s.name === record.name);
     return {...known,...item,...own,installable:!own && Boolean(item.installable),title:known?.title || item.title || item.name,
-      description:item.description || known?.description || '',sourceID,record};
+      description:item.description || known?.description || own?.description || '',sourceID,record};
   }
   const title = s => esc(s.title || s.name);
   const usable = s => s.enabled && !s.issue && s.members?.length !== 0;
@@ -73,7 +73,9 @@ function openCapabilities(slash) {
   }
   function source(s) {
     if (!s.sourceID) return esc(publisher(s));
-    const url = 'https://skills.sh/' + s.sourceID.split('/').map(encodeURIComponent).join('/');
+    // 官网发布的技能与 GitHub 仓库在 skills.sh 使用不同的详情页路径。
+    const parts = s.sourceID.split('/');
+    const url = 'https://skills.sh/' + (parts.length === 2 ? 'site/' : '') + parts.map(encodeURIComponent).join('/');
     return `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(publisher(s))}${glyph('ArrowUpRight',14)}</a>`;
   }
   function status(s) {

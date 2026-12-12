@@ -2,13 +2,11 @@ package dropby
 
 import (
 	"encoding/json"
-	"golang.org/x/net/html"
 	"io"
-	"io/fs"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
+
+	"golang.org/x/net/html"
 
 	"drop_by/internal/dropby/tools/market"
 )
@@ -40,13 +38,12 @@ func (a *API) market(w http.ResponseWriter, r *http.Request) {
 // skills.sh 的搜索通常只返回名称与安装量。页面需要预览时再向同一来源
 // 请求可见条目的公开说明，不下载仓库，也不把网页作为 HTML 注入界面。
 func (a *API) marketDescription(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("id")
-	if !fs.ValidPath(id) || strings.Count(id, "/") != 2 {
+	link := market.SkillURL(r.URL.Query().Get("id"))
+	if link == "" {
 		respond(w, 400, map[string]string{"error": "缺少公开技能 ID"})
 		return
 	}
-	link := url.URL{Scheme: "https", Host: "skills.sh", Path: "/" + id}
-	req, err := http.NewRequestWithContext(r.Context(), "GET", link.String(), nil)
+	req, err := http.NewRequestWithContext(r.Context(), "GET", link, nil)
 	if err != nil {
 		a.fail(w, err)
 		return

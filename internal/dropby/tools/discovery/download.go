@@ -12,17 +12,25 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"drop_by/internal/dropby/tools/market"
 )
 
-// skills.sh 只负责定位项目。一次下载同一提交的整棵树，从中选出实际包，
-// 避免正文和脚本碰巧来自更新前后的两个不同版本。
+// skills.sh 只负责定位项目。官网按文件清单下载，GitHub 一次下载同一提交
+// 的整棵树，从中选出实际包，避免正文和脚本碰巧来自更新前后的两个不同版本。
 func (a InstallArgs) Download(ctx context.Context, dest string) (string, error) {
 	parts := strings.Split(a.ID, "/")
 	var slug string
 	switch a.Source {
 	case "skills.sh":
+		if market.HostedID(a.ID) {
+			if a.Path != "" || a.Ref != "" {
+				return "", fmt.Errorf("官网技能按发布方清单安装，不支持仓库参数 path 或 ref")
+			}
+			return market.DownloadHosted(ctx, a.ID, dest)
+		}
 		if len(parts) != 3 || parts[2] == "" {
-			return "", fmt.Errorf("skills.sh 需要 owner/repo/slug")
+			return "", fmt.Errorf("skills.sh 需要 owner/repo/slug 或 域名/技能名")
 		}
 		slug = parts[2]
 	case "github":

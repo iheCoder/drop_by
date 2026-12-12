@@ -30,7 +30,7 @@ func (r *Result) parse(q Query) error {
 			if s.Source != "" && s.SkillID != "" {
 				id = s.Source + "/" + s.SkillID
 			}
-			r.Items = append(r.Items, Item{Source: q.Source, ID: id, Name: s.Name, Description: s.Description, URL: "https://skills.sh/" + id, Installs: s.Installs})
+			r.Items = append(r.Items, Item{Source: q.Source, ID: id, Name: s.Name, Description: s.Description, URL: SkillURL(id), Installs: s.Installs})
 		}
 		r.HasMore = end < len(page.Skills)
 		if q.Offset > 0 {
