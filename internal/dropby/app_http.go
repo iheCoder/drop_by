@@ -42,5 +42,29 @@ func (a *API) artifactApp(w http.ResponseWriter, req *http.Request) {
 		respond(w, code, map[string]string{"error": err.Error()})
 		return
 	}
+	if out.changed {
+		a.engine.Hub.appChanged(r.appKey)
+	}
 	respond(w, 200, out)
+}
+
+// 事件只携带需要重读的存档地址，不能让一次勾选触发聊天重绘或唤醒成员。
+// 慢连接队列满时，用一次全量失效合并积压的通知，防止最后一次写入永远不可见。
+func (h *Hub) appChanged(key appKey) {
+	data := asJSON(key)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.apps {
+		select {
+		case ch <- data:
+		default:
+			for len(ch) > 0 {
+				select {
+				case <-ch:
+				default:
+				}
+			}
+			ch <- "{}"
+		}
+	}
 }

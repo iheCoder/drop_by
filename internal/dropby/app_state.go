@@ -30,14 +30,18 @@ type appChange struct {
 
 type appRequest struct {
 	appKey
-	Op      string      `json:"op"`
-	Version int         `json:"version"`
-	Path    []string    `json:"path,omitempty"`
-	Base    *int64      `json:"base,omitempty"`
-	Changes []appChange `json:"changes,omitempty"`
+	RequestID string      `json:"request_id,omitempty"`
+	After     int64       `json:"after,omitempty"`
+	Op        string      `json:"op"`
+	Version   int         `json:"version"`
+	Path      []string    `json:"path,omitempty"`
+	Base      *int64      `json:"base,omitempty"`
+	Changes   []appChange `json:"changes,omitempty"`
 }
 
 type appSnapshot struct {
+	changed bool
+
 	Revision int64    `json:"revision"`
 	Value    any      `json:"value"`
 	Found    bool     `json:"found"`
@@ -59,7 +63,11 @@ func (s *Store) initApps() error {
 		room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
 		revision INTEGER NOT NULL, version INTEGER NOT NULL, actor TEXT NOT NULL,
 		changes TEXT NOT NULL, created_at TEXT NOT NULL,
-		PRIMARY KEY(room,artifact_id,instance,revision));`)
+		PRIMARY KEY(room,artifact_id,instance,revision));
+ CREATE TABLE IF NOT EXISTS app_receipts(
+ room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
+ actor_id TEXT NOT NULL, request_id TEXT NOT NULL, digest BLOB NOT NULL,
+ response TEXT NOT NULL, PRIMARY KEY(room,artifact_id,instance,actor_id,request_id));`)
 	return err
 }
 
@@ -170,8 +178,8 @@ func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any
 	if source.Version != r.Version {
 		return nil, rev, errArtifactConflict
 	}
-	if r.Base == nil || *r.Base != rev {
-		return nil, rev, errAppConflict
+	if err := r.checkBase(tx, rev); err != nil {
+		return nil, rev, err
 	}
 	before := asJSON(root)
 	next, err := applyAppChanges(root, r.Changes)
@@ -206,12 +214,24 @@ func (s *Store) appState(ctx context.Context, r appRequest, actor appActor) (app
 	if err != nil {
 		return out, err
 	}
+	if saved, err := r.receipt(tx, actor); err != nil {
+		return out, err
+	} else if saved != nil {
+		return *saved, nil
+	}
 	root, rev, err := r.load(tx)
 	if err != nil {
 		return out, err
 	}
 	out.Version, out.Actor = source.Version, actor
+	before := rev
 	switch r.Op {
+	case "history":
+		out.Value, err = r.history(tx, r.After)
+		if err != nil {
+			return out, err
+		}
+		out.Found = true
 	case "read":
 		out.Value, out.Found = appValue(root, r.Path)
 	case "patch":
@@ -223,5 +243,11 @@ func (s *Store) appState(ctx context.Context, r appRequest, actor appActor) (app
 		return out, errors.New("未知的应用操作")
 	}
 	out.Revision = rev
+	out.changed = rev != before
+	if out.changed {
+		if err = r.remember(tx, out); err != nil {
+			return out, err
+		}
+	}
 	return out, tx.Commit()
 }

@@ -3,10 +3,11 @@
   'use strict';
   const params = new URLSearchParams(location.search);
   const endpoint = location.pathname.replace(/\/preview$/, '/app');
-  const room = params.get('room') || '', version = Number(params.get('version'));
-  const instance = params.get('instance') || '';
+  const id = decodeURIComponent(location.pathname.split('/').at(-2));
+  const room = params.get('room') || '', instance = params.get('instance') || '';
+  let version = Number(params.get('version')), revision, actor;
   const keys = path => Array.isArray(path) ? path.map(String) : path ? path.split('.') : [];
-  let revision, actor;
+  const subscriptions = new Set();
   async function request(payload) {
     const body = JSON.stringify({room, version, instance, ...payload});
     const response = await fetch(endpoint, {
@@ -14,30 +15,79 @@
       keepalive: new Blob([body]).size < 64000
     });
     const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data.error), {status: response.status});
+    if (!response.ok) {
+      if (response.status === 409) refresh();
+      throw Object.assign(new Error(data.error), {status: response.status});
+    }
     actor = data.actor;
+    version ||= data.version;
     revision = Math.max(revision ?? 0, data.revision);
     return data;
   }
   const read = path => request({op:'read', path:keys(path)});
-  // 一次 patch 中的多项修改共同成功或失败。调用方可显式使用自己读到的 revision。
-  async function patch(changes, options = {}) {
-    if (revision === undefined && options.base === undefined) await read([]);
-    return request({op:'patch', base:options.base ?? revision,
-      changes:changes.map(c => ({...c, path:keys(c.path)}))});
+  async function write(payload, options = {}) {
+    if (!version || (revision === undefined && options.base === undefined)) await read([]);
+    const data = await request({...payload, base:options.base ?? revision,
+      request_id:options.requestId || crypto.randomUUID()});
+    refresh();
+    return data;
   }
+  // 一次 patch 中的多项修改共同成功或失败。调用方可显式使用自己读到的 revision。
+  function patch(changes, options) {
+    return write({op:'patch', changes:changes.map(c => {
+      if (c.path == null) throw new Error('每项修改需要 path，整个存档请用 []');
+      return {...c, path:keys(c.path)};
+    })}, options);
+  }
+  // 通知不带状态。首次订阅、重连和收到通知都走同一条读取路径。
+  // 如果读取过程中再次收到通知，必须再读一次，且不得用旧回包覆盖新进度。
+  function refresh(key) {
+    if (key?.id && (key.id !== id || (room && key.room !== room) || key.instance !== instance)) return;
+    subscriptions.forEach(load => load());
+  }
+  function subscribe(path, callback, onError = console.error) {
+    let busy = false, pending = false, seen = -1;
+    async function load() {
+      pending = true;
+      if (busy) return;
+      busy = true;
+      try {
+        while (pending && subscriptions.has(load)) {
+          pending = false;
+          const item = await read(path);
+          if (!subscriptions.has(load) || item.revision <= seen) continue;
+          seen = item.revision;
+          callback(item.found ? item.value : undefined, item);
+        }
+      } catch (error) { onError(error); }
+      finally { busy = false; if (pending && subscriptions.has(load)) load(); }
+    }
+    subscriptions.add(load);
+    load();
+    return () => subscriptions.delete(load);
+  }
+  // 阅读器已连接事件流，复用它以免占用额外的浏览器连接。独立标签页自行连接。
+  if (window.parent !== window && window.frameElement?.classList.contains('artifact-preview')) {
+    window.addEventListener('dropby-sync', e => refresh(e.detail));
+  } else {
+    const events = new EventSource('/api/events');
+    events.addEventListener('ready', () => refresh());
+    events.addEventListener('app-state', e => refresh(JSON.parse(e.data)));
+  }
+  window.addEventListener('pageshow', () => refresh());
+  window.addEventListener('online', () => refresh());
   window.dropby = {
     instance,
     identity: async () => actor || (await read([])).actor,
     state:{
-      read,
+      read, subscribe, patch,
+      history: async (after = 0) => (await request({op:'history', after})).value,
       get: async path => {
         const item = await read(path);
         return item.found ? item.value : undefined;
       },
       set: (path, value, options) => patch([{path, value}], options),
-      remove: (path, options) => patch([{path, remove:true}], options),
-      patch
+      remove: (path, options) => patch([{path, remove:true}], options)
     }
   };
 })();
