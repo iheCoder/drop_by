@@ -37,6 +37,25 @@ window.addEventListener('DOMContentLoaded', async () => {
     check(selected === other && !$('message-input').value, '切换成功后仍保留上一群的草稿');
     await openRoom(room);
     check(current(), '回到原群时没有恢复草稿');
+
+    // 先点历史消息，再定位页面里已有的引用。等旧响应真正处理完再断言落点，
+    // 防止只验证了中途滚动、没有发现最后被旧消息带走。
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    window.fetch = async (path, options) => {
+      const response = await originalFetch(path, options);
+      if (path.includes('around=item1')) await gate;
+      return response;
+    };
+    const before = roomData;
+    const refresh = loadConversation(room, true);
+    const old = openSearchHit({type:'message', room, id:'item1'});
+    await jumpToMessage('item60');
+    release();
+    await Promise.all([old, refresh]);
+    check(roomData !== before, '原地跳转不应丢掉同一会话的实时更新');
+    check($('message-item60')?.classList.contains('highlight') && !$('message-item1'), '慢请求覆盖了后来选中的引用消息');
+    window.fetch = originalFetch;
   } catch (e) {
     error = e.stack || String(e);
   }

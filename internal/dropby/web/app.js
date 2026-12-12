@@ -302,7 +302,9 @@ async function loadConversation(id, preserve, signal) {
   const through = !reset && hasLater && messages.at(-1).seq;
   if (through) query.set('before', through + 1);
   const data = await api(`/api/conversations/${id}?${query}`, {signal});
-  if (selected !== id || navigation !== roomNavigation) return;
+  // 原地查看引用也会使旧跳转失效，但不应丢掉同一窗口正在同步的投票和接龙。
+  // 真正换了会话或历史窗口时，selected 或 loadSequence 会拦住旧刷新。
+  if (selected !== id || (!preserve && navigation !== roomNavigation)) return;
   if (sequence !== loadSequence) {
     if (preserve) return;
     // 点“回到最新”时可能恰有旧片段的刷新在等待。先完成明确的跳转，
@@ -460,8 +462,12 @@ function fetchMessagePage(room, before, signal) {
 
 async function jumpToMessage(id) {
   // 引用也可能来自当前历史片段之后。已有行直接定位，未加载的行按 ID 读取上下文。
+  // 加载中的作品也不能盖住这次跳转。页面内定位不会经过 openRoom，
+  // 因此在这里让先前的会话请求失效，不必重新请求已有的消息。
+  readingRequest++;
   let target = $(`message-${id}`);
   if (target) {
+    roomNavigation++;
     if (panelView.startsWith('artifact:')) closePanel();
     if (target.matches('details')) target.open = true;
     target.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
@@ -897,10 +903,13 @@ for (const tab of sidebarTabs) tab.addEventListener('keydown', event => {
 });
 $('mobile-nav').onclick = () => { if (panelView) closePanel(); const open = $('sidebar').classList.toggle('open'); $('mobile-nav').setAttribute('aria-expanded',String(open)); };
 $('latest-messages').onclick = async () => {
+  // 已经加载了最新一页时，直接滚到底部同样代表一次新的定位。
+  readingRequest++;
   if (hasLater) {
     try { await openRoom(selected); } catch (error) { toast(error.message); }
     return;
   }
+  roomNavigation++;
   $('chat-body').scrollTop = $('chat-body').scrollHeight;
   updateLatestButton();
 };
