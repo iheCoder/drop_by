@@ -67,6 +67,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
 	mux.HandleFunc("POST /api/conversations/{room}/artifacts/{id}", a.editArtifact)
+	mux.HandleFunc("POST /api/artifacts/{id}/app", a.artifactApp)
 	mux.HandleFunc("GET /api/artifacts/{id}/preview", a.artifactPreview)
 	mux.HandleFunc("GET /api/artifacts/{id}/download", a.artifactDownload)
 	mux.HandleFunc("GET /api/tool-runs/{id}", a.toolRun)

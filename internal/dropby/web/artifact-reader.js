@@ -129,7 +129,7 @@ function renderArtifact(index = 0, quote) {
     prose = renderProse(template.innerHTML,['div','section','article','main','figcaption']);
   } else prose = media.markdown(a.content);
   const reading = `<article id="artifact-quote-text" class="artifact-content">${prose}</article>`;
-  const content = html ? `<div id="artifact-preview-pane"><iframe class="artifact-preview" title="${escapeHTML(a.title)}" src="${base}/preview?version=${a.version}"></iframe></div><div id="artifact-reading-pane" hidden>${reading}</div>` : reading;
+  const content = html ? `<div id="artifact-preview-pane"><iframe class="artifact-preview" title="${escapeHTML(a.title)}" src="${base}/preview?version=${a.version}&amp;room=${encodeURIComponent(selected)}"></iframe></div><div id="artifact-reading-pane" hidden>${reading}</div>` : reading;
   showPanel(a.title,'',content,'artifact:' + a.id);
   presentArticle(a);
   beginReading(a,quote);

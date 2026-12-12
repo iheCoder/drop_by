@@ -117,6 +117,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
+	if err = s.initApps(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = s.initProactivity(); err != nil {
 		db.Close()
 		return nil, err

@@ -1,0 +1,227 @@
+package dropby
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// 一份网页可以在不同聊天中使用，也可以在同一聊天开多局。版次属于程序，
+// 不参与存档主键。仅打开网页时，从空对象读起，不为它生成任何存档。
+type appKey struct {
+	Room     string `json:"room"`
+	ID       string `json:"id"`
+	Instance string `json:"instance"`
+}
+
+type appActor struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type appChange struct {
+	Path   []string        `json:"path"`
+	Value  json.RawMessage `json:"value,omitempty"`
+	Remove bool            `json:"remove,omitempty"`
+}
+
+type appRequest struct {
+	appKey
+	Op      string      `json:"op"`
+	Version int         `json:"version"`
+	Path    []string    `json:"path,omitempty"`
+	Base    *int64      `json:"base,omitempty"`
+	Changes []appChange `json:"changes,omitempty"`
+}
+
+type appSnapshot struct {
+	Revision int64    `json:"revision"`
+	Value    any      `json:"value"`
+	Found    bool     `json:"found"`
+	Version  int      `json:"version"`
+	Actor    appActor `json:"actor"`
+}
+
+var (
+	errAppMissing  = errors.New("当前聊天中找不到这个网页应用")
+	errAppConflict = errors.New("进度已变化，请查看最新内容后重试")
+)
+
+func (s *Store) initApps() error {
+	// 当前状态供每次打开直接读取。历史只追加实际提交的补丁，不为每次点击复制整份状态。
+	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS app_states(
+		room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
+		revision INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(room,artifact_id,instance));
+	CREATE TABLE IF NOT EXISTS app_events(
+		room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
+		revision INTEGER NOT NULL, version INTEGER NOT NULL, actor TEXT NOT NULL,
+		changes TEXT NOT NULL, created_at TEXT NOT NULL,
+		PRIMARY KEY(room,artifact_id,instance,revision));`)
+	return err
+}
+
+// 房间收到的是分享的那一版，原作者后来私下改过的版本不能借此运行。
+// 个人探索没有房间，沿用原作者的个人作品范围。
+func (k appKey) source(tx *sql.Tx, actor appActor) (Artifact, error) {
+	var a Artifact
+	query := `SELECT a.version,a.format,a.content FROM artifacts a WHERE a.id=? AND `
+	args := []any{k.ID}
+	if k.Room == "" {
+		query += "a.conversation_id IS NULL AND a.member_id=?"
+		args = append(args, actor.ID)
+	} else {
+		query += visibleArtifactSQL
+		args = append(args, k.Room, "", k.Room)
+	}
+	err := tx.QueryRow(query+" ORDER BY a.version DESC LIMIT 1", args...).Scan(&a.Version, &a.Format, &a.Content)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && a.Format != "html" {
+		return a, errAppMissing
+	}
+	return a, err
+}
+
+func decodeAppValue(raw []byte) (any, error) {
+	// 非本次写入的数字需逐字保留，包括 JS 安全整数范围外的工具数据。
+	var value any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	err := d.Decode(&value)
+	return value, err
+}
+
+func (k appKey) load(tx *sql.Tx) (any, int64, error) {
+	var rev int64
+	var raw []byte
+	err := tx.QueryRow(`SELECT revision,value FROM app_states WHERE room=? AND artifact_id=? AND instance=?`, k.Room, k.ID, k.Instance).Scan(&rev, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return map[string]any{}, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	value, err := decodeAppValue(raw)
+	return value, rev, err
+}
+
+func appValue(value any, path []string) (any, bool) {
+	for _, key := range path {
+		obj, _ := value.(map[string]any)
+		var ok bool
+		value, ok = obj[key]
+		if !ok {
+			return nil, false
+		}
+	}
+	return value, true
+}
+
+// 路径按对象键逐段走，点号、斜杠也可作为键名。数组整体替换，以免移动后的下标指向另一项。
+// 在内存中顺序应用，任意一步失败都不落库。显式写入 null 和删除字段是两种不同操作。
+func applyAppChanges(root any, changes []appChange) (any, error) {
+	for i, c := range changes {
+		if (len(c.Value) > 0) == c.Remove || c.Path == nil {
+			return nil, fmt.Errorf("第 %d 项修改需提供 path 以及 value 或 remove", i+1)
+		}
+		var value any
+		if !c.Remove {
+			var err error
+			value, err = decodeAppValue(c.Value)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if len(c.Path) == 0 {
+			root = value
+			if c.Remove {
+				root = map[string]any{}
+			}
+			continue
+		}
+		parent := root
+		for j, key := range c.Path {
+			obj, ok := parent.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("路径 %v 不是对象，无法写入子项", c.Path[:j])
+			}
+			if j == len(c.Path)-1 {
+				if c.Remove {
+					delete(obj, key)
+				} else {
+					obj[key] = value
+				}
+				break
+			}
+			if _, ok := obj[key]; !ok {
+				if c.Remove {
+					break
+				}
+				obj[key] = map[string]any{}
+			}
+			parent = obj[key]
+		}
+	}
+	return root, nil
+}
+
+func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any, rev int64) (any, int64, error) {
+	if source.Version != r.Version {
+		return nil, rev, errArtifactConflict
+	}
+	if r.Base == nil || *r.Base != rev {
+		return nil, rev, errAppConflict
+	}
+	before := asJSON(root)
+	next, err := applyAppChanges(root, r.Changes)
+	if err != nil {
+		return nil, rev, err
+	}
+	raw := asJSON(next)
+	if raw == before {
+		return next, rev, nil
+	}
+
+	rev++
+	_, err = tx.Exec(`INSERT INTO app_states(room,artifact_id,instance,revision,value) VALUES(?,?,?,?,?)
+		ON CONFLICT(room,artifact_id,instance) DO UPDATE SET revision=excluded.revision,value=excluded.value`,
+		r.Room, r.ID, r.Instance, rev, raw)
+	if err != nil {
+		return nil, rev, err
+	}
+	_, err = tx.Exec(`INSERT INTO app_events(room,artifact_id,instance,revision,version,actor,changes,created_at)
+		VALUES(?,?,?,?,?,?,?,?)`, r.Room, r.ID, r.Instance, rev, source.Version, asJSON(actor), asJSON(r.Changes), now())
+	return next, rev, err
+}
+
+func (s *Store) appState(ctx context.Context, r appRequest, actor appActor) (appSnapshot, error) {
+	var out appSnapshot
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	source, err := r.source(tx, actor)
+	if err != nil {
+		return out, err
+	}
+	root, rev, err := r.load(tx)
+	if err != nil {
+		return out, err
+	}
+	out.Version, out.Actor = source.Version, actor
+	switch r.Op {
+	case "read":
+		out.Value, out.Found = appValue(root, r.Path)
+	case "patch":
+		_, rev, err = r.update(tx, actor, source, root, rev)
+		if err != nil {
+			return out, err
+		}
+	default:
+		return out, errors.New("未知的应用操作")
+	}
+	out.Revision = rev
+	return out, tx.Commit()
+}
