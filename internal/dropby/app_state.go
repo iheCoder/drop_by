@@ -214,7 +214,10 @@ func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any
 	raw := asJSON(next)
 	// 迁移允许声明新格式与现有数据兼容，不强求作者为升级版号改动某个业务字段。
 	formatChanged := rev > 0 && dataVersion != r.priorVersion
-	if raw == before && !formatChanged {
+	// createSlot 已跳过从未写入的来源。复制已有进度时，即使内容清空成了 {}，
+	// 也要通过副本的第一条事件保留原来的格式，供列表、历史和后续迁移读取。
+	copying := r.Op == "create" && r.From != nil
+	if raw == before && !formatChanged && !copying {
 		return next, rev, nil
 	}
 

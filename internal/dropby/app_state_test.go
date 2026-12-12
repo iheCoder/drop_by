@@ -366,3 +366,82 @@ func TestAppRetryAcrossRestart(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// 两个存档的内容都是 {}。升级网页后复制，只有曾经写入的那份需要保留旧格式。
+func TestAppCopyClearedSlot(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	id := saveTestApp(t, s, c, m, "<p>待办</p>")
+	call := func(body string) appSnapshot { return readApp(t, h, id, body) }
+	call(`{"op":"create","instance":"空白"}`)
+	call(`{"op":"patch","version":1,"base":0,"changes":[{"path":["task"],"value":"出发"}]}`)
+	call(`{"op":"patch","version":1,"base":1,"changes":[{"path":["task"],"remove":true}]}`)
+	const next = `<script src="/assets/dropby.js"></script><script type="application/dropby+javascript">
+	({actions:{migrate:{run(){return {changes:[{path:["tasks"],value:[]}]}}}}})</script>`
+	if _, err := e.Tools.saveArtifact(t.Context(), c, m, Work{}, Artifact{ID: id, Version: 1, Content: next}); err != nil {
+		t.Fatal(err)
+	}
+	call(`{"op":"create","instance":"空白副本","from":"空白","base":0}`)
+	if v := call(`{"op":"history","instance":"空白副本"}`); v.Revision != 0 || v.DataVersion != 0 || len(v.Value.([]any)) != 0 {
+		t.Fatal(v)
+	}
+	if v := call(`{"op":"create","instance":"副本","from":"","base":2}`); v.Revision != 1 || v.DataVersion != 1 {
+		t.Fatal("清空后的副本丢失了原格式", v)
+	}
+
+	// 从磁盘重新打开，核对存档面板使用的列表和操作记录。副本从自己的第 1 条记录开始。
+	dir := filepath.Dir(s.path)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	e = NewEngine(again, nil, testConfig())
+	h = NewHandler(e)
+	var slots []appSlot
+	if err := json.Unmarshal([]byte(asJSON(call(`{"op":"instances"}`).Value)), &slots); err != nil {
+		t.Fatal(err)
+	}
+	var copySlot appSlot
+	for _, slot := range slots {
+		if slot.Instance == "副本" {
+			copySlot = slot
+		}
+	}
+	if copySlot.Version != 2 || copySlot.Revision != 1 || copySlot.DataVersion != 1 {
+		t.Fatal(slots)
+	}
+	log := call(`{"op":"history","instance":"副本"}`)
+	events := log.Value.([]any)
+	if log.DataVersion != 1 || len(events) != 1 || events[0].(map[string]any)["action"] != "复制进度" {
+		t.Fatal(log)
+	}
+
+	// 只迁移副本。历史回读和恢复都应得到最初复制的空对象及其旧格式，源存档保持不变。
+	call(`{"op":"invoke","instance":"副本","action":"migrate","version":2,"base":1,"args":{"fromVersion":1,"toVersion":2}}`)
+	if v := call(`{"op":"read","instance":"副本"}`); v.Revision != 2 || v.DataVersion != 2 || asJSON(v.Value) != `{"tasks":[]}` {
+		t.Fatal(v)
+	}
+	if v := call(`{"op":"at","instance":"副本","target":1}`); v.DataVersion != 1 || asJSON(v.Value) != "{}" {
+		t.Fatal(v)
+	}
+	call(`{"op":"restore","instance":"副本","base":2,"target":1}`)
+	if v := call(`{"op":"read","instance":"副本"}`); v.Revision != 3 || v.DataVersion != 1 || asJSON(v.Value) != "{}" {
+		t.Fatal(v)
+	}
+	if v := call(`{"op":"read"}`); v.Revision != 2 || v.DataVersion != 1 || asJSON(v.Value) != "{}" {
+		t.Fatal(v)
+	}
+
+	// 同一副本恢复到旧格式后，读者仍能从存档面板发起迁移。
+	t.Run("browser", func(t *testing.T) {
+		runReaderBrowser(t, e, "testdata/app-copy-check.js")
+		if v := readApp(t, h, id, `{"op":"read","instance":"副本"}`); v.Revision != 4 || v.DataVersion != 2 || asJSON(v.Value) != `{"tasks":[]}` {
+			t.Fatal(v)
+		}
+	})
+}
