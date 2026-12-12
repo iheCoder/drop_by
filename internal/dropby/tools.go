@@ -68,6 +68,10 @@ var deferredMemberTools = map[string]*model.ToolGroup{
 	"save_artifact":        {Name: "saved_works", Description: "保存或修改可打开的 Markdown 或 HTML 作品"},
 }
 
+// 聊天和 Markdown 作品共用同一套排版。把写法放在直接可用的消息参数里，
+// 成员无需先发现作品工具，也能在一条消息中穿插说明、图片和播放器。
+const messageMediaGuide = "正文支持 Markdown。用 ![说明](图片地址) 插图，同段相邻图片组成图集。将 YouTube 链接、视频或音频直链单独放一行即可嵌入播放器，说明文字可放在上下行。行内链接可悬停预览，网页链接单独成段显示预览卡片。"
+
 func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition {
 	defs := []ToolDefinition{instructionDefinition(), wakeRhythmDefinition(),
 		definition(personalFocusTool, "写下你最近对哪类事感兴趣，尤其在意其中哪一点。根据自己的经历，只留眼下仍想留意的方向。临时要办的事留在待办里，做过的事留在行动记录里。", map[string]any{
@@ -82,7 +86,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}, "note"),
 		definition("send_message", "可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
 			"conversation_id": textField("目的聊天 ID，普通聊天省略则发在当前聊天"),
-			"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息"},
+			"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息。" + messageMediaGuide},
 			"reply_to":        textField("平常接话直接发，默认不填。需要让读者知道你特指哪一条消息时，再填那条消息的 ID。"),
 			"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选成果 tool_run ID"},
 			"notify":          map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"},
@@ -136,7 +140,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}, "message_id", "emoji", "present"))
 		defs = append(defs, chatCardDefinition())
 		defs = append(defs, definition("ask_question", "在聊天里发布一个可自由回答的选择题。用户也可以直接聊别的；调用成功即已发布。", map[string]any{"text": textField("一个简短自然的问题"), "options": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "minItems": 2, "description": "可选答案"}}, "text", "options"))
-		defs = append(defs, definition("send_private", "向真人发送私聊消息。", map[string]any{"message": textField("自然的私聊内容"), "notify": map[string]string{"type": "boolean"}}, "message", "notify"))
+		defs = append(defs, definition("send_private", "向真人发送私聊消息。", map[string]any{"message": textField("自然的私聊内容，支持与 send_message 相同的图文和音视频写法。"), "notify": map[string]string{"type": "boolean"}}, "message", "notify"))
 	}
 	for _, name := range m.Tools {
 		switch name {
