@@ -30,6 +30,8 @@ func TestOnlineDiscovery(t *testing.T) {
 		status := 200
 		if r.URL.Host == "api.github.com" && r.URL.Query().Get("q") == "skill" {
 			data = `{"items":[{"full_name":"org/tools","description":"example","name":"tools"}]}`
+		} else if r.URL.Host == "registry.modelcontextprotocol.io" {
+			data = `{"servers":[{"server":{"name":"org/files","version":"2"}},{"server":{"name":"org/files","version":"1"}}]}`
 		} else if r.URL.Host != "skills.sh" {
 			status = 503
 			data = "offline"
@@ -52,9 +54,15 @@ func TestOnlineDiscovery(t *testing.T) {
 	if err != nil || !strings.Contains(got, "github:org/tools") || !strings.Contains(got, "SKILL.md") {
 		t.Fatal(got, err)
 	}
+	// 同一服务多个版本分别可见，均不能作为已接入工具的 ID。
+	e.Tools.Config.Capabilities.Workspace.Enabled = true
+	got, err = e.Tools.Execute(t.Context(), c, m, w, toolCall("search_capabilities", map[string]any{"online_only": true, "online": []map[string]string{{"source": "mcp", "query": "files"}}}))
+	if err != nil || !strings.Contains(got, "registry:org/files@1") || !strings.Contains(got, "registry:org/files@2") || strings.Contains(got, "mcp:org/files") || !strings.Contains(got, "install_mcp") {
+		t.Fatal(got, err)
+	}
 	c.ResearchPaused = true
 	call.ID = newID("call")
-	if _, err := e.Tools.perform(t.Context(), c, m, w, call); err == nil || calls != 3 {
+	if _, err := e.Tools.perform(t.Context(), c, m, w, call); err == nil || calls != 4 {
 		t.Fatal("暂停后仍然联网")
 	}
 	r := httptest.NewRequest("GET", "http://localhost/api/market?source=skills.sh&query=graphs", nil)

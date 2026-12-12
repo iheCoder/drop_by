@@ -79,6 +79,18 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 	if !strings.Contains(exec(toolCall("load_skill", map[string]string{"name": "mine"})), "记住这段脚本") {
 		t.Fatal("自建技能未保存")
 	}
+
+	// 提示中的候选应能直接复制到导入框。零命中也要能纠正路径。
+	for _, path := range []string{"", "wrong"} {
+		raw := requestChat(t, h, "POST", "/api/install", asJSON(map[string]string{"source": "github", "id": "org/repo", "path": path}), 400).Body.String()
+		if strings.Contains(raw, "repo-main/") || !strings.Contains(raw, "skills/layout") || !strings.Contains(raw, "other") {
+			t.Fatal(raw)
+		}
+	}
+	requestChat(t, h, "POST", "/api/install", `{"source":"github","id":"org/repo","path":"other"}`, 200)
+	if got := s.requestedSkills("/other"); len(got) != 1 || got[0].Name != "other" {
+		t.Fatal(got)
+	}
 }
 
 // 通过实际入口下载公开的演示文稿技能，不运行第三方安装脚本。

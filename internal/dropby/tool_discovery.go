@@ -128,11 +128,22 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 				kind = "skill"
 			}
 			id := item.Source + ":" + item.ID
+			description := item.Description
+			// 注册表返回的是待接入的服务。仅为已发现的真实工具保留
+			// mcp:服务名:工具名，避免把服务 ID 交给 call_mcp_tool。
+			if item.Source == "mcp" {
+				id = "registry:" + item.ID + "@" + item.Version
+				if u.box.Config.Capabilities.Workspace.Enabled {
+					description += "（注册表条目。可用 install_mcp 接入 stdio 或 Streamable HTTP 服务后再查工具）"
+				} else {
+					description += "（注册表条目，当前未启用服务安装）"
+				}
+			}
 			if seen[id] || a.Kind != "" && kind != a.Kind {
 				continue
 			}
 			seen[id] = true
-			cards = append(cards, capabilityCard{ID: id, Kind: kind, Name: item.Name, Description: item.Description, Online: &item, Installable: kind == "skill"})
+			cards = append(cards, capabilityCard{ID: id, Kind: kind, Name: item.Name, Description: description, Online: &item, Installable: kind == "skill"})
 		}
 	}
 	// 保留参数里的用途（如嵌入媒体），也索引单独提供的检索别名。

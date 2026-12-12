@@ -68,7 +68,11 @@ func (a InstallArgs) Download(ctx context.Context, dest string) (string, error) 
 	if version == "" {
 		version = fmt.Sprintf("sha256:%x", hash.Sum(nil))
 	}
-	var matches []string
+	// GitHub 在 ZIP 内额外加了一层仓库名与版本。报错给出的可选 path
+	// 必须能原样用于下一次安装，只有解包时才带上这一层。
+	var dirs []string
+	var archiveDir string
+	matches := 0
 	for _, file := range z.File {
 		if path.Base(file.Name) != "SKILL.md" {
 			continue
@@ -78,6 +82,7 @@ func (a InstallArgs) Download(ctx context.Context, dest string) (string, error) 
 			continue
 		}
 		dir := path.Dir(rel)
+		dirs = append(dirs, dir)
 		if a.Path != "" && dir != path.Clean(a.Path) {
 			continue
 		}
@@ -93,12 +98,16 @@ func (a InstallArgs) Download(ctx context.Context, dest string) (string, error) 
 				continue
 			}
 		}
-		matches = append(matches, path.Dir(file.Name))
+		archiveDir = path.Dir(file.Name)
+		matches++
 	}
-	if len(matches) != 1 {
-		return "", fmt.Errorf("找到 %d 个匹配的 SKILL.md，请指定仓库内的 path。匹配目录 %v", len(matches), matches)
+	if len(dirs) == 0 {
+		return "", fmt.Errorf("所选仓库版本中没有 SKILL.md")
 	}
-	tree, err := fs.Sub(z, matches[0])
+	if matches != 1 {
+		return "", fmt.Errorf("找到 %d 个匹配的 SKILL.md，请选择仓库内的技能目录 path，可选目录 %q", matches, dirs)
+	}
+	tree, err := fs.Sub(z, archiveDir)
 	if err != nil {
 		return "", err
 	}
