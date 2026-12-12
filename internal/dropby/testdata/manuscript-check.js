@@ -33,6 +33,14 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (changed || card() !== original || !label.isConnected || label.textContent !== '正在阅读')
       throw new Error('保存导致正在阅读状态闪动');
     observer.disconnect();
+    // 编辑器换行已归一化，反向拖选两段时仍应还原原稿里的混合换行和链接。
+    const passage = '她把**旧信**放回[抽屉](https://example.org/抽屉)。';
+    const doc = view.state.doc.toString();
+    view.dispatch({ selection: { anchor: doc.lastIndexOf(passage) + passage.length, head: doc.indexOf(passage) } });
+    await waitFor(() => pickedPassage?.range, '编辑器没有选区');
+    $('take-quote').click();
+    if (artifactQuoteDraft?.source?.old_text !== passage + '\r\n\n' + passage)
+      throw new Error('编辑态跨段引用偏移 ' + JSON.stringify(artifactQuoteDraft));
     view.contentDOM.blur();
     $('wide-reader').click();
     await waitFor(() => shell.classList.contains('artifact-expanded'), '全屏失败');
@@ -43,6 +51,28 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (!editSession.editor?.hasFocus) throw new Error('未能重新编辑');
     key('Escape');
     await waitFor(() => !shell.classList.contains('artifact-expanded') && activePage, '一次 Esc 未返回分栏');
+    // 静态阅读选句使用页面文字坐标。重复的第二句前还有 emoji 与隐藏标题。
+    editSession.editor?.contentDOM.blur();
+    const blocks = [...pane.querySelectorAll('.markdown > p')];
+    const line = blocks.find((p) => p.textContent === '她把旧信放回抽屉。');
+    // 选择从加粗开头至链接结尾的部分，不应漏掉两侧标记或额外带入句号。
+    const range = document.createRange();
+    range.setStart(line.querySelector('strong').firstChild, 0);
+    range.setEnd(line.querySelector('a').firstChild, 2);
+    pickRange(range);
+    carryArtifactQuote();
+    if (artifactQuoteDraft?.source?.old_text !== passage.slice(2, -1))
+      throw new Error('格式边界丢失 ' + JSON.stringify(artifactQuoteDraft));
+    // URL 中也包含“抽屉”时，位置必须落在链接后面可见的第二个词上。
+    const repeated = { content: '[抽屉](https://example.org/抽屉)抽屉' };
+    const second = manuscript.quoteSource(repeated, { text: '抽屉', start: 2 });
+    if (second?.offset !== repeated.content.lastIndexOf('抽屉') || second.old_text !== '抽屉')
+      throw new Error('误选了链接地址里的同名文字');
+    pickBlock(line);
+    carryArtifactQuote();
+    if (artifactQuoteDraft?.source?.old_text !== passage)
+      throw new Error('阅读态原文不匹配 ' + JSON.stringify(artifactQuoteDraft));
+    await sendMessage('请只改这里。');
   } catch (e) {
     error = e.stack || String(e);
   }

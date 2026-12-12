@@ -332,7 +332,7 @@ function mapMarkdown(s, root = pane.querySelector('.markdown'), bindHeading = tr
   };
   const aligned = blocks.length === tokens.length && pieces.length === tokens.length;
   blocks.forEach((el, i) => bind(el, aligned ? pieces[i] : { start: 0, end: s.content.length }));
-  if (!bindHeading) return;
+  if (!bindHeading) return aligned;
   bind(title, { heading: aligned && blocks[0]?.hidden ? pieces[0] : null });
   // 正文被全部删除后仍留一个输入落点。提示用 CSS 绘制，不会成为引用或保存内容。
   if (!blocks.some((el) => !el.hidden)) {

@@ -234,7 +234,12 @@ function carryArtifactQuote() {
     return;
   }
   const a = currentVersions[currentArtifactIndex]; if (!a) return;
-  artifactQuoteDraft = {artifact_id:a.id,version:a.version,title:a.title,...(pickedPassage || {})};
+  artifactQuoteDraft = {artifact_id:a.id,version:a.version,title:a.title};
+  if (pickedPassage) {
+    const {text, start} = pickedPassage;
+    Object.assign(artifactQuoteDraft, {text, start});
+    if (a.format === 'markdown') artifactQuoteDraft.source = manuscript.quoteSource(editSession, pickedPassage);
+  }
   quoteInPlace();
 }
 function highlightPassage(q) {

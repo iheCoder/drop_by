@@ -158,3 +158,52 @@ func TestHTMLArtifactEditAndRestore(t *testing.T) {
 		}
 	}
 }
+
+// 同样的摘录在旧版里出现两次，新版本已经改写。确认发给两种模型的请求都带上
+// 旧版第二处的准确范围和 Markdown，不附带选区外的正文。旧客户端仅带摘录仍由原测试覆盖。
+func TestMarkdownQuoteSourceDelivery(t *testing.T) {
+	s, c, _ := fixture(t)
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	const passage = "把**信**放好"
+	prefix := "🍊" + passage + "。\r\n\r\n"
+	for i, content := range []string{prefix + passage + "。未选中的结尾", "改稿"} {
+		if _, err := s.db.Exec(`INSERT INTO artifacts(id,version,conversation_id,member_id,title,content,source_id,created_at) VALUES('letter',?,?,'user','来信',?,'',?)`, i+1, c.ID, content, now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func(offset int) {
+		q := ArtifactQuote{ArtifactID: "letter", Version: 1, Text: "把信放好", Source: &ArtifactQuoteSource{OldText: passage, Offset: offset}}
+		requestChat(t, h, "POST", "/api/conversations/"+c.ID+"/messages", asJSON(map[string]any{"artifact_quote": q}), 201)
+	}
+	send(len([]rune(prefix)))
+	send(0) // 该位置实际是 emoji，不能猜到第一句或改用最新版。
+	msgs, err := s.Messages(c.ID, 0, 10)
+	if err != nil || len(msgs) != 2 || msgs[0].ArtifactQuote == nil || msgs[1].ArtifactQuote == nil {
+		t.Fatal(msgs, err)
+	}
+	want := ArtifactQuoteSource{OldText: passage, Offset: len([]rune(prefix)), Length: len([]rune(passage)), Occurrence: 2}
+	if got := msgs[0].ArtifactQuote.Source; got == nil || *got != want {
+		t.Fatalf("保存原稿范围错误 %+v", got)
+	}
+	if got := msgs[1].ArtifactQuote; got.Source != nil || got.Text != "把信放好" {
+		t.Fatalf("错位选区处理错误 %+v", got)
+	}
+	read, err := s.readMessage(c.ID, msgs[0].ID, 0, 0)
+	if err != nil || !strings.Contains(asJSON(read), asJSON(want)) {
+		t.Fatalf("回读范围丢失 %v %v", read, err)
+	}
+	input := appendDeliveredMessages(nil, msgs[:1])
+	open, err := (&openai.Client{}).Build(input, 0, nil, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gem, err := (&gemini.Client{}).Build(input, -1, nil, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{open, gem} {
+		if !bytes.Contains(raw, []byte(strings.ReplaceAll(asJSON(want), `"`, `\"`))) || bytes.Contains(raw, []byte("未选中的结尾")) {
+			t.Fatalf("模型收到的引用不准确 %s", raw)
+		}
+	}
+}

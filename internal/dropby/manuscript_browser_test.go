@@ -29,7 +29,8 @@ func TestManuscriptBrowser(t *testing.T) {
 	engine := NewEngine(s, nil, testConfig())
 	box := Toolbox{Store: s, Hub: engine.Hub, Config: testConfig()}
 	w := addWork(t, s, c, m, "research")
-	content := "# 手稿\r\n\r\n首段\r\n\r\n第二段\r\n\r\n末段\r\n\r\n" + strings.Repeat("长文滚动测试。\r\n\r\n", 60)
+	const passage = "她把**旧信**放回[抽屉](https://example.org/抽屉)。"
+	content := "# 手稿\r\n\r\n首段\r\n\r\n第二段\r\n\r\n🍊" + passage + "\r\n\n" + passage + "\r\n\r\n末段\r\n\r\n" + strings.Repeat("长文滚动测试。\r\n\r\n", 60)
 	result, err := box.Execute(t.Context(), c, m, w, toolCall("save_artifact", map[string]any{"title": "手稿", "content": content}))
 	if err != nil {
 		t.Fatal(err)
@@ -82,5 +83,38 @@ func TestManuscriptBrowser(t *testing.T) {
 	list, err := s.Artifacts(c.ID)
 	if err != nil || len(list) != 1 || list[0].Content != strings.Replace(content, "首段\r\n\r\n第二段", "合并", 1) {
 		t.Fatalf("跨段修改未正确保存: %v", err)
+	}
+
+	// 浏览器在第 2 版选中重复的第二句。使用实际交付的范围重新读取，再按原文和出现次序
+	// 做一次局部修改，确认角色不需要重写全文，也不会把第一处同名句子改掉。
+	msgs, err := s.Messages(c.ID, 0, 10)
+	if err != nil || len(msgs) != 2 || msgs[1].ArtifactQuote == nil {
+		t.Fatalf("引用未发送: %v, %v", msgs, err)
+	}
+	q := msgs[1].ArtifactQuote
+	src := q.Source
+	if q.Version != 2 || q.Text != "她把旧信放回抽屉。" || src == nil || src.OldText != passage || src.Occurrence != 2 {
+		t.Fatalf("引用内容或原稿位置错误: %+v %+v", q, src)
+	}
+	read, err := box.Execute(t.Context(), c, m, w, toolCall("recall", map[string]any{
+		"id": q.ArtifactID, "version": q.Version, "offset": src.Offset, "length": src.Length,
+	}))
+	var page struct{ Result struct{ Artifact Artifact } }
+	if err != nil || json.Unmarshal([]byte(read), &page) != nil || page.Result.Artifact.Content != passage {
+		t.Fatalf("未读到引用原稿: %s %v", read, err)
+	}
+	updated, err := box.Execute(t.Context(), c, m, w, toolCall("save_artifact", map[string]any{
+		"id": q.ArtifactID, "base_version": q.Version, "edits": []map[string]any{
+			{"old_text": src.OldText, "occurrence": src.Occurrence, "new_text": "她把信收好。"},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := list[0].Content
+	at := strings.LastIndex(before, passage)
+	history, err := s.ArtifactVersions(q.ArtifactID)
+	if err != nil || len(history) != 3 || history[0].Content != before[:at]+"她把信收好。"+before[at+len(passage):] || history[1].Content != before {
+		t.Fatalf("局部修改未命中第二处: %s %v", updated, err)
 	}
 }

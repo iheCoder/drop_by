@@ -8,7 +8,46 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 )
+
+// 只关联与该版原稿逐字相符的选区。位置失效时仍保留读者选中的摘录，不猜另一处同名原文。
+func (q *ArtifactQuote) bindSource(content string) {
+	src := q.Source
+	if src == nil {
+		return
+	}
+	q.Source = nil
+	if q.Text == "" || src.OldText == "" || src.Offset < 0 {
+		return
+	}
+	at := 0
+	for n := 0; n < src.Offset && at < len(content); n++ {
+		_, size := utf8.DecodeRuneInString(content[at:])
+		at += size
+	}
+	if !strings.HasPrefix(content[at:], src.OldText) {
+		return
+	}
+	src.Length = utf8.RuneCountInString(src.OldText)
+	q.Source = src
+
+	// 与 ApplyEdits 一样按不重叠的匹配计数。重叠选区若无法用 occurrence 表达，
+	// 仍保留精确的读取范围，供成员取上下文消歧。
+	src.Occurrence = 0
+	for pos, n := 0, 1; pos <= at; n++ {
+		i := strings.Index(content[pos:], src.OldText)
+		if i < 0 {
+			break
+		}
+		if pos+i == at {
+			src.Occurrence = n
+			break
+		}
+		pos += i + len(src.OldText)
+	}
+}
 
 // 旧成果全部是 Markdown；增加一列即可保留旧版本、来源和原始正文。
 // 不重新解释历史文本里的 HTML，只有新工具调用明确选择 HTML 才提供网页预览。

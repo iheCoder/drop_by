@@ -109,12 +109,30 @@ const manuscript = (() => {
     provide: (field) => EditorView.decorations.from(field, (value) => value.ranges),
   });
 
+  // 链接地址里可能也包含紧随链接的同一句话。对齐时隐藏不可见的地址，
+  // 保持每个 UTF-16 位置不变，避免把正文选区误落在 URL 里。
+  function alignmentText(raw) {
+    if (!raw.includes(']')) return raw;
+    let result = '', pos = 0;
+    markdown.parse(raw).iterate({
+      enter(node) {
+        if (node.name !== 'Link' && node.name !== 'Image') return;
+        const close = node.node.getChildren('LinkMark')[1];
+        const start = node.name === 'Image' ? node.from : close?.to;
+        if (start == null || start === node.to) return;
+        result += raw.slice(pos, start) + '\0'.repeat(node.to - start);
+        pos = node.to;
+        return false;
+      },
+    });
+    return result + raw.slice(pos);
+  }
   // 预览位置按 DOM 中的可见文字计算，编辑位置按 Markdown 源文件计算。
   // 对齐单个块可避免把井号、链接地址、加粗符号或相同段落算进光标偏移。
-  function translate(before, after, offset, end = false) {
+  function translate(before, after, offset, end = false, exact = false) {
     if (before === after) return offset;
     const parts = Diff.diffChars(before, after, { timeout: 30 });
-    if (!parts) return Math.min(after.length, offset);
+    if (!parts) return exact ? null : Math.min(after.length, offset);
     let pos = 0,
       other = 0;
     for (const part of parts) {
@@ -129,6 +147,22 @@ const manuscript = (() => {
     }
     return other;
   }
+  // 预览中选中整个链接或强调片段时，也带上成对的语法。只选其中几个字时，
+  // 则原样保留选区两侧的标记。内层先处理，兼容链接里还有加粗的情况。
+  function includeMarkup(raw, from, to) {
+    markdown.parse(raw).iterate({
+      enter: (node) => node.from <= to && node.to >= from,
+      leave(node) {
+        if (!['StrongEmphasis', 'Emphasis', 'Strikethrough', 'InlineCode', 'Link'].includes(node.name)) return;
+        const open = node.node.firstChild;
+        const close = node.name === 'Link' ? node.node.getChildren('LinkMark')[1] : node.node.lastChild;
+        if (!open || !close || from > open.to || to < close.from) return;
+        if (from === open.to) from = node.from;
+        if (to === close.from) to = node.to;
+      },
+    });
+    return { from, to };
+  }
   function sourcePosition(s, root, node, offset, end = false) {
     const parent = node.nodeType === 3 ? node.parentElement : node;
     const el = parent.closest('.editable-block') || root;
@@ -138,7 +172,7 @@ const manuscript = (() => {
     range.setEnd(node, offset);
     const position = media.rangeText(range).length;
     const raw = s.content.slice(part.start, part.end);
-    return part.start + translate(media.sourceText(el), raw, position, end);
+    return part.start + translate(media.sourceText(el), alignmentText(raw), position, end);
   }
   const normalized = (text) => text.replace(/\r\n?/g, '\n');
   function sourceIndex(text, pos) {
@@ -166,7 +200,52 @@ const manuscript = (() => {
     s.content = next + body.slice(cursor);
     queueEdit(s, update.view.composing);
   }
-  function editorSelection(s) {
+  function projection(s) {
+    if (s.projection?.source !== s.content) {
+      const template = document.createElement('template');
+      template.innerHTML = media.markdown(s.content);
+      const root = template.content.firstElementChild;
+      const aligned = mapMarkdown(s, root, false);
+      s.projection = { source: s.content, root, aligned };
+    }
+    return s.projection;
+  }
+  // 阅读态（包括历史版本）的选区在渲染文字里。只对齐首尾两块，块间空行、
+  // 强调标记和链接地址直接从同一版本原稿切取，不用全文搜索猜测重复句的位置。
+  function previewRange(s, passage) {
+    const { root, aligned } = projection(s);
+    if (!aligned) return;
+    const first = passage.start, last = first + passage.text.length;
+    if (media.sourceText(root).slice(first, last) !== passage.text) return;
+    let offset = 0, from;
+    for (const block of root.childNodes) {
+      const text = block.nodeType === 3 ? block.data : media.sourceText(block);
+      const next = offset + text.length;
+      if (block.partRange && first < next && last > offset) {
+        const { start, end } = block.partRange;
+        if (first >= offset || last <= next) {
+          const raw = s.content.slice(start, end);
+          const alignedText = alignmentText(raw);
+          const left = first < offset ? 0 : translate(text, alignedText, first - offset, false, true);
+          const right = last > next ? raw.length : translate(text, alignedText, last - offset, true, true);
+          if (left == null || right == null) return;
+          const span = includeMarkup(raw, left, right);
+          if (first >= offset) from = start + span.from;
+          if (last <= next && from != null) return { from, to: start + span.to };
+        }
+      }
+      offset = next;
+    }
+  }
+  // 编辑器直接提供原稿选区。仅在引用时把 UTF-16 换成 recall 所用的字符数，
+  // 避免在长稿里拖动鼠标的每一帧都扫描从开头到选区的文字。
+  function quoteSource(s, passage) {
+    const range = passage.range || previewRange(s, passage);
+    if (!range || range.from >= range.to) return;
+    const old_text = s.content.slice(range.from, range.to);
+    return { offset: Array.from(s.content.slice(0, range.from)).length, old_text };
+  }
+  function editorSelection(s, fromPreview = false) {
     const view = s.editor;
     if (!view || !view.hasFocus) return;
     const { from, to, empty } = view.state.selection.main;
@@ -175,17 +254,9 @@ const manuscript = (() => {
       return;
     }
     // 与历史引用共用渲染后的 UTF-16 偏移，跨段选择后依然能回到原句。
-    if (s.projection?.source !== s.content) {
-      const template = document.createElement('template');
-      template.innerHTML = media.markdown(s.content);
-      const root = template.content.firstElementChild;
-      mapMarkdown(s, root, false);
-      s.projection = { source: s.content, root };
-    }
-    const root = s.projection.root;
+    const { root } = projection(s);
     const body = s.content.slice(s.prefix.length);
-    function visible(pos, end) {
-      const at = s.prefix.length + sourceIndex(body, pos);
+    function visible(at, end) {
       const block = [...root.children].find((el) => el.partRange?.end >= at);
       if (!block) return media.sourceText(root).length;
       const r = document.createRange();
@@ -194,16 +265,23 @@ const manuscript = (() => {
       const { start, end: limit } = block.partRange;
       return (
         media.rangeText(r).length +
-        translate(s.content.slice(start, limit), media.sourceText(block), Math.max(0, at - start), end)
+        translate(alignmentText(s.content.slice(start, limit)), media.sourceText(block), Math.max(0, at - start), end)
       );
     }
-    const start = visible(from, false),
-      raw = media.sourceText(root).slice(start, visible(to, true));
+    const range = {
+      from: s.prefix.length + sourceIndex(body, from),
+      to: s.prefix.length + sourceIndex(body, to),
+    };
+    const start = visible(range.from, false),
+      raw = media.sourceText(root).slice(start, visible(range.to, true));
     if (!raw.trim()) {
       clearPickedPassage();
       return;
     }
     pickedPassage = { text: raw.trim(), start: start + raw.length - raw.trimStart().length };
+    // 阅读态拖选会自动进入编辑器。第一次仍按读者看见的格式边界引用，
+    // 在编辑器中重新选择时则完全遵循真实的源码选区。
+    if (!fromPreview) pickedPassage.range = range;
     updateReadingActions();
     positionEditorTools();
   }
@@ -287,7 +365,7 @@ const manuscript = (() => {
         },
       });
     }
-    s.selectionFrame = requestAnimationFrame(() => editorSelection(s));
+    s.selectionFrame = requestAnimationFrame(() => editorSelection(s, true));
     updateProgress();
   }
   function begin(event) {
@@ -337,7 +415,7 @@ const manuscript = (() => {
     }
     open(s, root, pos, pos, y);
   }
-  return { begin, sourceIndex };
+  return { begin, sourceIndex, quoteSource };
 })();
 
 function closeMarkdown(s) {

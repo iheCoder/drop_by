@@ -170,12 +170,22 @@ type Artifact struct {
 // 用于区分同一版本里重复出现的原句；只引用整篇作品时 Text 为空。
 type ArtifactQuote struct {
 	// 带编号的画面走同一条消息的图片附件，引用里只放可随正文回读的定位线索。
-	Annotation *ArtifactAnnotation `json:"annotation,omitempty"`
-	ArtifactID string              `json:"artifact_id"`
-	Version    int                 `json:"version"`
-	Title      string              `json:"title"`
-	Text       string              `json:"text,omitempty"`
-	Start      int                 `json:"start,omitempty"`
+	Annotation *ArtifactAnnotation  `json:"annotation,omitempty"`
+	ArtifactID string               `json:"artifact_id"`
+	Version    int                  `json:"version"`
+	Title      string               `json:"title"`
+	Text       string               `json:"text,omitempty"`
+	Start      int                  `json:"start,omitempty"`
+	Source     *ArtifactQuoteSource `json:"source,omitempty"`
+}
+
+// Source 固定在引用的 Markdown 版本。offset 和 length 与 recall 一样按 Unicode 码点计数，
+// old_text 和 occurrence 则可直接交给 save_artifact，避免把渲染文字当作原稿。
+type ArtifactQuoteSource struct {
+	Offset     int    `json:"offset"`
+	Length     int    `json:"length"`
+	OldText    string `json:"old_text"`
+	Occurrence int    `json:"occurrence,omitempty"`
 }
 
 type ArtifactAnnotation struct {

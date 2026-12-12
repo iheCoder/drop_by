@@ -674,7 +674,9 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	// 人在阅读器里选定具体版本才会带上引用。标题以该版原件为准，
 	// 摘录是人实际选择的文字，与评论、图片和消息回复一起进入同一事务。
 	if q := in.ArtifactQuote; q != nil {
-		err := a.engine.Store.db.QueryRow(`SELECT title FROM artifacts WHERE id=? AND version=?`, q.ArtifactID, q.Version).Scan(&q.Title)
+		var source string
+		err := a.engine.Store.db.QueryRow(`SELECT title, CASE WHEN ? AND format='markdown' THEN content ELSE '' END
+			FROM artifacts WHERE id=? AND version=?`, q.Source != nil, q.ArtifactID, q.Version).Scan(&q.Title, &source)
 		if err == sql.ErrNoRows {
 			respond(w, 400, map[string]string{"error": "引用的成果版本不存在"})
 			return
@@ -683,6 +685,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, err)
 			return
 		}
+		q.bindSource(source)
 	}
 	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, Media: in.Media, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
 	m.setAttachmentURLs()
