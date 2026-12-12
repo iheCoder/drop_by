@@ -18,7 +18,7 @@ import (
 
 // 原始浏览器由独立进程持有，和用户运行 Chrome 时一样，关闭服务不会销毁 Profile。
 // 测试不继承日常配对值，两个成员只能连接这份临时 Chrome。
-func browserHost(t *testing.T) (browserConfig, string) {
+func browserHost(t *testing.T) (browserConfig, browserFixture) {
 	t.Helper()
 	if os.Getenv("DROPBY_BROWSER_ACTIVITY_TEST") == "" {
 		t.Skip("需要 Chrome for Testing 和扩展")
@@ -45,20 +45,20 @@ func browserHost(t *testing.T) (browserConfig, string) {
 			t.Error(err)
 		}
 	})
-	var host struct{ Endpoint, Home string }
+	var host struct{ Endpoint, Home, Answer string }
 	if err = json.NewDecoder(out).Decode(&host); err != nil {
 		t.Fatal(err)
 	}
-	return browserConfig{Worker: "../../browser/main.mjs", TokenFile: path, Endpoint: host.Endpoint, ShutdownGrace: 3 * time.Second}, host.Home
+	return browserConfig{Enabled: true, Worker: "../../browser/main.mjs", TokenFile: path, Endpoint: host.Endpoint, ShutdownGrace: 3 * time.Second}, browserFixture{URL: host.Home, Answer: host.Answer}
 }
 
 // 两位成员参与同一个群工作。只有两台浏览器连接同时抵达才放行，验证真实并发，
 // 随后从每个成员的实际模型输入中读取页面引用，填写不同的草稿。
 func TestBrowserMembersConcurrent(t *testing.T) {
-	cfg, site := browserHost(t)
+	cfg, fixtureSite := browserHost(t)
+	site := fixtureSite.URL
 	s, _, a := fixture(t)
 	a.ID, a.Name = "member_alpha", "甲"
-	a.Tools = append(a.Tools, "browser")
 	b := a
 	b.ID, b.Name = "member_bravo", "乙"
 	for _, member := range []Member{a, b} {
@@ -110,8 +110,9 @@ func TestBrowserMembersConcurrent(t *testing.T) {
 		}
 		return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("browser", args)}}, nil
 	})
-	e := NewEngine(s, model, testConfig())
-	e.connectBrowser(cfg)
+	config := testConfig()
+	config.Browser = cfg
+	e := NewEngine(s, model, config)
 	defer e.browsers.close()
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -153,8 +154,7 @@ func TestBrowserMembersConcurrent(t *testing.T) {
 	check(a, "tabs")
 	// 服务关闭时收回全部管道，另一个 Engine 在原数据目录下恢复同一组。
 	e.browsers.close()
-	e = NewEngine(s, model, testConfig())
-	e.connectBrowser(cfg)
+	e = NewEngine(s, model, config)
 	defer e.browsers.close()
 	check(a, "tabs")
 	check(b, "tabs")

@@ -6,11 +6,12 @@ import { isolatedProfile } from './profile.mjs';
 import { startFixture } from './fixture.mjs';
 
 const profile = await isolatedProfile();
-const site = await startFixture({ reply: '回信编号 ' + crypto.randomUUID() });
+const answer = '回信编号 ' + crypto.randomUUID();
+const site = await startFixture({ reply: answer });
 try {
   await profile.control.goto(site.login);
   await writeFile(process.argv[2], profile.token, { mode: 0o600 });
-  console.log(JSON.stringify({ endpoint: profile.endpoint, home: site.home }));
+  console.log(JSON.stringify({ endpoint: profile.endpoint, home: site.home, answer }));
   process.stdin.resume();
   await once(process.stdin, 'end');
 } finally {

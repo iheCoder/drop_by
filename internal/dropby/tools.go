@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -46,6 +47,27 @@ type Toolbox struct {
 	Config   Config
 	Hub      *Hub
 	Activity func(Activity) func()
+}
+
+func defaultMemberTools() []string {
+	return []string{"search", "read_page", "save_artifact"}
+}
+
+// 新老成员共用同一个默认工具集合。在运行时展开以保留本地配置的可逆性，
+// 不改写任何已保存的人物或工具清单。自定义清单仍按显式的 browser 决定。
+// 向成员介绍自己、描述协作者和实际声明工具时都使用同一份结果。
+func (t *Toolbox) memberTools(m Member, c Conversation) []string {
+	enabled := t.browser != nil && !c.ResearchPaused
+	if slices.Contains(m.Tools, "browser") {
+		if !enabled {
+			return slices.DeleteFunc(slices.Clone(m.Tools), func(name string) bool { return name == "browser" })
+		}
+		return m.Tools
+	}
+	if enabled && t.Config.Browser.Enabled && slices.Equal(m.Tools, defaultMemberTools()) {
+		return append(slices.Clone(m.Tools), "browser")
+	}
+	return m.Tools
 }
 
 const groupChatGuidance = "从你的人格、相关领域画像和当前状态出发，默认带点群里还没说过的东西。结论一样，也可以换个角度，用自己的理由、观察、经历或联想来接；别人说得绕，你也可以把关键说透。只是认同，就简短接一句、用表情，或不接，不用再讲一遍。用你平时在群里聊天的口气，前情能省就省，说到点上就停，不用拿问题收尾。"
@@ -143,12 +165,10 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		defs = append(defs, definition("ask_question", "在聊天里发布一个可自由回答的选择题。用户也可以直接聊别的；调用成功即已发布。", map[string]any{"text": textField("一个简短自然的问题"), "options": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "minItems": 2, "description": "可选答案"}}, "text", "options"))
 		defs = append(defs, definition("send_private", "向真人发送私聊消息。", map[string]any{"message": textField("自然的私聊内容"), "notify": map[string]string{"type": "boolean"}}, "message", "notify"))
 	}
-	for _, name := range m.Tools {
+	for _, name := range t.memberTools(m, c) {
 		switch name {
 		case "browser":
-			if !c.ResearchPaused && t.browser != nil {
-				defs = append(defs, browserDefinition())
-			}
+			defs = append(defs, browserDefinition())
 		case "search":
 			if !c.ResearchPaused && t.Config.SearchKey != "" {
 				defs = append(defs, definition("search", "搜索公开网页，返回标题、链接和摘要。", map[string]any{"query": textField("1 到 128 个 Unicode 字符；支持 site:、-site:、lang:、after:、before: 等搜索语法"), "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "结果数量，省略默认 8"}, "need_content": map[string]any{"type": "boolean", "description": "是否获取正文，默认 false"}, "ori_question": map[string]any{"type": []string{"string", "null"}, "description": "原始问题，最多 128 字符"}, "localization": textField("本地化搜索使用的 IP 地址")}, "query"))

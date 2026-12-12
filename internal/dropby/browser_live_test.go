@@ -86,6 +86,14 @@ func TestLiveBrowserMember(t *testing.T) {
 		}
 	}
 	m.ID, m.CreatedAt, m.Tools = "trial", now(), []string{"browser"}
+	// 正式路径只换成独立配置的 Chrome 和临时库，不注入测试执行器。
+	var fixture browserFixture
+	if mode == "engine" {
+		m.Tools = defaultMemberTools()
+		cfg.Browser, fixture = browserHost(t)
+	} else {
+		cfg.Browser = browserConfig{}
+	}
 	if mode == "choice" || mode == "daily" {
 		if cfg.SearchKey == "" {
 			t.Fatal("三工具实验缺少搜索配置")
@@ -100,11 +108,17 @@ func TestLiveBrowserMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: &http.Client{Timeout: cfg.ModelRequestTimeout}}, cfg)
-	fixture := experimentalBrowser(t, mode, e.Tools)
+	if mode == "engine" {
+		defer e.browsers.close()
+	} else {
+		fixture = experimentalBrowser(t, mode, e.Tools)
+	}
 	url, answer := fixture.URL, fixture.Answer
 	if mode == "visual" {
 		task = "请去 " + url + " 看一下画廊。把甲乙两张卡分别在独立标签页里打开，保留两页，对照看看各是什么颜色、什么形状、画的编号是什么？告诉我两张卡的区别。"
-	} else if mode == "local" {
+	} else if mode == "engine" && task != "" {
+		answer = ""
+	} else if mode == "local" || mode == "engine" {
 		task = "用浏览器去 " + url + " 查一下「海风」的讨论。有人在评论的回复里留了一个回信编号，帮我把完整编号找回来。"
 	}
 	if task == "" {
@@ -120,7 +134,12 @@ func TestLiveBrowserMember(t *testing.T) {
 	}
 
 	// 直接进入真实成员行动循环，工具调用和发送均由模型决定。报告从数据库取全部调用，不使用 UI 的最近记录页。
-	_, actionErr := e.memberAction(t.Context(), c, m, w)
+	var actionErr error
+	if mode == "engine" {
+		actionErr = e.process(t.Context(), w)
+	} else {
+		_, actionErr = e.memberAction(t.Context(), c, m, w)
+	}
 	var report struct {
 		Member, Task, Expected, Failure string
 		Fixture                         browserFixture

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,7 @@ func (cfg Config) windowPolicy() windowPolicy {
 }
 
 type Config struct {
+	Browser                browserConfig
 	Window                 windowPolicy
 	Models                 modelConfig
 	Address, DataDir       string
@@ -55,6 +57,13 @@ type Config struct {
 }
 
 type configFile struct {
+	Browser struct {
+		Enabled       bool    `yaml:"enabled"`
+		Profile       *string `yaml:"profile"`
+		TokenFile     *string `yaml:"token_file"`
+		Worker        *string `yaml:"worker"`
+		ShutdownGrace *string `yaml:"shutdown_grace"`
+	} `yaml:"browser"`
 	UserMemory struct {
 		ReviewInterval *string `yaml:"review_interval"`
 		BatchSize      *int    `yaml:"batch_size"`
@@ -134,6 +143,20 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
+	}
+	// 服务启用与实际连接是两件事。未启用时不需要 Node、浏览器、扩展或配对值。
+	if raw.Browser.Enabled {
+		grace, err := time.ParseDuration(fileValue(raw.Browser.ShutdownGrace, "3s"))
+		if err != nil || grace <= 0 {
+			return c, fmt.Errorf("browser.shutdown_grace 须为正时长")
+		}
+		c.Browser = browserConfig{
+			Enabled:       true,
+			Endpoint:      "extension://chrome/" + fileValue(raw.Browser.Profile, "Default"),
+			Worker:        fileValue(raw.Browser.Worker, "browser/main.mjs"),
+			TokenFile:     fileValue(raw.Browser.TokenFile, getenv("DROPBY_BROWSER_TOKEN_FILE"), filepath.Join(c.DataDir, "browser-experiment.token")),
+			ShutdownGrace: grace,
+		}
 	}
 	p := c.Window
 	if !(0 <= p.ReminderPercent && p.ReminderPercent < p.CompactPercent && p.CompactPercent <= 100 && p.ReminderGrowth > 0 && !math.IsInf(p.ReminderGrowth, 0) && p.ConsecutiveLimit > 0) {

@@ -41,9 +41,9 @@ func TestBrowserStopPendingClick(t *testing.T) {
 	defer site.Close()
 	defer enable()
 	s, c, m := fixture(t)
-	m.Tools = append(m.Tools, "browser")
-	e := NewEngine(s, nil, testConfig())
-	e.connectBrowser(cfg)
+	config := testConfig()
+	config.Browser = cfg
+	e := NewEngine(s, nil, config)
 	defer e.browsers.close()
 	w := addWork(t, s, c, m, "chat")
 	if ok, err := s.Claim(w.ID); !ok || err != nil {

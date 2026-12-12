@@ -44,6 +44,9 @@ func NewEngine(s *Store, m Model, c Config) *Engine {
 		shuffleGroup: rand.Shuffle, drawGroupWait: rand.IntN, drawGroupModel: rand.Float64,
 	}
 	e.Tools = &Toolbox{Store: s, Model: m, Config: c, Hub: e.Hub, Activity: e.beginActivity}
+	if c.Browser.Enabled {
+		e.connectBrowser(c.Browser)
+	}
 	return e
 }
 
@@ -504,12 +507,12 @@ conversation.responsibilities 是当前组织职责，按真人约定用 apply_i
 }
 
 // 私聊、群聊和个人活动都能发现同一份领域名称索引，正文由成员选择读取。
-func memberIdentity(m Member) map[string]any {
+func (e *Engine) memberIdentity(m Member, c Conversation) map[string]any {
 	domains := make([]string, 0, len(m.DomainProfiles))
 	for _, profile := range m.DomainProfiles {
 		domains = append(domains, profile.Domain)
 	}
-	return map[string]any{"id": m.ID, "name": m.Name, "profile_revision": m.ProfileRevision, "tools": m.Tools, "domain_names": domains}
+	return map[string]any{"id": m.ID, "name": m.Name, "profile_revision": m.ProfileRevision, "tools": e.Tools.memberTools(m, c), "domain_names": domains}
 }
 
 func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64) (map[string]any, error) {
@@ -551,7 +554,7 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 		if canCoordinate && id != m.ID {
 			// 协调依据是公开人物设定和当前群的工作；不读取同伴其他会话的私有状态。
 			person["profile"] = member.Profile
-			person["tools"] = strings.Join(member.Tools, ", ")
+			person["tools"] = strings.Join(e.Tools.memberTools(member, c), ", ")
 		}
 		people = append(people, person)
 	}
@@ -570,7 +573,7 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 		return nil, err
 	}
 	// 现场只更新身份、用户控制与本次交付。经历、资料和工作详情由成员主动查找。
-	return map[string]any{"time": now(), "local_time": time.Now().Format(time.RFC3339), "self": memberIdentity(m), "wakeup": rhythm.contextValue(time.Now()), "people": people, "conversation": c, "latest_messages": messages, "context_start_seq": start, "trigger": map[string]string{"id": w.ID, "kind": w.Kind}, "seen_through_seq": seen, "new_message_ids": unread, "personal_focus": PersonalActivity{Body: focus.Body, UpdatedAt: focus.UpdatedAt}}, nil
+	return map[string]any{"time": now(), "local_time": time.Now().Format(time.RFC3339), "self": e.memberIdentity(m, c), "wakeup": rhythm.contextValue(time.Now()), "people": people, "conversation": c, "latest_messages": messages, "context_start_seq": start, "trigger": map[string]string{"id": w.ID, "kind": w.Kind}, "seen_through_seq": seen, "new_message_ids": unread, "personal_focus": PersonalActivity{Body: focus.Body, UpdatedAt: focus.UpdatedAt}}, nil
 }
 
 func explicitStop(m Message) (discussion, research bool) {

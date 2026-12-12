@@ -22,6 +22,7 @@ type browserManager struct {
 }
 
 type browserConfig struct {
+	Enabled       bool
 	Worker        string
 	Endpoint      string
 	TokenFile     string
