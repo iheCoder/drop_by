@@ -254,10 +254,11 @@ function rememberDraft() {
 function sizeComposer() {
   const input = $('message-input'); input.style.height = 'auto';
   input.style.height = `${Math.min(160, input.scrollHeight)}px`;
-  // 群里人多时把提及名单留在输入区上方，名单自身滚动。
-  if (!$('mention-options').hidden) {
+  // 成员与技能候选共用输入框上方的空间，长名单自身滚动。
+  for (const list of document.querySelectorAll('.mention-options:not([hidden])')) {
     const room = $('composer').getBoundingClientRect().top - $('chat-header').getBoundingClientRect().bottom - 10;
-    $('mention-options').style.maxHeight = Math.max(40, room) + 'px';
+    const height = Math.max(40, room) + 'px';
+    list.style.maxHeight = list.id === 'skill-options' ? `min(45dvh, ${height})` : height;
   }
   $('send').disabled = sending || (!input.value.trim() && !imageDraft.length && !artifactQuoteDraft);
 }
@@ -266,6 +267,7 @@ async function openRoom(id) {
   closeTransient();
   closeWorkspace(false);
   if (id !== selected) {
+    skillPicker.close();
     rememberDraft(); closePanel(); selected = id; messages = []; renderedMessages = '';
     const draft = drafts.get(id); replyTo = draft?.reply || null; artifactQuoteDraft = draft?.artifact || null;
     $('message-input').value = draft?.body || ''; setImageDraft(draft?.images || []); renderReply(); sizeComposer();
@@ -801,6 +803,7 @@ document.addEventListener('keydown', event => {
 async function sendMessage(body, quotedID = '', clearDraft = true) {
   const files = clearDraft ? imageDraft : [], quote = clearDraft ? artifactQuoteDraft : null, reply = replyTo;
   if (!selected || (!body.trim() && !files.length && !quote) || sending) return;
+  if (clearDraft) skillPicker.close();
   const id = selected, original = $('message-input').value;
   const mentions = roomData.conversation.member_ids.filter(memberID => {
     const name = authorName(memberID).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -833,6 +836,7 @@ $('composer').addEventListener('submit', async event => {
   try { await sendMessage($('message-input').value,replyTo?.id || ''); } catch (error) { toast(error.message); }
 });
 $('message-input').addEventListener('keydown', event => {
+  if (skillPicker.keydown(event)) return;
   // 输入法选词用的回车不发送消息；确认组词后再按回车才发送。
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault(); if (!$('send').disabled) $('composer').requestSubmit();

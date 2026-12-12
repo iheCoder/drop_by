@@ -30,3 +30,17 @@
 .capability-row dt { color:var(--muted); }
 .capability-row dd { margin:0; }
 .capability-row .secondary { margin-left:auto; }
+
+/* 与 @ 候选沿用相同浮层，长说明可在个人中心完整查看。 */
+#skill-options { width:min(100%,460px); min-width:0; z-index:2; }
+#skill-options button {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:3px;
+  padding:10px 12px; min-height:44px; overflow-wrap:anywhere;
+}
+#skill-options button[aria-selected="true"] { background:var(--blue-soft); color:var(--blue-hover); }
+#skill-options button:hover { background:#e4edf1; }
+#skill-options button span {
+  color:var(--muted); font-size:12px; line-height:1.5;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+}
+#skill-options p { margin:4px 8px; }

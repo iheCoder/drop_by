@@ -96,7 +96,7 @@ func TestMessageDedupKeepsProtocolAndDistinctSpeakers(t *testing.T) {
 		{Role: "tool", ToolCallID: call.ID, Content: `{"status":"succeeded","tool_run_id":"run","result":{"message_id":"own","message":"我喜欢这个结尾","conversation_id":"room","extra":"保留扩展"}}`},
 		{Role: "user", Content: "接续收到的聊天原文（author_id 标明说话者）：" + asJSON([]Message{{ID: "own", AuthorID: "self", Body: "我喜欢这个结尾"}, {ID: "peer", AuthorID: "other", Body: "我喜欢这个结尾"}})},
 	}
-	got := distinctMessageSources(history)
+	got := distinctMessageSources(history, false)
 	if asJSON(got[0].ResponseItems) != asJSON(history[0].ResponseItems) || asJSON(got[0].ToolCalls) != asJSON(history[0].ToolCalls) || got[1].ToolCallID != call.ID {
 		t.Fatal("去重改写了原生协议或调用参数")
 	}
@@ -106,7 +106,7 @@ func TestMessageDedupKeepsProtocolAndDistinctSpeakers(t *testing.T) {
 	if err != nil || strings.Count(string(request), "我喜欢这个结尾") != 2 || !strings.Contains(got[1].Content, "保留扩展") || !strings.Contains(got[2].Content, "peer") {
 		t.Fatal("不同来源被合并，或回执字段丢失", got)
 	}
-	if asJSON(distinctMessageSources(got)) != asJSON(got) {
+	if asJSON(distinctMessageSources(got, false)) != asJSON(got) {
 		t.Fatal("重复恢复继续改变已去重窗口")
 	}
 	history[1].Content = strings.Replace(history[1].Content, "succeeded", "failed", 1)

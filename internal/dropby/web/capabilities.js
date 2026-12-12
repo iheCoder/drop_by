@@ -79,6 +79,7 @@ function openCapabilities() {
       const section = (kind, title, empty) => {
         const rows = (items || []).filter(item => item.kind === kind);
         return `<section><h2>${title}<small></small></h2>
+          ${kind === 'skill' && rows.length ? '<p class="empty-note">聊天时输入 / 选择技能，可在一条消息里指定多个。</p>' : ''}
           ${rows.map(item => capabilityRow(item, expanded.has(item.id))).join('') || `<p class="empty-note">${empty}</p>`}</section>`;
       };
       list.innerHTML = (issues || []).map(text => `<p class="form-error">${escapeHTML(text)}</p>`).join('') +

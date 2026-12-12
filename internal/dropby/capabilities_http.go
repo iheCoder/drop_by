@@ -11,6 +11,7 @@ type capability struct {
 	Enabled      bool     `json:"enabled"`
 	Managed      bool     `json:"managed"`
 	Issue        string   `json:"issue,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
 	Dependencies []string `json:"dependencies,omitempty"`
 	Members      []string `json:"members"`
 }
@@ -26,9 +27,14 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 	for _, name := range idx.names() {
 		e := idx.entries[name]
 		items = append(items, capability{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Source: e.Root,
-			Enabled: e.enabled, Managed: e.managed, Issue: e.issue, Dependencies: e.Dependencies})
+			Enabled: e.enabled, Managed: e.managed, Issue: e.issue, Aliases: e.Aliases, Dependencies: e.Dependencies})
 	}
 
+	// 斜杠选择器只要技能名称、别名和说明，不必展开成员工具。
+	if r.URL.Query().Get("kind") == "skill" {
+		respond(w, 200, map[string]any{"items": items, "issues": idx.issues})
+		return
+	}
 	// 全局目录包含尚未配置的内置能力。限定到聊天时，再按真实成员重新取声明，
 	// 因而暂停研究、临时分工等变化也会在下一次打开时生效。
 	room := r.URL.Query().Get("conversation_id")

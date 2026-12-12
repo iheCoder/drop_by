@@ -168,6 +168,14 @@ func appendDeliveredMessages(history []ChatMessage, delivered []Message) []ChatM
 	return append(history, ChatMessage{Role: "user", Content: "已交付的聊天原文：" + asJSON(delivered)})
 }
 
+// 只在首次交付真人新消息时解析。点名正文与原话一起进入行动断点，
+// 工具续接和故障恢复都沿用这次读到的内容，不重新从文件拼装。
+func (s *Store) attachRequestedSkills(msg *Message) {
+	if msg.AuthorID == "user" {
+		msg.RequestedSkills = s.requestedSkills(msg.Body)
+	}
+}
+
 // 按消息身份核对已交付内容，既包括 steering，也包括已确认的本人发送。
 // 相似文字、不同成员的相同意见仍是不同消息，不做语义去重。
 func withoutDelivered(messages []Message, history []ChatMessage) []Message {
@@ -375,7 +383,7 @@ func completedHistory(history []ChatMessage) []ChatMessage {
 		}
 		result = append(result, item)
 	}
-	return distinctMessageSources(result)
+	return distinctMessageSources(result, true)
 }
 
 // 新窗口没有供应商的搜索记录。按原接入点归集实际发现，跳过现有窗口仍携带
@@ -561,7 +569,7 @@ func contextMessages(history []ChatMessage) map[string]string {
 
 // 只减少相同正文的载体：调用参数保留原文，成功回执保留消息 ID、目的地和
 // 状态。工具原始结果仍完整存于 tool_runs；原生调用项目及其配对保持原样。
-func distinctMessageSources(history []ChatMessage) []ChatMessage {
+func distinctMessageSources(history []ChatMessage, completed bool) []ChatMessage {
 	sent := sentContextMessages(history)
 	known := make(map[string]string, len(sent))
 	for id, body := range sent {
@@ -586,6 +594,10 @@ func distinctMessageSources(history []ChatMessage) []ChatMessage {
 			ids := []string{}
 			for _, message := range batch {
 				if body, exists := known[message.ID]; !exists || body != message.Body {
+					// 行动结束只续接原话。技能正文不进入下一次行动的常驻历史。
+					if completed {
+						message.RequestedSkills = nil
+					}
 					kept = append(kept, message)
 					ids = append(ids, message.ID)
 					known[message.ID] = message.Body

@@ -31,6 +31,7 @@
   <script src="/usage.js" defer></script>
   <script src="/user-memory.js" defer></script>
   <script src="/capabilities.js" defer></script>
+  <script src="/skill-picker.js" defer></script>
   <script src="/reactions.js" defer></script>
   <script src="/message-menu.js" defer></script>
   <script src="/relay.js" defer></script>
@@ -95,6 +96,7 @@
             <div id="image-draft" class="image-draft" aria-label="待发送的附件" hidden></div>
           </div>
           <div id="mention-options" class="mention-options" hidden></div>
+          <div id="skill-options" class="mention-options" role="listbox" aria-label="选择技能" hidden></div>
           <input type="file" id="image-file" accept="image/png,image/jpeg,audio/*,video/*" multiple hidden>
           <label class="sr-only" for="message-input">写消息</label>
           <textarea id="message-input" rows="1" maxlength="8000" placeholder="说点什么…" spellcheck="false"></textarea>

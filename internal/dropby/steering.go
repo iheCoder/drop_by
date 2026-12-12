@@ -43,6 +43,7 @@ func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *
 				if msg.ReplyTo != "" && e.Store.messageHasImages(msg.ConversationID, msg.ReplyTo) {
 					break
 				}
+				e.Store.attachRequestedSkills(&msg)
 				human = append(human, model.Update{ID: msg.ID, Data: json.RawMessage(asJSON(msg))})
 			}
 		}

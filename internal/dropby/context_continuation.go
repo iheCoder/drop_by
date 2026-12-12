@@ -88,10 +88,11 @@ func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, d
 		}
 		return full, nil
 	}
-	canReadResults, canReadHistory := false, false
+	var canReadResults, canReadHistory, canReadSkills bool
 	for _, def := range defs {
 		canReadResults = canReadResults || def.Function.Name == "read_tool_result"
 		canReadHistory = canReadHistory || def.Function.Name == "recall"
+		canReadSkills = canReadSkills || def.Function.Name == "load_skill"
 	}
 	tooLarge := func(req windowRequest) error {
 		if m.TokenCounting == "local" {
@@ -114,7 +115,7 @@ func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, d
 		}
 		deferred := false
 		for current.tokens > limit || (m.rejectedInput > 0 && !deferred && canReadResults) {
-			if !deferLargestSource(required, canReadHistory, canReadResults) {
+			if !deferLargestSource(required, canReadHistory, canReadResults, canReadSkills) {
 				if current.tokens > limit {
 					if pending {
 						if err = m.observeWindow(ctx, full, true); err != nil {
@@ -230,9 +231,9 @@ func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, d
 			}
 		}
 	}
-	if canReadResults || canReadHistory {
+	if canReadResults || canReadHistory || canReadSkills {
 		window := slices.Clone(best.messages)
-		for deferLargestSource(window, canReadHistory, canReadResults) {
+		for deferLargestSource(window, canReadHistory, canReadResults, canReadSkills) {
 			candidate, err := measure(window, true)
 			if err != nil {
 				return candidate, err
