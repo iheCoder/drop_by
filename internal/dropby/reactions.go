@@ -9,18 +9,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"drop_by/internal/dropby/tools/chat"
 )
 
-const reactionTool = "react_to_message"
+const reactionTool = chat.ReactionName
 
-// 浏览器和成员工具使用同一套表情，避免同一个字形的不同编码被计为两种回应。
-var reactionPalette = []struct {
-	Emoji string `json:"emoji"`
-	Label string `json:"label"`
-}{
-	{"👍", "赞"}, {"❤️", "喜欢"}, {"😂", "大笑"}, {"🙌", "击掌"},
-	{"🤔", "思考"}, {"🎉", "庆祝"}, {"😊", "微笑"}, {"👀", "关注"},
-}
+var reactionPalette = chat.ReactionPalette
 
 type MessageReaction struct {
 	Emoji    string   `json:"emoji"`

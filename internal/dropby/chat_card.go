@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"drop_by/internal/dropby/tools"
+	"drop_by/internal/dropby/tools/chat"
 )
 
 type ChatCard struct {
@@ -26,32 +26,7 @@ type CardEntry struct {
 
 var errVoteLocked = errors.New("这张卡已经投过票，提交后不能改选")
 
-// chat_card 也能只查看旧卡；恢复这种读取时，结果反映此刻的投票或接龙。
-func viewingCard(name, raw string) bool {
-	var args cardArgs
-	return name == "chat_card" && json.Unmarshal([]byte(raw), &args) == nil && args.MessageID != "" && args.Option == nil && args.Entry == ""
-}
-
-type cardArgs struct {
-	Kind      string   `json:"kind"`
-	Text      string   `json:"text"`
-	Options   []string `json:"options"`
-	Reveal    string   `json:"reveal"`
-	MessageID string   `json:"message_id"`
-	Option    *int     `json:"option"`
-	Entry     string   `json:"entry"`
-}
-
-func chatCardDefinition() ToolDefinition {
-	return tools.Define("chat_card", "在聊天中发起投票、接龙，或发布点击后揭晓的内容。普通闲聊不用发卡。要参与已有卡，填写 message_id 和自己的 option（从 0 开始）或 entry。要了解当前接龙或自己投票后的结果，可只填 message_id。", map[string]any{
-		"kind": map[string]any{"type": "string", "enum": []string{"poll", "chain", "reveal"}},
-		"text": tools.Text("新卡片的简短问题、邀请或描述"), "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"reveal":     tools.Text("揭晓卡点开后显示的内容；投票可选填，投完才显示。支持 Markdown"),
-		"message_id": tools.Text("已发布卡片的消息 ID；新建时省略"),
-		"option":     map[string]any{"type": "integer", "minimum": 0, "description": "提交自己的最终选项，每人一票"},
-		"entry":      tools.Text("自己想补充的一项接龙内容"),
-	})
-}
+type cardArgs = chat.CardArgs
 
 func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work, id string, args cardArgs) (any, error) {
 	sourceRoom := c.ID

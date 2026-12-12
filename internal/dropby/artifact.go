@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"drop_by/internal/dropby/tools/artifact"
 )
 
 // 旧成果全部是 Markdown；增加一列即可保留旧版本、来源和原始正文。
@@ -59,6 +61,10 @@ func (s *Store) attachMessageArtifacts(messages []Message) error {
 		messages[positions[messageID]].Artifacts = append(messages[positions[messageID]].Artifacts, artifact)
 	}
 	return rows.Err()
+}
+
+func (u *toolUse) save(a artifact.SaveArgs) (any, error) {
+	return u.box.saveArtifact(u.ctx, u.room, u.member, u.work, Artifact{ID: a.ID, Title: a.Title, Content: a.Content, Format: a.Format})
 }
 
 func (t *Toolbox) saveArtifact(ctx context.Context, c Conversation, m Member, w Work, a Artifact) (any, error) {

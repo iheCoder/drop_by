@@ -11,9 +11,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"drop_by/internal/dropby/tools/memory"
 )
 
-const recallContextKind = "user_context"
+const recallContextKind = memory.UserContext
 
 // 用户档案有独立的所有者，也可能综合多个房间。先投影为该成员可见的版本，
 // 再和聊天原文一起排序。嵌套信息保留判断的性质、时态与出处，正文只展示一次。

@@ -859,5 +859,16 @@ func sentMessageID(w Work, m Member, call ToolCall) string {
 	return "msg_" + callDigest(w.ID, m.ID, call.ID)[:16]
 }
 func (t *Toolbox) perform(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (any, error) {
-	return t.performRun(ctx, c, m, w, call, ToolRun{ID: "tool_" + callDigest(w.ID, m.ID, call.ID)[:16]})
+	tool, ok := t.lookup(m, c, w, call.Function.Name)
+	if !ok {
+		return nil, fmt.Errorf("测试场景未提供工具 %s", call.Function.Name)
+	}
+	run := ToolRun{ID: "tool_" + callDigest(w.ID, m.ID, call.ID)[:16], Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments)}
+	value, err := decodeToolArguments(run.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	params, _ := value.(map[string]any)
+	tool.prepare(&run, params)
+	return tool.run(&toolUse{ctx: ctx, box: t, room: c, member: m, work: w, call: call, run: run, params: params})
 }

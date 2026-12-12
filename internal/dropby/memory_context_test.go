@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"drop_by/internal/dropby/tools/work"
 )
 
 func TestTopicWindowRetainsIdentityGoalsAndRetrievableHistory(t *testing.T) {
@@ -212,16 +214,16 @@ func TestMemberCanRecallBeforeChoosingSilence(t *testing.T) {
 
 func TestTimedFollowupAndPrivateActivityWording(t *testing.T) {
 	at := time.Date(2026, 11, 7, 23, 0, 0, 0, time.FixedZone("CST", 8*3600))
-	due, err := followupTime(at, 0, "2026-11-08T09:00:00+08:00")
+	due, err := work.FollowupTime(at, 0, "2026-11-08T09:00:00+08:00")
 	if err != nil || due.Sub(at) != 10*time.Hour {
 		t.Fatalf("绝对时区预约错误：%v %v", due, err)
 	}
 	for _, raw := range []string{"明天九点", "2026-11-07T09:00:00+08:00"} {
-		if _, err := followupTime(at, 0, raw); err == nil {
+		if _, err := work.FollowupTime(at, 0, raw); err == nil {
 			t.Fatal("错误/过期时间被接受")
 		}
 	}
-	if _, err := followupTime(at, 60, "2026-11-08T09:00:00+08:00"); err == nil {
+	if _, err := work.FollowupTime(at, 60, "2026-11-08T09:00:00+08:00"); err == nil {
 		t.Fatal("歧义预约被接受")
 	}
 	if strings.Contains(observationLabel(Conversation{Kind: "direct"}, Work{Kind: "chat"}), "群") {

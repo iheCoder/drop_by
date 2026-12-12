@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"drop_by/internal/dropby/tools/memory"
 )
 
 // 每次保存笔记时，正文、本版出处和可回读的修订快照在同一个事务中写入。
@@ -160,15 +162,7 @@ func (s *Store) readMemory(member, id string, revision *int, includeBodies bool)
 		"historical": current != m.Revision}, nil
 }
 
-type memoryWrite struct {
-	ID              string    `json:"id"`
-	Revision        *int      `json:"revision"`
-	Scope           string    `json:"scope"`
-	Body            string    `json:"body"`
-	SubjectIDs      *[]string `json:"subject_ids"`
-	SourceIDs       []string  `json:"source_ids"`
-	NextExploration *bool     `json:"next_exploration"`
-}
+type memoryWrite = memory.Write
 
 func (t *Toolbox) remember(ctx context.Context, c Conversation, m Member, w Work, args memoryWrite) (any, error) {
 	var previous Memory

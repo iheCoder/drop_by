@@ -16,6 +16,7 @@ import (
 
 	"drop_by/internal/dropby/model/gemini"
 	"drop_by/internal/dropby/model/openai"
+	"drop_by/internal/dropby/tools/browser"
 )
 
 func TestBrowserExperimentReceipts(t *testing.T) {
@@ -211,7 +212,7 @@ func TestBrowserHostedDiscovery(t *testing.T) {
 						continue
 					}
 					child := f.Tools[0]
-					deferred = f.Description == deferredMemberTools["browser"].Description && child.Name == "browser" && child.DeferLoading &&
+					deferred = f.Description == browser.Definition().Discovery.Description && child.Name == "browser" && child.DeferLoading &&
 						bytes.Contains(child.Parameters, []byte("snapshot_options"))
 				}
 			}

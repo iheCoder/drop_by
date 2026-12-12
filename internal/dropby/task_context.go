@@ -6,13 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"drop_by/internal/dropby/tools/work"
 )
 
 // 工作只存原件的地址。作品在安排时选定版本，过一天再打开仍是当时那份表。
-type workSourceRef struct {
-	ID      string `json:"id"`
-	Version int    `json:"version,omitempty"`
-}
+type workSourceRef = work.Source
 
 type workMaterial struct {
 	workSourceRef
