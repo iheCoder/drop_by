@@ -26,6 +26,7 @@ export function trackTabs(context) {
   const key = () => randomUUID().slice(0, 12).replace('-', '');
   const prefix = key();
   const scopes = new WeakMap();
+  const partial = new WeakSet();
 
   // 在新子框架首次产生引用时，用一条真实元素引用把 fN 与 Frame 关联。
   // 页面可能在观察中变化。已消失的节点不等待、不登记，旧编号也就无法再次定位。
@@ -88,8 +89,12 @@ export function trackTabs(context) {
     // 同一页多次 observe 仍可使用先前的引用。截图遮罩和局部查找走同一套转换。
     async snapshot(page, target, options) {
       const seen = new Map(scopes.get(page));
+      // Playwright 的 getByRef 只查该帧最近一次快照。局部快照会覆盖其他
+      // 区域的引用，普通文本快照也会清空编号。失败时不能假定旧表仍完整。
+      partial.add(page);
       const text = await target.ariaSnapshot(options);
       if (options.mode !== 'ai') return text;
+      if (target === page && options.depth === undefined) partial.delete(page);
       const pending = [];
       const result = text.replace(snapshotRef, (_, node, ref, frameID = '') => {
         if (!seen.has(frameID)) {
@@ -102,7 +107,13 @@ export function trackTabs(context) {
       await Promise.all(pending);
       return result;
     },
-    locator(page, ref) {
+    async locator(page, ref) {
+      // 只在接下来确实要按编号操作时重建一次原生定位表。一次 find 即便有
+      // 多个匹配也不用逐个重建，额外的整页内容不进入回执或模型上下文。
+      if (partial.has(page)) {
+        await page.ariaSnapshot({ mode: 'ai' });
+        partial.delete(page);
+      }
       const match = /^(\w+)_((f\d+)?e\d+)$/.exec(ref);
       if (!match || match[1] !== scopes.get(page).get(match[3] ?? '')?.prefix)
         throw new Error('元素编号不属于当前页面，请重新 observe 获取引用');

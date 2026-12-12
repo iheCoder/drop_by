@@ -61,8 +61,12 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       }
       const page = tabs.get(id);
       if (!page) throw new Error('标签页已关闭或未选择，请从 tabs 选择目标或 new 新建页面');
-      const locator = ref ? tabs.locator(page, ref) : undefined;
-      if (action === 'screenshot' && opts.mask) opts.mask = opts.mask.map((id) => tabs.locator(page, id));
+      const locator = ref ? await tabs.locator(page, ref) : undefined;
+      if (action === 'screenshot' && opts.mask) {
+        const masks = [];
+        for (const id of opts.mask) masks.push(await tabs.locator(page, id));
+        opts.mask = masks;
+      }
       if (!locator && ['click', 'hover', 'fill'].includes(action)) throw new Error('此操作需要当前页面的元素 ref');
       // 即使 snapshot=false 或调用失败，仍能把交互归到当时的标签页和页面。
       activity.tab = id;
@@ -115,7 +119,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
           break;
         }
         case 'find': {
-          const matches = page.getByText(text, opts);
+          const matches = (locator ?? page).getByText(text, opts);
           const found = [];
           for (const item of await matches.all()) found.push(await tabs.snapshot(page, item, view));
           return { tab: id, url: page.url(), matches: found };

@@ -19,6 +19,13 @@ export async function startVisualFixture() {
       return;
     }
     res.setHeader('Content-Type', 'text/html;charset=utf-8');
+    if (url.pathname === '/refs') {
+      res.end(`<!doctype html><title>查找</title><section aria-label="甲"><button>确认甲</button></section>
+      <section aria-label="乙"><button>确认乙</button></section>
+      <button>取消</button><output></output>
+      <script>document.onclick=e=>document.querySelector('output').textContent='点击了'+e.target.textContent</script>`);
+      return;
+    }
     if (url.pathname != '/card') {
       res.end(`<!doctype html><title>画廊</title><h1>两张画卡</h1>
       <p>打开画卡，选择显影以查看图案。</p>
