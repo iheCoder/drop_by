@@ -40,7 +40,16 @@ type activityKey struct {
 
 func (k activityKey) cursor() string { return k.At + "|" + k.WorkID + "|" + k.Member }
 
+// 同名作品不能靠标题定位。只把本次成功回执的版本引用随摘要返回，
+// 正文仍在点击时按当前聊天的可见范围读取。
+type activitySave struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Title   string `json:"title"`
+}
+
 type activityFact struct {
+	Count          int    `json:"count,omitempty"`
 	Label          string `json:"label"`
 	Text           string `json:"text"`
 	More           string `json:"more,omitempty"`
@@ -55,6 +64,7 @@ type activityEntry struct {
 	Title    string         `json:"title"`
 	Trigger  string         `json:"trigger,omitempty"`
 	Facts    []activityFact `json:"facts"`
+	Saves    []activitySave `json:"saves,omitempty"`
 	Failed   bool           `json:"failed,omitempty"`
 	Status   string         `json:"status,omitempty"`
 	SourceID string         `json:"source_id,omitempty"`
@@ -198,6 +208,7 @@ type activityReceipt struct {
 	ID         string `json:"id"`
 	MessageID  string `json:"message_id"`
 	ArtifactID string `json:"artifact_id"`
+	Version    int    `json:"version"`
 	Title      string `json:"title"`
 	WorkID     string `json:"work_id"`
 	Work       struct {
@@ -231,7 +242,7 @@ SELECT id,work_id,conversation_id,member_id,name,
   'observation_error',json_extract(result,'$.observation_error'))
  WHEN json_valid(result) THEN json_object(
   'id',json_extract(result,'$.id'),'message_id',json_extract(result,'$.message_id'),
-  'artifact_id',json_extract(result,'$.artifact_id'),'title',json_extract(result,'$.title'),
+  'artifact_id',json_extract(result,'$.artifact_id'),'version',CASE WHEN name='save_artifact' THEN json_extract(result,'$.version') END,'title',json_extract(result,'$.title'),
   'work_id',coalesce(json_extract(result,'$.work_id'),json_extract(result,'$.work.id')),
   'status',json_extract(result,'$.status'),'reused',CASE WHEN json_extract(result,'$.reused') THEN json('true') ELSE json('false') END,
   'memory',CASE WHEN json_extract(result,'$.memory.id') IS NOT NULL THEN json_object('id',json_extract(result,'$.memory.id'),'body',substr(json_extract(result,'$.memory.body'),1,240)) END) ELSE '{}' END,
@@ -479,9 +490,13 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 			if id == "" {
 				id = title
 			}
-			if title != "" && !artifactIDs[id] {
-				saves = append(saves, title)
-				artifactIDs[id] = true
+			// 同次行动可以连续修改一篇作品，保留每个版次的入口。
+			if title != "" {
+				d.Saves = append(d.Saves, activitySave{ID: receipt.ArtifactID, Version: receipt.Version, Title: title})
+				if !artifactIDs[id] {
+					saves = append(saves, title)
+					artifactIDs[id] = true
+				}
 			}
 		case "remember":
 			if receipt.Memory != nil {
@@ -541,12 +556,16 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		}
 		return fmt.Sprintf("共 %d %s", n, unit)
 	}
+	// 保留原来的补充说明，同时让界面直接使用数量，不从中文文案反推数字。
+	addCount := func(label, text string, n int, unit string) {
+		d.Facts = append(d.Facts, activityFact{Label: label, Text: activityExcerptLine(text), Count: n, More: total(n, unit)})
+	}
 	if len(queries) > 0 {
 		label := "搜索"
 		if !freshSearch {
 			label = "复用搜索"
 		}
-		add(label, queries[0], total(len(queries), "组"))
+		addCount(label, queries[0], len(queries), "组")
 	}
 	if len(pages) > 0 {
 		label := "阅读"
@@ -567,13 +586,13 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 			// Keep page identifiers such as ?id=123; drop the scheme for display.
 			location = hosts[0] + first.RequestURI()
 		}
-		add(label, location, total(len(pages), "个网页"))
+		addCount(label, location, len(pages), "个网页")
 	}
 	if len(d.Browser) > 0 {
 		d.Facts = append(d.Facts, browserFacts(d.Browser)...)
 	}
 	if len(saves) > 0 {
-		add("保存", saves[0], total(len(saves), "件"))
+		addCount("保存", saves[0], len(saves), "件")
 	}
 	for _, fact := range operations {
 		// The title already covers this result when it has no further text.

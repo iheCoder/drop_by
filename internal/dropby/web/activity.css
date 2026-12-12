@@ -1,0 +1,211 @@
+/* 动态和成果共用纸色、图标与标题字。面板外沿用聊天的尺寸和交互。 */
+:root {
+  --journal-ink:#132838;
+  --journal-sub:#485e70;
+  --journal-active:#096372;
+  --journal-rule:rgb(89 130 151 / 14%);
+  --journal-face:"Songti SC","STSong","Noto Serif CJK SC",serif;
+}
+:root #chat-header .header-action { width:52px; height:46px; padding:2px; isolation:isolate }
+:root #chat-header #show-activity { width:65px }
+.journal-door,.journal-icon { display:block; object-fit:contain; flex:none; mix-blend-mode:multiply; filter:saturate(1.26) contrast(1.04) }
+.journal-door { width:100%; height:100%; transition:transform .24s var(--curve) }
+.panel-nav .journal-door { width:36px; height:31px }
+#show-activity:hover img { transform:translate(2px,-2px) rotate(-5deg) }
+#show-artifacts:hover img { transform:translateY(-2px) rotate(4deg) }
+:root #chat-header .header-action[aria-expanded=true] { background:rgb(221 236 243 / 60%) }
+:root #chat-header[data-kind=direct] #room-title { font:700 21px/1.25 var(--journal-face); color:var(--journal-ink) }
+:root #chat-header[data-kind=direct] #header-avatar .avatar { width:46px; height:46px; flex-basis:46px }
+:root .app.panel-open #inspector.journal,
+:root .app.panel-open.shelf #inspector {
+  background:rgb(252 254 255 / 92%); color:var(--journal-ink); isolation:isolate;
+  backdrop-filter:blur(25px) saturate(1.15);
+  box-shadow:0 10px 35px -24px #21496638,inset 0 0 0 1px #fff9;
+}
+:root .app.panel-open #inspector.journal .panel-heading,
+:root .app.panel-open.shelf #inspector .panel-heading {
+  min-height:clamp(61px,8.4vh,90px); padding:8px 12px 8px 22px; z-index:3;
+  box-shadow:0 1px 0 var(--journal-rule);
+}
+:root .app.panel-open #inspector.journal #panel-title,
+:root .app.panel-open.shelf #inspector #panel-title {
+  font:700 clamp(24px,2.72vh,29px)/1.3 var(--journal-face); color:var(--journal-ink); letter-spacing:.015em;
+}
+:root .app.panel-open #inspector.journal .panel-content { padding:0; scrollbar-color:#829eb248 transparent; container-type:inline-size }
+:root .app.panel-open #inspector.journal.drill .panel-heading { padding-left:9px }
+#inspector.journal #panel-back .icon { width:22px; height:22px }
+.journal .panel-heading .icon-button { color:var(--journal-sub) }
+@media (min-width:761px) {
+  :root .app.panel-open #inspector.journal { width:clamp(318px,27.8vw,403px); flex-basis:clamp(318px,27.8vw,403px) }
+  :root .app.panel-open #inspector.journal.drill { width:clamp(348px,30vw,440px); flex-basis:clamp(348px,30vw,440px) }
+}
+
+/* 页签在滚动范围外，两页各自保留位置。时间列对齐每一组的第一行。 */
+.activity-view { display:flex; flex-direction:column; height:100%; line-height:1.55 }
+.journal-tabs { display:flex; flex:none; align-items:end; height:clamp(48px,6.35vh,68px); gap:clamp(25px,3vw,46px); padding-inline:22px; box-shadow:0 1px var(--journal-rule) }
+.journal-tabs button { position:relative; min-height:44px; padding:7px 1px 11px; font-weight:500; font-size:clamp(17px,1.43vw,21px); line-height:1.35; color:#637483 }
+.journal-tabs button:is([aria-selected=true],:hover) { color:var(--journal-active) }
+.journal-tabs button[aria-selected=true] { font-weight:650 }
+.journal-tabs button[aria-selected=true]:after { content:""; position:absolute; bottom:2px; left:0; right:0; height:3px; border-radius:4px; background:currentColor }
+.activity-view [role=tabpanel] { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#829eb248 transparent; overflow-anchor:none }
+#activity-recent { padding:1px 10px 36px }
+#activity-page-status { text-align:center }
+#activity-context { padding:0 22px 26px }
+#activity-context .section-label { font:650 19px/1.55 var(--journal-face); color:var(--journal-ink); margin-top:21px }
+#activity-context .activity-person p { font-size:15px; color:#364e5f; line-height:1.85 }
+#activity-context .activity-work { border:0 }
+.journal-date { font-size:clamp(18px,2vh,21px); line-height:26px; margin:clamp(16px,3vh,32px) 12px 11px }
+.activity-entry {
+  --mark:22px; --cover:57px; --time:14px;
+  display:grid; width:100%; grid-template-columns:47px minmax(0,1fr); align-items:start; gap:16px;
+  padding:clamp(9px,1.65vh,18px) 9px; background:transparent; border-radius:15px;
+  text-align:left; font-size:15px; color:var(--journal-ink); transition:background .18s;
+}
+.activity-entry + .activity-entry { margin-top:5px }
+.activity-entry:hover,.activity-entry:focus-visible { background:#eaf3f8aa; box-shadow:0 3px 16px -13px #274d7155 }
+.activity-entry time { color:var(--journal-sub); font-size:var(--time); line-height:1.6; position:relative; font-variant-numeric:tabular-nums }
+.activity-entry time:after { content:""; width:5px; height:5px; background:#8193a0; border-radius:50%; right:-4px; top:.65em; position:absolute }
+.journal-copy { display:flex; flex-direction:column; gap:10px; min-width:0; line-height:1.55; overflow-wrap:anywhere }
+.journal-copy .activity-byline { font-size:15px; color:var(--journal-ink) }
+.journal-copy .activity-byline .avatar.small { width:28px; height:28px; flex-basis:28px }
+.journal-copy strong { font-weight:600 }
+.journal-copy small,.journal-steps small { display:block; font-size:.88em; line-height:1.55; color:var(--journal-sub); font-weight:400 }
+.journal-fact,.journal-quote,.journal-book { display:flex; align-items:flex-start; gap:7px }
+.journal-icon { width:var(--mark,22px); height:var(--mark,22px); border-radius:18% }
+.journal-fact small,.journal-words { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin-top:2px }
+.journal-quote { color:#304456; line-height:1.62; gap:5px }
+.journal-quote .icon-arrow { width:1.1em; height:1.1em; margin-top:5px }
+.journal-book { gap:11px }
+.journal-book .journal-quote { padding-top:10px }
+.journal-book .journal-words { -webkit-line-clamp:3; text-wrap:pretty }
+.journal-book .artifact-cover,.saved-piece .artifact-cover {
+  display:block; width:var(--cover,62px); aspect-ratio:3/4; object-fit:cover; border-radius:4px 6px 6px 4px; flex:none;
+  box-shadow:0 4px 9px -2px #12345432,0 1px 2px #1234541a; transition:transform .28s var(--curve);
+}
+.activity-entry:hover .artifact-cover,.saved-piece:hover .artifact-cover { transform:translateY(-2px) rotate(-2deg) }
+.journal-fact + .journal-note { position:relative; margin-top:6px }
+.journal-fact + .journal-note:before { position:absolute; bottom:100%; left:calc(var(--mark) / 2); height:14px; border-left:1px solid #b0c1cc; content:"" }
+.journal-fault { overflow-wrap:anywhere }
+.journal-fault.after-step { --mark:17px; color:#a54414; font-size:13px }
+.journal-fault.after-step img { margin-top:2px }
+
+/* 详情的连线只连接同次行动中的步骤。局部失败与消息是否送达分别着色。 */
+.journal .activity-detail { --step-size:40px; padding:clamp(15px,2vh,22px) 20px 36px; font-size:15px; line-height:1.6; overflow-wrap:anywhere }
+.journal .activity-owner .avatar.small { width:calc(var(--step-size) + 7px); height:calc(var(--step-size) + 7px); flex-basis:calc(var(--step-size) + 7px) }
+.journal .activity-owner strong { font-size:18px }
+.journal .activity-owner small { font-size:14px; line-height:1.45; color:var(--journal-sub) }
+.journal .activity-detail .detail-title { font:700 22px/1.46 var(--journal-face); margin:15px 0 3px; text-wrap:pretty }
+.journal-source { display:flex; align-items:center; flex-wrap:wrap; gap:5px 12px; color:var(--journal-sub); font-size:12px }
+.journal .activity-source { color:var(--journal-active); padding:3px 0; min-height:27px; font-size:13px }
+.journal .activity-source:hover { text-decoration:underline; text-underline-offset:3px }
+.journal-steps { margin:clamp(14px,2.2vh,24px) 0 }
+.journal-step { --mark:var(--step-size); display:grid; grid-template-columns:var(--mark) minmax(0,1fr); gap:14px; align-items:start; position:relative }
+.journal-step + .journal-step { margin-top:clamp(16px,2.2vh,24px) }
+.journal-step:not(:last-child):before { position:absolute; top:calc(var(--mark) + 5px); bottom:-12px; left:calc(var(--mark) / 2 - 1px); content:""; border-left:2px dotted #bfcedc }
+.journal-step > .journal-icon:is(.icon-link,.icon-search,.icon-reply) { border-radius:50% }
+.journal-step > .journal-icon:not(.icon-link,.icon-search,.icon-reply) { padding:5px }
+.journal .journal-step h4,.journal-step summary { margin:2px 0 4px; font-size:1.08em; line-height:1.6; font-weight:620 }
+.journal-step summary { display:flex; align-items:center; gap:7px; cursor:pointer; list-style:none }
+.journal-step summary::-webkit-details-marker { display:none }
+.journal-step summary .icon { width:15px; height:15px; flex:none; color:#516b7c; transition:transform .2s }
+.journal-step summary:hover { color:var(--journal-active) }
+.journal-step details[open] summary .icon { transform:rotate(180deg) }
+.journal-step details[open] ~ .step-preview { display:none }
+.step-preview { margin:0; color:#344959; white-space:pre-wrap }
+.journal-step details + .step-preview { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.journal-url { margin:7px 0; font-size:14px }
+.journal-url a { color:#196387 }
+.journal-step .journal-url small { color:#a54414 }
+.journal .activity-quote { padding:7px 0; margin:6px 0; border:0; background:none }
+.journal .activity-quote blockquote { color:#344959 }
+.journal .activity-quote .markdown { padding:0 }
+.journal .activity-quote .markdown p { font-size:15px; line-height:1.65 }
+.saved-piece { display:flex; align-items:center; padding:8px 0; gap:13px; text-align:left; color:var(--journal-ink) }
+.saved-piece span { font:700 17px/1.5 var(--journal-face); overflow-wrap:anywhere }
+.saved-piece small { font:500 13px/1.5 -apple-system,"PingFang SC",sans-serif; display:flex; align-items:center; gap:2px; color:var(--journal-active); margin-top:6px }
+.saved-piece .icon { width:15px }
+.journal-warning { --mark:16px; border-radius:8px; background:#fff1dc; display:inline-flex; align-items:center; padding:4px 8px; color:#9d3a05; font-weight:550; font-size:14px; gap:5px }
+.journal-complete { --mark:25px; display:flex; align-items:center; padding:9px 13px; background:#e7f9f1; min-height:44px; color:#09643b; font-size:1.08em; font-weight:600; gap:10px; border-radius:12px }
+.journal-status { color:var(--journal-sub); font-size:14px }
+
+/* 长回执可在代码块里单独滚动，复制按钮在滚动范围之外。 */
+.technical-record > summary { display:flex; align-items:center; gap:8px; color:var(--journal-ink); font-size:16px; font-weight:600; min-height:42px; list-style:none }
+.technical-record > summary::-webkit-details-marker { display:none }
+.technical-record > summary:before { content:""; border:5px solid transparent; border-right:0; border-left:7px solid currentColor; margin-right:3px; flex:none }
+.technical-record[open] > summary:before { transform:rotate(90deg) }
+.technical-record .technical-record { margin:0 }
+.technical-record .technical-record summary { font-size:14px; min-height:50px; line-height:1.5 }
+.technical-record summary:hover { color:var(--journal-active) }
+.technical-record summary small { display:block; font-weight:400; font-size:13px; color:var(--journal-sub); overflow-wrap:anywhere; max-height:3em; overflow:hidden }
+.technical-record summary em { margin-left:auto; flex:none; font-style:normal; color:#994213; font-size:13px }
+.activity-code { position:relative; background:#f6f9fd; border:1px solid #dbe6f0; border-radius:12px; margin:4px 0 8px }
+.activity-code pre { max-height:clamp(190px,35vh,420px); overflow:auto; margin:0; padding:15px; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--journal-ink); font:13px/1.7 "SF Mono",Menlo,monospace }
+.activity-code .json-key { color:#165acc }
+.activity-code .json-string { color:#bb1377 }
+.activity-code .json-value { color:#985218 }
+.activity-code button { position:absolute; top:4px; right:6px; display:grid; place-items:center; border-radius:8px; width:32px; height:32px; background:#f6f9fded; color:#486279 }
+.activity-code button .icon { width:18px; height:18px }
+.activity-code button:hover { background:#dfeaf3 }
+
+
+@media(min-width:1100px) and (min-height:800px) {
+  :root #chat-header #show-activity { width:72px }
+  :root #chat-header #show-artifacts { width:60px }
+  .journal .activity-detail { --step-size:48px; font-size:16px }
+  .journal .activity-detail .detail-title { font-size:24px }
+  .journal .activity-owner strong { font-size:20px }
+  .journal .activity-owner small { font-size:16px }
+  .journal-steps { margin-block:23px }
+  .journal-complete { min-height:51px }
+  .activity-code pre { padding:18px; font-size:14px }
+  @container(min-width:350px) {
+    .activity-entry { --time:15px; --mark:26px; --cover:65px; grid-template-columns:53px minmax(0,1fr); gap:19px; padding-inline:13px 6px; font-size:16px }
+    .journal-copy { gap:12px }
+  }
+  @container(min-width:390px) {
+    .activity-entry { --time:16px; --mark:30px; --cover:71px; grid-template-columns:59px minmax(0,1fr); gap:20px; font-size:17px }
+    .activity-entry time:after { right:0 }
+  }
+}
+@container(max-width:340px) {
+  .activity-entry { --time:12px; --cover:50px; grid-template-columns:39px minmax(0,1fr); gap:14px; padding-inline:6px; font-size:14px }
+  .journal-tabs { gap:25px }
+  .journal-step { gap:10px }
+  .journal .activity-detail { padding-inline:16px }
+}
+@media(min-width:761px) and (max-height:796px) {
+  .activity-entry { padding-block:9px; --cover:54px }
+  .journal-date { margin:16px 12px 6px }
+  .journal-copy { gap:8px }
+  .journal .activity-detail .detail-title { margin-top:11px; font-size:21px }
+}
+@media(max-width:1040px) {
+  :root .app #chat-header .header-action { width:41px; min-width:39px }
+  :root .app #chat-header #show-activity { width:48px }
+  :root #chat-header[data-kind=direct] #header-avatar .avatar { height:38px; flex-basis:38px; width:38px }
+}
+@media(max-width:760px) {
+  :root .app #chat-header .header-action { height:40px; width:39px }
+  :root .app #chat-header #show-activity { width:44px }
+  :root #chat-header[data-kind=group] #header-members { margin-right:5px }
+  :root #chat-header[data-kind=group] { --portrait-gap:3px }
+  :root #chat-header[data-kind=direct] #room-title { font-size:18px }
+  :root .app.panel-open #inspector.journal .panel-heading,
+  :root .app.panel-open.shelf #inspector .panel-heading { padding:5px 9px 5px 17px; min-height:49px }
+  :root .app.panel-open #inspector.journal #panel-title,
+  :root .app.panel-open.shelf #inspector #panel-title { font-size:21px }
+  .journal-tabs { height:45px; padding-inline:18px }
+  .journal-tabs button { font-size:16px }
+  .journal-date { margin:14px 9px 2px }
+  .activity-entry { padding-block:10px }
+}
+@media(max-width:760px) and (min-height:501px) {
+  :root .app.panel-open:has(#inspector.journal) { grid-template-rows:minmax(0,1fr) minmax(0,1.6fr) }
+}
+@media(prefers-reduced-transparency:reduce) {
+  :root .app.panel-open #inspector.journal,:root .app.panel-open.shelf #inspector { background:#f8fbfd; backdrop-filter:none }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .journal .activity-detail,.activity-view [role=tabpanel] { animation:journal-enter .2s var(--curve) }
+  @keyframes journal-enter { from { opacity:.35; transform:translateX(6px) } }
+}

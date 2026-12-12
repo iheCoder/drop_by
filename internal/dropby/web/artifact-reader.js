@@ -42,11 +42,20 @@ function artifactPreview(a) {
   artifactPreviews.set(key,preview);
   return preview;
 }
-function coverImage(preview) {
-  return preview?.cover ? `<img data-shared-cover class="artifact-cover" src="${escapeHTML(preview.cover)}" alt="">` : '';
+// 优先用作品自己的图片。没有配图时按作品编号稳定选一张装帧图，改名和修订都不会换封面。
+// 只查对应版次的预览，不借用同名作品或新版正文里的图片。
+const jacketArt = ['friend-shore.webp','journal/match.jpg','journal/sequel.jpg','journal/umbrella.jpg','daylight.webp'];
+function artifactCover(a, preview = artifactPreview(a)) {
+  if (preview?.cover) return preview.cover;
+  let seed = 0;
+  for (const char of a.id) seed = (seed * 31 + char.codePointAt(0)) >>> 0;
+  return '/assets/' + jacketArt[seed % jacketArt.length];
+}
+function coverImage(a, preview) {
+  return `<img data-shared-cover class="artifact-cover" src="${escapeHTML(artifactCover(a,preview))}" alt="">`;
 }
 function cardContents(a, preview) {
-  return `<span class="artifact-card-copy"><span class="artifact-kind">${icon(a.format === 'html' ? 'external-link' : 'notebook')}${a.format === 'html' ? '网页作品' : '文稿'}</span><strong data-shared-title>${escapeHTML(a.title)}</strong>${preview?.excerpt ? `<span class="artifact-excerpt">${escapeHTML(preview.excerpt)}</span>` : ''}<span class="artifact-read">${a.format === 'html' ? '打开作品' : '展开阅读'} ${icon('chevron-right')}</span></span>${coverImage(preview)}`;
+  return `<span class="artifact-card-copy"><span class="artifact-kind">${icon(a.format === 'html' ? 'external-link' : 'notebook')}${a.format === 'html' ? '网页作品' : '文稿'}</span><strong data-shared-title>${escapeHTML(a.title)}</strong>${preview?.excerpt ? `<span class="artifact-excerpt">${escapeHTML(preview.excerpt)}</span>` : ''}<span class="artifact-read">${a.format === 'html' ? '打开作品' : '展开阅读'} ${icon('chevron-right')}</span></span>${coverImage(a,preview)}`;
 }
 function artifactCard(a) {
   a = roomData?.artifacts.find(v => v.id === a.id) || a;
@@ -69,11 +78,8 @@ function refreshArtifactCard(button,a) {
     }
     if(excerpt.textContent!==preview.excerpt)excerpt.textContent=preview.excerpt;
   }
-  const cover=button.querySelector('[data-shared-cover]');
-  if(cover?.getAttribute('src')!==(preview?.cover||undefined)){
-    cover?.remove();
-    if(preview?.cover)button.insertAdjacentHTML('beforeend',coverImage(preview));
-  }
+  const cover=button.querySelector('[data-shared-cover]'), src=artifactCover(a,preview);
+  if(cover.getAttribute('src')!==src)cover.src=src;
 }
 async function fillArtifactPreview(button) {
   const {id, version} = button.dataset;
@@ -95,7 +101,7 @@ async function fillArtifactPreview(button) {
       const text = document.createElement('span'); text.className = 'artifact-excerpt'; text.textContent = preview.excerpt;
       button.querySelector('.artifact-read').before(text);
     }
-    if (preview?.cover && !button.querySelector('img')) button.insertAdjacentHTML('beforeend',coverImage(preview));
+    if (preview?.cover) button.querySelector('[data-shared-cover]').src = preview.cover;
     button.removeAttribute('data-needs-preview');
   } catch { /* 标题仍可打开；用户打开时通过正常的读取路径重试。 */ }
 }

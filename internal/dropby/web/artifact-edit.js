@@ -33,7 +33,7 @@ function readerToolbar(a) {
     wide = shell.classList.contains('artifact-expanded');
   const control = (id, label, icon, extra = '', text = '') =>
     `<button id="${id}" aria-label="${label}" title="${label}" ${extra}>${readerIcon(icon)}${text}</button>`;
-  const back = readerOrigin?.list ? '返回全部成果' : '返回聊天';
+  const back = readerOrigin?.activity ? '返回行动详情' : readerOrigin?.list ? '返回全部成果' : '返回聊天';
   topBar.insertAdjacentHTML(
     'afterbegin',
     `<div class="reader-controls">${control('leave-reader', back, 'arrow-left', 'data-action="close-panel"')}</div>`
@@ -113,7 +113,7 @@ function beginReading(a, quote) {
     base: a,
     content: a.content,
     title: a.title,
-    pinned: !!quote || currentArtifactIndex > 0,
+    pinned: !!quote || currentArtifactIndex > 0 || (!!readerOrigin?.activity && readerOrigin.version === a.version),
   });
   inspector.insertAdjacentHTML('beforeend', '<div id="edit-status" role="status" hidden></div>');
   if (currentArtifactIndex > 0) {

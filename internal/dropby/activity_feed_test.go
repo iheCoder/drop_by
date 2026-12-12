@@ -346,3 +346,52 @@ func TestReplyFailureDetailUsesOriginalWorkAndProviderOutput(t *testing.T) {
 		t.Fatalf("已有实际回复后仍提示回复失败: %d %s", result.Code, result.Body)
 	}
 }
+
+// 列表只返回定位作品所需的回执。两篇同名稿和同稿的连续修订不能串版，
+// 失败、跨聊天的保存也不能多出可点击的阅读入口。
+func TestActivitySaveReceiptsAndCounts(t *testing.T) {
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "research")
+	record := func(name, args, status, result string) {
+		t.Helper()
+		err := s.RecordTool(ToolRun{ID: newID("tool"), WorkID: w.ID, ConversationID: c.ID,
+			MemberID: m.ID, Name: name, Arguments: json.RawMessage(args), Status: status, Result: result, CreatedAt: now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{"新月", "新月", "满月"} {
+		record("search", asJSON(map[string]string{"query": q}), "succeeded", "{}")
+	}
+	record("read_page", `{"url":"https://example.org/1"}`, "succeeded", "{}")
+	record("read_page", `{"url":"https://example.org/2"}`, "failed", `{"error":"HTTP 404"}`)
+	for _, ref := range []activitySave{{"a", 1, "同名稿"}, {"a", 2, "同名稿"}, {"b", 1, "同名稿"}} {
+		record("save_artifact", `{"content":"仅在详细入参中出现的长文"}`, "succeeded",
+			asJSON(map[string]any{"artifact_id": ref.ID, "title": ref.Title, "version": ref.Version}))
+	}
+	record("save_artifact", `{}`, "failed", `{"title":"失败稿","artifact_id":"bad","version":1}`)
+	record("save_artifact", `{"conversation_id":"other"}`, "succeeded", `{"title":"跨聊天","artifact_id":"away","version":3}`)
+
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	path := "/api/conversations/" + c.ID + "/activity"
+	page := preferenceRequest(h, http.MethodGet, path, nil)
+	var p struct{ Entries []activityEntry }
+	if page.Code != 200 || json.Unmarshal(page.Body.Bytes(), &p) != nil || len(p.Entries) != 1 || strings.Contains(page.Body.String(), "长文") {
+		t.Fatalf("列表应只返回一条摘要: %s", page.Body)
+	}
+	entry := p.Entries[0]
+	if !slices.Equal(entry.Saves, []activitySave{{"a", 1, "同名稿"}, {"a", 2, "同名稿"}, {"b", 1, "同名稿"}}) {
+		t.Fatalf("版本引用错误: %+v", entry.Saves)
+	}
+	for label, count := range map[string]int{"保存": 2, "搜索": 2, "阅读": 1} {
+		if !slices.ContainsFunc(entry.Facts, func(f activityFact) bool { return f.Label == label && f.Count == count }) {
+			t.Fatalf("%s 应有 %d 项实际结果: %+v", label, count, entry.Facts)
+		}
+	}
+	detail := preferenceRequest(h, http.MethodGet, path+"/"+w.ID+"?member="+m.ID, nil)
+	var d activityDetail
+	if detail.Code != 200 || json.Unmarshal(detail.Body.Bytes(), &d) != nil || !slices.Equal(d.Saves, entry.Saves) ||
+		!strings.Contains(detail.Body.String(), "长文") || strings.Contains(detail.Body.String(), "跨聊天") {
+		t.Fatalf("详情与列表归属或原文不符: %s", detail.Body)
+	}
+}

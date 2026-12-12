@@ -83,19 +83,45 @@
 :root .app.panel-open:is(.shelf,.artifact-open) #inspector{order:1;position:relative;inset:auto;flex:0 0 53%;width:53%;max-width:none;min-width:0;min-height:0;height:100%;border:0;border-radius:25px;background:var(--paper);box-shadow:0 12px 34px -22px #3155633d,0 0 0 1px #45697c08;backdrop-filter:none;animation:none;overflow:hidden}
 :root .app.artifact-open.artifact-expanded #inspector{position:absolute;inset:0;z-index:9;width:100%;height:100%}
 :root .app.artifact-open.artifact-expanded :is(#main,.app-rail){visibility:hidden}
-:root .app.shelf.panel-open #inspector .panel-heading{padding:20px 26px;box-shadow:none;min-height:80px}
-:root .app.shelf #inspector #panel-title{font:600 24px/1.4 var(--artifact-serif);color:var(--deep)}
-:root .app.shelf #panel-content{padding:0 24px 30px}
-:root .shelf-row.artifact-card{width:100%;display:flex;align-items:center;gap:16px;background:none;box-shadow:none;border:0;border-top:1px solid var(--line-soft);border-radius:0;padding:18px 6px;min-height:0;text-align:left}
-:root .shelf-row.artifact-card:hover{background:#f2f8f9}
-.shelf-symbol{display:grid;place-items:center;width:40px;height:50px;flex:none;border-radius:5px 10px 10px 5px;background:linear-gradient(to right,#aacdce 0 3px,#e4f1f1 3px 100%);color:#417b7d}
-.shelf-symbol .icon{width:19px}
-.shelf-text,.shelf-aside{display:flex;flex-direction:column;gap:5px;min-width:0}
-.shelf-text{flex:1}
-.shelf-text strong{font:600 18px/1.45 var(--artifact-serif);color:var(--deep)}
-.shelf-excerpt{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4b5e67}
-.shelf-text small{color:#637b84;font-size:12px}
-.shelf-aside{align-items:flex-end;flex:none}
+/* 聊天卡、动态与书目共享同一版的封面。图片预留尺寸，加载后不改变阅读位置。 */
+:root .app.shelf #panel-content{padding:0 22px 22px}
+:root .shelf-row.artifact-card{
+  display:flex;align-items:center;gap:18px;width:100%;min-height:0;padding:clamp(19px,2.75vh,31px) 6px;
+  background:none;box-shadow:none;border:0;border-radius:0;text-align:left
+}
+:root .shelf-row.artifact-card+.shelf-row{border-top:1px solid var(--line-soft)}
+:root .shelf-row.artifact-card:hover{background:#eff6fba6}
+:root .shelf-row .artifact-cover,:root .message-artifacts .artifact-card .artifact-cover{
+  width:clamp(86px,min(9.4vw,15.4vh),132px);height:auto;aspect-ratio:3/4;object-fit:cover;display:block;flex:none;
+  border-radius:6px 10px 10px 6px;box-shadow:0 7px 13px -4px #1435533b,0 1px 3px #1435531a;transition:transform .27s var(--curve),box-shadow .27s
+}
+.shelf-row:hover .artifact-cover{transform:translateY(-3px) rotate(-1deg)}
+:root .message-artifacts .artifact-card .artifact-cover{width:77px;align-self:center;border-radius:5px 8px 8px 5px}
+:root .message-artifacts .artifact-card.current-page .artifact-cover{display:none}
+:root .message-artifacts .artifact-card{gap:15px}
+:root .artifact-card-copy{min-width:0}
+.shelf-text,.shelf-aside{display:flex;flex-direction:column;gap:10px;min-width:0}
+.shelf-text{flex:1;overflow-wrap:anywhere}
+.shelf-text strong{font:650 clamp(18px,1.77vw,26px)/1.38 var(--artifact-serif);color:var(--journal-ink);text-wrap:pretty}
+.shelf-excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:clamp(15px,1.26vw,17px);line-height:1.65;color:#314657;text-wrap:pretty}
+.shelf-text small{font-size:clamp(13px,1.1vw,15px);line-height:1.55;color:var(--journal-sub)}
+.shelf-aside{align-items:flex-end;align-self:flex-end;padding-bottom:6px;flex:none}
+:root .shelf-aside .artifact-read{font-size:16px;font-weight:600;color:var(--journal-active);white-space:nowrap}
+@media(min-width:1001px){
+  :root .app.panel-open.shelf #inspector{width:min(53%,610px);flex-basis:min(53%,610px)}
+}
+@media(max-width:1000px){
+  :root .app.shelf #panel-content{padding-inline:16px}
+  :root .app.shelf .shelf-row.artifact-card{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto;gap:5px 14px;padding:19px 2px}
+  :root .shelf-row .artifact-cover{grid-area:1/1/3/2;align-self:start;width:clamp(68px,22vw,100px)}
+  .shelf-text{grid-area:1/2;gap:5px}
+  .shelf-aside{grid-area:2/2;flex-direction:row;padding:0;gap:12px}
+  .shelf-excerpt,:root .shelf-aside .artifact-read{font-size:14px}
+  .shelf-text small{font-size:12px}
+  :root .message-artifacts .artifact-card .artifact-cover{width:52px}
+  :root .app.panel-open .message-artifacts .artifact-card{padding:13px 14px;gap:10px}
+  :root .app.panel-open .message-artifacts .artifact-card-copy strong{font-size:18px}
+}
 .shelf-aside em{font-size:12px;font-style:normal;color:var(--pine)}
 .shelf-aside em:before{content:'';display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:#368686;vertical-align:2px}
 :root .app.artifact-open #inspector .panel-heading{position:relative;z-index:2;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:9px 20px;min-height:57px;background:transparent;border:0;box-shadow:0 1px var(--line-soft)}
@@ -137,8 +163,6 @@
  :root .app.artifact-open #artifact-reading-actions{padding-inline:14px}
  :root .app.artifact-open #panel-title{font-size:12px}
  :root .app.shelf #panel-content{padding-inline:14px}
- .shelf-symbol{display:none}
- :root .shelf-row.artifact-card{gap:9px}
 }
 @media(max-width:760px){
  :root .app{--left-span:289px}
@@ -256,8 +280,6 @@
  :root .app.artifact-open #panel-content{padding:0 19px 38px}
  :root .app.artifact-open:not(.artifact-expanded) .artifact-content{font-size:16px}
  :root .app.shelf #panel-content{padding:0 14px}
- .shelf-symbol{display:none}
- :root .app.shelf .shelf-row.artifact-card{padding:18px 3px;gap:9px}
  :root .app.panel-open:is(.shelf,.artifact-open) .composer{grid-template-columns:minmax(0,1fr)}
  :root .app.panel-open:is(.shelf,.artifact-open) .composer-bottom{grid-column:1/-1}
  :root .app.panel-open:is(.shelf,.artifact-open) .composer .send{margin-inline-start:auto}
