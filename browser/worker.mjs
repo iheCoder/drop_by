@@ -44,6 +44,9 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       if (action === 'new' || (action !== 'tabs' && action !== 'close' && tab !== current)) current = undefined;
       const opts = JSON.parse(input.options ?? '{}');
       if (action === 'screenshot' && 'path' in opts) throw new Error('截图由本地工具记录保存，请省略 path。');
+      // time 是本工具独立的定时等待。若混进原生条件，Playwright 会忽略它并报告成功。
+      if (action === 'wait' && opts.time !== undefined && (input.text !== undefined || ref || Object.keys(opts).length !== 1))
+        throw new Error('time 单独指定等待毫秒数。等待文字、元素或页面加载时请用 timeout 指定上限。');
       const view = { mode: 'ai', ...JSON.parse(input.snapshot_options ?? '{}') };
       if (action === 'tabs') {
         state.execution = 'completed';
@@ -132,11 +135,21 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         case 'press':
           await (locator ?? page.keyboard).press(key, opts);
           break;
-        case 'wait':
-          if (text !== undefined) await (locator ?? page).getByText(text).first().waitFor(opts);
-          else if (locator) await locator.waitFor(opts);
-          else await page.waitForLoadState(opts.state, opts);
+        case 'wait': {
+          // 文字和元素等待按实际条件结束。页面已经加载后，再等 load 会立刻返回。
+          // 只有单独给出 time 才等待指定的毫秒数，它不能证明动态内容已经完成。
+          const started = performance.now();
+          const type = text !== undefined ? 'text' : locator ? 'element' : opts.time !== undefined ? 'duration' : 'load';
+          try {
+            if (type === 'text') await (locator ?? page).getByText(text).first().waitFor(opts);
+            else if (type === 'element') await locator.waitFor(opts);
+            else if (type === 'duration') await page.waitForTimeout(opts.time);
+            else await page.waitForLoadState(opts.state, opts);
+          } finally {
+            state.wait = { type, elapsed_ms: Math.round(performance.now() - started) };
+          }
           break;
+        }
         case 'scroll': {
           if (locator) await locator.hover(opts);
           const height = input.dy ?? (await page.evaluate(() => window.innerHeight));

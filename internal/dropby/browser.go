@@ -18,12 +18,12 @@ func browserDefinition() ToolDefinition {
 		"description":      textField("可选，简述这一步想对什么对象做什么，供最近行动回看"),
 		"url":              textField("goto 目标地址，new 时可选"),
 		"ref":              textField("元素编号。observe 可指定局部，scroll 可指定滚动区域，press 省略则在页面按键"),
-		"text":             textField("fill 填写的内容，find 查找的文字，wait 可等待文字，和 ref 同用时只在指定区域内查找"),
+		"text":             textField("fill 填写的内容，find 查找的文字，wait 按网页正文匹配，和 ref 同用时只在指定区域内查找。图标按钮的无障碍名称可能没有对应正文，可直接等它的 ref"),
 		"key":              textField("press 的按键或组合键"),
 		"dx":               map[string]any{"type": "number", "description": "滚动的水平像素，默认 0"},
 		"dy":               map[string]any{"type": "number", "description": "滚动的垂直像素，向下为正，默认一屏"},
 		"snapshot":         map[string]any{"type": "boolean", "description": "操作后附上页面快照，默认开启，截图默认不附。observe 返回快照，find 返回匹配项"},
-		"options":          textField("可选 Playwright 当前操作的原生选项 JSON 对象字符串，screenshot 可传 fullPage、clip、scale、type 等，mask 用 ref 数组，文件由系统保存。wait 等待文字、ref 或页面加载。旧控件消失也可能只是重绘，流式内容可结合本轮区域的状态和正文判断。"),
+		"options":          textField("Playwright 原生选项的 JSON 字符串。screenshot 可传 fullPage、clip、scale、type 等，mask 用 ref 数组，文件由系统保存。wait 有文字或 ref 时可等 state=visible/hidden/attached/detached，否则等页面加载，timeout 是上限。无条件时也可单独用本工具的 time 指定等待毫秒数。控件消失可能只是重绘，流式内容可结合本轮区域的状态和正文判断。"),
 		"snapshot_options": textField("可选 ariaSnapshot 原生选项 JSON 对象字符串，默认 mode=ai 带元素编号"),
 	}, "action")
 }

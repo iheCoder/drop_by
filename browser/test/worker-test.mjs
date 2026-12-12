@@ -39,6 +39,18 @@ const { run, read, call, close } = start(['--visual']);
 try {
   const site = await read();
   const gallery = await run('goto', { url: site.url });
+  // 已加载时页面状态等待可以立刻完成。成员明确要求等一段时间时，
+  // 以进程外计时核对它没有被误当作已满足的加载条件。
+  const startTime = performance.now();
+  const delayed = await run('wait', { options: '{"time":400}', snapshot: false });
+  assert.ok(performance.now() - startTime >= 380, '指定时长的等待提前返回');
+  assert.equal(delayed.wait.type, 'duration');
+  assert.ok(delayed.wait.elapsed_ms >= 380);
+  const loaded = await run('wait', { options: '{"state":"load","timeout":2000}', snapshot: false });
+  assert.equal(loaded.wait.type, 'load');
+  const mixed = await call('wait', { text: '甲卡', options: '{"time":400}' });
+  assert.match(mixed.error, /timeout/);
+  assert.equal(mixed.result.execution, 'not_executed');
   // 真实 target=_blank。扩展未接管新页时仍有链接目标可用，不能暗中再导航一次。
   const link = gallery.snapshot.match(/link "甲卡" [^\n]*?\[ref=(\w+)\]/)[1];
   const clicked = await run('click', { ref: link });
