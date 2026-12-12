@@ -924,14 +924,25 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		var taskUpdated bool
 		var organization *organizedContext
 		var organizationReceipt organizedReceipt
+		// 成员尚未看到这一批操作的实际结果。网页状态一旦没有按预期建立，
+		// 先让成员看到回执，不能接着把旧草稿提交。其他工具仍独立执行。
+		var browserBlockedBy string
 		for _, call := range r.ToolCalls {
-			result, err := e.Tools.Execute(ctx, c, m, w, call)
+			result, err := e.Tools.execute(ctx, c, m, w, call, browserBlockedBy)
 			if errors.Is(err, errActionStopped) || errors.Is(err, ErrBudget) || errors.Is(err, ErrStale) || errors.Is(err, context.Canceled) {
 				return Outcome{}, err
 			}
 			if err != nil {
 				// 参数等问题可能没有执行记录，只标明这一次收到报错的时刻。
 				result = asJSON(map[string]string{"error": err.Error(), "status": "failed", "reported_at": now()})
+			}
+			if call.Function.Name == "browser" && browserBlockedBy == "" {
+				// 普通失败、重启时结果未确认、已完成动作的快照失败都以回执为准。
+				// 后者仍是 succeeded，不能将已提交的动作视为失败。
+				var receipt struct{ Status string }
+				if parseJSON(result, &receipt) != nil || receipt.Status != "succeeded" {
+					browserBlockedBy = call.ID
+				}
 			}
 			messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
 			if call.Function.Name == "apply_instruction" && err == nil {

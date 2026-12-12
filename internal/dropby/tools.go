@@ -232,6 +232,10 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 }
 
 func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (string, error) {
+	return t.execute(ctx, c, m, w, call, "")
+}
+
+func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, browserBlockedBy string) (string, error) {
 	// 首次向当前群发送的调用结束就放行，失败或复用回执也走这一出口。
 	// 参数无法解析时没有可执行的发送，也让同伴继续；明确发往别处则与本群无关。
 	if turn, ok := ctx.Value(groupTurnKey{}).(*groupTurn); ok && (call.Function.Name == "send_message" || call.Function.Name == "ask_question" || call.Function.Name == "chat_card") {
@@ -295,6 +299,15 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 		return "", err
 	}
 	defer release()
+	// 直接以未执行状态落盘，避免进程退出后把从未下发的调用误报为执行中断。
+	// beginToolRun 优先认领旧回执，即使旧版本已经执行了后续动作也不能改写历史。
+	if run.Name == "browser" && browserBlockedBy != "" {
+		run.Status = "not_executed"
+		run.Result = asJSON(map[string]any{
+			"browser": browserNotExecuted(), "blocked_by_call_id": browserBlockedBy,
+			"reason": "同批前序浏览器操作未成功，未执行此操作",
+		})
+	}
 	existed, err := t.Store.beginToolRun(&run)
 	if err != nil {
 		return "", err
@@ -302,6 +315,11 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	runID := run.ID
 	if existed && run.Status != "running" {
 		noteReusedTool(ctx, run.ID, run.Name, call.Function.Arguments, run.contextResult())
+		return asJSON(run.receipt()), nil
+	}
+	if run.Status == "not_executed" {
+		noteBlockedTool(ctx, run.Name, call.Function.Arguments, "同批浏览器操作未成功，未执行此操作")
+		t.Hub.Publish(c.ID)
 		return asJSON(run.receipt()), nil
 	}
 	if existed && !readOnlyTool(run.Name) && run.Name != "send_message" && run.Name != reactionTool && run.Name != "ask_question" && run.Name != "chat_card" && run.Name != personalFocusTool && !userWrite {

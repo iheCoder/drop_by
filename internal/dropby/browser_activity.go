@@ -121,6 +121,9 @@ func browserActivity(run ToolRun) browserStep {
 		switch step.Execution {
 		case "not_executed":
 			step.Outcome = "未执行"
+			if run.Status == "not_executed" {
+				step.Outcome = "同批前序操作未成功，本次未执行"
+			}
 		case "unconfirmed":
 			step.Outcome = "无法确认操作是否生效"
 		case "completed":
