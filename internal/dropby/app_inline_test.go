@@ -22,15 +22,16 @@ func TestAppInlineBrowser(t *testing.T) {
 	}
 	const page = `<!doctype html><meta name="dropby:summary" content="summary"><script src="/assets/dropby.js"></script>
 <style>body{margin:0}main{height:108px}</style>
-<main><label><input type="checkbox">整理行李</label><input id="draft"></main>
+<main><label><input type="checkbox">整理行李</label><form><input id="draft"><button>添加</button></form></main>
 <script>
 const check = document.querySelector('input'), draft = document.querySelector('#draft');
 const report = () => parent.postMessage({probe:true,draft:draft.value,checked:check.checked,slot:dropby.instance},'*');
 dropby.state.subscribe('summary', v => {check.checked = !!v; report()});
 check.onchange = () => dropby.state.set('summary',check.checked ? '已整理' : '');
+document.querySelector('form').onsubmit = e => {e.preventDefault(); document.querySelector('main').style.height = '208px'};
 addEventListener('message', e => {
   if (e.data === 'check') {draft.value = '半句话'; check.click()}
-  if (e.data === 'grow') document.querySelector('main').style.height = '208px';
+  if (e.data === 'grow') document.querySelector('button').click();
   if (e.data === 'shrink') document.querySelector('main').style.height = '88px';
   if (e.data === 'probe') report();
 });

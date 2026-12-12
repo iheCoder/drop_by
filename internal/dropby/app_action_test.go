@@ -31,10 +31,17 @@ func shareApp(t *testing.T, box *Toolbox, c Conversation, m Member, w Work, file
 	intro := map[string]string{
 		"studio":    "我先铺好底色了。挑一格，拼上你喜欢的图案吧。",
 		"flight":    "飞行棋开桌了，谁先来掷骰子？",
-		"checklist": "露营要带的东西放在这里了，每个人勾自己的那份。",
+		"checklist": "露营清单放这儿了，大家勾自己的那份吧。",
 	}
-	if err := box.Store.Publish(Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: intro[file], Evidence: []string{saved.ID}, CreatedAt: now()}, c.Revision); err != nil {
-		t.Fatal(err)
+	// 仅清单选择在消息内使用。飞行棋和画布省略参数，仍从预览打开完整页面。
+	send := map[string]any{"messages": []string{intro[file]}, "evidence": []string{saved.ID}}
+	if file == "checklist" {
+		send["inline"] = true
+	}
+	sent, err := box.Execute(t.Context(), c, m, w, toolCall("send_message", send))
+	var receipt toolReceipt
+	if err != nil || json.Unmarshal([]byte(sent), &receipt) != nil || receipt.Status != "succeeded" {
+		t.Fatal(sent, err)
 	}
 	return saved.Result.ID
 }
@@ -188,5 +195,9 @@ func TestAppShowcase(t *testing.T) {
 			}
 		}
 	}
-	t.Fatal(http.ListenAndServe("127.0.0.1:18227", NewHandler(engine)))
+	port := os.Getenv("DROPBY_APP_SHOWCASE_PORT")
+	if port == "" {
+		port = "18227"
+	}
+	t.Fatal(http.ListenAndServe("127.0.0.1:"+port, NewHandler(engine)))
 }

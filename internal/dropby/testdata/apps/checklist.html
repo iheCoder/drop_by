@@ -38,6 +38,30 @@ p { margin:14px 0 0; color:#577976; font-size:13px; text-align:center }
 p:empty { margin:0 }
 [role=alert] { color:#b03f2d }
 :focus-visible { outline:2px solid #128079; outline-offset:3px }
+/* 窄屏把原插画收成横幅，进度条与标题并排，保留每个物品的点选空间。 */
+@media (max-width:500px) {
+  body { background:#fff }
+  main { padding:0 0 12px }
+  header { border-radius:0; background:linear-gradient(120deg,#e1f4f1,#c4e7e8) }
+  header svg { width:min(64%,204px); margin-left:auto; mask-image:linear-gradient(90deg,transparent,#000 33%) }
+  h1 { left:5%; top:50%; transform:translateY(-50%); font-size:clamp(19px,6.4vw,24px) }
+  h1 small { font-size:10px; letter-spacing:.13em }
+  section { display:grid; grid-template-columns:auto 1fr auto; align-items:center; column-gap:12px;
+    border:0; padding:0 5%; margin:14px 0 0 }
+  section div { display:contents }
+  h2 { font-size:15px }
+  #count { grid-column:3; font-size:13px }
+  progress { grid-area:1/2; height:5px; margin:0 }
+  ul, form { grid-column:1/-1 }
+  ul { margin-top:5px }
+  li, form { min-height:44px; gap:8px }
+  label { padding:10px 0; gap:10px }
+  form { padding-top:8px }
+  input[type=text] { font-size:16px; padding-left:0 }
+  input[type=text]::placeholder { font-size:14px }
+  button { min-height:44px }
+  p { padding:0 5%; margin-top:10px; font-size:12px }
+}
 @media (prefers-reduced-motion:reduce) { progress::-webkit-progress-value { transition:none } }
 </style>
 <script src="/assets/dropby.js"></script>
@@ -181,7 +205,7 @@ function render(state) {
   progress.max = rows.length;
   progress.value = done;
   document.querySelector("#count").textContent = done+" / "+rows.length;
-  document.querySelector("#status").textContent = done === rows.length ? "行囊已备好，海边见！" : "勾选自己带好的物品，右侧显示同样备好的伙伴。";
+  document.querySelector("#status").textContent = done === rows.length ? "行囊已备好，海边见！" : "勾选你带好的物品，右侧显示谁也带了。";
 }
 list.addEventListener("change",async event => {
   const box = event.target, taskId = box.closest("li").dataset.id;

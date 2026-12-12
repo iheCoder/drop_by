@@ -5,7 +5,7 @@ function inlineArtifact(a) {
   return `<div class="inline-artifact" data-room="${escapeHTML(selected)}" data-id="${escapeHTML(a.id)}" data-version="${a.version}">
     <button type="button" class="inline-open" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}"
       aria-label="打开完整作品 · ${escapeHTML(a.title)}" title="打开完整作品">${readerIcon('arrows-out-simple')}</button>
-    <span class="inline-title">${escapeHTML(a.title)}</span>
+    <span class="inline-title" aria-hidden="true">${escapeHTML(a.title)}</span>
   </div>`;
 }
 
@@ -14,13 +14,15 @@ function mountInline(box) {
   const {id,version} = box.dataset, room = selected, instance = chosenSlot(room,id);
   const frame = document.createElement('iframe');
   frame.title = box.querySelector('.inline-title').textContent;
-  frame.setAttribute('sandbox','allow-scripts');
+  // 保留原生表单及其 submit 事件（例如按回车添加一项），页面仍以独立来源运行。
+  frame.setAttribute('sandbox','allow-scripts allow-forms');
   frame.src = appPreviewURL({id,version}) + '&inline=1';
   inlineFrames.set(frame, {room,id,version:Number(version),instance});
   box.append(frame);
 }
 function releaseInline(frame) {
   inlineFrames.delete(frame);
+  if (hoveredInline === frame) leaveInline();
   frame.remove();
 }
 
@@ -86,13 +88,30 @@ async function inlineRequest(app, payload, port) {
   } finally { port.close(); }
 }
 
+// 跨窗口移动时浏览器可能只派发目标窗口的移动事件。鼠标回到聊天时恢复
+// CSS 悬停，移向展开按钮时由按钮所在的容器接续，避免逐帧传递鼠标位置。
+let hoveredInline;
+function leaveInline() {
+  if (!hoveredInline) return;
+  hoveredInline.parentElement?.classList.remove('inline-hover');
+  hoveredInline.contentWindow?.postMessage('dropby-leave','*');
+  hoveredInline = null;
+}
+document.addEventListener('pointermove',leaveInline,true);
+window.addEventListener('blur',leaveInline);
+
 window.addEventListener('message', event => {
   const {type,height,payload} = event.data || {};
-  if (type !== 'dropby-size' && type !== 'dropby-used' && type !== 'dropby-request') return;
+  if (!['dropby-size','dropby-used','dropby-request','dropby-hover'].includes(type)) return;
   for (const [frame,app] of inlineFrames) {
     if (!frame.isConnected || event.source !== frame.contentWindow) continue;
     if (type === 'dropby-request' && event.ports[0]) void inlineRequest(app,payload,event.ports[0]);
     if (type === 'dropby-used') frame.setAttribute('data-used','');
+    if (type === 'dropby-hover') {
+      leaveInline();
+      hoveredInline = frame;
+      frame.parentElement.classList.add('inline-hover');
+    }
     if (type === 'dropby-size' && Number.isFinite(height) && height > 0) {
       const chat = $('chat-body'), box = frame.parentElement;
       const bottom = chat.scrollHeight - chat.clientHeight - chat.scrollTop < 2;

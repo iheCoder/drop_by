@@ -14,6 +14,13 @@
   });
   resize.observe(document.documentElement);
   resize.observe(document.body);
+  // 跨来源 iframe 内移动鼠标时，部分浏览器不会让外层卡片匹配 :hover。
+  const enter = () => parent.postMessage({type:'dropby-hover'}, '*');
+  function watchEntry() { document.addEventListener('pointermove', enter, {once:true,capture:true}); }
+  watchEntry();
+  addEventListener('message', event => {
+    if (event.source === parent && event.data === 'dropby-leave') watchEntry();
+  });
   const used = () => parent.postMessage({type:'dropby-used'}, '*');
   for (const event of ['pointerdown','keydown','input']) addEventListener(event,used,{once:true,capture:true});
 })();
