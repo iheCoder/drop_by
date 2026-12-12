@@ -6,6 +6,7 @@ import (
 )
 
 type capability struct {
+	Title        string   `json:"title,omitempty"`
 	ID           string   `json:"id"`
 	Kind         string   `json:"kind"`
 	Name         string   `json:"name"`
@@ -66,8 +67,14 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, tool := range box.catalog(Member{}, Conversation{}, Work{}, true) {
 		f := tool.definition.Function
-		item := capability{ID: "tool:" + f.Name, Kind: "tool", Name: f.Name, Description: f.Description, Source: "Drop By 内置", Enabled: true}
+		item := capability{Title: actionTitles[f.Name], ID: "tool:" + f.Name, Kind: "tool", Name: f.Name, Description: f.Description, Source: "Drop By 内置", Enabled: true}
 		switch f.Name {
+		case "apply_instruction":
+			item.Title = "落实真人指令"
+		case "chat_card":
+			item.Title = "处理互动卡片"
+		case "group_chat":
+			item.Title = "查看群聊说明"
 		case "browser":
 			item.Enabled = box.browser != nil
 		case "search", "read_page":

@@ -171,7 +171,7 @@ func appendDeliveredMessages(history []ChatMessage, delivered []Message) []ChatM
 // 只在首次交付真人新消息时解析。点名正文与原话一起进入行动断点，
 // 工具续接和故障恢复都沿用这次读到的内容，不重新从文件拼装。
 func (s *Store) attachRequestedSkills(msg *Message) {
-	if msg.AuthorID == "user" {
+	if msg.AuthorID == "user" && msg.Card == nil {
 		msg.RequestedSkills = s.requestedSkills(msg.Body)
 	}
 }

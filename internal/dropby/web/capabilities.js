@@ -7,14 +7,20 @@ function capabilityRow(item, expanded) {
   const unavailable = item.issue || !item.enabled || people?.length === 0;
   const status = item.issue ? '有异常' : item.installable ? '可安装' : !item.enabled ? (skill ? '已停用' : '不可用') :
     people?.length === 0 ? '暂不可用' : skill ? '已启用' : people ? `${people.length} 位朋友` : '';
-  const actions = item.installable ? (item.issue ? '' : `<div class="capability-actions"><button type="button" class="secondary" data-change="install" data-source="${escapeHTML(item.source)}">安装</button></div>`) : skill ? `<div class="capability-actions">
+  let actions = '';
+  if (item.installable && !item.issue) {
+    actions = `<div class="capability-actions"><button type="button" class="secondary" data-change="install" data-source="${escapeHTML(item.source)}">安装</button></div>`;
+  } else if (skill && !item.installable) {
+    actions = `<div class="capability-actions">
     ${item.managed ? '<button type="button" class="quiet" data-change="remove">移除登记</button>' : ''}
-    <button type="button" class="secondary" data-change="${item.enabled ? 'disable' : 'enable'}">${item.enabled ? '停用' : '启用'}</button></div>` : '';
+    <button type="button" class="secondary" data-change="${item.enabled ? 'disable' : 'enable'}">${item.enabled ? '停用' : '启用'}</button></div>`;
+  }
   return `<details class="capability-row" data-id="${escapeHTML(item.id)}" data-name="${escapeHTML(item.name)}" ${expanded ? 'open' : ''}>
-    <summary><strong>${escapeHTML(item.name)}</strong><small class="${unavailable ? 'inactive' : ''}">${status}</small>${icon('chevron-down')}
+    <summary><strong>${escapeHTML(item.title || (skill ? '/' : '') + item.name)}</strong><small class="${unavailable ? 'inactive' : ''}">${status}</small>${icon('chevron-down')}
       <span>${escapeHTML(item.description)}</span></summary>
     ${item.issue ? `<p class="form-error">${escapeHTML(item.issue)}</p>` : ''}
     <dl>
+      ${item.title ? `<dt>工具名</dt><dd>${escapeHTML(item.name)}</dd>` : ''}
       <dt>来源</dt><dd>${escapeHTML(item.source)}</dd>
       ${item.dependencies?.length ? `<dt>依赖</dt><dd>${escapeHTML(item.dependencies.join('、'))}</dd>` : ''}
       ${people ? `<dt>可用成员</dt><dd>${escapeHTML(people.join('、') || '当前没有可用的朋友')}</dd>` : ''}

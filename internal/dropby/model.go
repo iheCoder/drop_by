@@ -318,6 +318,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 	// 只有确认未发的临时故障或带等待时间的短时限流才自动重试。
 	steering, _ := ctx.Value(steeringKey{}).(*steeringInput)
 	if steerer, ok := m.backend.(model.SteeringSession); ok && steering != nil && m.steeringEnabled() {
+		steering.RemainingInput = new(m.hardInputLimit() - inputEstimate - m.maxOutputTokens)
 		response, e = steerer.Steer(ctx, encoded, inputEstimate, steering, chain, m.steeringHooks(ctx))
 	} else {
 		var previous string

@@ -1,10 +1,13 @@
 package discovery
 
 import (
+	"bufio"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"drop_by/internal/dropby/model"
@@ -117,20 +120,69 @@ func (s Skill) Read(a LoadArgs) (map[string]any, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("请选择技能包内的文件或目录")
 	}
-	data, err := root.ReadFile(a.File)
+	file, err := root.Open(a.File)
 	if err != nil {
 		return nil, err
 	}
-	text := string(data)
-	if !utf8.Valid(data) {
-		result["encoding"] = "base64"
-		text = base64.StdEncoding.EncodeToString(data)
+	defer file.Close()
+
+	// 页的位置按字符计算。只保留这一页，但需检查到文件末尾：
+	// 若最后一个字节才暴露出它是二进制，第一页也应使用同一套 base64 坐标。
+	var page strings.Builder
+	reader := bufio.NewReader(file)
+	total := 0
+	for {
+		ch, size, err := reader.ReadRune()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if ch == utf8.RuneError && size == 1 {
+			return binaryPage(file, a, result)
+		}
+		if total >= a.Offset && (a.Limit == nil || total-a.Offset < *a.Limit) {
+			page.WriteRune(ch)
+		}
+		total++
 	}
-	chars := []rune(text)
-	end, err := Page(a.Offset, a.Limit, len(chars))
+	end, err := Page(a.Offset, a.Limit, total)
 	if err != nil {
 		return nil, err
 	}
-	result["content"], result["next_offset"], result["has_more"] = string(chars[a.Offset:end]), end, end < len(chars)
+	result["content"], result["next_offset"], result["has_more"] = page.String(), end, end < total
+	return result, nil
+}
+
+// 每三个源字节对应四个 base64 字符。只读取覆盖请求范围的完整编码组，
+// 再去掉首尾多出来的字符，允许从组内任意位置续读，包括结尾的填充符。
+func binaryPage(file *os.File, a LoadArgs, result map[string]any) (map[string]any, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	total := base64.StdEncoding.EncodedLen(int(info.Size()))
+	end, err := Page(a.Offset, a.Limit, total)
+	if err != nil {
+		return nil, err
+	}
+	startByte := a.Offset / 4 * 3
+	endByte := (end + 3) / 4 * 3
+	var page strings.Builder
+	encoder := base64.NewEncoder(base64.StdEncoding, &page)
+	if _, err := io.Copy(encoder, io.NewSectionReader(file, int64(startByte), int64(endByte-startByte))); err != nil {
+		return nil, err
+	}
+	if err := encoder.Close(); err != nil {
+		return nil, err
+	}
+	start := a.Offset % 4
+	stop := start + (end - a.Offset)
+	if page.Len() < stop {
+		return nil, io.ErrUnexpectedEOF
+	}
+	result["content"], result["encoding"] = page.String()[start:stop], "base64"
+	result["next_offset"], result["has_more"] = end, end < total
 	return result, nil
 }

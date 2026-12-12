@@ -37,10 +37,10 @@ func (t *Toolbox) externalTools(ctx context.Context) ([]capabilityCard, []string
 				issues = append(issues, fmt.Sprintf("MCP 服务 %s 返回了缺少名称或参数的工具", server))
 				continue
 			}
-			card := capabilityCard{Kind: "tool", ID: "mcp:" + server + ":" + info.Name, Name: info.Name,
+			card := capabilityCard{Kind: "tool", Aliases: []string{server}, ID: "mcp:" + server + ":" + info.Name, Name: info.Name,
 				Description: firstValue(info.Description, info.Title), Parameters: info.InputSchema, Declaration: raw}
 			if info.Title != "" {
-				card.Aliases = []string{info.Title}
+				card.Aliases = append(card.Aliases, info.Title)
 			}
 			cards = append(cards, card)
 		}

@@ -31,7 +31,8 @@ func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *
 	}
 	events, unsubscribe := e.Hub.Subscribe()
 	defer unsubscribe()
-	input := &steeringInput{Applied: map[string]bool{}, Events: events, Room: c.ID, Read: func() ([]model.Update, error) {
+	input := &steeringInput{Applied: map[string]bool{}, Events: events, Room: c.ID}
+	input.Read = func() ([]model.Update, error) {
 		all, err := e.Store.messagesAfter(c.ID, *seen, 0, -1)
 		var human []model.Update
 		for _, msg := range all {
@@ -44,11 +45,15 @@ func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *
 					break
 				}
 				e.Store.attachRequestedSkills(&msg)
-				human = append(human, model.Update{ID: msg.ID, Data: json.RawMessage(asJSON(msg))})
+				update := model.Update{ID: msg.ID, Data: json.RawMessage(asJSON(msg))}
+				if len(msg.RequestedSkills) > 0 && input.RemainingInput != nil && len(asJSON(append(human, update))) > *input.RemainingInput {
+					break
+				}
+				human = append(human, update)
 			}
 		}
 		return human, err
-	}}
+	}
 	reply, err := completeModel(context.WithValue(ctx, steeringKey{}, input), e.Model, messages, defs, true)
 	if err == nil {
 		arrived, readErr := e.Store.messagesAfter(c.ID, *seen, 0, -1)

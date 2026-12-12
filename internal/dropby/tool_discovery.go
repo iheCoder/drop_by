@@ -32,6 +32,7 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 	// 和执行时取同一批工具。搜索中即便明确写出名称，也不扩展成员的权限。
 	defs := u.box.Definitions(u.member, u.room, u.work)
 	var cards []capabilityCard
+	var issues []string
 	available := map[string]bool{}
 	for _, def := range defs {
 		f := def.Function
@@ -45,8 +46,15 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// 异常可见，但目录报错可能含绝对路径，原始错误只展示给本机用户。
+		if len(idx.issues) > 0 {
+			issues = append(issues, fmt.Sprintf("%d 个技能或目录无法解析，详情见个人中心", len(idx.issues)))
+		}
 		for _, name := range idx.names() {
 			e := idx.entries[name]
+			if e.issue != "" && (e.enabled || e.installable) {
+				issues = append(issues, "技能 "+name+" 不可用，详情见个人中心")
+			}
 			if e.issue != "" || (!e.available() && !e.installable) {
 				continue
 			}
@@ -58,7 +66,6 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 	}
 
 	// 查技能时只有显式依赖外部工具才需拉取 MCP 目录。
-	var issues []string
 	needExternal := a.Kind != "skill"
 	for _, c := range cards {
 		for _, dep := range c.Dependencies {

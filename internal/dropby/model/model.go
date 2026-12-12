@@ -141,10 +141,13 @@ type Update struct {
 func (u Update) MarshalJSON() ([]byte, error) { return u.Data, nil }
 
 type SteeringInput struct {
-	Events  <-chan string
-	Room    string
-	Read    func() ([]Update, error)
-	Applied map[string]bool
+	// 中途新增的附件正文无法在已发出的请求里重新压缩。追加时按本轮余量预估，
+	// 放不下的消息留到常规窗口，由完整容量检查处理。
+	RemainingInput *int
+	Events         <-chan string
+	Room           string
+	Read           func() ([]Update, error)
+	Applied        map[string]bool
 }
 
 type SteeringCall interface {

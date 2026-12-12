@@ -88,6 +88,9 @@ func TestExternalToolDiscoveryExecutionAndReplay(t *testing.T) {
 			t.Fatal(found)
 		}
 	}
+	if raw := run(toolCall("search_capabilities", map[string]any{"query": "lab", "semantic": false}), "succeeded"); !strings.Contains(raw, "mcp:lab:record") {
+		t.Fatal(raw)
+	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("搜索目录执行了工具")
 	}
@@ -114,5 +117,28 @@ func TestExternalToolDiscoveryExecutionAndReplay(t *testing.T) {
 	}
 	if got := run(call, "succeeded"); got != saved {
 		t.Fatal("暂停后应能复用旧记录")
+	}
+}
+
+// 验证用户实际填写的 YAML。零条建议只关闭自动提示，不会移除主动检索。
+func TestCapabilityConfig(t *testing.T) {
+	raw := `capabilities:
+  suggestions: 0
+  skill_library: /my/skills
+  mcp_servers:
+    notes:
+      command: notes-mcp
+      args: ["--stdio"]
+      env: {NOTES_LANG: "zh"}
+      timeout: 75s
+models: {}
+`
+	cfg, err := decodeConfig(strings.NewReader(raw), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := cfg.Capabilities.MCP["notes"]
+	if cfg.Capabilities.Suggestions == nil || *cfg.Capabilities.Suggestions != 0 || cfg.Capabilities.SkillLibrary != "/my/skills" || server.Timeout == nil || server.Timeout.Seconds() != 75 || server.Env["NOTES_LANG"] != "zh" || server.Args[0] != "--stdio" {
+		t.Fatal("能力配置未保留")
 	}
 }

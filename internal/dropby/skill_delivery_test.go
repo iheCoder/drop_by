@@ -145,6 +145,12 @@ func TestRequestedSkillSteering(t *testing.T) {
 	cfg.setSteering(true)
 	e := NewEngine(s, modelFunc(func(ctx context.Context, _ []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		input := ctx.Value(steeringKey{}).(*steeringInput)
+		// 预估放不下时保持未读，不能只把正文之外的消息标成交付成功。
+		input.RemainingInput = new(100)
+		if updates, err := input.Read(); err != nil || len(updates) != 0 {
+			t.Fatal("超长插话应留给下个完整窗口", err)
+		}
+		input.RemainingInput = new(100_000)
 		updates, err := input.Read()
 		if err != nil || len(updates) != 1 {
 			t.Fatalf("追加失败 %v", err)
@@ -234,6 +240,11 @@ func TestRequestedSkillsOnlyFromExplicitText(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "请用 /draft-review /写作，接着写 /draft-review /off /missing /draft!\nhttps://test.local/example /example/path \x60foo /example bar\x60\n~~~md\n/example\n~~~\n@小禾 /draft"
+	card := Message{AuthorID: "user", Body: "/draft", Card: &ChatCard{Kind: "poll"}}
+	s.attachRequestedSkills(&card)
+	if len(card.RequestedSkills) > 0 {
+		t.Fatal("卡片标题不应触发技能")
+	}
 	got := s.requestedSkills(body)
 	if len(got) != 5 || got[0].Name != "draft-review" || got[1].Name != "写作" || got[2].Issue == "" || got[2].Content != "" || got[3].Name != "draft!" || got[4].Name != "draft" {
 		t.Fatal(got)
