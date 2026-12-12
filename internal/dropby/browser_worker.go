@@ -75,10 +75,7 @@ func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage,
 	// 等待响应时同样接收取消。此回调只绑定本进程，不能在下一次调用中途才关闭管道。
 	stopped := make(chan struct{})
 	unregister := context.AfterFunc(ctx, func() { w.stop(); close(stopped) })
-	var reply struct {
-		Result json.RawMessage
-		Error  string
-	}
+	var reply workerReply
 	current, _ := w.current.Load(run.WorkID)
 	err := json.NewEncoder(w.in).Encode(struct {
 		Input   json.RawMessage `json:"input"`
@@ -103,16 +100,48 @@ func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage,
 		return reply.Result, fmt.Errorf("浏览器连接中断，操作结果未确认：%w", err)
 	}
 	// 失败也可能使原页面失效。只认执行端最后确认仍存在的操作页。
-	var result struct{ Current string }
-	if err = json.Unmarshal(reply.Result, &result); err != nil || result.Current == "" {
+	page, err := reply.confirm()
+	if page == "" {
 		w.current.Delete(run.WorkID)
 	} else {
-		w.current.Store(run.WorkID, result.Current)
+		w.current.Store(run.WorkID, page)
+	}
+	return reply.Result, err
+}
+
+type workerReply struct {
+	Result json.RawMessage
+	Error  string
+}
+
+// 管道读到 JSON 只表示收到响应。确认的是动作本身，成功后的观察失败不会让成员重复提交。
+func (reply *workerReply) confirm() (string, error) {
+	var result struct{ Current, Execution string }
+	if err := json.Unmarshal(reply.Result, &result); err != nil || result.Execution == "" {
+		result.Current, result.Execution = "", "unconfirmed"
+		// 空响应不能放行下次提交。对象中已有的截图和操作证据留在原位，
+		// 让回执仍按原路径剥离图片字节，原图可通过工具记录回读。
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(reply.Result, &fields) != nil || fields == nil {
+			fields = make(map[string]json.RawMessage)
+			if len(reply.Result) > 0 {
+				fields["worker_result"] = reply.Result
+			}
+		}
+		fields["execution"] = json.RawMessage(`"unconfirmed"`)
+		reply.Result, _ = json.Marshal(fields)
 	}
 	if reply.Error != "" {
-		return reply.Result, fmt.Errorf("%s", reply.Error)
+		return result.Current, fmt.Errorf("%s", reply.Error)
 	}
-	return reply.Result, nil
+	switch result.Execution {
+	case "completed":
+		return result.Current, nil
+	case "not_executed":
+		return result.Current, fmt.Errorf("浏览器未执行操作")
+	default:
+		return result.Current, fmt.Errorf("浏览器操作结果未确认")
+	}
 }
 
 func browserNotExecuted() json.RawMessage {
