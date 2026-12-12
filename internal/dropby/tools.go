@@ -271,6 +271,21 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 		}
 	}
 	if !allowed {
+		// 服务可能恰好在网页操作落盘、整批回执写回工作窗口之前退出。
+		// 重启后关闭浏览器只影响新操作。按原工作、成员、调用、名称和参数
+		// 核对旧记录，仍交付当时的结果。这里不登记新调用，也不启动 Worker。
+		if call.Function.Name == "browser" && w.ID != "" {
+			run := ToolRun{WorkID: w.ID, MemberID: m.ID, CallID: call.ID, Name: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments)}
+			if err := t.Store.recordedToolRun(&run); err == nil {
+				if run.Status == "running" {
+					return "", errUncertainTool
+				}
+				noteReusedTool(ctx, run.ID, run.Name, call.Function.Arguments, run.contextResult())
+				return asJSON(run.receipt()), nil
+			} else if err != sql.ErrNoRows {
+				return "", err
+			}
+		}
 		return "", fmt.Errorf("当前成员没有该工具权限：%s", call.Function.Name)
 	}
 	if strings.TrimSpace(call.ID) == "" {

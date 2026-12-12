@@ -208,3 +208,79 @@ func TestBrowserBatchRecovery(t *testing.T) {
 		})
 	}
 }
+
+// 页面已接到一次点击，Worker 回执与任务停止同时到达。重启后即便用户关闭了
+// 浏览器，成员仍应收到上次动作的真实结果，尚未发生的操作不能借恢复而执行。
+func TestBrowserDisabledOnResume(t *testing.T) {
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "chat")
+	click := toolCall("browser", map[string]string{"action": "click", "ref": "form_e2"})
+	next := toolCall("browser", map[string]string{"action": "press", "key": "Enter"})
+	read := toolCall("read_work", map[string]string{"id": w.ID})
+	config := testConfig()
+	config.Browser.Enabled = true
+	before := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
+		return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{click, next, read}}, nil
+	}), config)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	before.Tools.browser = func(_ context.Context, run ToolRun) (json.RawMessage, error) {
+		if run.CallID != click.ID {
+			t.Fatal("不应在停止后继续操作")
+		}
+		stop()
+		return json.RawMessage(`{"execution":"completed","activity":{"target":{"name":"Publish"}}}`), ctx.Err()
+	}
+	if _, err := before.memberAction(ctx, c, m, w); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	var original string
+	if err := s.db.QueryRow("SELECT id FROM tool_runs WHERE work_id=? AND call_id=?", w.ID, click.ID).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(s.path)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	config.Browser.Enabled = false
+	receipts := map[string]toolReceipt{}
+	after := NewEngine(restored, modelFunc(func(_ context.Context, msgs []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
+		for _, def := range defs {
+			if def.Function.Name == "browser" {
+				t.Fatal("恢复后浏览器仍然可用")
+			}
+		}
+		for _, msg := range msgs {
+			if msg.Role == "tool" {
+				var rec toolReceipt
+				if err := json.Unmarshal([]byte(msg.Content), &rec); err != nil {
+					t.Fatal(err)
+				}
+				receipts[msg.ToolCallID] = rec
+			}
+		}
+		return jsonReply(map[string]string{"outcome": "已查看上次记录"}), nil
+	}), config)
+	if _, err = after.memberAction(t.Context(), c, m, w); err != nil {
+		t.Fatal(err)
+	}
+	previous := receipts[click.ID]
+	if previous.ID != original || previous.Status != "cancelled" || !strings.Contains(string(previous.Result), "completed") || !strings.Contains(string(previous.Result), "Publish") {
+		t.Fatalf("重启后丢失网页操作结果 %+v %s", previous, previous.Result)
+	}
+	var count int
+	if err := restored.db.QueryRow("SELECT count(*) FROM tool_runs WHERE name='browser'").Scan(&count); err != nil ||
+		count != 1 || receipts[next.ID].Status != "failed" || receipts[read.ID].Status != "succeeded" {
+		t.Fatal(err, count, receipts)
+	}
+	// 同一编号换了参数也不能领走旧回执，换成新调用仍不能操作已关闭的浏览器。
+	next.ID = click.ID
+	if _, err := after.Tools.Execute(t.Context(), c, m, w, next); !errors.Is(err, errToolCallConflict) {
+		t.Fatal("接受了不同操作的编号", err)
+	}
+}
