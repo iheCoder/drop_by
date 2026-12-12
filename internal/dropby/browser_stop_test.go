@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,9 +18,7 @@ import (
 
 // 页面在 Go 收到停止后才允许点击。用独立的服务端计数检测浏览器有没有偷偷继续提交。
 func TestBrowserStopPendingClick(t *testing.T) {
-	if os.Getenv("DROPBY_BROWSER_ACTIVITY_TEST") == "" {
-		t.Skip("需要 Chrome for Testing 和扩展")
-	}
+	cfg, _ := browserHost(t)
 	var commits atomic.Int32
 	release := make(chan struct{})
 	var unlock sync.Once
@@ -46,7 +43,8 @@ func TestBrowserStopPendingClick(t *testing.T) {
 	s, c, m := fixture(t)
 	m.Tools = append(m.Tools, "browser")
 	e := NewEngine(s, nil, testConfig())
-	experimentalBrowser(t, "public", e.Tools)
+	e.connectBrowser(cfg)
+	defer e.browsers.close()
 	w := addWork(t, s, c, m, "chat")
 	if ok, err := s.Claim(w.ID); !ok || err != nil {
 		t.Fatal(err)
@@ -85,6 +83,32 @@ func TestBrowserStopPendingClick(t *testing.T) {
 	if commits.Load() != 0 || status != "cancelled" || !strings.Contains(raw, `"execution":"unconfirmed"`) || !strings.Contains(raw, "Send") {
 		t.Fatalf("停止后提交 %d 次，记录 %s %s", commits.Load(), status, raw)
 	}
+	// 确实保留并重新接管了原来的页面。此时按钮已经可用，旧点击也没有在后台恢复执行。
+	newWork := addWork(t, s, Conversation{}, m, "explore")
+	run := func(args map[string]string) string {
+		got, err := e.Tools.Execute(t.Context(), Conversation{Kind: "personal"}, m, newWork, toolCall("browser", args))
+		if err != nil || !strings.Contains(got, `"status":"succeeded"`) {
+			t.Fatal(err, got)
+		}
+		return got
+	}
+	tabs := run(map[string]string{"action": "tabs"})
+	var rec toolReceipt
+	var list struct{ Tabs []struct{ Tab, URL string } }
+	if json.Unmarshal([]byte(tabs), &rec) != nil || json.Unmarshal(rec.Result, &list) != nil {
+		t.Fatal(tabs)
+	}
+	for _, page := range list.Tabs {
+		if page.URL != site.URL+"/" {
+			continue
+		}
+		view := run(map[string]string{"action": "observe", "tab": page.Tab})
+		if strings.Contains(view, "[disabled]") || !strings.Contains(view, "Send") || commits.Load() != 0 {
+			t.Fatal(view, commits.Load())
+		}
+		return
+	}
+	t.Fatal("未恢复原标签页")
 }
 
 // 已经完成的工具可能恰逢工作被停止。列表、详情和同一调用的重放都要保留执行阶段。

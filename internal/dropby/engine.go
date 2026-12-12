@@ -28,6 +28,7 @@ type Engine struct {
 	running     map[string]context.CancelFunc
 	activities  map[*Activity]struct{}
 	wg          sync.WaitGroup
+	browsers    *browserManager
 	memberGates sync.Map
 	wakeReviews sync.Map
 
@@ -112,6 +113,9 @@ func (e *Engine) Run(ctx context.Context) {
 			}
 			e.mu.Unlock()
 			e.wg.Wait()
+			if e.browsers != nil {
+				e.browsers.close()
+			}
 			return
 		case <-tick.C:
 		}
@@ -252,6 +256,8 @@ func (e *Engine) dispatch(ctx context.Context) {
 			}
 			if finishErr := e.Store.Finish(w, status, result, due); finishErr != nil {
 				slog.Error("保存工作状态失败", "error", finishErr)
+			} else if e.browsers != nil {
+				e.browsers.finish(w.ID)
 			}
 
 			// 失败原因和已有结果留在行动记录；前端显示可恢复的提示，不把内部报错
