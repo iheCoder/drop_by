@@ -21,7 +21,9 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
   const reply = (data) => process.stdout.write(JSON.stringify(data) + '\n');
   try {
     let tabs, current;
-    const inventory = () => tabs?.inventory() ?? [];
+    // 断开连接时 Playwright 也会给所有 Page 发送 close。此时只能确认失去
+    // 连接，无法声称 Chrome 里的网页被关闭，交给下一次连接重新观察。
+    const changes = () => !stopping && browser?.isConnected() ? tabs?.changes() : undefined;
 
     async function perform(input, state) {
       const { activity } = state;
@@ -46,7 +48,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       if (action === 'tabs') {
         state.execution = 'completed';
         // 使用者可将已打开的网页拖入这个组。这里只枚举扩展实际分配的标签页。
-        return { session: name, current: tabs.get(current) && current };
+        return { session: name, tabs: tabs.inventory() };
       }
       // 另一项工作首次访问网址时新建页，已有工作中的草稿和滚动位置保持不变。
       let id = tab;
@@ -166,10 +168,10 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         const request = JSON.parse(line);
         current = request.current;
         const result = await perform(request.input, state);
-        reply({ result: { ...result, current: tabs.get(current) && current, tabs: inventory(), ...state } });
+        reply({ result: { ...result, current: tabs.get(current) && current, ...changes(), ...state } });
       } catch (error) {
         const message = profile?.token ? error.message.replaceAll(profile.token, '[hidden]') : error.message;
-        reply({ error: message, tabs: inventory(), result: { ...state, current: tabs?.get(current) && current, tabs: inventory() } });
+        reply({ error: message, result: { ...state, current: tabs?.get(current) && current, ...changes() } });
       }
     }
   } finally {

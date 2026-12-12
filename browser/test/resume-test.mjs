@@ -24,7 +24,11 @@ function open() {
     async call(input, current, expectError = false) {
       proc.stdin.write(JSON.stringify({ input, current }) + '\n');
       const reply = JSON.parse((await lines.next()).value);
-      if (expectError) assert.ok(reply.error);
+      if (expectError) {
+        assert.ok(reply.error);
+        assert.equal(reply.tabs, undefined);
+        assert.equal(reply.result.tabs, undefined);
+      }
       else assert.equal(reply.error, undefined);
       return reply.result;
     },
@@ -47,6 +51,8 @@ try {
   await worker.close();
   worker = open();
   const origin = await worker.call({ action: 'goto', url: site.home + '/first' });
+  assert.equal(origin.tabs, undefined);
+  assert.deepEqual(origin.changed_tabs.map(t => t.tab), [origin.tab]);
   assert.equal(await blank.getByRole('textbox').inputValue(), 'keep this draft');
   const ref = origin.snapshot.match(/textbox [^\n]*?\[ref=(\w+)\]/)[1];
   await worker.call({ action: 'fill', ref, text: draft }, origin.current);
@@ -98,6 +104,37 @@ try {
   assert.ok(view.snapshot.includes('original ' + draft));
   const field = view.snapshot.match(/textbox [^\n]*?\[ref=(\w+)\]/)[1];
   await worker.call({ action: 'fill', ref: field, text: 'updated ' + draft }, handed.tab);
+  // 没有默认页的独立工作依次打开新网页。普通回执大小无需随旧页面数量增加，
+  // 显式查看时仍必须能找全，错误也不应捎带一份清单。
+  const before = await worker.call({ action: 'observe', snapshot: false }, chosen);
+  const opened = [];
+  for (let i = 0; i < 12; i++) {
+    const page = await worker.call({ action: 'goto', url: site.home + '/read/' + i, snapshot: false });
+    assert.equal(page.tabs, undefined);
+    assert.deepEqual(page.changed_tabs.map(t => t.tab), [page.tab]);
+    opened.push(page.tab);
+  }
+  const after = await worker.call({ action: 'observe', snapshot: false }, chosen);
+  assert.deepEqual(after, before);
+  const failure = await worker.call({ action: 'click', ref: 'old' }, chosen, true);
+  assert.equal(failure.current, chosen);
+  const all = await worker.call({ action: 'tabs' }, chosen);
+  assert.deepEqual(all.tabs.slice(-12).map(t => t.tab), opened);
+  const closed = await worker.call({ action: 'close', tab: opened[0] }, chosen);
+  assert.deepEqual(closed.closed_tabs, [opened[0]]);
+  assert.equal(closed.current, chosen);
+  console.log('12 new pages, unchanged observation, full list on demand', all.tabs.length);
+  // 取消等待产生的连接断开不等于关页。即使底层给每一页派发了 close，
+  // 失败回执也不能把它们列为已关闭，重连后可见同一组网页。
+  const pending = worker.call({ action: 'wait', text: randomUUID(), options: '{"timeout":5000}' }, chosen, true);
+  await delay(200);
+  const [stopped] = await Promise.all([pending, worker.close()]);
+  worker = undefined;
+  assert.equal(stopped.execution, 'unconfirmed');
+  assert.equal(stopped.closed_tabs, undefined);
+  worker = open();
+  const recovered = await worker.call({ action: 'tabs' });
+  assert.equal(recovered.tabs.length, all.tabs.length - 1);
   await worker.close();
   worker = undefined;
   assert.equal(await original.getByRole('textbox').inputValue(), 'updated ' + draft);

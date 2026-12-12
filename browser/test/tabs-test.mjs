@@ -26,3 +26,30 @@ assert.equal(tabs.get(id), undefined);
 context.emit('page', page('delayed'));
 assert.equal(tabs.get(id), undefined);
 assert.equal(tabs.get(tabs.initial), origin);
+
+// 清单按需读取，普通操作只看新出现或刚被关闭的页面。即使弹窗关系晚于
+// 第一份回执到达，下一次仍可认出来源，且不会永久重复发送这些变化。
+const start = tabs.changes();
+assert.deepEqual(start.changed_tabs.map(t => t.url), ['popup', 'delayed']);
+assert.equal(start.changed_tabs[0].opener, tabs.initial);
+assert.deepEqual(start.closed_tabs, [id]);
+assert.deepEqual(tabs.changes(), {});
+const late = page('late');
+context.emit('page', late);
+const firstSeen = tabs.changes().changed_tabs[0];
+assert.equal(firstSeen.opener, undefined);
+origin.emit('popup', late);
+assert.deepEqual(tabs.changes().changed_tabs, [{ ...firstSeen, opener: tabs.initial }]);
+assert.deepEqual(tabs.changes(), {});
+
+// 初始标签组里即使有很多旧页面，第一条普通操作也不枚举它们。
+const restored = new EventEmitter();
+restored.pages = () => Array.from({ length: 100 }, (_, i) => page('old-' + i));
+const group = trackTabs(restored);
+assert.deepEqual(group.changes(), {});
+assert.equal(group.inventory().length, 100);
+for (let i = 0; i < 100; i++) {
+  restored.emit('page', page('new-' + i));
+  assert.equal(group.changes().changed_tabs.length, 1);
+}
+assert.equal(group.inventory().length, 200);

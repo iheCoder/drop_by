@@ -10,6 +10,10 @@ export function trackTabs(context) {
   const pages = new Map();
   const ids = new WeakMap();
   const openers = new WeakMap();
+  // 只积累上次回执以后的变化。初次接管时已有的页面留给显式 tabs 查看。
+  const changed = new Set();
+  const closed = new Set();
+  const describe = (tab, page) => ({ tab, url: page.url(), opener: openers.get(page) });
   // 每次重新接管都分配新的编号。即使浏览器重排了同网址的页面，旧页号也不会指向另一页。
   const key = () => randomUUID().slice(0, 12).replace('-', '');
   const prefix = key();
@@ -29,12 +33,13 @@ export function trackTabs(context) {
   }
   let next = 0;
 
-  function track(page) {
+  function track(page, existing = false) {
     if (ids.has(page)) return ids.get(page);
     const id = prefix + '-p' + ++next;
     ids.set(page, id);
     if (!page.isClosed()) {
       pages.set(id, page);
+      if (!existing) changed.add(id);
       const documents = new Map([['', { prefix: key() }]]);
       scopes.set(page, documents);
       // 框架换文档后原生编号可能从头复用。只移除实际离开的文档，
@@ -51,13 +56,22 @@ export function trackTabs(context) {
       };
       page.on('framenavigated', forget);
       page.on('framedetached', forget);
-      page.once('close', () => pages.delete(id));
-      page.on('popup', (popup) => openers.set(popup, id));
+      page.once('close', () => {
+        pages.delete(id);
+        changed.delete(id);
+        closed.add(id);
+      });
+      page.on('popup', (popup) => {
+        openers.set(popup, id);
+        // 有时 page 事件和 popup 分属两次回执，后一次要补发来源。
+        const child = ids.get(popup);
+        if (pages.has(child)) changed.add(child);
+      });
     }
     return id;
   }
-  context.on('page', track);
-  context.pages().forEach(track);
+  context.on('page', page => track(page));
+  context.pages().forEach(page => track(page, true));
 
   return {
     initial: pages.size === 1 ? pages.keys().next().value : undefined,
@@ -90,9 +104,14 @@ export function trackTabs(context) {
       const page = await context.newPage({ background: true, ...options });
       return track(page);
     },
-    // 这里只列出扩展实际分配的页面。异步弹窗即使晚于点击回执，也能在下次看到来源。
-    inventory: () => Array.from(pages, ([tab, page]) => ({
-      tab, url: page.url(), opener: openers.get(page),
-    })),
+    inventory: () => Array.from(pages, ([tab, page]) => describe(tab, page)),
+    changes() {
+      const changes = {};
+      if (changed.size) changes.changed_tabs = Array.from(changed, tab => describe(tab, pages.get(tab)));
+      if (closed.size) changes.closed_tabs = Array.from(closed);
+      changed.clear();
+      closed.clear();
+      return changes;
+    },
   };
 }

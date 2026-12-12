@@ -78,7 +78,6 @@ func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage,
 	var reply struct {
 		Result json.RawMessage
 		Error  string
-		Tabs   json.RawMessage
 	}
 	current, _ := w.current.Load(run.WorkID)
 	err := json.NewEncoder(w.in).Encode(struct {
@@ -110,7 +109,7 @@ func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage,
 		w.current.Store(run.WorkID, result.Current)
 	}
 	if reply.Error != "" {
-		return reply.Result, fmt.Errorf("%s (tabs=%s)", reply.Error, reply.Tabs)
+		return reply.Result, fmt.Errorf("%s", reply.Error)
 	}
 	return reply.Result, nil
 }
