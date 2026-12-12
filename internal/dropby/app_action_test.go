@@ -201,3 +201,98 @@ func TestAppShowcase(t *testing.T) {
 	}
 	t.Fatal(http.ListenAndServe("127.0.0.1:"+port, NewHandler(engine)))
 }
+
+// 作品故意不自行判断格式。重复执行会把 total 再包一层，便于直接检查实际存档。
+func TestAppMigrationAcrossActors(t *testing.T) {
+	s, c, people := groupWithMembers(t, 2)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	id := saveTestApp(t, s, c, people[0], "<p>积分</p>")
+	call := func(body string) appSnapshot { return readApp(t, h, id, body) }
+	call(`{"op":"patch","version":1,"base":0,"changes":[{"path":["points"],"value":8}]}`)
+	const next = `<script type="application/dropby+javascript">({actions:{
+		migrate:{run({state,args}){return {changes:[{path:["points"],value:{total:state.points}}],result:args}}},
+		mark:{run(){return {changes:[{path:["marked"],value:true}]}}}
+	}})</script>`
+	if _, err := e.Tools.saveArtifact(t.Context(), c, people[0], Work{}, Artifact{ID: id, Content: next, Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 来源格式与目标程序都要核对。每次都给最新进度号，在独立副本上尝试。
+	for name, args := range map[string]string{
+		"wrong-source": `{"fromVersion":3,"toVersion":2}`,
+		"wrong-target": `{"fromVersion":1,"toVersion":3}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			readApp(t, h, id, `{"op":"create","instance":"`+name+`","from":""}`)
+			requestChat(t, h, "POST", "/api/artifacts/"+id+"/app", `{"op":"invoke","instance":"`+name+`","action":"migrate","base":1,"args":`+args+`}`, 409)
+			if v := readApp(t, h, id, `{"op":"read","instance":"`+name+`"}`); v.Revision != 1 || v.DataVersion != 1 || asJSON(v.Value) != `{"points":8}` {
+				t.Fatal(v)
+			}
+		})
+	}
+
+	// 省略版次时从实际存档补齐。作者自己的业务参数继续原样交给脚本。
+	call(`{"op":"create","instance":"default-args","from":""}`)
+	out := call(`{"op":"invoke","instance":"default-args","action":"migrate","args":{"label":"积分"}}`)
+	if got := asJSON(out.Value.(map[string]any)["result"]); got != `{"fromVersion":1,"label":"积分","toVersion":2}` {
+		t.Fatal(got)
+	}
+
+	// 真人先升级，同一个操作号重试仍取得原回执。无关的普通动作继续允许省略 base。
+	const migration = `{"op":"invoke","base":1,"version":2,"action":"migrate","args":{"fromVersion":1,"toVersion":2},"request_id":"upgrade"}`
+	first := call(migration)
+	marked := call(`{"op":"invoke","action":"mark"}`)
+	if again := call(migration); again.Revision != 2 || asJSON(again) != asJSON(first) {
+		t.Fatal(again)
+	}
+
+	// 已经是当前格式时，即使省略版本参数也不应再次调用脚本。
+	t.Run("already-current", func(t *testing.T) {
+		readApp(t, h, id, `{"op":"create","instance":"upgraded","from":""}`)
+		requestChat(t, h, "POST", "/api/artifacts/"+id+"/app", `{"op":"invoke","instance":"upgraded","action":"migrate"}`, 409)
+	})
+
+	works := []Work{addWork(t, s, c, people[0], "research"), addWork(t, s, c, people[1], "research")}
+	invoke := func(person int, base *int64) string {
+		params := map[string]any{"op": "invoke", "id": id, "action": "migrate", "args": map[string]int{"fromVersion": 1, "toVersion": 2}}
+		if base != nil {
+			params["base"] = *base
+		}
+		raw, err := e.Tools.Execute(t.Context(), c, people[person], works[person], toolCall("artifact_app", params))
+		var receipt toolReceipt
+		if err != nil || json.Unmarshal([]byte(raw), &receipt) != nil {
+			t.Errorf("角色迁移回执 %s %v", raw, err)
+		}
+		return receipt.Status
+	}
+
+	// 第二个请求即使给出最新进度号，也不能把已迁移的数据再包装一次。
+	if status := invoke(0, &marked.Revision); status != "failed" {
+		t.Error("携带最新进度号重复迁移", status)
+	}
+	if status := invoke(1, nil); status != "failed" {
+		t.Error("省略进度号重复迁移", status)
+	}
+	current := call(`{"op":"read"}`)
+	if current.Revision != 3 || current.DataVersion != 2 || asJSON(current.Value) != `{"marked":true,"points":{"total":8}}` {
+		t.Error(current)
+	}
+
+	// 恢复旧格式后应允许再次升级。两个成员同时请求，只有一个能写入。
+	call(asJSON(map[string]any{"op": "restore", "target": 1, "base": current.Revision}))
+	done := make(chan string, 2)
+	for i := range people {
+		go func() { done <- invoke(i, nil) }()
+	}
+	counts := map[string]int{}
+	for range people {
+		counts[<-done]++
+	}
+	if counts["succeeded"] != 1 || counts["failed"] != 1 {
+		t.Error(counts)
+	}
+	if v := call(`{"op":"read"}`); v.Revision != current.Revision+2 || v.DataVersion != 2 || asJSON(v.Value) != `{"points":{"total":8}}` {
+		t.Fatal(v)
+	}
+}

@@ -109,6 +109,35 @@ func (r *appRequest) evaluate(ctx context.Context, source Artifact, actor appAct
 	return raw, result.Changes, nil
 }
 
+// 进度号说明存档有没有人动过，不能说明数据是否还要迁移。拿到这一局的锁后，
+// 用实际格式和当前程序核对迁移方向。只为执行脚本补齐省略的版次，回执仍匹配原请求。
+func (r *appRequest) prepareMigration(stored, target int) error {
+	if stored == target {
+		return fmt.Errorf("存档已是第 %d 版格式，无需再次迁移。%w", stored, errAppConflict)
+	}
+	var args map[string]json.RawMessage
+	if len(r.Args) != 0 {
+		if err := json.Unmarshal(r.Args, &args); err != nil {
+			return fmt.Errorf("迁移参数需要是对象，%w", err)
+		}
+	}
+	if args == nil {
+		args = make(map[string]json.RawMessage)
+	}
+	for key, version := range map[string]int{"fromVersion": stored, "toVersion": target} {
+		if raw, ok := args[key]; ok {
+			var supplied *int
+			if json.Unmarshal(raw, &supplied) != nil || supplied == nil || *supplied != version {
+				return fmt.Errorf("当前存档格式为第 %d 版，网页为第 %d 版。%w", stored, target, errAppConflict)
+			}
+		} else {
+			args[key] = json.RawMessage(asJSON(version))
+		}
+	}
+	r.Args = json.RawMessage(asJSON(args))
+	return nil
+}
+
 func (s *Store) appState(ctx context.Context, r appRequest, actor appActor, timeout time.Duration, u *toolUse) (appSnapshot, error) {
 	var out appSnapshot
 	// 同一局的动作按顺序对最新状态求值。运行脚本期间释放数据库，其他聊天和其他局无需等待。
@@ -151,7 +180,7 @@ func (s *Store) appState(ctx context.Context, r appRequest, actor appActor, time
 	out.DataVersion = stored
 	// 改动其他字段不等于完成格式迁移。只有首次写入、显式迁移或恢复才切换数据版次。
 	dataVersion := stored
-	if stored == 0 || r.Op == "invoke" && r.Action == "migrate" {
+	if stored == 0 {
 		dataVersion = source.Version
 	}
 	patch := r
@@ -196,6 +225,12 @@ func (s *Store) appState(ctx context.Context, r appRequest, actor appActor, time
 		}
 		if r.Base != nil && *r.Base != rev {
 			return out, errAppConflict
+		}
+		if r.Op == "invoke" && r.Action == "migrate" {
+			if err = patch.prepareMigration(stored, source.Version); err != nil {
+				return out, err
+			}
+			dataVersion = source.Version
 		}
 		if err = tx.Rollback(); err != nil {
 			return out, err

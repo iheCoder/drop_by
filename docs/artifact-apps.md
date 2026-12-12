@@ -89,7 +89,7 @@ document.querySelector('form').onsubmit = async event => {
 - `await dropby.invoke(name,args)` 返回动作的 result。首个动作脚本块求值得到包含 actions 的对象。每次由服务端启动独立的同步 JS 进程，仅传入 JSON。没有页面 DOM、网络或宿主文件接口。规则错误使用 throw Error，未成功的变更不写入。动作可只读，只有 changes 会改动存档。进程超时由 `app_action_timeout` 或 `DROPBY_APP_ACTION_TIMEOUT` 调整，默认 5s。进程使用服务所属系统用户，没有单独的系统内存配额。
 - 同一存档的动作按顺序在最新数据上计算。需要和看到的进度完全一致时，给 invoke 的第三个参数传 `{base:revision}`。直接写入也可在最后一个参数指定整批的 base。如果订阅刷新时仍保留未提交的输入，请在开始编辑时记下 revision，保存草稿时显式传入这个 base。每次新操作有自己的 requestId。响应丢失时，可以用同一 requestId 和相同参数重试。成员工具的写入随原调用回执一起提交。
 - `state.instances()` 列出存档，`state.history(after)` 返回指定进度序号以后的操作，`state.at(revision,path)` 重建历史值。成员使用对应的 `instances`、`history`、`at`，或 `create` 新建命名存档、指定 `from` 复制。用 `restore` 指定 base 和 target 恢复到目标序号。0 表示初始空数据。
-- 更新 HTML 不会修改存档。需要改变数据格式时可声明 `migrate` 动作，处理 `args.fromVersion`、`args.toVersion` 和实际数据。应用存档中会提供主动迁移入口。以数据格式版次 data_version 判断是否迁移过，普通操作不会把上一版的数据标为已经升级。迁移时再次核对网页版本和进度序号。恢复和复制保留原有的数据格式版次。
+- 更新 HTML 不会修改存档。需要改变数据格式时可声明 `migrate` 动作，处理 `args.fromVersion`、`args.toVersion` 和实际数据。应用存档中会提供主动迁移入口。以数据格式版次 data_version 判断是否迁移过，普通操作不会把上一版的数据标为已经升级。真人和成员共用同一套迁移检查。服务端按实际存档和网页补齐省略的 fromVersion、toVersion，已是当前格式或传入版次不符时返回冲突，不执行脚本。传入 base 时也核对进度序号。恢复和复制保留原有的数据格式版次。
 
 ## 本地验收
 
