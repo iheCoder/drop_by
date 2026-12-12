@@ -2,7 +2,8 @@
 import { chromium } from 'playwright-core';
 import { readFile } from 'node:fs/promises';
 
-// 配对值只从本机读取，不进入工具参数、进程命令行或对话。
+// 配对值由 Worker 在本机读取，不作为成员工具参数，也不放进启动 Node 的命令行。
+// Playwright Core 1.66.0 连接扩展时会把带令牌的连接 URL 作为参数交给 Chrome。
 export async function dailyProfile() {
   const value = process.env.DROPBY_BROWSER_TOKEN || process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN ||
     await readFile(process.env.DROPBY_BROWSER_TOKEN_FILE || new URL('../data/browser-experiment.token', import.meta.url), 'utf8');
