@@ -50,19 +50,38 @@ func (k appKey) history(tx *sql.Tx, after int64) ([]appEvent, error) {
 // 两人基于同一份清单勾选不同物品可以同时成功。父对象覆盖、删除和回写同一项
 // 都会丢掉别人的修改，连同这次提交的其他修改一并退回。
 func (r appRequest) checkBase(tx *sql.Tx, rev int64) error {
-	if r.Base == nil || *r.Base < 0 || *r.Base > rev {
-		return errAppConflict
+	// 显式 base 适用于整批，SDK 自动推导的依据与 changes 一一对应。
+	// 从最早的依据读取一次历史，再按各项自己的起点判断冲突。
+	earliest := rev
+	if r.Base != nil {
+		earliest = *r.Base
+		if earliest < 0 || earliest > rev {
+			return errAppConflict
+		}
+	} else {
+		if r.AutoBases == nil || len(r.AutoBases) != len(r.Changes) {
+			return errAppConflict
+		}
+		for _, base := range r.AutoBases {
+			if base < 0 || base > rev {
+				return errAppConflict
+			}
+			earliest = min(earliest, base)
+		}
 	}
-	if *r.Base == rev {
+	if earliest == rev {
 		return nil
 	}
-	events, err := r.history(tx, *r.Base)
+	events, err := r.history(tx, earliest)
 	if err != nil {
 		return err
 	}
 	for _, event := range events {
-		for _, old := range event.Changes {
-			for _, change := range r.Changes {
+		for i, change := range r.Changes {
+			if r.Base == nil && event.Revision <= r.AutoBases[i] {
+				continue
+			}
+			for _, old := range event.Changes {
 				n := min(len(change.Path), len(old.Path))
 				if slices.Equal(change.Path[:n], old.Path[:n]) {
 					return errAppConflict

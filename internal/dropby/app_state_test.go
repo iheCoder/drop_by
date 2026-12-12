@@ -105,6 +105,10 @@ func TestAppConcurrentChangesAndReplay(t *testing.T) {
 	}
 	url := "/api/artifacts/" + id + "/app"
 	requestChat(t, h, "POST", url, strings.Replace(first, "true", "false", 1), 400)
+	// 自动依据按提交顺序逐项提供，缺项或超出当前版本都不能跳过冲突判断。
+	for _, bases := range []string{`[]`, `[2]`, `[2,-1]`, `[3,2]`} {
+		requestChat(t, h, "POST", url, `{"op":"patch","version":1,"auto_bases":`+bases+`,"changes":[{"path":["x"],"value":1},{"path":["y"],"value":2}]}`, 409)
+	}
 	for _, path := range []string{`[]`, `["checks"]`, `["checks","a"]`, `["checks","b","one"]`} {
 		requestChat(t, h, "POST", url, `{"op":"patch","version":1,"base":0,"changes":[{"path":["other"],"value":1},{"path":`+path+`,"remove":true}]}`, 409)
 	}
@@ -138,7 +142,7 @@ func TestAppBrowser(t *testing.T) {
 	<h1>一起出发</h1><p>检查旅行准备进度</p><input type="checkbox">
 	<script>
 	const check=document.querySelector('input');
-	dropby.state.subscribe('shared',value=>{check.checked=!!value;check.dataset.loaded='yes'});
+	dropby.state.subscribe('',state=>{check.checked=!!state.shared;check.dataset.loaded='yes'});
 	check.onchange=()=>dropby.state.patch([{path:'shared',value:check.checked},{path:'summary',value:check.checked?'已整理':'未整理'}]);
 	</script>`
 	result, err := box.Execute(t.Context(), c, m, w, toolCall("save_artifact", map[string]any{"title": "出发清单", "format": "html", "content": source}))
@@ -316,4 +320,13 @@ func TestAppConcurrentRequests(t *testing.T) {
 	if err != nil || snap.Revision != 3 || asJSON(snap.Value) != `{"n":3}` {
 		t.Fatal(snap, err)
 	}
+}
+
+// 两个独立网页从实际预览地址加载 SDK，经过正式接口提交和回读。
+// 测试页面不主动订阅全量数据，便于区分脚本真正看到的版本和服务端最新版本。
+func TestAppSDKBrowser(t *testing.T) {
+	s, c, m := fixture(t)
+	saveTestApp(t, s, c, m, `<script src="/assets/dropby.js"></script>
+	<script type="application/dropby+javascript">({actions:{ping:{run(){return {result:"ok"}}}}})</script>`)
+	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/app-sdk-check.js")
 }

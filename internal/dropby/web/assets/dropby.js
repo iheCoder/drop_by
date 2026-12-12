@@ -5,7 +5,7 @@
   const endpoint = location.pathname.replace(/\/preview$/, '/app');
   const id = decodeURIComponent(location.pathname.split('/').at(-2));
   const room = params.get('room') || '', instance = params.get('instance') || '';
-  let version = Number(params.get('version')), revision, actor;
+  let version = Number(params.get('version')), actor, initial;
   const keys = path => Array.isArray(path) ? path.map(String) : path ? path.split('.') : [];
   const subscriptions = new Set();
   // 聊天中的网页没有宿主的同源权限。每次操作使用独立的回复通道，地址由
@@ -34,14 +34,49 @@
     }
     actor = data.actor;
     version ||= data.version;
-    if (!['instances','at','history'].includes(payload.op)) revision = Math.max(revision ?? 0, data.revision);
     return data;
   }
-  const read = path => request({op:'read', path:keys(path)});
+  // 从未单独读过的字段沿用最初的依据。读取或替换父对象也覆盖它的子树，
+  // 反过来只动一个子项不代表读过整个对象。按键数组编码，保留点号和空键。
+  const revisions = new Map();
+  function observe(path, revision) {
+    initial = Math.min(initial ?? revision, revision);
+    const key = JSON.stringify(path);
+    if (revision <= (revisions.get(key) ?? -1)) return;
+    if (!path.length) {
+      // 全量刷新后旧的局部记录不再需要。保留比这个回包更新的读写结果。
+      for (const [k,rev] of revisions) if (rev <= revision) revisions.delete(k);
+    }
+    revisions.set(key, revision);
+  }
+  function baseFor(path) {
+    let base = initial;
+    for (let n = 0; n <= path.length; n++) {
+      base = Math.max(base, revisions.get(JSON.stringify(path.slice(0,n))) ?? 0);
+    }
+    return base;
+  }
+  async function read(path) {
+    const parts = keys(path);
+    const item = await request({op:'read', path:parts});
+    observe(parts, item.revision);
+    return item;
+  }
   async function write(payload, options = {}) {
-    if (!version || (revision === undefined && options.base === undefined)) await read([]);
-    const data = await request({...payload, base:options.base ?? (payload.op === 'patch' ? revision : undefined),
-      request_id:options.requestId || crypto.randomUUID()});
+    const patch = payload.op === 'patch';
+    const base = options.base ?? undefined;
+    if (patch && initial === undefined && base === undefined) {
+      const item = await request({op:'read',path:[]});
+      initial ??= item.revision;
+    } else if (!version) await request({op:'read',path:[]});
+
+    // 普通动作由服务器在最新存档上运行。只有直接修改才需要逐项推导依据。
+    const auto_bases = patch && base === undefined ? payload.changes.map(c => baseFor(c.path)) : undefined;
+    const data = await request({...payload, base, auto_bases, request_id:options.requestId || crypto.randomUUID()});
+    if (patch) {
+      initial ??= base;
+      for (const c of payload.changes) observe(c.path, data.revision);
+    }
     refresh();
     return data;
   }
@@ -67,8 +102,11 @@
       try {
         while (pending && subscriptions.has(load)) {
           pending = false;
-          const item = await read(path);
+          const parts = keys(path);
+          const item = await request({op:'read', path:parts});
           if (!subscriptions.has(load) || item.revision <= seen) continue;
+          // 取消订阅或被丢弃的回包没有交给页面，不能作为下次保存的依据。
+          observe(parts, item.revision);
           seen = item.revision;
           callback(item.found ? item.value : undefined, item);
         }
@@ -98,7 +136,7 @@
     describe: async () => (await request({op:'describe'})).value,
     invoke: async (action, args = {}, options) =>
       (await write({op:'invoke', action, args}, options)).value.result,
-    identity: async () => actor || (await read([])).actor,
+    identity: async () => actor || (await request({op:'read',path:[]})).actor,
     state:{
       read, subscribe, patch,
       instances: async () => (await request({op:'instances'})).value,

@@ -42,6 +42,7 @@ type appRequest struct {
 	Path      []string        `json:"path,omitempty"`
 	Base      *int64          `json:"base,omitempty"`
 	Changes   []appChange     `json:"changes,omitempty"`
+	AutoBases []int64         `json:"auto_bases,omitempty"`
 }
 
 type appSnapshot struct {
