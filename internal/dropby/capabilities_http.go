@@ -1,0 +1,102 @@
+package dropby
+
+import "net/http"
+
+type capability struct {
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Source       string   `json:"source"`
+	Enabled      bool     `json:"enabled"`
+	Managed      bool     `json:"managed"`
+	Issue        string   `json:"issue,omitempty"`
+	Dependencies []string `json:"dependencies,omitempty"`
+	Members      []string `json:"members"`
+}
+
+func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
+	s, box := a.engine.Store, a.engine.Tools
+	idx, err := s.skillIndex()
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	var items []capability
+	for _, name := range idx.names() {
+		e := idx.entries[name]
+		items = append(items, capability{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Source: e.Root,
+			Enabled: e.enabled, Managed: e.managed, Issue: e.issue, Dependencies: e.Dependencies})
+	}
+
+	// 全局目录包含尚未配置的内置能力。限定到聊天时，再按真实成员重新取声明，
+	// 因而暂停研究、临时分工等变化也会在下一次打开时生效。
+	room := r.URL.Query().Get("conversation_id")
+	byTool := map[string][]string{}
+	if room != "" {
+		c, err := s.Conversation(room)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+		for _, id := range c.MemberIDs {
+			m, err := s.Member(id)
+			if err != nil {
+				a.fail(w, err)
+				return
+			}
+			for _, d := range box.Definitions(m, c, Work{Kind: "chat", ConversationID: c.ID, MemberID: id}) {
+				byTool[d.Function.Name] = append(byTool[d.Function.Name], id)
+			}
+		}
+	}
+	for _, tool := range box.catalog(Member{}, Conversation{}, Work{}, true) {
+		f := tool.definition.Function
+		item := capability{ID: "tool:" + f.Name, Kind: "tool", Name: f.Name, Description: f.Description, Source: "Drop By 内置", Enabled: true}
+		switch f.Name {
+		case "browser":
+			item.Enabled = box.browser != nil
+		case "search", "read_page":
+			item.Enabled = box.Config.SearchKey != ""
+		}
+		if room != "" {
+			item.Members = append([]string{}, byTool[f.Name]...)
+		}
+		items = append(items, item)
+	}
+	respond(w, 200, map[string]any{"items": items, "issues": idx.issues})
+}
+
+func (a *API) changeSkill(w http.ResponseWriter, r *http.Request) {
+	s := a.engine.Store
+	var err error
+	switch r.Method {
+	case http.MethodPost:
+		var body struct {
+			Path string `json:"path"`
+		}
+		if !readBody(w, r, &body) {
+			return
+		}
+		err = s.importSkill(body.Path)
+	case http.MethodPatch:
+		var body struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if !readBody(w, r, &body) {
+			return
+		}
+		if body.Enabled == nil {
+			respond(w, 400, map[string]string{"error": "缺少 enabled"})
+			return
+		}
+		err = s.changeSkill(r.PathValue("name"), body.Enabled)
+	case http.MethodDelete:
+		err = s.changeSkill(r.PathValue("name"), nil)
+	}
+	if err != nil {
+		respond(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	respond(w, 200, map[string]bool{"ok": true})
+}

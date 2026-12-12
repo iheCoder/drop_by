@@ -32,6 +32,10 @@ func NewHandler(engine *Engine) http.Handler {
 	a := &API{engine: engine}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", a.state)
+	mux.HandleFunc("GET /api/capabilities", a.capabilities)
+	mux.HandleFunc("POST /api/skills", a.changeSkill)
+	mux.HandleFunc("PATCH /api/skills/{name}", a.changeSkill)
+	mux.HandleFunc("DELETE /api/skills/{name}", a.changeSkill)
 	mux.HandleFunc("POST /api/link-preview", previewLink)
 	mux.HandleFunc("GET /api/usage", a.usageDetails)
 	mux.HandleFunc("GET /api/usage/scope", a.usageScope)

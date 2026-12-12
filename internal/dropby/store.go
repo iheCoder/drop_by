@@ -75,6 +75,7 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, fmt.Errorf("此数据库仍使用旧记录号，请先运行 scripts/migrate_short_ids.py 生成短号副本")
 	}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS skill_settings(name TEXT PRIMARY KEY, directory TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
  discussion_paused INTEGER NOT NULL DEFAULT 0, research_paused INTEGER NOT NULL DEFAULT 0, guidance TEXT NOT NULL DEFAULT '', next_explore INTEGER NOT NULL, updated_at TEXT NOT NULL);

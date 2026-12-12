@@ -75,6 +75,12 @@ func (tool *memberTool) prepare(run *ToolRun, args map[string]any) {
 // 目录顺序也是模型输入的一部分。是否提供某项能力由当前真实场景决定，
 // 具体字段、默认值和发现提示归各自工具，不在这里二次拼改。
 func (t *Toolbox) available(m Member, c Conversation, w Work) []memberTool {
+	return t.catalog(m, c, w, false)
+}
+
+// 个人中心可以展示所有内置声明。调用和模型请求只走 available，
+// 不用虚构一位拥有全部权限的成员来生成全局目录。
+func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTool {
 	chatScene := actionScene(c.Kind == "personal", w.Kind) == sceneChat
 	list := []memberTool{
 		{member.Instruction(), inCurrentRoom((*toolUse).instruction), "正在使用工具", noReplay},
@@ -90,22 +96,26 @@ func (t *Toolbox) available(m Member, c Conversation, w Work) []memberTool {
 		{artifact.Save(chatScene), withArgs((*toolUse).save), "正在保存成果", noReplay},
 		{work.Cancel(), withArgs((*toolUse).cancel), "正在取消已不需要的安排", noReplay},
 	}
-	if groupReply(c, w) {
+	if all || groupReply(c, w) {
 		list = append(list, memberTool{chat.Group(), inCurrentRoom((*toolUse).group), "正在使用工具", reread})
 	}
-	if !c.ResearchPaused {
+	if all || !c.ResearchPaused {
 		list = append(list,
 			memberTool{work.Followup(), withArgs((*toolUse).schedule), "正在记下之后想继续的事", noReplay},
 			memberTool{work.Explore(), withArgs((*toolUse).schedule), "正在安排后续探索", noReplay})
 	}
 	// 本轮读到的临时职责允许再次确认结束，委托能力则按当前数据库判断。
+	closeWork := all
 	for _, r := range c.Responsibilities {
 		if r.MemberID == m.ID && r.ScopeID != "" {
-			list = append(list, memberTool{work.CloseResponsibility(), withArgs((*toolUse).closeResponsibility), "正在整理已完成的分工", noReplay})
+			closeWork = true
 			break
 		}
 	}
-	if t.Store.CanDelegate(c, m, w) {
+	if closeWork {
+		list = append(list, memberTool{work.CloseResponsibility(), withArgs((*toolUse).closeResponsibility), "正在整理已完成的分工", noReplay})
+	}
+	if all || t.Store.CanDelegate(c, m, w) {
 		list = append(list, memberTool{work.Delegate(), withArgs((*toolUse).delegate), "正在和同伴分工", noReplay})
 	}
 
@@ -115,12 +125,16 @@ func (t *Toolbox) available(m Member, c Conversation, w Work) []memberTool {
 		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent},
 		memberTool{chat.Question(), withArgs((*toolUse).question), "正在提出一个问题", idempotent},
 		memberTool{chat.Private(), withArgs((*toolUse).private), "", noReplay})
-	for _, name := range t.memberTools(m, c) {
+	optional := t.memberTools(m, c)
+	if all {
+		optional = []string{"search", "read_page", "browser"}
+	}
+	for _, name := range optional {
 		switch name {
 		case "browser":
 			list = append(list, memberTool{browser.Definition(), (*toolUse).browse, "正在使用浏览器", noReplay})
 		case "search", "read_page":
-			if c.ResearchPaused || t.Config.SearchKey == "" {
+			if !all && (c.ResearchPaused || t.Config.SearchKey == "") {
 				continue
 			}
 			if name == "search" {

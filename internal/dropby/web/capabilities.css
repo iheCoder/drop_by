@@ -1,0 +1,32 @@
+.workspace-page[data-view="capabilities"] {
+  width:min(560px,calc(100vw - 24px));
+  height:min(720px,calc(100dvh - 48px));
+}
+.workspace-page[data-view="capabilities"] .workspace-content { flex:1; padding-top:10px; }
+.capabilities { padding-bottom:24px; overflow-wrap:anywhere; }
+.capability-toolbar,.capability-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+.capabilities .quiet { display:inline-flex; align-items:center; gap:5px; padding-inline:0; border-radius:8px; }
+.capabilities .icon { width:16px; height:16px; }
+.capabilities .secondary,.capabilities .primary { min-height:38px; padding:8px 14px; font-size:13px; }
+.capabilities .field { margin:0 0 8px; }
+.capabilities form { margin-bottom:16px; padding-bottom:4px; border-bottom:1px solid var(--line); }
+.capability-scope { display:flex; align-items:center; gap:6px; color:var(--muted); margin-top:8px; padding-block:5px; font-size:13px; cursor:pointer; }
+.capability-scope input { margin:0; accent-color:var(--blue); }
+.capabilities [data-notice]:not(:empty) { margin-top:10px; color:var(--blue-hover); font-size:13px; line-height:1.6; }
+.capabilities h2 { margin:20px 0 0; padding-bottom:9px; border-bottom:1px solid var(--line); font-size:14px; font-weight:600; }
+.capabilities h2 small { padding-left:8px; font-size:12px; font-weight:400; color:var(--muted); }
+.capability-row { border-bottom:1px solid var(--line); }
+.capability-row summary {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:5px 8px; align-items:center;
+  padding:14px 2px; cursor:pointer; font-size:14px; list-style:none;
+}
+.capability-row summary::-webkit-details-marker { display:none; }
+.capability-row summary:hover strong,.capability-row[open] strong,.capability-row small { color:var(--blue-hover); }
+.capability-row summary .icon,.capability-row small.inactive { color:var(--muted); }
+.capability-row[open] summary .icon { transform:rotate(180deg); }
+.capability-row summary span { grid-column:1 / -1; color:var(--muted); font-size:13px; line-height:1.6; white-space:pre-wrap; }
+.capability-row:not([open]) summary span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.capability-row dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 14px; margin:0 2px 14px; font-size:13px; line-height:1.6; }
+.capability-row dt { color:var(--muted); }
+.capability-row dd { margin:0; }
+.capability-row .secondary { margin-left:auto; }
