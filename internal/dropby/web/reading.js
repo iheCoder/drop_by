@@ -22,7 +22,7 @@ const resumeLabel=a=>readingPlace(a)?.scrolled?'继续阅读':a.format==='html'?
 let activePage=null,move=null,readingRequest=0;
 function refreshBadges(){
   if(!roomData)return;
-  // 列表每篇仅有最新版，历史消息则保留发布时的版次。角标按篇数，卡片按版次。
+  // 角标按篇数，作品入口跟随当前版本，消息中的原文引用仍按版次定位。
   const count=roomData.artifacts.filter(unseen).length;
   const label=count?'聊天成果，'+count+' 篇未读':'聊天成果';
   $('show-artifacts').title=label;
@@ -145,7 +145,7 @@ function listMarkup(){
       <span class="shelf-symbol">${icon(a.format==='html'?'external-link':'notebook')}</span>
       <span class="shelf-text"><strong data-shared-title>${escapeHTML(displayTitle(a.title))}</strong>
       ${subtitle?'<span class="shelf-excerpt">'+escapeHTML(subtitle)+'</span>':''}
-      <small>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)} · ${kind} · 第 ${a.version} 版</small></span>
+      <small>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)} · ${kind}</small></span>
       <span class="shelf-aside">${state?'<em>'+state+'</em>':''}<span class="artifact-read"></span></span>
     </button>`;
   }).join('')||'<div class="empty-note">这里还没有聊天成果。</div>';
@@ -173,17 +173,16 @@ async function openArtifact(id,version,trigger,quote){
   if(activePage?.id===id&&activePage.version===version&&!quote){
     pane.focus({preventScroll:true});return;
   }
-  const switching=trigger.id==='artifact-new-version';
-  const origin=switching?readerOrigin:{
+  const origin={
     room,id,version,quoted:!!quote,message:trigger.closest('.message')?.dataset.messageId,
     list:!!trigger.closest('.shelf-row'),listTop:pane.scrollTop
   };
   const current=()=>request===readingRequest&&panel===panelRequest&&room===selected;
   trigger.setAttribute('aria-busy','true');
   try{
-    const versions=await (fetchingPreviews.get(id)||api('/api/artifacts/'+encodeURIComponent(id)).then(d=>d.versions));
+    const versions=await readVersions(room,id);
     if(!current())return;
-    const index=version?versions.findIndex(a=>a.version===version):0;
+    const index=quote&&version?versions.findIndex(a=>a.version===version):0;
     if(!versions[index])throw new Error('这条消息分享的版本暂时无法读取。');
     glide(()=>{
       if(!current())return;
@@ -212,6 +211,7 @@ function clearReadingUI(){
   if(!activePage&&!shell.classList.contains('shelf'))return;
   clearTimeout(savedTimer);
   rememberReading();
+  endReading();
   activePage=null;
   pane.removeAttribute('tabindex');
   refreshBadges();
@@ -220,25 +220,17 @@ function clearReadingUI(){
   topBar.querySelectorAll('.reader-controls,.reader-progress').forEach(el=>el.remove());
   closeReader.removeAttribute('title');closeReader.setAttribute('aria-label','关闭详情');
 }
-function presentArticle(a,versions){
+function presentArticle(a){
   activePage=a;
   const html=a.format==='html', title=displayTitle(a.title);
-  const wide=shell.classList.contains('artifact-expanded');
-  const expandLabel=wide?'返回分栏':html?'全屏预览':'全屏阅读';
-  closeReader.title=readerOrigin?.list?'返回全部成果':'返回聊天';
-  closeReader.setAttribute('aria-label',closeReader.title);
-  const downloadURL='/api/artifacts/'+encodeURIComponent(a.id)+'/download?version='+a.version;
-  topBar.insertAdjacentHTML('afterbegin',`<div class="reader-controls back-control"><button data-action="artifacts">${icon('arrow-left')}全部成果</button></div>`);
-  closeReader.insertAdjacentHTML('beforebegin',`<div class="reader-controls">${versions}
-    <a href="${downloadURL}" download aria-label="下载第 ${a.version} 版" title="下载第 ${a.version} 版">${icon('arrow-down')}</a>
-    <button class="artifact-expand" data-action="expand-artifact" aria-label="${expandLabel}" title="${expandLabel}" aria-pressed="${wide}">${icon('expand')}</button></div>`);
-  topBar.insertAdjacentHTML('beforeend','<div class="reader-progress"></div>');
+  readerToolbar(a);
   const body=$('artifact-quote-text').querySelector('.markdown');
   // 隐藏重复标题但保留它在原稿里的字符数。新增的署名放在正文之外，历史选句的偏移仍然有效。
   const first=body.firstElementChild;
   if(first?.matches('h1,h2')&&displayTitle(first.textContent.trim())===title)first.hidden=true;
   if(!html||artifactMode==='reading')$('panel-title').textContent=title;
-  body.insertAdjacentHTML('beforebegin',`<header class="story-head"><h1 id="story-heading">${escapeHTML(title)}</h1><div>${avatar(member(a.member_id),true)}${escapeHTML(authorName(a.member_id))}<i></i>${dateLabel(a.created_at)}</div></header>`);
+  const creator=currentVersions.at(-1).member_id;
+  body.insertAdjacentHTML('beforebegin',`<header class="story-head"><h1 id="story-heading">${escapeHTML(title)}</h1><div>${avatar(creator==="user"?state.profile:member(creator),true)}${escapeHTML(authorName(creator))}<i></i>${dateLabel(a.created_at)}</div></header>`);
   pane.tabIndex=0;pane.scrollTop=0;
   const key=readKey(a.id);
   if(a.version>Number(localStorage.getItem(key)))localStorage.setItem(key,String(a.version));
@@ -283,6 +275,7 @@ window.addEventListener('pagehide',rememberReading);
 function setWide(wide){
   rememberReading();shell.classList.toggle('artifact-expanded',wide);
   const control=topBar.querySelector('.artifact-expand');
+  control.innerHTML=readerIcon(wide?'arrows-in-simple':'arrows-out-simple');
   control.setAttribute('aria-pressed',String(wide));
   control.title=wide?'返回分栏':activePage.format==='html'?'全屏预览':'全屏阅读';
   control.setAttribute('aria-label',control.title);
@@ -312,7 +305,6 @@ document.addEventListener('pointerdown',e=>{
     $('selection-tools').hidden=true;
     if(!pickingPassage)clearPickedPassage();
   }
-  if(!e.target.closest('.version-menu'))topBar.querySelector('.version-menu')?.removeAttribute('open');
 });
 // 选句工具与聊天框都在阅读区域之外，保留选区直到点击操作。
 $('selection-tools').addEventListener('mousedown',e=>e.preventDefault());
@@ -330,11 +322,12 @@ function quoteInPlace(){
   else focusDraft();
 }
 document.addEventListener('keydown',e=>{
-  if(['PageDown','PageUp','Home','End'].includes(e.key)&&activePage&&topBar.contains(document.activeElement)&&!topBar.querySelector('details[open]')){
+  if(e.key==='Escape' && activePage && dismissEditing()){e.stopImmediatePropagation();return}
+  if(['PageDown','PageUp','Home','End'].includes(e.key)&&activePage&&topBar.contains(document.activeElement)){
     e.preventDefault();
     if(e.key==='Home'||e.key==='End')pane.scrollTop=e.key==='Home'?0:pane.scrollHeight;
     else pane.scrollTop+=(e.key==='PageDown'?1:-1)*(pane.clientHeight-40);
   }
   if(e.key==='Escape'&&!$('selection-tools').hidden){e.stopImmediatePropagation();clearPickedPassage();getSelection().removeAllRanges()}
-  else if(e.key==='Escape'&&shell.classList.contains('artifact-expanded')&&!topBar.querySelector('details[open]')){e.stopImmediatePropagation();toggleWide()}
+  else if(e.key==='Escape'&&shell.classList.contains('artifact-expanded')){e.stopImmediatePropagation();toggleWide()}
 },true);

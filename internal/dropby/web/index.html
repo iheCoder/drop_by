@@ -38,6 +38,9 @@
   <link rel="stylesheet" href="/media.css">
   <script src="/media.js" defer></script>
   <script src="/glass.js" defer></script>
+  <link rel="stylesheet" href="/artifact-edit.css">
+  <script src="/artifact-edit.js" defer></script>
+  <script src="/artifact-mark.js" defer></script>
 </head>
 <body>
   <svg id="island-paints" width="0" height="0" aria-hidden="true" focusable="false"></svg>
@@ -113,7 +116,7 @@
   <dialog id="crop-dialog" class="crop-dialog" aria-labelledby="crop-title"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <dialog id="chat-image-viewer" aria-label="图片预览"><button type="button" id="image-viewer-close" class="icon-button" aria-label="关闭图片"><svg class="icon"><use href="/icons.svg#x"/></svg></button><img id="viewed-chat-image" alt=""></dialog>
-  <div id="selection-tools" hidden><button id="take-quote">引用聊聊</button><button id="copy-words">复制</button></div>
+  <div id="selection-tools" hidden><button id="take-quote">引用到聊天</button><button id="revise-quote">请人修改</button><button id="copy-words">复制</button></div>
   <div id="portrait-tip" role="tooltip" hidden></div>
 </body>
 </html>

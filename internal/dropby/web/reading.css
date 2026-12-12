@@ -106,10 +106,6 @@
 .reader-controls button,.reader-controls a,:root .app.artifact-open .panel-heading>.icon-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 9px;min-height:36px;color:#44616c;background:none;border-radius:10px;font-size:13px;text-decoration:none}
 .reader-controls :is(button,a):hover,:root .app.artifact-open .panel-heading>.icon-button:hover{background:#eaf3f4;color:#12484f}
 .reader-controls .icon,:root .app.artifact-open .panel-heading>.icon-button .icon{width:17px;height:17px}
-.reader-controls .version-options{left:auto;right:-45px}
-.reader-controls .version-options button{width:100%;display:flex;align-items:flex-start;padding:8px 10px}
-.reader-controls .single-version{padding:0 10px;color:#657c85;font-size:12px}
-.reader-controls .version-menu summary{background:#edf5f5;border:0}
 .reader-progress{position:absolute;bottom:-1px;height:2px;background:#70a5a5;left:0;right:0;transform-origin:left;pointer-events:none}
 :root .app.artifact-open #panel-content{min-height:0;scrollbar-width:thin;scrollbar-color:#c3d9dc transparent;scrollbar-gutter:stable both-edges;padding:0 clamp(20px,3.3vw,65px) 48px;overflow-anchor:none;scroll-behavior:auto}
 :root .app.artifact-open .artifact-content{font-size:17px;max-width:39em;margin:0 auto;color:#273e49}
@@ -129,10 +125,7 @@
 :root #artifact-reading-actions .primary:hover{background:#cde9e8}
 :root #artifact-quote-text [data-pick-block]{background:transparent}
 :root #artifact-quote-text [data-pick-block]:is(:hover,.picked,:focus-visible){background:#dcf0ef;box-shadow:0 0 0 4px #dcf0ef}
-:root .artifact-tabs{width:fit-content;margin:14px auto}
 :root .artifact-open #artifact-preview-pane iframe{height:calc(100dvh - 285px);width:100%;border-radius:12px;border:1px solid #dfebef}
-:root .artifact-open #artifact-source-pane{padding-top:10px}
-:root .artifact-open #artifact-source-pane pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media (max-width:1150px){:root .app{--left-span:312px}}
 @media (max-width:760px){
  :root .app.panel-open:is(.shelf,.artifact-open){display:flex;padding:0;height:var(--chat-viewport-height,100dvh)}
@@ -154,7 +147,6 @@
  :root .message-bubble:not(:has(.chat-card)){font-size:15px;padding:10px 13px}
  :root #chat-header[data-kind=group]{--portrait-gap:6px}
  :root .app.artifact-open #panel-content{padding-inline:17px}
- :root .reader-controls .version-options{right:-70px}
  :root .reader-controls :is(button,a){min-height:40px}
 }
 /* 所有列共用同一条位置曲线。裁切发生在列边界，文字保持原来的字号。
@@ -283,7 +275,6 @@
 @media(min-width:761px) and (max-width:1150px){
  :root .app.panel-open:is(.shelf,.artifact-open) .message-content:has(>.message-artifacts){min-width:0;width:100%}
  :root .app.panel-open:is(.shelf,.artifact-open) .artifact-card-copy strong{overflow-wrap:anywhere}
- :root .version-options{max-width:230px}
 }
 @media(max-width:760px){
  :root body:has(.app.shelf){padding:0}

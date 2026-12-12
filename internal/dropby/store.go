@@ -824,7 +824,18 @@ func (s *Store) Artifacts(room string) ([]Artifact, error) {
 	return result, rows.Err()
 }
 func (s *Store) ArtifactVersions(id string) ([]Artifact, error) {
-	rows, e := s.db.Query(`SELECT id,coalesce(conversation_id,''),member_id,title,content,version,source_id,created_at,format FROM artifacts WHERE id=? ORDER BY version DESC`, id)
+	return s.artifactHistory("", id)
+}
+
+// 个人草稿和跨群分享按原有可见范围取历史，不能用一次分享推导出整条版本链。
+func (s *Store) artifactHistory(room, id string) ([]Artifact, error) {
+	query := `SELECT id,coalesce(conversation_id,''),member_id,title,content,version,source_id,created_at,format FROM artifacts a WHERE a.id=?`
+	args := []any{id}
+	if room != "" {
+		query += " AND " + visibleArtifactSQL
+		args = append(args, room, "", room)
+	}
+	rows, e := s.db.Query(query+" ORDER BY version DESC", args...)
 	if e != nil {
 		return nil, e
 	}

@@ -328,13 +328,7 @@ async function loadConversation(id, preserve, signal) {
     const signature = JSON.stringify([current, roomData.member_states?.find(s => s.member_id === id),state.personal_focus?.[id]]);
     if ($('panel-content').dataset.profileSignature !== signature) fullProfile(id);
   }
-  // 新版只提示，不重建用户正在试用的页面；点击后才载入新的版本。
-  const update = $('artifact-new-version');
-  if (update && panelView.startsWith('artifact:')) {
-    const latest = data.artifacts.find(a => a.id === panelView.slice(9));
-    update.hidden = !latest || latest.version <= (currentVersions[0]?.version || 0);
-    if (!update.hidden) update.textContent = `已有第 ${latest.version} 版 · 打开新版`;
-  }
+  if (activePage) syncArtifact();
   renderMessages(!preserve || changedRoom);
   const last = messages.at(-1)?.seq || 0;
   if (!document.hidden && $('chat-body').getClientRects().length && $('chat-body').scrollHeight - $('chat-body').scrollTop - $('chat-body').clientHeight < 110) { seen[id] = last; localStorage.setItem('dropby-seen', JSON.stringify(seen)); }
@@ -344,7 +338,7 @@ function renderMessages(scrollToBottom) {
   const body = $('chat-body'), previousTop = body.scrollTop;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 110;
   const today = new Date();
-  const signature = JSON.stringify([today.toDateString(), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
+  const signature = JSON.stringify([today.toDateString(), roomData.artifacts.map(a=>[a.id,a.version]), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
   // SSE 也会报告后台活动。聊天内容没变时保留 DOM 和键盘焦点，避免打断正在点选的问题。
   if (signature === renderedMessages && !scrollToBottom) { syncLoadedReactions(); return; }
   // 输入法选词靠浏览器持有原编辑行；等这一段上屏再刷新，才能保住候选词。
@@ -720,8 +714,6 @@ document.addEventListener('click', async event => {
     }
     if (action === 'direct') { button.disabled = true; await openDirect(id); }
     if (action === 'artifact') await openArtifact(id, Number(button.dataset.version || 0), button);
-    if (action === 'artifact-tab') selectArtifactTab(button.dataset.mode);
-    if (action === 'copy-artifact') { await navigator.clipboard.writeText(currentVersions[currentArtifactIndex].content); toast('源代码已复制。'); }
     if (action === 'continue-artifact') carryArtifactQuote();
     if (action === 'pick-artifact-quote') toggleArtifactPicking();
     if (action === 'clear-artifact-quote') { artifactQuoteDraft = null; renderReply(); sizeComposer(); rememberDraft(); }
@@ -793,21 +785,12 @@ document.addEventListener('change', async event => {
     }
   }
   if (event.target.name === 'color') { avatarColor = event.target.value; renderAvatarPreview(); }
-  if (event.target.id === 'artifact-version') renderArtifact(Number(event.target.value));
 });
 document.addEventListener('keydown', event => {
-  if (event.target.matches('[data-action="artifact-tab"]') && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
-    event.preventDefault();
-    const modes = [...event.target.parentElement.querySelectorAll('[role="tab"]:not([hidden])')].map(tab => tab.dataset.mode);
-    const i = modes.indexOf(artifactMode), step = event.key === 'ArrowLeft' ? -1 : 1;
-    const next = event.key === 'Home' ? modes[0] : event.key === 'End' ? modes.at(-1) : modes[(i + step + modes.length) % modes.length];
-    selectArtifactTab(next); $(`artifact-${next}-tab`).focus();
-  }
   if (event.key === 'Escape') {
     if ($('crop-dialog').open || $('chat-image-viewer').open) return;
     if (closeTransient(true)) { event.preventDefault(); return; }
     if (!$('mention-options').hidden) $('mention-options').hidden = true;
-    else if (document.querySelector('.version-menu[open]')) { const menu=document.querySelector('.version-menu[open]'); menu.open=false; menu.querySelector('summary').focus(); }
     else if (panelView === 'activity-detail') backToActivity();
     else if (!$('inspector').hidden) dismissPanel(true);
     else if (!$('workspace-page').hidden) closeWorkspace(true);
@@ -827,8 +810,10 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
   try {
     const path = `/api/conversations/${id}/messages`, data = {body:body.trim(),reply_to:quotedID,mentions};
     if (quote) data.artifact_quote = quote;
-    if (files.length) {
+    if (files.length || quote?.snapshot) {
       const form = new FormData(); form.append('message',JSON.stringify(data));
+      // 标注画面随引用一起发送，移除引用或发送失败时与草稿保持一致。
+      if (quote?.snapshot) form.append('attachments',quote.snapshot.file);
       files.forEach(file => form.append('attachments',file));
       await api(path,{method:'POST',body:form});
     } else await post(path,data);

@@ -66,6 +66,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/reaction", a.messageReaction)
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
+	mux.HandleFunc("POST /api/conversations/{room}/artifacts/{id}", a.editArtifact)
 	mux.HandleFunc("GET /api/artifacts/{id}/preview", a.artifactPreview)
 	mux.HandleFunc("GET /api/artifacts/{id}/download", a.artifactDownload)
 	mux.HandleFunc("GET /api/tool-runs/{id}", a.toolRun)
@@ -703,7 +704,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	respond(w, 201, m)
 }
 func (a *API) artifact(w http.ResponseWriter, r *http.Request) {
-	versions, err := a.engine.Store.ArtifactVersions(r.PathValue("id"))
+	versions, err := a.engine.Store.artifactHistory(r.URL.Query().Get("room"), r.PathValue("id"))
 	if err != nil {
 		a.fail(w, err)
 		return

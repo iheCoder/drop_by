@@ -60,6 +60,14 @@ func (s *Store) attachVision(ordered []ChatMessage) ([]ChatMessage, error) {
 		for i, im := range msg.Images {
 			// 引用和旧窗口的正文可能没有附件地址。补在图片标签上，不改写历史。
 			label := fmt.Sprintf("消息 %s 的图片 %d：%s", msg.ID, i+1, im.Name)
+			// 标注图在附件首位。显式回复标注消息时，原消息可能已经离开当前窗口。
+			if q := msg.ArtifactQuote; i == 0 && q != nil && q.Annotation != nil {
+				if msg.ID != source.ID {
+					label += " " + asJSON(q)
+				} else {
+					label += fmt.Sprintf("（作品 %s 第 %d 版的网页标注）", q.ArtifactID, q.Version)
+				}
+			}
 			if msg.ID != source.ID || im.URL == "" {
 				label += " " + chatImageURL(msg.ID, i)
 			}

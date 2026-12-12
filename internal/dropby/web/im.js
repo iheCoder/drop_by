@@ -271,7 +271,6 @@ document.addEventListener('submit', async event=>{
   } catch(error) { if(form.isConnected) {formError(form,error);reset();} else toast(error.message); }
 });
 document.addEventListener('click',event=>{
-  const menu=document.querySelector('.version-menu[open]'); if(menu && !menu.contains(event.target)) menu.open=false;
   const target=event.target.closest('[data-action]'); if (!target) return;
   switch(target.dataset.action) {
     case 'new-group': startGroup(); break;

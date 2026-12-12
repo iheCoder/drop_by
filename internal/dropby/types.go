@@ -169,11 +169,27 @@ type Artifact struct {
 // 引用和用户自己写的话分别保存。Start 是该版渲染正文中的 DOM 文本偏移（UTF-16），
 // 用于区分同一版本里重复出现的原句；只引用整篇作品时 Text 为空。
 type ArtifactQuote struct {
-	ArtifactID string `json:"artifact_id"`
-	Version    int    `json:"version"`
-	Title      string `json:"title"`
-	Text       string `json:"text,omitempty"`
-	Start      int    `json:"start,omitempty"`
+	// 带编号的画面走同一条消息的图片附件，引用里只放可随正文回读的定位线索。
+	Annotation *ArtifactAnnotation `json:"annotation,omitempty"`
+	ArtifactID string              `json:"artifact_id"`
+	Version    int                 `json:"version"`
+	Title      string              `json:"title"`
+	Text       string              `json:"text,omitempty"`
+	Start      int                 `json:"start,omitempty"`
+}
+
+type ArtifactAnnotation struct {
+	Width  int            `json:"width"`
+	Height int            `json:"height"`
+	Marks  []ArtifactMark `json:"marks"`
+}
+
+type ArtifactMark struct {
+	Number   int        `json:"number"`
+	Selector string     `json:"selector"`
+	Label    string     `json:"label,omitempty"`
+	Rect     [4]float64 `json:"rect_xywh"`
+	Freehand bool       `json:"freehand,omitempty"`
 }
 
 var (

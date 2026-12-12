@@ -46,9 +46,10 @@ function coverImage(preview) {
   return preview?.cover ? `<img data-shared-cover class="artifact-cover" src="${escapeHTML(preview.cover)}" alt="">` : '';
 }
 function cardContents(a, preview) {
-  return `<span class="artifact-card-copy"><span class="artifact-kind">${icon(a.format === 'html' ? 'external-link' : 'notebook')}${a.format === 'html' ? '网页作品' : '文稿'}<i></i>第 ${a.version} 版</span><strong data-shared-title>${escapeHTML(a.title)}</strong>${preview?.excerpt ? `<span class="artifact-excerpt">${escapeHTML(preview.excerpt)}</span>` : ''}<span class="artifact-read">${a.format === 'html' ? '打开作品' : '展开阅读'} ${icon('chevron-right')}</span></span>${coverImage(preview)}`;
+  return `<span class="artifact-card-copy"><span class="artifact-kind">${icon(a.format === 'html' ? 'external-link' : 'notebook')}${a.format === 'html' ? '网页作品' : '文稿'}</span><strong data-shared-title>${escapeHTML(a.title)}</strong>${preview?.excerpt ? `<span class="artifact-excerpt">${escapeHTML(preview.excerpt)}</span>` : ''}<span class="artifact-read">${a.format === 'html' ? '打开作品' : '展开阅读'} ${icon('chevron-right')}</span></span>${coverImage(preview)}`;
 }
 function artifactCard(a) {
+  a = roomData?.artifacts.find(v => v.id === a.id) || a;
   const preview = artifactPreview(a);
   return `<button type="button" class="artifact-card" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}" ${preview ? '' : 'data-needs-preview'}>${cardContents(a,preview)}</button>`;
 }
@@ -98,7 +99,6 @@ function renderArtifact(index = 0, quote) {
   rememberReading();
   currentArtifactIndex = index; pickedPassage = null; pickingPassage = false;
   const html = a.format === 'html', base = '/api/artifacts/' + encodeURIComponent(a.id);
-  const tabs = html ? `<div class="artifact-tabs" role="tablist" aria-label="成果查看方式">${[['preview','预览'],['reading','正文'],['source','源代码']].map(([name,label]) => `<button id="artifact-${name}-tab" role="tab" data-action="artifact-tab" data-mode="${name}" aria-controls="artifact-${name}-pane">${label}</button>`).join('')}</div>` : '';
   // 网页保留同一个 iframe。供选句的正文取自保存时的静态文字，切换标签不重载作品。
   let prose;
   if (html) {
@@ -107,16 +107,16 @@ function renderArtifact(index = 0, quote) {
     prose = renderProse(template.innerHTML,['div','section','article','main','figcaption']);
   } else prose = media.markdown(a.content);
   const reading = `<article id="artifact-quote-text" class="artifact-content">${prose}</article>`;
-  const content = html ? `<div id="artifact-preview-pane" role="tabpanel" aria-labelledby="artifact-preview-tab"><iframe class="artifact-preview" title="${escapeHTML(a.title)} · 第 ${a.version} 版预览" src="${base}/preview?version=${a.version}"></iframe><p class="artifact-preview-note">预览中的修改不会自动保存。</p></div><div id="artifact-reading-pane" role="tabpanel" aria-labelledby="artifact-reading-tab" hidden>${reading}</div><div id="artifact-source-pane" role="tabpanel" aria-labelledby="artifact-source-tab" hidden><button class="quiet" data-action="copy-artifact">复制源代码</button><pre class="artifact-source"><code>${escapeHTML(a.content)}</code></pre></div>` : reading;
-  const versions = currentVersions.length > 1 ? `<details class="version-menu"><summary id="version-trigger" aria-label="选择成果版本">第 ${a.version} 版 ${icon('chevron-down')}</summary><div class="version-options" role="group" aria-label="已保存的版本">${currentVersions.map((v,i) => `<button data-action="artifact-version" data-index="${i}" aria-pressed="${i===index}"><span>${icon(i === index ? 'check' : 'notebook')}<strong>第 ${v.version} 版${i === 0 ? ' · 最新' : ''}</strong></span><time>${dateLabel(v.created_at)} ${timeLabel(v.created_at)}</time></button>`).join('')}</div></details>` : `<span class="single-version">第 ${a.version} 版</span>`;
-  showPanel(a.title,'',`${tabs}<button id="artifact-new-version" class="artifact-update" data-action="artifact" data-id="${escapeHTML(a.id)}" hidden></button>${content}`,'artifact:' + a.id);
-  presentArticle(a, versions);
+  const content = html ? `<div id="artifact-preview-pane"><iframe class="artifact-preview" title="${escapeHTML(a.title)}" src="${base}/preview?version=${a.version}"></iframe></div><div id="artifact-reading-pane" hidden>${reading}</div>` : reading;
+  showPanel(a.title,'',content,'artifact:' + a.id);
+  presentArticle(a);
+  beginReading(a,quote);
   media.mount($('artifact-quote-text').querySelector('.markdown'));
   $('artifact-reading-actions').hidden = false;
   const readable = !!$('artifact-quote-text').textContent.trim();
   $('artifact-reading-actions').querySelector('[data-action="pick-artifact-quote"]').hidden = !readable;
   if (html) {
-    $('artifact-reading-tab').hidden = !readable;
+    $('read-web').hidden = !readable;
     selectArtifactTab(!readable && artifactMode === 'reading' ? 'preview' : artifactMode);
   }
   updateReadingActions();
@@ -127,12 +127,13 @@ function renderArtifact(index = 0, quote) {
 function selectArtifactTab(mode) {
   if (artifactMode==='reading' && mode!=='reading') rememberReading();
   artifactMode = mode;
-  for (const name of ['preview','reading','source']) {
-    const tab = $('artifact-' + name + '-tab'), pane = $('artifact-' + name + '-pane');
-    if (!tab || !pane) return;
-    const active = name === mode;
-    tab.setAttribute('aria-selected',String(active)); tab.tabIndex = active ? 0 : -1; pane.hidden = !active;
-  }
+  const preview = mode === 'preview';
+  $('artifact-reading-pane').hidden = preview;
+  $('artifact-preview-pane').hidden = !preview;
+  shell.classList.toggle('web-preview',preview);
+  $('mark-web').hidden = !preview;
+  $('read-web').innerHTML = readerIcon(preview?'notebook':'browser');
+  $('read-web').ariaLabel = $('read-web').title = preview?'阅读正文':'返回网页';
   if (mode !== 'reading') clearPickedPassage();
   $('panel-content').scrollTop=0;
   if (mode === 'reading') resumeReading();
@@ -141,14 +142,15 @@ function selectArtifactTab(mode) {
 function artifactQuoteButton(message) {
   const q = message.artifact_quote;
   if (!q) return '';
-  return `<button class="quote artifact-quote" type="button" data-action="open-artifact-quote" data-id="${escapeHTML(message.id)}"><strong><span data-shared-title>${escapeHTML(q.title)}</span> · 第 ${q.version} 版</strong><span>${escapeHTML(q.text || '查看这篇作品')}</span></button>`;
+  return `<button class="quote artifact-quote" type="button" data-action="open-artifact-quote" data-id="${escapeHTML(message.id)}"><strong><span data-shared-title>${escapeHTML(q.title)}</span> · 第 ${q.version} 版</strong><span>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处':escapeHTML(q.text || '查看这篇作品')}</span></button>`;
 }
 function renderArtifactDraft() {
   const el = $('artifact-quote-draft'), q = artifactQuoteDraft;
   el.hidden = !q;
-  el.innerHTML = q ? `<div><strong>${escapeHTML(q.title)} · 第 ${q.version} 版</strong>${q.text ? `<span>${escapeHTML(q.text)}</span>` : ''}</div><button type="button" class="icon-button" data-action="clear-artifact-quote" aria-label="移除作品引用">${icon('x')}</button>` : '';
+  el.innerHTML = q ? `${q.snapshot?'<button type="button" class="mark-thumb" aria-label="查看标注"><img alt="" src="'+q.snapshot.url+'"></button>':''}<div><strong>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处 · ':''}${escapeHTML(q.title)}</strong>${q.text ? `<span>${escapeHTML(q.text)}</span>` : ''}</div><button type="button" class="icon-button" data-action="clear-artifact-quote" aria-label="移除作品引用">${icon('x')}</button>` : '';
 }
 function updateReadingActions() {
+  shell.classList.toggle("picking-quote",pickingPassage);
   const actions = $('artifact-reading-actions');
   actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '引用这段' : '聊这篇';
   actions.querySelector('[data-action="pick-artifact-quote"]').setAttribute('aria-pressed',String(pickingPassage));
@@ -168,7 +170,7 @@ function toggleArtifactPicking() {
   if (pickingPassage || pickedPassage) {
     clearPickedPassage(); window.getSelection()?.removeAllRanges(); updateReadingActions(); return;
   }
-  if ($('artifact-reading-tab') && artifactMode !== 'reading') selectArtifactTab('reading');
+  if ($('read-web') && artifactMode !== 'reading') selectArtifactTab('reading');
   pickingPassage = true;
   root.classList.add('picking');
   const blocks = [...root.querySelectorAll(passageBlocks)].filter(el => !el.closest('.story-head,[hidden],.media-ui') && el.textContent.trim() && !el.querySelector(passageBlocks));
@@ -204,6 +206,11 @@ $('panel-content').addEventListener('keydown',event => {
   if (event.target.matches('[data-pick-block]') && ['Enter',' '].includes(event.key)) { event.preventDefault(); pickBlock(event.target); }
 });
 function carryArtifactQuote() {
+  if (editSession?.dirty || editSession?.saving) {
+    const s=editSession;
+    flushEdits(s).then(()=>{if(editSession===s&&!s.error&&!s.dirty)carryArtifactQuote()});
+    return;
+  }
   const a = currentVersions[currentArtifactIndex]; if (!a) return;
   artifactQuoteDraft = {artifact_id:a.id,version:a.version,title:a.title,...(pickedPassage || {})};
   quoteInPlace();

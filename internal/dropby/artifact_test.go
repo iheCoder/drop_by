@@ -98,7 +98,7 @@ func TestHTMLArtifactVersionsPreserveSourceAndFormat(t *testing.T) {
 		t.Fatalf("编辑丢失格式或历史版本: %+v %v", versions, err)
 	}
 	// 不支持的格式不能落库，也不能伪装为已保存的第三版。
-	result, err = tbox.Execute(context.Background(), c, m, w, toolCall("save_artifact", map[string]string{"id": list[0].ID, "title": "错误格式", "format": "exe", "content": "bytes"}))
+	result, err = tbox.Execute(context.Background(), c, m, w, toolCall("save_artifact", map[string]any{"id": list[0].ID, "base_version": 2, "title": "错误格式", "format": "exe", "content": "bytes"}))
 	versions, _ = s.ArtifactVersions(list[0].ID)
 	if err != nil || !strings.Contains(result, `"status":"failed"`) || len(versions) != 2 {
 		t.Fatalf("非法格式仍产生版本: %v %s %+v", err, result, versions)

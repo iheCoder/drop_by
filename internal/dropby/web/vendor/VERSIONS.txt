@@ -5,3 +5,11 @@ sha512-9ChMH8EVVgjgID49nsL6IWxWk5c6GtAsq/xw7U1ggkjkU5AGuv68oLTVlFRtvcUYZtpbNyjyv
 dompurify 3.4.17
 https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz
 sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==
+
+html2canvas-pro 2.5.0
+https://registry.npmjs.org/html2canvas-pro/-/html2canvas-pro-2.5.0.tgz
+sha512-+xuLQWcYMGvbXtlIzVOLvNJEXqL/dY7Dbn2T4qYtJvqfPVtJ8BcNr1CrrUp/uCxne9DE/F+eZHsf1khb1dbMyg==
+
+diff 8.0.4
+https://registry.npmjs.org/diff/-/diff-8.0.4.tgz
+sha512-DPi0FmjiSU5EvQV0++GFDOJ9ASQUVFh5kD+OzOnYdi7n3Wpm9hWWGfB/O2blfHcMVTL5WkQXSnRiK9makhrcnw==
