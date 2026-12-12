@@ -123,6 +123,8 @@ $('image-file').onchange = event => { addDraftFiles(event.target.files); event.t
 $('message-input').addEventListener('paste', event => {
   const files = Array.from(event.clipboardData.files).filter(file => /^(image|audio|video)\//.test(file.type));
   if (!files.length) return;
+  // Finder 等来源会同时提供文件和文件名文本。附件只粘贴一次，不让浏览器再插入文件名。
+  event.preventDefault();
   addDraftFiles(files);
 });
 $('image-draft').addEventListener('click', event => {
