@@ -27,6 +27,9 @@ type Toolbox struct {
 
 // 执行器随工具箱创建。需要配对的进程到第一次操作时才启动。
 func newToolbox(store *Store, model Model, cfg Config, hub *Hub, activity func(Activity) func()) *Toolbox {
+	if cfg.Capabilities.Workspace.Enabled {
+		cfg.Capabilities.Workspace.Owner = store.workspaceOwner()
+	}
 	box := &Toolbox{Store: store, Model: model, Config: cfg, Hub: hub, Activity: activity}
 	if cfg.Browser.Enabled {
 		box.sessions = browser.New(cfg.Browser, store.path, store.lockRequest)

@@ -159,7 +159,7 @@ func (u *toolUse) installMCP(a mcptools.InstallArgs) (any, error) {
 			}()
 		}
 	}
-	probe, cleanup := a.Config(spec.Image, "")
+	probe, cleanup := a.Config(spec.Image, "", cfg.Owner)
 	defer cleanup()
 	declarations, err := mcptools.List(u.ctx, probe)
 	if err != nil {

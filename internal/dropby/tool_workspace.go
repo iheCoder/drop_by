@@ -24,7 +24,7 @@ func (u *toolUse) workspaceDir() (string, error) {
 }
 func (u *toolUse) container() (workspace.Container, error) {
 	dir, err := u.workspaceDir()
-	return workspace.Container{Name: "dropby-" + callDigest(dir, "", ""), Dir: dir, Image: u.box.Config.Capabilities.Workspace.Base()}, err
+	return workspace.Container{Name: "dropby-" + callDigest(dir, "", ""), Owner: u.box.Config.Capabilities.Workspace.Owner, Dir: dir, Image: u.box.Config.Capabilities.Workspace.Base()}, err
 }
 
 func (u *toolUse) runCommand(a workspace.Args) (any, error) {
@@ -80,4 +80,25 @@ func (s *Store) finishWorkspace(work string) {
 		}
 	}
 	_ = os.Remove(root)
+}
+
+func (s *Store) workspaceOwner() string {
+	p, _ := filepath.Abs(s.path)
+	return callDigest(p, "", "")
+}
+
+// 启动时已取得数据库独占锁，旧调用不再有本机执行者。仅检测到未完成记录才
+// 连接 Docker；即便服务未启动，也不能把可能已发生的写入当作可自动重发。
+func (s *Store) recoverWorkspace() error {
+	const interrupted = "status='running' AND name IN ('run_command','install_mcp','build_environment','call_mcp_tool')"
+	var pending bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE " + interrupted + ")").Scan(&pending); err != nil || !pending {
+		return err
+	}
+	if err := workspace.Recover(context.Background(), s.workspaceOwner()); err != nil {
+		slog.Warn("无法确认旧工作进程是否结束，保留未完成记录", "error", err)
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE tool_runs SET status='unconfirmed',result='{"error":"上一次服务退出时操作未取得回执，结果未确认"}' WHERE ` + interrupted)
+	return err
 }

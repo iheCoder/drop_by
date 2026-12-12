@@ -28,7 +28,9 @@ func TestOnlineDiscovery(t *testing.T) {
 		}
 		data := `{"skills":[{"source":"org/test","skillId":"graphs","name":"graphs"}],"unknown":"tail-evidence"}`
 		status := 200
-		if r.URL.Host != "skills.sh" {
+		if r.URL.Host == "api.github.com" && r.URL.Query().Get("q") == "skill" {
+			data = `{"items":[{"full_name":"org/tools","description":"example","name":"tools"}]}`
+		} else if r.URL.Host != "skills.sh" {
 			status = 503
 			data = "offline"
 		}
@@ -45,9 +47,14 @@ func TestOnlineDiscovery(t *testing.T) {
 	if err := s.db.QueryRow("SELECT result FROM tool_runs WHERE id=?", receipt.ID).Scan(&result); err != nil || !strings.Contains(result, "tail-evidence") || !strings.Contains(result, "offline") {
 		t.Fatal(err, result)
 	}
+	// 一个代码仓库可包含多个技能，不能在 skill 筛选时丢掉所有仓库。
+	got, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("search_capabilities", map[string]any{"kind": "skill", "semantic": false, "online_only": true, "online": []map[string]string{{"source": "github", "query": "skill"}}}))
+	if err != nil || !strings.Contains(got, "github:org/tools") || !strings.Contains(got, "SKILL.md") {
+		t.Fatal(got, err)
+	}
 	c.ResearchPaused = true
 	call.ID = newID("call")
-	if _, err := e.Tools.perform(t.Context(), c, m, w, call); err == nil || calls != 2 {
+	if _, err := e.Tools.perform(t.Context(), c, m, w, call); err == nil || calls != 3 {
 		t.Fatal("暂停后仍然联网")
 	}
 	r := httptest.NewRequest("GET", "http://localhost/api/market?source=skills.sh&query=graphs", nil)

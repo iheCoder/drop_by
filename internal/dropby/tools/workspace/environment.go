@@ -36,3 +36,23 @@ func (c Container) RemoveVersions(ctx context.Context) error {
 	_, err = docker(ctx, append([]string{"rm", "-f"}, strings.Fields(ids)...)...)
 	return err
 }
+
+// Docker 守护进程的寿命可能超过应用。只停止本数据库的工作进程，
+// 保留持久安装层；构建及 MCP 使用的临时进程则连同容器一起回收。
+func Recover(ctx context.Context, owner string) error {
+	ids, err := docker(ctx, "container", "ls", "-q", "--filter", "label=dropby.workspace="+owner)
+	if err != nil {
+		return err
+	}
+	if ids != "" {
+		if _, err = docker(ctx, append([]string{"kill"}, strings.Fields(ids)...)...); err != nil {
+			return err
+		}
+	}
+	ids, err = docker(ctx, "container", "ls", "-aq", "--filter", "label=dropby.temporary="+owner)
+	if err != nil || ids == "" {
+		return err
+	}
+	_, err = docker(ctx, append([]string{"rm", "-fv"}, strings.Fields(ids)...)...)
+	return err
+}

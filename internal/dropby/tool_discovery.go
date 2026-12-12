@@ -120,7 +120,11 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 		}
 		for _, item := range page.Items {
 			kind := "tool"
-			if item.Source == "skills.sh" {
+			// GitHub 提供仓库元数据。按技能找时也保留仓库，直到实际加载才知道包含哪些包。
+			if item.Source == "github" && a.Kind == "skill" {
+				item.Description += "（仓库候选，需核对 SKILL.md）"
+			}
+			if item.Source == "skills.sh" || (a.Kind == "skill" && item.Source == "github") {
 				kind = "skill"
 			}
 			id := item.Source + ":" + item.ID

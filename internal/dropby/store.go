@@ -174,6 +174,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
+	if err = s.recoverWorkspace(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// 上一个服务在浏览器调用中退出，无法确认网站是否已经收到输入。恢复时交付
 	// 原调用的未确认回执，绝不把它当作还在运行或需要重发的操作。
 	if _, err = db.Exec(`UPDATE tool_runs SET status='unconfirmed',

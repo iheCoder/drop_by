@@ -66,7 +66,7 @@ func readIncomingChatMessage(w http.ResponseWriter, r *http.Request, msg *incomi
 			typ, _, _ = mime.ParseMediaType(mime.TypeByExtension(filepath.Ext(file.Filename)))
 		}
 		// 只有 PNG、JPEG 走视觉输入。其他文件沿用分块附件通道，保留上传次序和原件。
-		if typ != "image/png" && typ != "image/jpeg" && pos < len(r.MultipartForm.File["attachments"]) {
+		if chatMediaKind(typ) != "file" || (typ != "image/png" && typ != "image/jpeg" && pos < len(r.MultipartForm.File["attachments"])) {
 			if typ == "" {
 				typ = "application/octet-stream"
 			}

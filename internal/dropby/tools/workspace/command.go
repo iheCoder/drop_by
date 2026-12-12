@@ -21,6 +21,7 @@ import (
 )
 
 type Config struct {
+	Owner   string        `yaml:"-"` // 当前数据目录的标识，仅用于异常退出后定位本应用的容器
 	Enabled bool          `yaml:"enabled"`
 	Image   string        `yaml:"image"`
 	Timeout time.Duration `yaml:"timeout"`
@@ -53,7 +54,7 @@ func Command() model.ToolDefinition {
 	}, "command")
 }
 
-type Container struct{ Name, Dir, Image string }
+type Container struct{ Name, Dir, Image, Owner string }
 
 func docker(ctx context.Context, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
@@ -73,7 +74,8 @@ func (c Container) create(ctx context.Context) error {
 	if err != nil || ids != "" {
 		return err
 	}
-	_, err = docker(ctx, "create", "--name", c.Name, "--init", "-v", c.Dir+":/work", "-w", "/work", "--entrypoint", "sleep", c.Image, "infinity")
+	// 镜像可能继承构建容器的临时标签。工作容器必须保留安装层。
+	_, err = docker(ctx, "create", "--name", c.Name, "--label", "dropby.temporary=", "--label", "dropby.workspace="+c.Owner, "--init", "-v", c.Dir+":/work", "-w", "/work", "--entrypoint", "sleep", c.Image, "infinity")
 	return err
 }
 func (c Container) Remove(ctx context.Context) error {

@@ -40,7 +40,7 @@ func Install() model.ToolDefinition {
 	}, "name"), "mcp_installation", "安装 MCP 服务或接入远程 MCP。")
 }
 
-func (a InstallArgs) Config(image, dir string) (Config, func()) {
+func (a InstallArgs) Config(image, dir, owner string) (Config, func()) {
 	cfg := Config{RemoteURL: a.URL}
 	if a.Timeout != nil {
 		timeout := time.Duration(*a.Timeout) * time.Second
@@ -50,7 +50,7 @@ func (a InstallArgs) Config(image, dir string) (Config, func()) {
 		return cfg, func() {}
 	}
 	name := shortid.Random("dropby-mcp")
-	args := []string{"run", "--rm", "--init", "-i", "--name", name, "-w", "/work"}
+	args := []string{"run", "--rm", "--init", "-i", "--label", "dropby.temporary=" + owner, "--name", name, "-w", "/work"}
 	if dir != "" {
 		args = append(args, "-v", dir+":/work")
 	}

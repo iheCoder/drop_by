@@ -20,7 +20,7 @@ func (t *Toolbox) externalTools(ctx context.Context) ([]capabilityCard, []string
 	servers := t.Config.Capabilities.MCP
 	catalog := map[string][]json.RawMessage{}
 	if t.Config.Capabilities.Workspace.Enabled {
-		rows, err := t.Store.db.QueryContext(ctx, `SELECT i.name,json_extract(i.spec,'$.tools') FROM managed_capabilities m JOIN capability_installs i ON i.id=m.install_id WHERE m.enabled=1 AND m.kind='mcp'`)
+		rows, err := t.Store.db.QueryContext(ctx, `SELECT i.name,COALESCE(json_extract(i.spec,'$.tools'),'[]') FROM managed_capabilities m JOIN capability_installs i ON i.id=m.install_id WHERE m.enabled=1 AND m.kind='mcp'`)
 		if err != nil {
 			issues = append(issues, err.Error())
 		} else {
@@ -104,7 +104,7 @@ func (u *toolUse) callMCP(a mcptools.Args) (any, error) {
 			}
 		}
 		var cleanup func()
-		cfg, cleanup = spec.MCP.Config(spec.Image, dir)
+		cfg, cleanup = spec.MCP.Config(spec.Image, dir, u.box.Config.Capabilities.Workspace.Owner)
 		defer cleanup()
 	}
 	raw, err := mcptools.Call(u.ctx, cfg, name, a.Arguments)

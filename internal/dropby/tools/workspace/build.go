@@ -20,7 +20,7 @@ func (c Config) Build(ctx context.Context, tag string, setup, verify string) (ma
 
 	// 先显式创建不带挂载的容器。即使在 create 期间取消，也尝试回收这个名字
 	// 对应的临时资源，清理操作不沿用已取消的上下文。
-	_, err := docker(ctx, "create", "--name", tmp.Name, "--init", "-w", "/opt/dropby", "--entrypoint", "sleep", tmp.Image, "infinity")
+	_, err := docker(ctx, "create", "--name", tmp.Name, "--label", "dropby.temporary="+c.Owner, "--init", "-w", "/opt/dropby", "--entrypoint", "sleep", tmp.Image, "infinity")
 	if err == nil || ctx.Err() != nil {
 		defer func() {
 			if _, removeErr := docker(context.WithoutCancel(ctx), "rm", "-fv", tmp.Name); removeErr != nil {

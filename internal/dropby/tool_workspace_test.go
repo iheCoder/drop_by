@@ -2,8 +2,11 @@ package dropby
 
 import (
 	"context"
+	"drop_by/internal/dropby/tools/workspace"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -93,5 +96,47 @@ func TestWorkspaceDocker(t *testing.T) {
 	box.finishWork(w.ID)
 	if _, err = os.Stat(env.Dir); !os.IsNotExist(err) {
 		t.Fatal("工作已结束但目录仍存在", err)
+	}
+}
+
+// 留下真实运行的容器，模拟应用被强制退出、没有机会执行 defer。
+// 恢复时保留文件及安装层，但不能让上次的进程继续占用工作区。
+func TestWorkspaceOrphanRecovery(t *testing.T) {
+	if os.Getenv("DROPBY_TEST_DOCKER") == "" {
+		t.Skip("需要本机 Docker")
+	}
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "research")
+	cfg := testConfig()
+	cfg.Capabilities.Workspace.Enabled = true
+	u := toolUse{box: newToolbox(s, nil, cfg, NewHub(), nil), work: w, member: m}
+	container, err := u.container()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer container.Remove(context.Background())
+	if _, err = container.Run(t.Context(), workspace.Args{Command: "echo ready >/tmp/before"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = exec.Command("docker", "start", container.Name).Run(); err != nil {
+		t.Fatal(err)
+	}
+	run := ToolRun{WorkID: w.ID, MemberID: m.ID, ConversationID: c.ID, Name: "run_command", Status: "running", Arguments: json.RawMessage("{}"), CreatedAt: now(), CallID: "abandoned"}
+	if _, err = s.beginToolRun(&run); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.recoverWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := exec.Command("docker", "inspect", "--format", "{{.State.Running}}", container.Name).Output()
+	if err != nil || strings.TrimSpace(string(data)) != "false" {
+		t.Fatal(string(data), err)
+	}
+	if err = s.recordedToolRun(&run); err != nil || run.Status != "unconfirmed" {
+		t.Fatal(run.Status, err)
+	}
+	out, err := container.Run(t.Context(), workspace.Args{Command: "cat /tmp/before"}, 0)
+	if err != nil || out["stdout"] != "ready\n" {
+		t.Fatal(out, err)
 	}
 }

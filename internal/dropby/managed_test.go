@@ -84,6 +84,13 @@ func TestManagedMCP(t *testing.T) {
 	requestChat(t, h, "DELETE", "/api/managed-mcp/clock", "", 200)
 	requestChat(t, h, "POST", "/api/install", asJSON(map[string]string{"restore": saved.Result.ID}), 200)
 	exec(call(), "succeeded")
+	// 空工具数组可表示当前无可用工具，历史登记中空字段也应正常处理。
+	if _, err := s.db.Exec("UPDATE capability_installs SET spec=json_remove(spec,'$.tools') WHERE id=?", saved.Result.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items, issues := e.Tools.externalTools(t.Context()); len(items) != 0 || len(issues) != 0 {
+		t.Fatal(items, issues)
+	}
 	if calls.Load() != 2 {
 		t.Fatal("未恢复")
 	}
