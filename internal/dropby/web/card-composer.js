@@ -153,7 +153,7 @@ function openCardEditor(kind,fromHistory = false) {
       }
       scheduleRefresh();
       if (selected !== room) return;
-      await loadConversation(room,true);
+      await loadConversation(room, !(following && hasLater));
       if (following && selected === room) {
         const row = $('message-'+sent.id);
         row?.classList.add('paper-delivered');
