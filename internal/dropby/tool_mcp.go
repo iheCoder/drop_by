@@ -18,6 +18,34 @@ func (t *Toolbox) externalTools(ctx context.Context) ([]capabilityCard, []string
 	var cards []capabilityCard
 	var issues []string
 	servers := t.Config.Capabilities.MCP
+	catalog := map[string][]json.RawMessage{}
+	if t.Config.Capabilities.Workspace.Enabled {
+		rows, err := t.Store.db.QueryContext(ctx, `SELECT i.name,json_extract(i.spec,'$.tools') FROM managed_capabilities m JOIN capability_installs i ON i.id=m.install_id WHERE m.enabled=1 AND m.kind='mcp'`)
+		if err != nil {
+			issues = append(issues, err.Error())
+		} else {
+			for rows.Next() {
+				var server string
+				var raw []byte
+				var items []json.RawMessage
+				if err := rows.Scan(&server, &raw); err != nil {
+					issues = append(issues, err.Error())
+					continue
+				}
+				if err := json.Unmarshal(raw, &items); err != nil {
+					issues = append(issues, err.Error())
+					continue
+				}
+				if _, configured := servers[server]; !configured {
+					catalog[server] = items
+				}
+			}
+			if err := rows.Err(); err != nil {
+				issues = append(issues, err.Error())
+			}
+			rows.Close()
+		}
+	}
 	for _, server := range slices.Sorted(maps.Keys(servers)) {
 		if ctx.Err() != nil {
 			break
@@ -28,7 +56,10 @@ func (t *Toolbox) externalTools(ctx context.Context) ([]capabilityCard, []string
 			issues = append(issues, fmt.Sprintf("MCP 服务 %s 未能载入目录", server))
 			continue
 		}
-		for _, raw := range items {
+		catalog[server] = items
+	}
+	for _, server := range slices.Sorted(maps.Keys(catalog)) {
+		for _, raw := range catalog[server] {
 			var info struct {
 				Name, Description, Title string
 				InputSchema              json.RawMessage
@@ -54,11 +85,27 @@ func (u *toolUse) callMCP(a mcptools.Args) (any, error) {
 	key, ok := strings.CutPrefix(a.ID, "mcp:")
 	server, name, _ := strings.Cut(key, ":")
 	cfg, configured := u.box.Config.Capabilities.MCP[server]
-	if !ok || !configured || name == "" {
+	if !ok || name == "" || (!configured && !u.box.Config.Capabilities.Workspace.Enabled) {
 		return nil, fmt.Errorf("无法识别外部工具 %q，请用完整 MCP 工具 ID", a.ID)
 	}
 	if len(a.Arguments) == 0 || a.Arguments[0] != '{' {
 		return nil, fmt.Errorf("arguments 应为工具参数对象")
+	}
+	if !configured {
+		spec, err := u.box.Store.managed(u.ctx, "mcp", server)
+		if err != nil {
+			return nil, err
+		}
+		var dir string
+		if spec.MCP.URL == "" {
+			dir, err = u.workspaceDir()
+			if err != nil {
+				return nil, err
+			}
+		}
+		var cleanup func()
+		cfg, cleanup = spec.MCP.Config(spec.Image, dir)
+		defer cleanup()
 	}
 	raw, err := mcptools.Call(u.ctx, cfg, name, a.Arguments)
 	if err != nil {

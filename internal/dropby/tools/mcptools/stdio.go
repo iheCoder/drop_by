@@ -1,4 +1,4 @@
-// Package mcptools 按需连接用户在本机配置的 stdio 服务。
+// Package mcptools 按需连接用户配置的 stdio 或 Streamable HTTP 服务。
 package mcptools
 
 import (
@@ -16,10 +16,12 @@ import (
 )
 
 type Config struct {
-	Timeout *time.Duration    `yaml:"timeout"`
-	Command string            `yaml:"command"`
-	Args    []string          `yaml:"args"`
-	Env     map[string]string `yaml:"env"`
+	RemoteURL string            `yaml:"url"`
+	Headers   map[string]string `yaml:"headers"`
+	Timeout   *time.Duration    `yaml:"timeout"`
+	Command   string            `yaml:"command"`
+	Args      []string          `yaml:"args"`
+	Env       map[string]string `yaml:"env"`
 }
 
 // 目录查询不应因一台服务无响应而永远等不到其他结果。用户可按服务指定等待时间，
@@ -34,38 +36,43 @@ func (c Config) withTimeout(ctx context.Context, fallback time.Duration) (contex
 	return context.WithCancel(ctx)
 }
 
-// 每次查目录或执行动作使用独立会话。本机配置指定命令，并覆盖同名环境变量。
-// 传给工具的参数通过 MCP 发送。工作取消时即便服务不再读写也能结束进程。
-func connect(ctx context.Context, c Config) (*mcp.ClientSession, *stdio, error) {
-	cmd := exec.CommandContext(ctx, c.Command, c.Args...)
-	cmd.Env = os.Environ()
-	for k, v := range c.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+// 每次查目录或执行动作使用独立会话。远端地址、请求头或本机命令都来自服务配置，
+// 成员选择的业务参数只通过 MCP 发送。取消时本机服务即使不再读写也能结束进程。
+func connect(ctx context.Context, c Config) (*mcp.ClientSession, *capture, error) {
+	wire := &capture{}
+	if c.RemoteURL != "" {
+		wire.base = c.remote(wire)
+	} else {
+		cmd := exec.CommandContext(ctx, c.Command, c.Args...)
+		cmd.Env = os.Environ()
+		for k, v := range c.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		// 完整保留长文本和媒体，取消 SDK 默认的单行大小限制。
+		wire.base = &mcp.CommandTransport{Command: cmd, MaxLineLength: -1}
 	}
-	transport := &stdio{cmd: cmd}
 	client := mcp.NewClient(&mcp.Implementation{Name: "Drop By", Version: "1"}, nil)
-	session, err := client.Connect(ctx, transport, nil)
+	session, err := client.Connect(ctx, wire, nil)
 	if err != nil && ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+		return nil, wire, ctx.Err()
 	}
-	return session, transport, err
+	return session, wire, err
 }
 
-// SDK 负责新旧协议协商、通知、取消和回收子进程。类型化结果会丢失服务的扩展字段，
-// 因此在解码前按请求 ID 留下原始 result。一次会话只按顺序执行一个调用或逐页读取。
-type stdio struct {
+// SDK 负责协商、通知、取消和会话关闭。类型化结果会丢失服务的扩展字段，
+// 因此在解码前按请求 ID 留下原始 result。每个会话只按顺序处理一个调用或逐页读取。
+type capture struct {
 	mcp.Connection
-	cmd *exec.Cmd
+	base mcp.Transport
 
-	mu  sync.Mutex
-	id  jsonrpc.ID
-	raw json.RawMessage
+	mu                    sync.Mutex
+	id                    jsonrpc.ID
+	method, legacyVersion string
+	raw                   json.RawMessage
 }
 
-func (s *stdio) Connect(ctx context.Context) (mcp.Connection, error) {
-	// 完整保留长文本和媒体，取消 SDK 默认的单行大小限制。
-	base := mcp.CommandTransport{Command: s.cmd, MaxLineLength: -1}
-	conn, err := base.Connect(ctx)
+func (s *capture) Connect(ctx context.Context) (mcp.Connection, error) {
+	conn, err := s.base.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -73,28 +80,38 @@ func (s *stdio) Connect(ctx context.Context) (mcp.Connection, error) {
 	return s, nil
 }
 
-func (s *stdio) Write(ctx context.Context, msg jsonrpc.Message) error {
-	if req, ok := msg.(*jsonrpc.Request); ok && (req.Method == "tools/list" || req.Method == "tools/call") {
+func (s *capture) Write(ctx context.Context, msg jsonrpc.Message) error {
+	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
 		s.mu.Lock()
-		s.id, s.raw = req.ID, nil
+		s.id, s.method, s.raw = req.ID, req.Method, nil
 		s.mu.Unlock()
 	}
 	return s.Connection.Write(ctx, msg)
 }
 
-func (s *stdio) Read(ctx context.Context) (jsonrpc.Message, error) {
+func (s *capture) Read(ctx context.Context) (jsonrpc.Message, error) {
 	msg, err := s.Connection.Read(ctx)
 	if res, ok := msg.(*jsonrpc.Response); ok {
 		s.mu.Lock()
 		if res.ID == s.id {
-			s.raw = res.Result
+			switch s.method {
+			case "initialize":
+				// 自定义连接不具备 SDK 私有的版本回调，旧版 HTTP 后续请求
+				// 要沿用服务在 initialize 响应里实际协商的版本。
+				var init struct{ ProtocolVersion string }
+				if json.Unmarshal(res.Result, &init) == nil {
+					s.legacyVersion = init.ProtocolVersion
+				}
+			case "tools/list", "tools/call":
+				s.raw = res.Result
+			}
 		}
 		s.mu.Unlock()
 	}
 	return msg, err
 }
 
-func (s *stdio) result() json.RawMessage {
+func (s *capture) result() json.RawMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.raw
@@ -144,7 +161,7 @@ func Call(ctx context.Context, c Config, name string, args json.RawMessage) (jso
 	defer cancel()
 	session, wire, err := connect(ctx, c)
 	if err != nil {
-		return nil, err
+		return wire.result(), err
 	}
 	defer session.Close()
 	if len(args) == 0 {
@@ -157,7 +174,7 @@ func Call(ctx context.Context, c Config, name string, args json.RawMessage) (jso
 			return raw, ctx.Err()
 		}
 		var rpc *jsonrpc.Error
-		if errors.As(err, &rpc) {
+		if len(raw) == 0 && errors.As(err, &rpc) {
 			raw, _ = json.Marshal(rpc)
 		}
 		return raw, err

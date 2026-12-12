@@ -76,6 +76,7 @@ func OpenStore(dir string) (*Store, error) {
 	}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS capability_installs(id TEXT PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,source TEXT NOT NULL,origin TEXT NOT NULL,version TEXT NOT NULL,member_id TEXT NOT NULL,created_at TEXT NOT NULL,spec TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS managed_capabilities(kind TEXT NOT NULL,name TEXT NOT NULL,install_id TEXT NOT NULL REFERENCES capability_installs(id),enabled INTEGER NOT NULL,PRIMARY KEY(kind,name));
 CREATE TABLE IF NOT EXISTS skill_settings(name TEXT PRIMARY KEY, directory TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,

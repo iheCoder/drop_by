@@ -16,6 +16,9 @@ capabilities:
   # skill_library: /path/to/skill-library
   # 可选。仅填写受信任的本机 stdio 服务，成员可通过它们调用外部工具。
   # mcp_servers:
+  #   docs:
+  #     url: https://example.org/mcp
+  #     headers: {}
   #   notes:
   #     command: /path/to/notes-mcp
   #     args: ["--stdio"]

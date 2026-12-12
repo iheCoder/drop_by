@@ -45,7 +45,8 @@ func (s *Store) installation(id string) (i installation, err error) {
 }
 func (a *API) installations(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.engine.Store.db.QueryContext(r.Context(), `SELECT i.id,i.kind,i.name,i.source,i.origin,i.version,i.member_id,i.created_at,
- s.directory IS NOT NULL,COALESCE(s.enabled,0) FROM capability_installs i
+ (s.directory IS NOT NULL OR m.install_id IS NOT NULL),COALESCE(s.enabled,m.enabled,0) FROM capability_installs i
+ LEFT JOIN managed_capabilities m ON m.install_id=i.id
  LEFT JOIN skill_settings s ON i.kind='skill' AND i.name=s.name AND i.spec=s.directory ORDER BY i.created_at DESC`)
 	if err != nil {
 		a.fail(w, err)
@@ -94,7 +95,10 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 			return nil, err
 		}
 		if i.Kind != "skill" {
-			return nil, errors.New("该记录不是技能")
+			if u.member.ID != "" {
+				return nil, errors.New("请在个人中心恢复其他类型的安装记录")
+			}
+			return u.activate(i, false, true, nil)
 		}
 	} else {
 		base, err := filepath.Abs(filepath.Join(filepath.Dir(s.path), "packages"))

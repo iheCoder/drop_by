@@ -157,7 +157,10 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 	if all || !c.ResearchPaused || t.Config.Capabilities.SkillLibrary != "" {
 		list = append(list, memberTool{discovery.Install(), withArgs((*toolUse).installSkill), "正在安装技能", idempotent})
 	}
-	if len(t.Config.Capabilities.MCP) > 0 && (all || !c.ResearchPaused) {
+	if t.Config.Capabilities.Workspace.Enabled && (all || !c.ResearchPaused) {
+		list = append(list, memberTool{mcptools.Install(), withArgs((*toolUse).installMCP), "正在接入 MCP", noReplay})
+	}
+	if (len(t.Config.Capabilities.MCP) > 0 || t.Config.Capabilities.Workspace.Enabled) && (all || !c.ResearchPaused) {
 		list = append(list, memberTool{mcptools.Definition(), withArgs((*toolUse).callMCP), "正在调用外部工具", noReplay})
 	}
 	return list

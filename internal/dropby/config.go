@@ -172,8 +172,8 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		if server.Timeout != nil && *server.Timeout < 0 {
 			return c, errors.New("MCP 服务 timeout 不能为负数")
 		}
-		if strings.TrimSpace(name) == "" || strings.Contains(name, ":") || strings.TrimSpace(server.Command) == "" {
-			return c, errors.New("capabilities.mcp_servers 需要不含冒号的服务名和可执行的 command")
+		if strings.TrimSpace(name) == "" || strings.Contains(name, ":") || (strings.TrimSpace(server.Command) == "") == (strings.TrimSpace(server.RemoteURL) == "") {
+			return c, errors.New("capabilities.mcp_servers 需要不含冒号的服务名，在 command 和 url 中选一种")
 		}
 	}
 	if n := c.Capabilities.Suggestions; n != nil && *n < 0 {
