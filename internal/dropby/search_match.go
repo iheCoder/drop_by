@@ -246,34 +246,50 @@ func searchWords(text []rune, terms []searchTerm, initials, implicit bool) (int,
 		}
 	}
 
-	// 每次推进最左边的词，找到覆盖所有词的最小窗口。不能直接取每个词
+	// 每次推进最左边的词，寻找间距最小的一组。不能直接取每个词
 	// 第一次出现的位置，否则长文章中会跳到离实际命中段落很远的地方。
+	window := make([]searchSpan, len(groups))
 	bestGap := len(text) + 1
 	var hits []searchSpan
 	for {
 		left := 0
-		end := 0
-		length := 0
 		inOrder := true
 		for i, g := range groups {
-			if i > 0 && g[0].Start < groups[i-1][0].End {
+			window[i] = g[0]
+			if i > 0 && g[0].Start < window[i-1].End {
 				inOrder = false
 			}
-			if g[0].Start < groups[left][0].Start {
+			if g[0].Start < window[left].Start {
 				left = i
 			}
-			end = max(end, g[0].End)
-			length += g[0].End - g[0].Start
 		}
-		gap := end - groups[left][0].Start - length
+
+		// 先按原文合并重叠范围，再只数范围之间未命中的字。比如“北京”和
+		// “北京大学”共用的两个字只算一次，不能抵消它们到第三个词的间距。
+		if !inOrder {
+			slices.SortFunc(window, func(a, b searchSpan) int { return a.Start - b.Start })
+		}
+		distinct := window[:1]
+		gap := 0
+		for _, hit := range window[1:] {
+			last := &distinct[len(distinct)-1]
+			if hit.Start < last.End {
+				last.End = max(last.End, hit.End)
+			} else {
+				gap += hit.Start - last.End
+				distinct = append(distinct, hit)
+			}
+		}
+
 		// 自动切出的单字只能作为短语中的略字匹配，顺序不能打乱，
 		// 也不能把长文里相距很远的几个散字拼成一个词。
-		valid := quality != searchOmission || inOrder && gap <= length
-		if valid && gap >= 0 && gap < bestGap {
+		covered := distinct[len(distinct)-1].End - distinct[0].Start - gap
+		valid := quality != searchOmission || inOrder && gap <= covered
+		if valid && gap < bestGap {
 			bestGap = gap
-			hits = hits[:0]
-			for _, g := range groups {
-				hits = append(hits, g[0])
+			hits = append(hits[:0], distinct...)
+			if gap == 0 {
+				break
 			}
 		}
 		groups[left] = groups[left][1:]
@@ -284,16 +300,5 @@ func searchWords(text []rune, terms []searchTerm, initials, implicit bool) (int,
 	if len(hits) == 0 {
 		return 0, nil
 	}
-	slices.SortFunc(hits, func(a, b searchSpan) int { return a.Start - b.Start })
-	// 多个词可能共用原文中的一段字符，把重叠范围合并后再交给界面高亮。
-	distinct := hits[:1]
-	for _, hit := range hits[1:] {
-		last := &distinct[len(distinct)-1]
-		if hit.Start < last.End {
-			last.End = max(last.End, hit.End)
-		} else {
-			distinct = append(distinct, hit)
-		}
-	}
-	return quality + 100/(1+bestGap), distinct
+	return quality + 100/(1+bestGap), hits
 }

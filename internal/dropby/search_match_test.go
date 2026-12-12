@@ -59,6 +59,36 @@ func TestSearchMatchTextAndPronunciation(t *testing.T) {
 	}
 }
 
+func TestSearchMatchOverlappingKeywords(t *testing.T) {
+	// 一个词可能包含另一个词，也可能只共用首尾的几个字。每个词都命中时
+	// 应得到紧邻的分数，且高亮仅覆盖一次原文，不能重复或截掉较长的词。
+	for _, tc := range []struct {
+		query, text string
+		want        searchSpan
+	}{
+		{"Go Golang", "Golang 后端", searchSpan{0, 6}},
+		{"Redis redis-py", "redis-py 5.2.1", searchSpan{0, 8}},
+		{"北京 北京大学", "北京大学", searchSpan{0, 4}},
+		{"半导体 导体材料", "半导体材料", searchSpan{0, 5}},
+		{"材料 半导体材料 导体", "📌半导体材料", searchSpan{1, 6}},
+	} {
+		score, hits := compileSearch(tc.query).match(tc.text, false)
+		if score != searchLiteral+100 || !slices.Equal(hits, []searchSpan{tc.want}) {
+			t.Errorf("%q 搜索 %q 得分 %d，范围 %+v，期望无间距且范围为 %+v", tc.query, tc.text, score, hits, tc.want)
+		}
+	}
+
+	// 两处都有重叠命中，第二处离第三个关键词更近。不能简单把负间距截成零，
+	// 否则两处会被误判为同样紧密，定位也会错误地停在第一处。
+	text := "北京大学今年招生。今天，北京大学正招生"
+	score, hits := compileSearch("北京 北京大学 招生").match(text, false)
+	want := []searchSpan{{12, 16}, {17, 19}}
+	sameGap, _ := compileSearch("北京大学 招生").match(text, false)
+	if score != sameGap || !slices.Equal(hits, want) {
+		t.Errorf("重叠词得分 %d，范围 %+v，期望与不含重复部分的查询同分 %d 且命中 %+v", score, hits, sameGap, want)
+	}
+}
+
 func TestSearchMatchRejectsUnrelatedWords(t *testing.T) {
 	// 单个字、半个音节、正文中碰巧相同的首字母、长文中几个零散的字
 	// 都不应把用户带到无关的位置。多个明确关键词也不能缺词。
