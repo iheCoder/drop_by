@@ -74,6 +74,18 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 			}
 		}
 
+		if available["run_command"] {
+			envs, err := u.box.Store.environments(u.ctx)
+			if err != nil {
+				issues = append(issues, err.Error())
+			}
+			for _, item := range envs {
+				available[item.ID] = true
+				if a.Kind != "skill" {
+					cards = append(cards, item)
+				}
+			}
+		}
 		// 查技能时只有显式依赖外部工具才需拉取 MCP 目录。
 		needExternal := a.Kind != "skill"
 		for _, c := range cards {

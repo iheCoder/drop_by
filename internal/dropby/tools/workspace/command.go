@@ -34,15 +34,17 @@ func (c Config) Base() string {
 }
 
 type Args struct {
-	Command string            `json:"command"`
-	Cwd     string            `json:"cwd"`
-	Stdin   string            `json:"stdin"`
-	Env     map[string]string `json:"env"`
-	Timeout *int              `json:"timeout_seconds"`
+	Environment string            `json:"environment"`
+	Command     string            `json:"command"`
+	Cwd         string            `json:"cwd"`
+	Stdin       string            `json:"stdin"`
+	Env         map[string]string `json:"env"`
+	Timeout     *int              `json:"timeout_seconds"`
 }
 
 func Command() model.ToolDefinition {
 	return tools.Define("run_command", "在这项工作的独立 Linux 环境执行 sh 命令，可联网获取开源项目、安装依赖、编程与验证。文件和安装的程序跨调用保留，后台进程不保留。", map[string]any{
+		"environment":     tools.Text("可选，指定 build_environment 已建立的运行环境名，省略使用默认环境。各环境共享本次工作 /work。"),
 		"command":         tools.Text("完整 Shell 脚本"),
 		"cwd":             tools.Text("容器内绝对路径，默认 /work"),
 		"stdin":           tools.Text("命令标准输入"),

@@ -39,6 +39,9 @@ func (s *Store) managed(ctx context.Context, kind, name string) (managedSpec, er
 
 func (a *API) changeManaged(w http.ResponseWriter, r *http.Request) {
 	kind := "mcp"
+	if strings.HasPrefix(r.URL.Path, "/api/managed-environments/") {
+		kind = "environment"
+	}
 
 	name := r.PathValue("name")
 	var res sql.Result

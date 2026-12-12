@@ -85,6 +85,15 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, item)
 	}
+	if box.Config.Capabilities.Workspace.Enabled && (room == "" || len(byTool["run_command"]) > 0) {
+		envs, err := s.environments(r.Context())
+		if err != nil {
+			idx.issues = append(idx.issues, err.Error())
+		}
+		for _, env := range envs {
+			items = append(items, capability{ID: env.ID, Kind: "tool", Name: env.Name, Description: env.Description, Enabled: true, Source: "运行环境", Members: byTool["run_command"]})
+		}
+	}
 	if room == "" || len(byTool["call_mcp_tool"]) > 0 {
 		external, issues := box.externalTools(r.Context())
 		idx.issues = append(idx.issues, issues...)

@@ -37,6 +37,14 @@ func (u *toolUse) runCommand(a workspace.Args) (any, error) {
 		return nil, err
 	}
 	defer release()
+	if a.Environment != "" {
+		spec, err := u.box.Store.managed(u.ctx, "environment", a.Environment)
+		if err != nil {
+			return nil, err
+		}
+		c.Image = spec.Image
+		c.Name += "-" + callDigest(spec.Image, "", "")
+	}
 	result, err := c.Run(u.ctx, a, u.box.Config.Capabilities.Workspace.Timeout)
 	if err != nil && result != nil {
 		u.evidence, _ = json.Marshal(result)
@@ -52,13 +60,18 @@ func (s *Store) finishWorkspace(work string) {
 		return
 	}
 	dirs, err := os.ReadDir(root)
-	if err != nil || !s.workFinished(work) {
+	if err != nil {
+		return
+	}
+	// failed 仍可通过恢复按钮按原工作 ID 续接。
+	var status string
+	if err := s.db.QueryRow("SELECT status FROM work WHERE id=?", work).Scan(&status); err != nil || (status != "done" && status != "superseded" && status != "stopped") {
 		return
 	}
 	for _, d := range dirs {
 		dir := filepath.Join(root, d.Name())
 		c := workspace.Container{Name: "dropby-" + callDigest(dir, "", "")}
-		if err := c.Remove(context.Background()); err != nil {
+		if err := c.RemoveVersions(context.Background()); err != nil {
 			slog.Warn("释放工作容器", "work", work, "error", err)
 			continue
 		}

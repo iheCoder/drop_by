@@ -35,6 +35,8 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/market", a.market)
 	mux.HandleFunc("GET /api/installations", a.installations)
 	mux.HandleFunc("POST /api/install", a.install)
+	mux.HandleFunc("PATCH /api/managed-environments/{name}", a.changeManaged)
+	mux.HandleFunc("DELETE /api/managed-environments/{name}", a.changeManaged)
 	mux.HandleFunc("PATCH /api/managed-mcp/{name}", a.changeManaged)
 	mux.HandleFunc("DELETE /api/managed-mcp/{name}", a.changeManaged)
 	mux.HandleFunc("GET /api/capabilities", a.capabilities)

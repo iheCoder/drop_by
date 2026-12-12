@@ -49,6 +49,12 @@ func TestWorkspaceDocker(t *testing.T) {
 			t.Fatal(raw, err)
 		}
 	}
+	// 模型中断后工作标记为 failed，用户恢复同一项工作仍可读到文件和安装层。
+	if _, err := s.db.Exec("UPDATE work SET status='failed' WHERE id=?", w.ID); err != nil {
+		t.Fatal(err)
+	}
+	box.finishWork(w.ID)
+	requestChat(t, NewHandler(NewEngine(s, nil, cfg)), "POST", "/api/work/"+w.ID+"/resume", "{}", 200)
 	// 模拟上下文恢复。容器能读取前一次创建的文件并保留失败的完整输出。
 	box = newToolbox(s, nil, cfg, NewHub(), nil)
 	raw, err := box.Execute(t.Context(), c, m, w, toolCall("run_command", map[string]string{"cwd": "/tmp", "command": "cat installed /work/file; exit 7"}))
@@ -81,7 +87,7 @@ func TestWorkspaceDocker(t *testing.T) {
 	if err != nil || !strings.Contains(raw, "resumed") {
 		t.Fatal(raw, err)
 	}
-	if _, err = s.db.Exec("UPDATE work SET status='completed' WHERE id=?", w.ID); err != nil {
+	if _, err = s.db.Exec("UPDATE work SET status='done' WHERE id=?", w.ID); err != nil {
 		t.Fatal(err)
 	}
 	box.finishWork(w.ID)

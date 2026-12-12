@@ -260,7 +260,7 @@ func TestWorkspaceDockerTransfer(t *testing.T) {
 	if err := json.Unmarshal(exec("workspace_file", map[string]string{"action": "export", "path": "结果.txt"}), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("UPDATE work SET status='completed' WHERE id=?", work.ID); err != nil {
+	if _, err = s.db.Exec("UPDATE work SET status='done' WHERE id=?", work.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.Tools.finishWork(work.ID)
