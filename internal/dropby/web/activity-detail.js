@@ -138,7 +138,7 @@ function pageHost(value) {
 function savedPiece(save) {
   const title = escapeHTML(save.title);
   // 老回执有时只有标题，个人草稿也不一定已分享到当前聊天。没有可读版本时保留保存事实。
-  if (!save.id || !save.version || !roomData.artifacts.some(a => a.id === save.id)) return `<p>${title}</p>`;
+  if (!save.readable) return `<p>${title}${save.version ? `<small>第 ${save.version} 版 · 本聊天中不可阅读</small>` : ''}</p>`;
   return `<button class="saved-piece" data-action="artifact" data-id="${escapeHTML(save.id)}" data-version="${save.version}">
     ${coverImage(save)}<span>${title}<small>阅读第 ${save.version} 版 ${icon('chevron-right')}</small></span></button>`;
 }

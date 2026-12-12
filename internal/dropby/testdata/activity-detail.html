@@ -8,6 +8,7 @@
   // 提供详情面板所需的节点和一条失败记录，使用产品的打开详情与渲染函数。
   const $ = id => document.getElementById(id);
   const icon = () => '';
+  const coverImage = () => '';
   const roomData = {conversation: {kind: 'group'}};
   const dateLabel = () => '', timeLabel = () => '';
   const escapeHTML = text => {
@@ -47,6 +48,14 @@
     if (!panel.querySelector('.journal-warning')?.textContent.includes('404')) throw Error('未显示网页错误');
     panel.querySelector('summary').click();
     if (!panel.querySelector('.journal-url a')?.checkVisibility()) throw Error('无法查看原网址');
+
+    // 一件作品只有第一版分享到聊天。两次保存都展示，只有能读的那一版可以点开。
+    const save = {id:'draft',title:'雨天',version:1,readable:true};
+    panel.innerHTML = savedPiece(save) + savedPiece({...save,version:2,readable:false});
+    const pieces = panel.querySelectorAll('.saved-piece');
+    if (pieces.length !== 1 || pieces[0].dataset.version !== '1' || !panel.textContent.includes('第 2 版')) {
+      throw Error('没有按版次展示阅读入口');
+    }
     $('result').textContent = '通过';
   }
   checkDisclosure().catch(error => { $('result').textContent = error.message; });

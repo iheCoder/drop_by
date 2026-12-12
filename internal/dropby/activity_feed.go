@@ -43,9 +43,10 @@ func (k activityKey) cursor() string { return k.At + "|" + k.WorkID + "|" + k.Me
 // 同名作品不能靠标题定位。只把本次成功回执的版本引用随摘要返回，
 // 正文仍在点击时按当前聊天的可见范围读取。
 type activitySave struct {
-	ID      string `json:"id"`
-	Version int    `json:"version"`
-	Title   string `json:"title"`
+	ID       string `json:"id"`
+	Version  int    `json:"version"`
+	Title    string `json:"title"`
+	Readable bool   `json:"readable,omitempty"`
 }
 
 type activityFact struct {
@@ -423,7 +424,22 @@ func (a *API) loadActivity(c Conversation, k activityKey, events []observe.Activ
 		d.FailureReason = latestError
 	}
 	err = s.activityCopy(c, &d, tools)
-	return d, err
+	if err != nil || !detail {
+		return d, err
+	}
+
+	// 聊天成果只列出最新可见版本。个人作品可能只分享过第一版，不能据此
+	// 给第二版也加阅读按钮。仅在详情里用阅读器原有的条件核对版次，不取正文。
+	for i := range d.Saves {
+		save := &d.Saves[i]
+		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM artifacts a
+			WHERE a.id=? AND a.version=? AND `+visibleArtifactSQL+`)`,
+			save.ID, save.Version, c.ID, "", c.ID).Scan(&save.Readable)
+		if err != nil {
+			return d, err
+		}
+	}
+	return d, nil
 }
 
 func displayActivityText(body string) string {
