@@ -12,20 +12,23 @@ import (
 
 	"drop_by/internal/dropby/model"
 	"drop_by/internal/dropby/tools"
+	"drop_by/internal/dropby/tools/market"
 )
 
 type SearchArgs struct {
-	Query      string   `json:"query"`
-	Hints      []string `json:"hints"`
-	Kind       string   `json:"kind"`
-	Semantic   *bool    `json:"semantic"`
-	Parameters bool     `json:"parameters"`
-	Offset     int      `json:"offset"`
-	Limit      *int     `json:"limit"`
+	Online     []market.Query `json:"online"`
+	OnlineOnly bool           `json:"online_only"`
+	Query      string         `json:"query"`
+	Hints      []string       `json:"hints"`
+	Kind       string         `json:"kind"`
+	Semantic   *bool          `json:"semantic"`
+	Parameters bool           `json:"parameters"`
+	Offset     int            `json:"offset"`
+	Limit      *int           `json:"limit"`
 }
 
-func Search() model.ToolDefinition {
-	return tools.Define("search_capabilities", "查找当前能用的工具和技能。可描述想做的事或分开描述所需能力，也可留空浏览。候选可不选、再查或用 load_skill 读取。", map[string]any{
+func Search(online bool) model.ToolDefinition {
+	def := tools.Define("search_capabilities", "查找当前能用的工具和技能。可描述想做的事或分开描述所需能力，也可留空浏览。候选可不选、再查或用 load_skill 读取。", map[string]any{
 		"query":      tools.Text("原话、用途、名称或 ID"),
 		"hints":      map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选。想象合适的能力会怎样描述自己，例如接受什么、产出什么。每条独立检索。"},
 		"kind":       map[string]any{"type": "string", "enum": []string{"tool", "skill"}, "description": "省略查全部"},
@@ -34,6 +37,20 @@ func Search() model.ToolDefinition {
 		"offset":     map[string]any{"type": "integer", "minimum": 0},
 		"limit":      map[string]any{"type": "integer", "minimum": 1, "description": "返回条数，省略为 8"},
 	})
+	if online {
+		def.Function.Description += " 可通过 online 查找网上的技能、MCP、项目与软件包。"
+		props := def.Function.Parameters.(map[string]any)["properties"].(map[string]any)
+		props["online_only"] = map[string]any{"type": "boolean", "description": "仅查指定的在线来源"}
+		props["online"] = map[string]any{"type": "array", "description": "每个公开查询分别发往指定目录。query 与本机检索词彼此独立。", "items": map[string]any{
+			"type": "object", "additionalProperties": false, "required": []string{"source", "query"}, "properties": map[string]any{
+				"source": map[string]any{"type": "string", "enum": []string{"skills.sh", "mcp", "github", "npm", "pypi"}},
+				"query":  tools.Text("发送给目录的检索词，PyPI 需要完整包名"),
+				"params": map[string]any{"type": "object", "additionalProperties": map[string]string{"type": "string"}, "description": "额外原生 URL 参数"},
+				"limit":  tools.Limit(), "cursor": tools.Text("MCP next_cursor"),
+				"offset": map[string]any{"type": "integer", "minimum": 0, "description": "该来源的 next_offset"},
+			}}}
+	}
+	return def
 }
 
 type InstallArgs struct {

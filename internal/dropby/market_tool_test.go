@@ -1,0 +1,59 @@
+package dropby
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+type directoryTransport func(*http.Request) (*http.Response, error)
+
+func (fn directoryTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+// 指定目录的公开查询与本机的假想描述分离；一个目录故障不遮住另一个目录的技能。
+func TestOnlineDiscovery(t *testing.T) {
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "research")
+	e := NewEngine(s, nil, testConfig())
+	old := http.DefaultClient
+	defer func() { http.DefaultClient = old }()
+	calls := 0
+	http.DefaultClient = &http.Client{Transport: directoryTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if strings.Contains(r.URL.String(), "private") {
+			t.Fatal("向目录发送了本机检索词")
+		}
+		data := `{"skills":[{"source":"org/test","skillId":"graphs","name":"graphs"}],"unknown":"tail-evidence"}`
+		status := 200
+		if r.URL.Host != "skills.sh" {
+			status = 503
+			data = "offline"
+		}
+		return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: io.NopCloser(strings.NewReader(data))}, nil
+	})}
+	call := toolCall("search_capabilities", map[string]any{"query": "private", "online_only": true, "semantic": false, "online": []map[string]string{{"source": "skills.sh", "query": "graphs"}, {"source": "github", "query": "diagrams"}}})
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, call)
+	if err != nil || !strings.Contains(raw, "org/test/graphs") || !strings.Contains(raw, "github") || strings.Contains(raw, "tail-evidence") {
+		t.Fatal(err, raw)
+	}
+	var receipt toolReceipt
+	json.Unmarshal([]byte(raw), &receipt)
+	var result string
+	if err := s.db.QueryRow("SELECT result FROM tool_runs WHERE id=?", receipt.ID).Scan(&result); err != nil || !strings.Contains(result, "tail-evidence") || !strings.Contains(result, "offline") {
+		t.Fatal(err, result)
+	}
+	c.ResearchPaused = true
+	call.ID = newID("call")
+	if _, err := e.Tools.perform(t.Context(), c, m, w, call); err == nil || calls != 2 {
+		t.Fatal("暂停后仍然联网")
+	}
+	r := httptest.NewRequest("GET", "http://localhost/api/market?source=skills.sh&query=graphs", nil)
+	out := httptest.NewRecorder()
+	NewHandler(e).ServeHTTP(out, r)
+	if out.Code != 200 || !strings.Contains(out.Body.String(), "org/test/graphs") || strings.Contains(out.Body.String(), "tail-evidence") {
+		t.Fatal(out.Body.String())
+	}
+}

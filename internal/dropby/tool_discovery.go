@@ -8,11 +8,13 @@ import (
 	"strings"
 
 	"drop_by/internal/dropby/tools/discovery"
+	"drop_by/internal/dropby/tools/market"
 )
 
 // 搜索结果不包含磁盘路径、技能正文或内部得分。排序只决定先展示什么，
 // 选不选、要不要补查另一种能力仍由当前行动的成员决定。
 type capabilityCard struct {
+	Online       *market.Item    `json:"online,omitempty"`
 	Declaration  json.RawMessage `json:"declaration,omitempty"`
 	Installable  bool            `json:"installable,omitempty"`
 	ID           string          `json:"id"`
@@ -33,53 +35,88 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 	defs := u.box.Definitions(u.member, u.room, u.work)
 	var cards []capabilityCard
 	var issues []string
+	if a.OnlineOnly && len(a.Online) == 0 {
+		return nil, fmt.Errorf("online_only 需要指定 online 查询")
+	}
+	if len(a.Online) > 0 && u.room.ResearchPaused {
+		return nil, fmt.Errorf("此聊天已暂停研究，仍可查本机目录")
+	}
 	available := map[string]bool{}
-	for _, def := range defs {
-		f := def.Function
-		available[f.Name], available["tool:"+f.Name] = true, true
-		if a.Kind != "skill" {
-			cards = append(cards, capabilityCard{ID: "tool:" + f.Name, Kind: "tool", Name: f.Name, Description: f.Description, Parameters: f.Parameters})
+	if !a.OnlineOnly {
+		for _, def := range defs {
+			f := def.Function
+			available[f.Name], available["tool:"+f.Name] = true, true
+			if a.Kind != "skill" {
+				cards = append(cards, capabilityCard{ID: "tool:" + f.Name, Kind: "tool", Name: f.Name, Description: f.Description, Parameters: f.Parameters})
+			}
+		}
+		if a.Kind != "tool" {
+			idx, err := u.box.discoverSkills()
+			if err != nil {
+				return nil, err
+			}
+			// 异常可见，但目录报错可能含绝对路径，原始错误只展示给本机用户。
+			if len(idx.issues) > 0 {
+				issues = append(issues, fmt.Sprintf("%d 个技能或目录无法解析，详情见个人中心", len(idx.issues)))
+			}
+			for _, name := range idx.names() {
+				e := idx.entries[name]
+				if e.issue != "" && (e.enabled || e.installable) {
+					issues = append(issues, "技能 "+name+" 不可用，详情见个人中心")
+				}
+				if e.issue != "" || (!e.available() && !e.installable) {
+					continue
+				}
+				if e.available() {
+					available[name], available["skill:"+name] = true, true
+				}
+				cards = append(cards, capabilityCard{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Aliases: e.Aliases, Dependencies: e.Dependencies, Installable: e.installable})
+			}
+		}
+
+		// 查技能时只有显式依赖外部工具才需拉取 MCP 目录。
+		needExternal := a.Kind != "skill"
+		for _, c := range cards {
+			for _, dep := range c.Dependencies {
+				needExternal = needExternal || strings.HasPrefix(dep, "mcp:")
+			}
+		}
+		if available["call_mcp_tool"] && needExternal {
+			external, warnings := u.box.externalTools(u.ctx)
+			issues = append(issues, warnings...)
+			for _, tool := range external {
+				available[tool.ID] = true
+				if a.Kind != "skill" {
+					cards = append(cards, tool)
+				}
+			}
 		}
 	}
-	if a.Kind != "tool" {
-		idx, err := u.box.discoverSkills()
+	// 允许一轮对多个来源分别给出公开查询。不把原话、提示词或聊天上下文发送到市场。
+	localCount := len(cards)
+	var sources []market.Result
+	seen := map[string]bool{}
+	for _, q := range a.Online {
+		page, err := market.Search(u.ctx, q)
+		if u.ctx.Err() != nil {
+			return nil, u.ctx.Err()
+		}
+		sources = append(sources, page)
 		if err != nil {
-			return nil, err
+			issues = append(issues, err.Error())
+			continue
 		}
-		// 异常可见，但目录报错可能含绝对路径，原始错误只展示给本机用户。
-		if len(idx.issues) > 0 {
-			issues = append(issues, fmt.Sprintf("%d 个技能或目录无法解析，详情见个人中心", len(idx.issues)))
-		}
-		for _, name := range idx.names() {
-			e := idx.entries[name]
-			if e.issue != "" && (e.enabled || e.installable) {
-				issues = append(issues, "技能 "+name+" 不可用，详情见个人中心")
+		for _, item := range page.Items {
+			kind := "tool"
+			if item.Source == "skills.sh" {
+				kind = "skill"
 			}
-			if e.issue != "" || (!e.available() && !e.installable) {
+			id := item.Source + ":" + item.ID
+			if seen[id] || a.Kind != "" && kind != a.Kind {
 				continue
 			}
-			if e.available() {
-				available[name], available["skill:"+name] = true, true
-			}
-			cards = append(cards, capabilityCard{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Aliases: e.Aliases, Dependencies: e.Dependencies, Installable: e.installable})
-		}
-	}
-
-	// 查技能时只有显式依赖外部工具才需拉取 MCP 目录。
-	needExternal := a.Kind != "skill"
-	for _, c := range cards {
-		for _, dep := range c.Dependencies {
-			needExternal = needExternal || strings.HasPrefix(dep, "mcp:")
-		}
-	}
-	if available["call_mcp_tool"] && needExternal {
-		external, warnings := u.box.externalTools(u.ctx)
-		issues = append(issues, warnings...)
-		for _, tool := range external {
-			available[tool.ID] = true
-			if a.Kind != "skill" {
-				cards = append(cards, tool)
-			}
+			seen[id] = true
+			cards = append(cards, capabilityCard{ID: id, Kind: kind, Name: item.Name, Description: item.Description, Online: &item, Installable: kind == "skill"})
 		}
 	}
 	// 保留参数里的用途（如嵌入媒体），也索引单独提供的检索别名。
@@ -106,9 +143,27 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 	if a.Semantic != nil && !*a.Semantic {
 		semantic = nil
 	}
+	if a.Query == "" && len(a.Hints) == 0 && !a.OnlineOnly {
+		for _, q := range a.Online {
+			a.Hints = append(a.Hints, q.Query)
+		}
+	}
 	order, warning := discovery.Rank(u.ctx, docs, discovery.Query{Text: a.Query, Hints: a.Hints}, semantic)
 	if err := u.ctx.Err(); err != nil {
 		return nil, err
+	}
+	// 外部服务本身已做匹配。仅词法检索时，译名或简称可能完全没有交集，
+	// 仍把这些已召回的结果接在重排命中之后。
+	if len(sources) > 0 {
+		ranked := map[int]bool{}
+		for _, n := range order {
+			ranked[n] = true
+		}
+		for i := localCount; i < len(cards); i++ {
+			if !ranked[i] {
+				order = append(order, i)
+			}
+		}
 	}
 	if a.Limit == nil {
 		a.Limit = new(8)
@@ -122,6 +177,9 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 		items = append(items, cards[i])
 	}
 	result := map[string]any{"items": items, "next_offset": end, "has_more": end < len(order)}
+	if len(sources) > 0 {
+		result["sources"] = sources
+	}
 	if len(issues) > 0 {
 		result["issues"] = issues
 	}
