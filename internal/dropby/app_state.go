@@ -28,9 +28,13 @@ type appChange struct {
 }
 
 type appRequest struct {
+	caption      string
+	priorVersion int
 	appKey
 	Action    string          `json:"action,omitempty"`
 	Args      json.RawMessage `json:"args,omitempty"`
+	From      *string         `json:"from,omitempty"`
+	Target    *int64          `json:"target,omitempty"`
 	RequestID string          `json:"request_id,omitempty"`
 	After     int64           `json:"after,omitempty"`
 	Op        string          `json:"op"`
@@ -41,13 +45,13 @@ type appRequest struct {
 }
 
 type appSnapshot struct {
-	changed bool
-
-	Revision int64    `json:"revision"`
-	Value    any      `json:"value"`
-	Found    bool     `json:"found"`
-	Version  int      `json:"version"`
-	Actor    appActor `json:"actor"`
+	changed     bool
+	DataVersion int      `json:"data_version,omitempty"`
+	Revision    int64    `json:"revision"`
+	Value       any      `json:"value"`
+	Found       bool     `json:"found"`
+	Version     int      `json:"version"`
+	Actor       appActor `json:"actor"`
 }
 
 var (
@@ -63,23 +67,29 @@ func (s *Store) initApps() error {
 	CREATE TABLE IF NOT EXISTS app_events(
 		room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
 		revision INTEGER NOT NULL, version INTEGER NOT NULL, actor TEXT NOT NULL,
-		changes TEXT NOT NULL, created_at TEXT NOT NULL,
+		changes TEXT NOT NULL, created_at TEXT NOT NULL,action TEXT NOT NULL DEFAULT '',
+		data_version INTEGER, caption TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY(room,artifact_id,instance,revision));
- CREATE TABLE IF NOT EXISTS app_receipts(
- room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
- actor_id TEXT NOT NULL, request_id TEXT NOT NULL, digest BLOB NOT NULL,
- response TEXT NOT NULL, PRIMARY KEY(room,artifact_id,instance,actor_id,request_id));`)
+	CREATE TABLE IF NOT EXISTS app_receipts(
+		room TEXT NOT NULL, artifact_id TEXT NOT NULL, instance TEXT NOT NULL,
+		actor_id TEXT NOT NULL, request_id TEXT NOT NULL, digest BLOB NOT NULL,
+		response TEXT NOT NULL, PRIMARY KEY(room,artifact_id,instance,actor_id,request_id));`)
 	if err != nil {
 		return err
 	}
-	var exists bool
-	if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('app_events') WHERE name='action')").Scan(&exists); err != nil {
-		return err
+	// 前两个阶段写入的进度没有单独的数据格式号，读取时沿用当时的程序版次。
+	for name, definition := range map[string]string{"action": "TEXT NOT NULL DEFAULT ''", "data_version": "INTEGER", "caption": "TEXT NOT NULL DEFAULT ''"} {
+		var exists bool
+		if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('app_events') WHERE name=?)", name).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err = s.db.Exec("ALTER TABLE app_events ADD COLUMN " + name + " " + definition); err != nil {
+				return err
+			}
+		}
 	}
-	if !exists {
-		_, err = s.db.Exec("ALTER TABLE app_events ADD COLUMN action TEXT NOT NULL DEFAULT ''")
-	}
-	return err
+	return nil
 }
 
 // 房间收到的是分享的那一版，原作者后来私下改过的版本不能借此运行。
@@ -111,18 +121,21 @@ func decodeAppValue(raw []byte) (any, error) {
 	return value, err
 }
 
-func (k appKey) load(tx *sql.Tx) (any, int64, error) {
+func (k appKey) load(tx *sql.Tx) (any, int64, int, error) {
 	var rev int64
 	var raw []byte
-	err := tx.QueryRow(`SELECT revision,value FROM app_states WHERE room=? AND artifact_id=? AND instance=?`, k.Room, k.ID, k.Instance).Scan(&rev, &raw)
+	var version int
+	err := tx.QueryRow(`SELECT s.revision,s.value,coalesce(e.data_version,e.version,0)
+ FROM app_states s LEFT JOIN app_events e USING(room,artifact_id,instance,revision)
+ WHERE room=? AND artifact_id=? AND instance=?`, k.Room, k.ID, k.Instance).Scan(&rev, &raw, &version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return map[string]any{}, 0, nil
+		return map[string]any{}, 0, 0, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	value, err := decodeAppValue(raw)
-	return value, rev, err
+	return value, rev, version, err
 }
 
 func appValue(value any, path []string) (any, bool) {
@@ -185,7 +198,7 @@ func applyAppChanges(root any, changes []appChange) (any, error) {
 	return root, nil
 }
 
-func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any, rev int64) (any, int64, error) {
+func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any, rev int64, dataVersion int) (any, int64, error) {
 	if source.Version != r.Version {
 		return nil, rev, errArtifactConflict
 	}
@@ -198,7 +211,9 @@ func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any
 		return nil, rev, err
 	}
 	raw := asJSON(next)
-	if raw == before {
+	// 迁移允许声明新格式与现有数据兼容，不强求作者为升级版号改动某个业务字段。
+	formatChanged := rev > 0 && dataVersion != r.priorVersion
+	if raw == before && !formatChanged {
 		return next, rev, nil
 	}
 
@@ -209,7 +224,7 @@ func (r appRequest) update(tx *sql.Tx, actor appActor, source Artifact, root any
 	if err != nil {
 		return nil, rev, err
 	}
-	_, err = tx.Exec(`INSERT INTO app_events(room,artifact_id,instance,revision,version,actor,changes,created_at,action)
-		VALUES(?,?,?,?,?,?,?,?,?)`, r.Room, r.ID, r.Instance, rev, source.Version, asJSON(actor), asJSON(r.Changes), now(), r.Action)
+	_, err = tx.Exec(`INSERT INTO app_events(room,artifact_id,instance,revision,version,actor,changes,created_at,action,data_version,caption)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, r.Room, r.ID, r.Instance, rev, source.Version, asJSON(actor), asJSON(r.Changes), now(), r.Action, dataVersion, r.caption)
 	return next, rev, err
 }

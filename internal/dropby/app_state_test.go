@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func saveTestApp(t *testing.T, s *Store, c Conversation, m Member, source string) string {
@@ -154,4 +155,165 @@ func TestAppBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	runReaderBrowser(t, engine, "testdata/app-check.js")
+}
+
+// 换版、迁移和回退分别核对。旧程序不能改新存档，恢复数据时也不重新跑随机动作。
+func TestAppVersionsAndSlots(t *testing.T) {
+	s, c, m := fixture(t)
+	engine := NewEngine(s, nil, testConfig())
+	h := NewHandler(engine)
+	id := saveTestApp(t, s, c, m, `<script src="/assets/dropby.js"></script>`)
+	path := "/api/artifacts/" + id + "/app"
+	call := func(body string) appSnapshot { return readApp(t, h, id, body) }
+	call(`{"op":"patch","version":1,"base":0,"changes":[{"path":["points"],"value":8}]}`)
+	call(`{"op":"create","instance":"旧格式","from":"","base":1}`)
+	// 第二版自己提供迁移动作。仅加载和发现不改数据，动作才将整数改成对象。
+	const next = `<script src="/assets/dropby.js"></script>
+	<script type="application/dropby+javascript">
+	({actions:{migrate:{run({state,args}) {
+		if(args.fromVersion!==1||args.toVersion!==2) throw Error("版次不匹配")
+		return {changes:[{path:["points"],value:{total:state.points}}],result:"ok"}
+	}}}})</script>`
+	_, err := engine.Tools.saveArtifact(t.Context(), c, m, Work{}, Artifact{ID: id, Content: next, Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := call(`{"op":"read","path":["points"]}`); v.Version != 2 || v.Revision != 1 || v.Value != float64(8) {
+		t.Fatal(v)
+	}
+	requestChat(t, h, "POST", path, `{"op":"patch","base":1,"version":1,"changes":[{"path":[],"remove":true}]}`, 409)
+	if v := call(`{"op":"instances"}`); !strings.Contains(asJSON(v.Value), `"version":1`) {
+		t.Fatal(v)
+	}
+	call(`{"op":"invoke","base":1,"version":2,"action":"migrate","args":{"fromVersion":1,"toVersion":2}}`)
+	if v := call(`{"op":"read","path":["points","total"]}`); v.Revision != 2 || v.Value != float64(8) {
+		t.Fatal(v)
+	}
+	// 复制一份旧格式，先改其他字段再迁移。另一客户端的同一迁移必须因依据落后而失败。
+	old := call(`{"op":"patch","instance":"旧格式","base":1,"version":2,"changes":[{"path":["other"],"value":true}]}`)
+	if old.DataVersion != 1 || old.Version != 2 {
+		t.Fatal(old)
+	}
+	const migration = `{"op":"invoke","instance":"旧格式","base":2,"version":2,"action":"migrate","args":{"fromVersion":1,"toVersion":2}}`
+	if v := call(migration); v.DataVersion != 2 {
+		t.Fatal(v)
+	}
+	requestChat(t, h, "POST", path, migration, 409)
+	// 一局从头开始，一局保留副本。创建重试和同名新请求的结果不同。
+	create := `{"op":"create","instance":"周末","request_id":"new","from":"","base":2,"version":2}`
+	call(create)
+	call(create)
+	requestChat(t, h, "POST", path, `{"op":"create","instance":"周末"}`, 400)
+	call(`{"op":"create","instance":"从头开始"}`)
+	if v := call(`{"op":"instances"}`); len(v.Value.([]any)) != 4 {
+		t.Fatal(v)
+	}
+	if v := call(`{"op":"read","instance":"从头开始"}`); v.Revision != 0 || asJSON(v.Value) != "{}" {
+		t.Fatal(v)
+	}
+	requestChat(t, h, "POST", path, `{"op":"restore","base":1,"target":0}`, 409)
+	requestChat(t, h, "POST", path, `{"op":"restore","base":2,"target":23}`, 400)
+	call(`{"op":"restore","base":2,"target":1}`)
+	if v := call(`{"op":"read","path":["points"]}`); v.Revision != 3 || v.Value != float64(8) {
+		t.Fatal(v)
+	}
+	if v := call(`{"op":"at","target":2,"path":["points","total"]}`); v.Value != float64(8) {
+		t.Fatal(v)
+	}
+	if v := call(`{"op":"read","instance":"周末","path":["points","total"]}`); v.Value != float64(8) || v.Revision != 1 {
+		t.Fatal(v)
+	}
+	// 把网页恢复到旧程序不改变当前进度，旧存档仍可恢复。
+	requestChat(t, h, "POST", "/api/conversations/"+c.ID+"/artifacts/"+id, `{"base_version":2,"restore_version":1}`, 200)
+	if v := call(`{"op":"read"}`); v.Version != 3 || v.Revision != 3 {
+		t.Fatal(v)
+	}
+	call(`{"op":"restore","base":3,"target":0}`)
+	if v := call(`{"op":"read"}`); v.Revision != 4 || asJSON(v.Value) != "{}" {
+		t.Fatal(v)
+	}
+}
+
+// 一版作品被带到另一个群时，程序可共用，两边的数据和后续未分享的改稿互不串联。
+func TestAppSharedTemplate(t *testing.T) {
+	s, c, m := fixture(t)
+	other, err := s.CreateConversation("同一个模板", "group", []string{m.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewEngine(s, nil, testConfig())
+	h := NewHandler(engine)
+	w := addWork(t, s, c, m, "research")
+	id := shareApp(t, engine.Tools, c, m, w, "studio", "拼贴工坊")
+	msgs, err := s.Messages(c.ID, 0, 10)
+	if err != nil || len(msgs) != 1 {
+		t.Fatal(msgs, err)
+	}
+	first := msgs[0]
+	first.ID, first.ConversationID = newID("msg"), other.ID
+	if err = s.Publish(first, other.Revision); err != nil {
+		t.Fatal(err)
+	}
+	readApp(t, h, id, `{"op":"patch","version":1,"base":0,"changes":[{"path":["mine"],"value":true}]}`)
+	if _, err = engine.Tools.saveArtifact(t.Context(), c, m, w, Artifact{ID: id, Version: 1, Content: "<p>私下的新稿</p>"}); err != nil {
+		t.Fatal(err)
+	}
+	request := func(op string) appSnapshot {
+		return readApp(t, h, id, asJSON(map[string]any{"op": op, "room": other.ID}))
+	}
+	if v := request("read"); v.Revision != 0 || v.Version != 1 || asJSON(v.Value) != "{}" {
+		t.Fatal(v)
+	}
+	if v := request("describe"); !strings.Contains(asJSON(v.Value), "palette") {
+		t.Fatal(v)
+	}
+	readApp(t, h, id, asJSON(map[string]any{"op": "invoke", "room": other.ID, "action": "place", "version": 1, "args": map[string]any{"x": 2, "y": 5, "tile": "arc", "color": "green"}}))
+	if v := readApp(t, h, id, `{"op":"read"}`); v.Version != 2 || asJSON(v.Value) != `{"mine":true}` {
+		t.Fatal(v)
+	}
+}
+
+// 原来勾选的物品再次勾选没有实际变化。第一次响应丢失后重试，不能覆盖中间的取消。
+func TestAppNoChangeRetry(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	id := shareApp(t, e.Tools, c, m, addWork(t, s, c, m, "research"), "checklist", "清单")
+	const body = `{"op":"invoke","version":1,"request_id":"again","action":"check","args":{"taskId":"tent","done":true}}`
+	readApp(t, h, id, strings.Replace(body, "again", "first", 1))
+	readApp(t, h, id, body)
+	readApp(t, h, id, strings.NewReplacer("again", "undo", "true", "false").Replace(body))
+	if v := readApp(t, h, id, body); v.Revision != 1 {
+		t.Fatal(v)
+	}
+	if v := readApp(t, h, id, `{"op":"read","path":["checks","tent","user"]}`); v.Found || v.Revision != 2 {
+		t.Fatal(v)
+	}
+}
+
+// 同时到达的独立修改不丢失。同一条操作即使两个请求同时到达，也只能执行一次。
+func TestAppConcurrentRequests(t *testing.T) {
+	s, c, m := fixture(t)
+	id := saveTestApp(t, s, c, m, `<script type="application/dropby+javascript">({actions:{add:{run({state}) {
+	return {changes:[{path:["n"],value:(state.n||0)+1}]}
+	}}}})</script>`)
+	key := appKey{Room: c.ID, ID: id}
+	start, done := make(chan struct{}), make(chan error, 4)
+	for _, req := range []string{"x", "x", "y", "z"} {
+		go func() {
+			<-start
+			_, err := s.appState(t.Context(), appRequest{appKey: key, Op: "invoke", Action: "add", RequestID: req}, appActor{"user", "你"}, 0, nil)
+			done <- err
+		}()
+	}
+	close(start)
+	for range 4 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	snap, err := s.appState(t.Context(), appRequest{appKey: key, Op: "read"}, appActor{"user", "你"}, 0, nil)
+	if err != nil || snap.Revision != 3 || asJSON(snap.Value) != `{"n":3}` {
+		t.Fatal(snap, err)
+	}
 }

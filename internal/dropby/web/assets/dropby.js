@@ -21,7 +21,7 @@
     }
     actor = data.actor;
     version ||= data.version;
-    revision = Math.max(revision ?? 0, data.revision);
+    if (!['instances','at','history'].includes(payload.op)) revision = Math.max(revision ?? 0, data.revision);
     return data;
   }
   const read = path => request({op:'read', path:keys(path)});
@@ -84,6 +84,11 @@
     identity: async () => actor || (await read([])).actor,
     state:{
       read, subscribe, patch,
+      instances: async () => (await request({op:'instances'})).value,
+      at: async (target, path) => {
+        const item = await request({op:'at', target, path:keys(path)});
+        return item.found ? item.value : undefined;
+      },
       history: async (after = 0) => (await request({op:'history', after})).value,
       get: async path => {
         const item = await read(path);

@@ -28,7 +28,12 @@ func shareApp(t *testing.T, box *Toolbox, c Conversation, m Member, w Work, file
 	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Result.ID == "" {
 		t.Fatalf("%s %v", raw, err)
 	}
-	if err := box.Store.Publish(Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: title, Evidence: []string{saved.ID}, CreatedAt: now()}, c.Revision); err != nil {
+	intro := map[string]string{
+		"studio":    "我先铺好底色了。挑一格，拼上你喜欢的图案吧。",
+		"flight":    "飞行棋开桌了，谁先来掷骰子？",
+		"checklist": "露营要带的东西放在这里了，每个人勾自己的那份。",
+	}
+	if err := box.Store.Publish(Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: intro[file], Evidence: []string{saved.ID}, CreatedAt: now()}, c.Revision); err != nil {
 		t.Fatal(err)
 	}
 	return saved.Result.ID

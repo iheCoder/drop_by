@@ -289,3 +289,13 @@
 :root .user-message .message-bubble .quote.artifact-quote{background:rgb(255 255 255 / 55%)}
 :root .message-bubble .quote.artifact-quote strong{color:#23555d;font-weight:600;font-size:12px}
 :root .message-bubble .quote.artifact-quote:hover{background:white}
+
+/* 已经声明了进度的卡片切换文字时保持宽度不变，避免最后一条消息跳动。 */
+:root .message-content:has(> .message-artifacts .web-card) { width:400px; }
+:root .message-artifacts:has(.web-card) { width:min(100%,400px); }
+:root .shelf-row .artifact-cover { width:clamp(64px,20%,108px); aspect-ratio:2; object-fit:cover; border-radius:9px; flex:none; }
+.shelf-text .artifact-summary:empty,.shelf-text .artifact-summary:not(:empty) + .shelf-excerpt { display:none; }
+.shelf-text .artifact-summary { font-size:13px; color:var(--pine); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+@media(max-width:540px) {
+  :root .shelf-row .artifact-cover { width:68px; aspect-ratio:1.3; }
+}

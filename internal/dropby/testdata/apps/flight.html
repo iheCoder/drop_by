@@ -137,13 +137,13 @@ dialog button { width:100% }
     const next = game.phase === "lobby" ? "join / start" : game.phase === "won" ? "结束" : game.die ? "move" : "roll";
     return {...game,available:options(game),next};
   }
-  function save(game) {
+  function save(game,caption) {
     const team = game.teams[game.turn];
     let summary = game.teams.length+" 队已加入 · 等待起飞";
     if (!game.teams.length) summary = "等待机队加入";
     if (game.phase === "playing") summary = "第 "+game.round+" 轮 · 轮到"+colors[game.turn]+"队";
     if (game.phase === "won") summary = colors[game.turn]+"队率先到站 · "+team.name+" 获胜";
-    return {changes:[{path:["game"],value:game},{path:["summary"],value:summary}],result:view(game)};
+    return {changes:[{path:["game"],value:game},{path:["summary"],value:summary}],result:view(game),caption};
   }
   const lobby = () => ({phase:"lobby",teams:[],turn:0,round:1,die:0});
   function waiting(state) {
@@ -179,7 +179,7 @@ dialog button { width:100% }
         if (game.teams.some(team => team.id === actor.id)) throw Error("你已经加入了");
         if (game.teams.length >= 4) throw Error("四支机队都已就位");
         game.teams.push(fresh(actor,actor.name));
-        return save(game);
+        return save(game,"加入机队");
       }
     },
     leave:{
@@ -189,7 +189,7 @@ dialog button { width:100% }
         const game = waiting(state);
         if (!game.teams.some(team => team.id === actor.id)) throw Error("你还没有加入");
         game.teams = game.teams.filter(team => team.id !== actor.id);
-        return save(game);
+        return save(game,"退出机队");
       }
     },
     start:{
@@ -199,7 +199,7 @@ dialog button { width:100% }
         const game = waiting(state);
         if (game.teams.length < 2 || !game.teams.some(team => team.id === actor.id)) throw Error("请加入并等到至少两人");
         game.phase = "playing";
-        return save(game);
+        return save(game,"开始对局");
       }
     },
     local:{
@@ -211,7 +211,7 @@ dialog button { width:100% }
         game.local = true;
         game.teams = [fresh(actor,"蓝队"),fresh(actor,"珊瑚队")];
         game.phase = "playing";
-        return save(game);
+        return save(game,"开始同屏对弈");
       }
     },
     roll:{
@@ -225,7 +225,7 @@ dialog button { width:100% }
           game.last = game.teams[game.turn].name+" 掷出 "+game.die+"，暂时没有飞机能起飞。";
           advance(game);
         }
-        return save(game);
+        return save(game,game.die ? "掷出了 "+game.die+" 点" : game.last);
       }
     },
     move:{
@@ -258,7 +258,7 @@ dialog button { width:100% }
         game.last = team.name+" · "+args.plane+" 号机"+event+"。";
         if (seats(team) === 4) { game.phase = "won"; game.die = 0 }
         else advance(game);
-        return save(game);
+        return save(game,game.last);
       }
     }
   }};

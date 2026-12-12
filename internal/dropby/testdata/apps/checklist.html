@@ -102,10 +102,10 @@ p:empty { margin:0 }
     for (const [id,item] of Object.entries(state.items || {})) items.push({id,...item});
     return items.map(item => ({...item, checks: (state.checks || {})[item.id] || {}}));
   }
-  function changed(state,change,result) {
+  function changed(state,change,result,caption) {
     const items = rows(state);
     const count = items.reduce((sum,item) => sum + Object.keys(item.checks).length,0);
-    return {changes:[change,{path:["summary"],value:items.length+" 件行李 · "+count+" 次勾选"}],result};
+    return {changes:[change,{path:["summary"],value:items.length+" 件行李 · "+count+" 次勾选"}],result,caption};
   }
   return {actions:{
     list:{
@@ -122,7 +122,7 @@ p:empty { margin:0 }
         const value = {title:args.title.trim(),by:actor.name,at:Date.now()};
         if (!state.items) state.items = {};
         state.items[id] = value;
-        return changed(state,{path:["items",id],value},{id,...value});
+        return changed(state,{path:["items",id],value},{id,...value},"添加了“"+value.title+"”");
       }
     },
     check:{
@@ -139,11 +139,11 @@ p:empty { margin:0 }
         const path = ["checks",taskId,actor.id];
         if (!done) {
           delete item.checks[actor.id];
-          return changed(state,{path,remove:true},result);
+          return changed(state,{path,remove:true},result,"取消勾选“"+item.title+"”");
         }
         const value = {name:actor.name,at:Date.now()};
         item.checks[actor.id] = value;
-        return changed(state,{path,value},result);
+        return changed(state,{path,value},result,"勾选了“"+item.title+"”");
       }
     }
   }};

@@ -125,7 +125,8 @@ footer { font-size:13px; color:#59635f; gap:8px; margin-bottom:18px }
     const count = Object.keys(tiles).length;
     const artists = new Set(Object.values(tiles).map(tile => tile.by.id));
     const summary = count ? artists.size+" 人共绘 · 已拼贴 "+count+" 格" : "底稿已复原";
-    return {changes:[value ? {path,value} : {path,remove:true},{path:["summary"],value:summary}],result:{key,value,count}};
+    return {changes:[value ? {path,value} : {path,remove:true},{path:["summary"],value:summary}],result:{key,value,count},
+      caption:value ? key+" · "+colors[value.color]+shapes[value.tile] : "恢复了 "+key+" 的底稿"};
   }
   return {actions:{
     palette:{
@@ -232,7 +233,7 @@ function render(state) {
     if (b.dataset.stamp === stamp) continue;
     b.dataset.stamp = stamp;
     b.innerHTML = ink ? drawing(ink.tile,ink.color,ink.rotation) : "";
-    b.title = key+" · "+(ink ? ink.by.name+" 的"+colors[ink.color][0]+shapes[ink.tile][0] : "底稿");
+    b.title = key+" · "+(ink ? ink.by.name+"的"+colors[ink.color][0]+shapes[ink.tile][0] : "底稿");
     b.setAttribute("aria-label",b.title);
     if (b.matches(":hover,:focus")) $("cell").textContent = b.title;
   }

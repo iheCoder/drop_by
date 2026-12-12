@@ -88,7 +88,7 @@ function artifactPreview(a) {
   const excerpt = description || (blocks.length && text(blocks[0])) || '';
   const sample = html ? escapeHTML(excerpt) : manuscriptSample(blocks) || escapeHTML(excerpt);
   const cover = html ? webThumbnail(doc) : artifactImage(doc);
-  const preview = {version:a.version, excerpt, sample, cover, summary};
+  const preview = {version:a.version, excerpt, sample, cover, summary, app:isAppPage(source)};
   // 连续编辑时只缓存这个作品刚用过的预览，不把各版的首屏图全部留在内存里。
   artifactPreviews.set(a.id, preview);
   return preview;
@@ -100,7 +100,8 @@ function cardNote(preview) {
   const summary = preview?.summary ? `<span class="artifact-summary" data-summary="${escapeHTML(preview.summary)}"></span>` : '';
   return summary + (preview?.sample ? `<span class="artifact-excerpt">${preview.sample}</span>` : '');
 }
-function cardKind(html) {
+function cardKind(html, app) {
+  if (app) return icon('external-link') + '互动应用';
   return html ? icon('external-link') + '网页作品' : icon('notebook') + '文稿';
 }
 function artifactCard(a) {
@@ -109,7 +110,7 @@ function artifactCard(a) {
   return `<button type="button" class="artifact-card ${html ? 'web-card' : 'paper-card'}" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}" ${preview ? '' : 'data-needs-preview'}>
     ${coverImage(preview)}
     <span class="artifact-card-copy">
-      <span class="artifact-kind">${cardKind(html)}</span>
+      <span class="artifact-kind">${cardKind(html,preview?.app)}</span>
       <strong data-shared-title>${escapeHTML(a.title)}</strong>
       <span class="artifact-note">${cardNote(preview)}</span>
       <span class="artifact-read">${html ? '打开作品' : '展开阅读'}${icon('chevron-right')}</span>
@@ -121,18 +122,16 @@ function refreshArtifactCard(button, a) {
   const preview = artifactPreview(a), html = a.format === 'html';
   button.dataset.version = a.version;
   button.removeAttribute('data-needs-preview');
-  if (button.classList.contains('web-card') !== html) {
-    button.classList.toggle('web-card', html);
-    button.classList.toggle('paper-card', !html);
-    button.querySelector('.artifact-kind').innerHTML = cardKind(html);
-  }
+  button.classList.toggle('web-card', html);
+  button.classList.toggle('paper-card', !html);
+  button.querySelector('.artifact-kind').innerHTML = cardKind(html,preview?.app);
   button.querySelector('.artifact-note').innerHTML = cardNote(preview);
   const cover = button.querySelector('[data-shared-cover]');
   if (cover?.getAttribute('src') !== (preview?.cover || undefined)) {
     cover?.remove();
     if (preview?.cover) button.insertAdjacentHTML('afterbegin',coverImage(preview));
   }
-  if (preview?.summary) window.refreshAppSummary?.(button);
+  if (preview?.summary) refreshAppSummary(button);
 }
 async function fillArtifactPreview(button) {
   const {id, version} = button.dataset;
@@ -151,7 +150,7 @@ const cardVisibility = new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) if (isIntersecting && target.isConnected) {
     cardVisibility.unobserve(target);
     if (target.hasAttribute('data-needs-preview')) void fillArtifactPreview(target);
-    else window.refreshAppSummary?.(target);
+    else refreshAppSummary(target);
   }
 });
 function observeArtifactCards() {
@@ -178,8 +177,9 @@ function findOriginButton(origin, fromList) {
 function renderArtifact(index = 0, quote) {
   const a = currentVersions[index]; if (!a) return;
   rememberReading();
+  if (typeof quote?.instance === 'string' && isAppPage(a)) selectAppSlot(selected,a.id,quote.instance);
   currentArtifactIndex = index; pickedPassage = null; pickingPassage = false;
-  const html = a.format === 'html', base = '/api/artifacts/' + encodeURIComponent(a.id);
+  const html = a.format === 'html';
   // 网页保留同一个 iframe。供选句的正文取自保存时的静态文字，切换标签不重载作品。
   let prose;
   if (html) {
@@ -188,7 +188,7 @@ function renderArtifact(index = 0, quote) {
     prose = renderProse(template.innerHTML,['div','section','article','main','figcaption']);
   } else prose = media.markdown(a.content);
   const reading = `<article id="artifact-quote-text" class="artifact-content">${prose}</article>`;
-  const content = html ? `<div id="artifact-preview-pane"><iframe class="artifact-preview" title="${escapeHTML(a.title)}" src="${base}/preview?version=${a.version}&amp;room=${encodeURIComponent(selected)}"></iframe></div><div id="artifact-reading-pane" hidden>${reading}</div>` : reading;
+  const content = html ? `<div id="artifact-preview-pane"><iframe class="artifact-preview" title="${escapeHTML(a.title)}" src="${escapeHTML(appPreviewURL(a))}"></iframe></div><div id="artifact-reading-pane" hidden>${reading}</div>` : reading;
   showPanel(a.title,'',content,'artifact:' + a.id);
   presentArticle(a);
   beginReading(a,quote);
@@ -220,20 +220,23 @@ function selectArtifactTab(mode) {
   if (mode === 'reading') resumeReading();
   updateProgress();
 }
+function quoteTitle(q) {
+  return escapeHTML(q.title) + (q.instance ? ' · ' + escapeHTML(q.instance) : '');
+}
 function artifactQuoteButton(message) {
   const q = message.artifact_quote;
   if (!q) return '';
-  return `<button class="quote artifact-quote" type="button" data-action="open-artifact-quote" data-id="${escapeHTML(message.id)}"><strong><span data-shared-title>${escapeHTML(q.title)}</span> · 第 ${q.version} 版</strong><span>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处':escapeHTML(q.text || '查看这篇作品')}</span></button>`;
+  return `<button class="quote artifact-quote" type="button" data-action="open-artifact-quote" data-id="${escapeHTML(message.id)}"><strong><span data-shared-title>${quoteTitle(q)}</span> · 第 ${q.version} 版</strong><span>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处':escapeHTML(q.text || '查看这篇作品')}</span></button>`;
 }
 function renderArtifactDraft() {
   const el = $('artifact-quote-draft'), q = artifactQuoteDraft;
   el.hidden = !q;
-  el.innerHTML = q ? `${q.snapshot?'<button type="button" class="mark-thumb" aria-label="查看标注"><img alt="" src="'+q.snapshot.url+'"></button>':''}<div><strong>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处 · ':''}${escapeHTML(q.title)}</strong>${q.text ? `<span>${escapeHTML(q.text)}</span>` : ''}</div><button type="button" class="icon-button" data-action="clear-artifact-quote" aria-label="移除作品引用">${icon('x')}</button>` : '';
+  el.innerHTML = q ? `${q.snapshot?'<button type="button" class="mark-thumb" aria-label="查看标注"><img alt="" src="'+q.snapshot.url+'"></button>':''}<div><strong>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处 · ':''}${quoteTitle(q)}</strong>${q.text ? `<span>${escapeHTML(q.text)}</span>` : ''}</div><button type="button" class="icon-button" data-action="clear-artifact-quote" aria-label="移除作品引用">${icon('x')}</button>` : '';
 }
 function updateReadingActions() {
   shell.classList.toggle("picking-quote",pickingPassage);
   const actions = $('artifact-reading-actions');
-  actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '引用这段' : '聊这篇';
+  actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '引用这段' : activePage && isAppPage(activePage) ? '聊这个应用' : '聊这篇';
   actions.querySelector('[data-action="pick-artifact-quote"]').setAttribute('aria-pressed',String(pickingPassage));
   actions.querySelector('[data-action="pick-artifact-quote"]').textContent = pickingPassage || pickedPassage ? '取消选句' : '选句聊聊';
   $('reading-selection').textContent = pickedPassage ? '“' + pickedPassage.text + '”' : pickingPassage ? '轻点一段，或拖选想聊的原文。' : '';
@@ -294,6 +297,7 @@ function carryArtifactQuote() {
   }
   const a = currentVersions[currentArtifactIndex]; if (!a) return;
   artifactQuoteDraft = {artifact_id:a.id,version:a.version,title:a.title};
+  if (isAppPage(a)) artifactQuoteDraft.instance = chosenSlot(selected,a.id);
   if (pickedPassage) {
     const {text, start} = pickedPassage;
     Object.assign(artifactQuoteDraft, {text, start});
