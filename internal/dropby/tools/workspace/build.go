@@ -52,6 +52,12 @@ func (c Config) Build(ctx context.Context, tag string, setup, verify string) (ma
 	return result, nil
 }
 
+// 恢复登记前确认历史安装层还在。只读本机，不能重新下载同名镜像冒充原版本。
+func CheckImage(ctx context.Context, tag string) error {
+	_, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", tag)
+	return err
+}
+
 // 仅清理由本次安装生成但未能登记的镜像，历史版本由安装记录持有。
 func DiscardImage(tag string) {
 	if _, err := docker(context.Background(), "image", "rm", tag); err != nil {

@@ -12,8 +12,11 @@ import (
 
 // 同一份数据库可能同时存在多位成员的多个工作。文件按工作、成员分开，
 // 让一次工具往返或引擎重启不丢失文件，也不把其他聊天目录挂进容器。
+func (s *Store) workspacesDir() string {
+	return filepath.Join(filepath.Dir(s.path), "workspaces")
+}
 func (s *Store) workRoot(id string) string {
-	return filepath.Join(filepath.Dir(s.path), "workspaces", callDigest(id, "", ""))
+	return filepath.Join(s.workspacesDir(), callDigest(id, "", ""))
 }
 func (u *toolUse) workspaceDir() (string, error) {
 	dir, err := filepath.Abs(filepath.Join(u.box.Store.workRoot(u.work.ID), callDigest("", u.member.ID, "")))
@@ -87,9 +90,52 @@ func (s *Store) workspaceOwner() string {
 	return callDigest(p, "", "")
 }
 
-// 启动时已取得数据库独占锁，旧调用不再有本机执行者。仅检测到未完成记录才
-// 连接 Docker；即便服务未启动，也不能把可能已发生的写入当作可自动重发。
+// 工作在等待预算或暂停期间也可能被停止或替代，此时没有执行者调用 finishWork。
+// 在独占数据库的启动阶段按实际残留目录补收。保留可恢复的失败和暂停工作。
+func (s *Store) collectFinishedWorkspaces() error {
+	dirs, err := os.ReadDir(s.workspacesDir())
+	if os.IsNotExist(err) || (len(dirs) == 0 && err == nil) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(dirs))
+	for _, d := range dirs {
+		if d.IsDir() {
+			present[d.Name()] = true
+		}
+	}
+	rows, err := s.db.Query("SELECT id FROM work WHERE status IN ('done','stopped','superseded')")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var finished []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		if present[filepath.Base(s.workRoot(id))] {
+			finished = append(finished, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range finished {
+		s.finishWorkspace(id)
+	}
+	return nil
+}
+
+// 启动时已取得数据库独占锁，旧调用不再有本机执行者。即便 Docker 不可用，
+// 也不能把可能已发生的写入当作可自动重发。
 func (s *Store) recoverWorkspace() error {
+	if err := s.collectFinishedWorkspaces(); err != nil {
+		slog.Warn("启动时清理已结束工作失败", "error", err)
+	}
 	const interrupted = "status='running' AND name IN ('run_command','install_mcp','build_environment','call_mcp_tool')"
 	var pending bool
 	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE " + interrupted + ")").Scan(&pending); err != nil || !pending {

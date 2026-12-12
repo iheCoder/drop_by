@@ -56,3 +56,48 @@ func TestReusableEnvironment(t *testing.T) {
 	requestChat(t, NewHandler(e), "PATCH", "/api/managed-environments/slides", `{"enabled":false}`, 200)
 	run("run_command", map[string]string{"environment": "slides", "command": "echo disabled"}, "failed")
 }
+
+// 在 Docker 中删除旧安装层，数据库中仍有历史记录。先验证旧版能正常回退，
+// 再确认它消失之后，恢复操作不会错误地把正在用的第二版替换掉。
+func TestRestoreMissingEnvironment(t *testing.T) {
+	if os.Getenv("DROPBY_TEST_DOCKER") == "" {
+		t.Skip("需要 Docker")
+	}
+	s, c, m := fixture(t)
+	cfg := testConfig()
+	cfg.Capabilities.Workspace.Enabled = true
+	e := NewEngine(s, nil, cfg)
+	w := addWork(t, s, c, m, "research")
+	h := NewHandler(e)
+	build := func(version string, update bool) string {
+		t.Helper()
+		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("build_environment", map[string]any{
+			"name": "demo", "description": "版本回退", "setup": "echo " + version + " >/opt/revision", "update": update,
+		}))
+		var rec struct{ Result installation }
+		if err != nil || json.Unmarshal([]byte(raw), &rec) != nil || rec.Result.ID == "" {
+			t.Fatal(raw, err)
+		}
+		return rec.Result.ID
+	}
+	first := build("v1", false)
+	oldTag := "dropby-env:" + first
+	defer func() {
+		if workspace.CheckImage(t.Context(), oldTag) == nil {
+			workspace.DiscardImage(oldTag)
+		}
+	}()
+	second := build("v2", true)
+	defer workspace.DiscardImage("dropby-env:" + second)
+	restore := func(id string, status int) {
+		t.Helper()
+		requestChat(t, h, "POST", "/api/install", asJSON(map[string]string{"restore": id}), status)
+	}
+	restore(first, 200)
+	restore(second, 200)
+	workspace.DiscardImage(oldTag)
+	restore(first, 400)
+	if live, err := s.managed(t.Context(), "environment", "demo"); err != nil || live.Image != "dropby-env:"+second {
+		t.Fatal(live, err)
+	}
+}

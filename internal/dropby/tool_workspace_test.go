@@ -2,7 +2,6 @@ package dropby
 
 import (
 	"context"
-	"drop_by/internal/dropby/tools/workspace"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"drop_by/internal/dropby/tools/workspace"
 )
 
 func TestWorkspaceAvailability(t *testing.T) {
@@ -138,5 +139,20 @@ func TestWorkspaceOrphanRecovery(t *testing.T) {
 	out, err := container.Run(t.Context(), workspace.Args{Command: "cat /tmp/before"}, 0)
 	if err != nil || out["stdout"] != "ready\n" {
 		t.Fatal(out, err)
+	}
+	// 暂停中的工作没有在跑的协程，停止后由下次启动补收曾使用的容器。
+	for _, state := range []string{"paused", "stopped"} {
+		if _, err := s.db.Exec("UPDATE work SET status=? WHERE id=?", state, w.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.recoverWorkspace(); err != nil {
+			t.Fatal(err)
+		}
+		_, statErr := os.Stat(container.Dir)
+		inspectErr := exec.Command("docker", "container", "inspect", container.Name).Run()
+		if state == "paused" && (statErr != nil || inspectErr != nil) ||
+			state == "stopped" && (!os.IsNotExist(statErr) || inspectErr == nil) {
+			t.Fatal(state, statErr, inspectErr)
+		}
 	}
 }

@@ -74,6 +74,19 @@ func (a *API) changeManaged(w http.ResponseWriter, r *http.Request) {
 
 // 验证成功后才切换版本。旧版本继续可恢复，且更新不能改变用户的开关。
 func (u *toolUse) activate(i installation, update, restore bool, details any) (any, error) {
+	// 用户在 Docker 中清理过本地镜像后，不能只切换登记就宣称恢复成功。
+	// 远程服务和直接使用基础镜像的命令没有独立的历史安装层。
+	if restore && i.Source == "docker" {
+		var spec managedSpec
+		if err := json.Unmarshal([]byte(i.spec), &spec); err != nil {
+			return nil, err
+		}
+		if spec.Image == "dropby-env:"+i.ID {
+			if err := workspace.CheckImage(u.ctx, spec.Image); err != nil {
+				return nil, fmt.Errorf("历史镜像 %s 不可用，已保留当前登记。%w", spec.Image, err)
+			}
+		}
+	}
 	if i.Kind == "mcp" {
 		if _, exists := u.box.Config.Capabilities.MCP[i.Name]; exists {
 			return nil, errors.New("配置中已有同名服务")
