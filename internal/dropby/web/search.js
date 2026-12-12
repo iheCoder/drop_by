@@ -22,7 +22,20 @@
     if (!target) return esc(hit.title || hit.excerpt || '查看消息');
     const before = Array.from(target.before);
     const start = before.length > 6 ? '…' : '';
-    return start + esc(before.slice(-6).join('')) + `<mark>${esc(target.text)}</mark>` + esc(target.after);
+    let line = start + esc(before.slice(-6).join('')) + `<mark>${esc(target.text)}</mark>`;
+    // 同一个摘要中能看见的后续关键词一起标注。字段位置按去除空白后的
+    // UTF-16 长度计，与原文定位一致，避免重复词误标到另一处。
+    let rest = target.after;
+    let offset = target.offset + target.text.replace(/\s/g,'').length;
+    for (const next of hit.targets) {
+      if (next.field !== target.field || next.key !== target.key || next.offset < offset) continue;
+      const at = rest.indexOf(next.text);
+      if (at < 0 || offset + rest.slice(0,at).replace(/\s/g,'').length !== next.offset) continue;
+      line += esc(rest.slice(0,at)) + `<mark>${esc(next.text)}</mark>`;
+      rest = rest.slice(at + next.text.length);
+      offset = next.offset + next.text.replace(/\s/g,'').length;
+    }
+    return line + esc(rest);
   }
 
   function row(hit, i) {
@@ -41,7 +54,8 @@
         break;
       case 'product':
         portrait = `<span class="search-symbol">${hit.version ? icon(hit.kind === 'html' ? 'external-link' : 'notebook') : cardGlyph(hit.kind)}</span>`;
-        subtitle = kindLabel(hit.kind) + ' · ' + (hit.targets?.some(t => t.field !== 'title') ? hit.title : room?.name || byline(hit.author));
+        const version = hit.version ? ` · 第 ${hit.version} 版` : '';
+        subtitle = kindLabel(hit.kind) + version + ' · ' + (hit.targets?.some(t => t.field !== 'title') ? hit.title : room?.name || byline(hit.author));
         break;
       default:
         portrait = hit.author === 'system' ? `<span class="search-symbol">${icon('bell')}</span>` : avatar(person(hit.author));
@@ -182,6 +196,7 @@
   }
 
   function clearResults() {
+    list.inert = preview.inert = open.disabled = false;
     results = [];
     total = 0;
     active = -1;
@@ -197,11 +212,12 @@
   async function load(append = false) {
     clearTimeout(timer);
     const request = pending = new AbortController();
-    const params = new URLSearchParams({q:input.value.trim(),type:filter,offset:results.length});
+    const params = new URLSearchParams({q:input.value.trim(),type:filter,offset:append ? results.length : 0});
     list.setAttribute('aria-busy','true');
     try {
       const page = await api('/api/search?' + params,{signal:request.signal});
       if (request.signal.aborted) return;
+      if (!append) clearResults();
       total = page.total;
       const base = results.length;
       results.push(...page.results);
@@ -212,6 +228,7 @@
       return true;
     } catch (error) {
       if (request.signal.aborted) return;
+      if (!append) clearResults();
       status.classList.remove('sr-only');
       status.textContent = error.message;
     } finally {
@@ -227,7 +244,9 @@
     pending?.abort();
     detailRequest?.abort();
     showList();
-    clearResults();
+    // 输入期间保留上一帧，防止结果栏随每次按键闪空。旧结果此时不可操作，
+    // 包括快速按下回车的情况也要先取到本轮的新结果。
+    list.inert = preview.inert = open.disabled = true;
     if (delay) timer = setTimeout(load,delay);
     else void load();
   }
@@ -271,7 +290,7 @@
 
   async function visit() {
     // 快速输入后直接回车也按新词搜索，不会打开上一轮的首项。
-    if (!results.length) {
+    if (list.inert || !results.length) {
       pending?.abort();
       if (!await load()) return;
     }
@@ -295,7 +314,7 @@
   input.addEventListener('input',e => { if (!e.isComposing) update(130); });
   input.addEventListener('compositionend',() => update(130));
   list.addEventListener('scroll',() => {
-    if (!pending && results.length < total && list.scrollHeight-list.scrollTop-list.clientHeight < 160) void load(true);
+    if (!list.inert && !pending && results.length < total && list.scrollHeight-list.scrollTop-list.clientHeight < 160) void load(true);
   },{passive:true});
   list.onclick = e => {
     const el = e.target.closest('[data-index]');
@@ -339,7 +358,7 @@
       if (e.key === 'Enter') { e.preventDefault(); void visit(); }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        if (results.length) select(Math.min(results.length - 1,Math.max(0,active + (e.key === 'ArrowDown' ? 1 : -1))));
+        if (!list.inert && results.length) select(Math.min(results.length - 1,Math.max(0,active + (e.key === 'ArrowDown' ? 1 : -1))));
       }
     }
   },true);
