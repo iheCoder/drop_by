@@ -1,22 +1,11 @@
 import { chromium } from 'playwright-core';
-import { cp, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const extensionId = 'mmlmfjhmonkocbjadbfplnigmagldckm';
 
-export async function dailyProfile() {
-  // 仅使用用户提供的配对值，不读取日常浏览器内部存储。兼容扩展复制按钮带变量名的格式。
-  const value =
-    process.env.DROPBY_BROWSER_TOKEN ||
-    process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN ||
-    (await readFile(new URL('../../data/browser-experiment.token', import.meta.url), 'utf8'));
-  return {
-    endpoint: 'extension://chrome/Default',
-    token: value.trim().replace(/^PLAYWRIGHT_MCP_EXTENSION_TOKEN=/, ''),
-    close: async () => {},
-  };
-}
+export { dailyProfile } from '../session.mjs';
 
 export async function isolatedProfile() {
   const root = await mkdtemp(join(tmpdir(), 'dropby-browser-'));

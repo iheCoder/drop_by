@@ -23,7 +23,7 @@ type browserFixture struct {
 // 使用流式解码，长网页不会被按行读取器的默认大小截断。
 func experimentalBrowser(t *testing.T, mode string, box *Toolbox) browserFixture {
 	t.Helper()
-	args := []string{"../../experiments/browser/worker.mjs"}
+	args := []string{"../../browser/test/worker.mjs"}
 	if mode == "daily" {
 		args = append(args, "--profile")
 	} else if mode == "visual" {

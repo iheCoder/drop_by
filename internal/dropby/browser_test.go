@@ -30,7 +30,8 @@ func TestBrowserExperimentReceipts(t *testing.T) {
 		t.Fatal("未连接时出现浏览器")
 	}
 	seen := 0
-	box.browser = func(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
+	box.browser = func(ctx context.Context, run ToolRun) (json.RawMessage, error) {
+		params := run.Arguments
 		seen++
 		if string(params) != call.Function.Arguments {
 			t.Fatalf("参数变化 %s", params)
@@ -78,7 +79,7 @@ func TestBrowserImageDelivery(t *testing.T) {
 	box := NewEngine(s, nil, testConfig()).Tools
 	data := []byte("browser-pixel-payload")
 	encoded := base64.StdEncoding.EncodeToString(data)
-	box.browser = func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+	box.browser = func(_ context.Context, _ ToolRun) (json.RawMessage, error) {
 		return json.RawMessage(asJSON(map[string]any{"tab": "p2", "screenshot": map[string]any{"mime": "image/png", "data": data}})), nil
 	}
 	call := toolCall("browser", map[string]any{"action": "screenshot"})
@@ -132,7 +133,7 @@ func TestBrowserImageOnCancellation(t *testing.T) {
 	box := NewEngine(s, nil, testConfig()).Tools
 	data := []byte("cancelled screenshot")
 	encoded := base64.StdEncoding.EncodeToString(data)
-	box.browser = func(context.Context, json.RawMessage) (json.RawMessage, error) {
+	box.browser = func(context.Context, ToolRun) (json.RawMessage, error) {
 		return json.RawMessage(asJSON(map[string]any{"screenshot": map[string]any{"mime": "image/png", "data": data}})), context.Canceled
 	}
 	call := toolCall("browser", map[string]any{"action": "screenshot"})
@@ -231,7 +232,8 @@ func TestBrowserHostedDiscovery(t *testing.T) {
 
 	cfg.setModelEndpoint(server.URL)
 	engine := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg)
-	engine.Tools.browser = func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+	engine.Tools.browser = func(_ context.Context, run ToolRun) (json.RawMessage, error) {
+		args := run.Arguments
 		switch string(args) {
 		case `{"action":"goto","url":"https://example.test/"}`:
 			return json.RawMessage(`{"snapshot":"button [ref=e12]"}`), nil

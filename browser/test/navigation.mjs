@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { isolatedProfile } from './profile.mjs';
 import { startFixture } from './fixture.mjs';
-import { connect } from './session.mjs';
+import { connect } from '../session.mjs';
 
 const profile = await isolatedProfile();
 const site = await startFixture();

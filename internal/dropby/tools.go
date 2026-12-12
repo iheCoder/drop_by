@@ -37,8 +37,8 @@ var toolActivityLabels = map[string]string{
 }
 
 type Toolbox struct {
-	// 试验时由独立的工作注入浏览器会话。正式引擎未连接浏览器时不向模型声明工具。
-	browser func(context.Context, json.RawMessage) (json.RawMessage, error)
+	// 工具记录中已有成员、工作和调用身份，由服务传入，成员只提供浏览动作。
+	browser func(context.Context, ToolRun) (json.RawMessage, error)
 
 	webCache webResultCache
 	Store    *Store
@@ -376,7 +376,7 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, run ToolRun) (any, error) {
 	// 浏览器在自己的页面上执行，仍走统一的调用身份、停止、完整回执和失败回读路径。
 	if run.Name == "browser" {
-		return t.browser(ctx, run.Arguments)
+		return t.browser(ctx, run)
 	}
 	runID := run.ID
 	// 所有本地工具都用参数对象。JSON 的空值可以被解到普通结构体且不报错，

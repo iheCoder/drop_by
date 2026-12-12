@@ -30,7 +30,7 @@ func TestBrowserActivityFeed(t *testing.T) {
 		`{"activity":{"url":"https://example.org/watch?v=1","title":"视频标题","target":{"name":"点赞","pressed":"false"},"after":{"pressed":"false"}}}`,
 		`{"activity":{"url":"https://example.org/watch?v=2","title":"另一个视频","target":{"name":"点赞"}}}`,
 	}
-	engine.Tools.browser = func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+	engine.Tools.browser = func(_ context.Context, _ ToolRun) (json.RawMessage, error) {
 		result := json.RawMessage(receipts[0])
 		receipts = receipts[1:]
 		if len(receipts) == 0 {
@@ -168,6 +168,47 @@ func TestBrowserActivityChrome(t *testing.T) {
 		}
 		if (tc.name == "Like" || tc.name == "喜欢") && got.Outcome != "未确认状态变化" {
 			t.Fatal(got, step.Result)
+		}
+	}
+}
+
+// 同一成员可以保存探索去处理私聊，再回来继续输入。工作 B 的首次 goto 不能导航走 A 的页面。
+func TestBrowserWorkSelection(t *testing.T) {
+	if os.Getenv("DROPBY_BROWSER_ACTIVITY_TEST") == "" {
+		t.Skip("需要 Chrome for Testing 和扩展")
+	}
+	s, c, m := fixture(t)
+	m.Tools = append(m.Tools, "browser")
+	box := NewEngine(s, nil, testConfig()).Tools
+	site := experimentalBrowser(t, "local", box)
+	a, b := addWork(t, s, c, m, "chat"), addWork(t, s, c, m, "chat")
+	run := func(work Work, args map[string]string) string {
+		t.Helper()
+		got, err := box.Execute(t.Context(), c, m, work, toolCall("browser", args))
+		if err != nil || !strings.Contains(got, `"status":"succeeded"`) {
+			t.Fatal(got, err)
+		}
+		var rec toolReceipt
+		if err = json.Unmarshal([]byte(got), &rec); err != nil {
+			t.Fatal(err)
+		}
+		var data struct{ Snapshot string }
+		if err = json.Unmarshal(rec.Result, &data); err != nil {
+			t.Fatal(err)
+		}
+		return data.Snapshot
+	}
+	for _, w := range []Work{a, b} {
+		snap := run(w, map[string]string{"action": "goto", "url": site.URL})
+		ref := regexp.MustCompile(`textbox [^\n]*?\[ref=(\w+)\]`).FindStringSubmatch(snap)
+		if len(ref) != 2 {
+			t.Fatal(snap)
+		}
+		run(w, map[string]string{"action": "fill", "text": w.ID, "ref": ref[1]})
+	}
+	for _, w := range []Work{a, b} {
+		if snap := run(w, map[string]string{"action": "observe"}); !strings.Contains(snap, w.ID) {
+			t.Fatal("工作恢复到了错误页面", w.ID, snap)
 		}
 	}
 }

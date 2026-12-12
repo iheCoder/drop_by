@@ -97,7 +97,7 @@ func TestBrowserStopEvidence(t *testing.T) {
 		{"not_executed", "未执行"}, {"completed", "浏览器已完成操作"}, {"unconfirmed", "无法确认操作是否生效"},
 	} {
 		calls := 0
-		box.browser = func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		box.browser = func(context.Context, ToolRun) (json.RawMessage, error) {
 			calls++
 			return json.RawMessage(asJSON(map[string]string{"execution": tc.execution})), context.Canceled
 		}

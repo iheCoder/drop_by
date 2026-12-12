@@ -1,0 +1,17 @@
+{
+  "name": "dropby-browser",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/probe.mjs",
+    "test:profile": "node test/probe.mjs --profile",
+    "test:restart": "node test/restart.mjs",
+    "test:restart:profile": "node test/restart.mjs --profile",
+    "test:live": "node test/live.mjs",
+    "test:navigation": "node test/navigation.mjs",
+    "test:worker": "node test/tabs-test.mjs && node test/worker-test.mjs && node test/resume-test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

@@ -21,6 +21,7 @@ type browserWorker struct {
 	done     chan struct{}
 	stopOnce sync.Once
 	grace    time.Duration
+	current  sync.Map // workID → 本次连接中的标签页编号，工作交替时保留，断线时丢弃。
 }
 
 func startBrowserWorker(cmd *exec.Cmd, grace time.Duration) (*browserWorker, error) {
@@ -67,7 +68,7 @@ func (w *browserWorker) close() {
 	w.out.Close()
 }
 
-func (w *browserWorker) call(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return browserNotExecuted(), err
 	}
@@ -79,7 +80,11 @@ func (w *browserWorker) call(ctx context.Context, args json.RawMessage) (json.Ra
 		Error  string
 		Tabs   json.RawMessage
 	}
-	err := json.NewEncoder(w.in).Encode(args)
+	current, _ := w.current.Load(run.WorkID)
+	err := json.NewEncoder(w.in).Encode(struct {
+		Input   json.RawMessage `json:"input"`
+		Current any             `json:"current,omitempty"`
+	}{run.Arguments, current})
 	if err == nil {
 		err = w.dec.Decode(&reply)
 	}
@@ -96,6 +101,13 @@ func (w *browserWorker) call(ctx context.Context, args json.RawMessage) (json.Ra
 			return reply.Result, ctx.Err()
 		}
 		return reply.Result, fmt.Errorf("浏览器连接中断，操作结果未确认：%w", err)
+	}
+	// 失败也可能使原页面失效。只认执行端最后确认仍存在的操作页。
+	var result struct{ Current string }
+	if err = json.Unmarshal(reply.Result, &result); err != nil || result.Current == "" {
+		w.current.Delete(run.WorkID)
+	} else {
+		w.current.Store(run.WorkID, result.Current)
 	}
 	if reply.Error != "" {
 		return reply.Result, fmt.Errorf("%s (tabs=%s)", reply.Error, reply.Tabs)

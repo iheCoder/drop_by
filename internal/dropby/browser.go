@@ -13,7 +13,7 @@ import (
 func browserDefinition() ToolDefinition {
 	return definition("browser", "操作本地浏览器。goto 打开网址，observe 查看结构，find 按文字查找，screenshot 查看画面或指定元素原图，点击、输入、按键、滚动等按当前快照里的 ref 定位。页面变化后用新引用。tabs 列页，new 新建，close 关闭，其他操作可直接指定标签页。", map[string]any{
 		"action":           map[string]any{"type": "string", "enum": []string{"tabs", "new", "close", "goto", "back", "forward", "reload", "observe", "find", "screenshot", "click", "fill", "press", "hover", "scroll", "wait"}},
-		"tab":              textField("标签页 ID，默认延续操作页。弹窗不切页，当前页关闭后从 tabs 选择或用 new 建页"),
+		"tab":              textField("默认延续本项工作的操作页。弹窗不切页，跨工作或重连可从 tabs 选择标签页 ID 再 observe。无当前页时 goto 会新建页"),
 		"description":      textField("可选，简述这一步想对什么对象做什么，供最近行动回看"),
 		"url":              textField("goto 目标地址，new 时可选"),
 		"ref":              textField("元素编号。observe 可指定局部，scroll 可指定滚动区域，press 省略则在页面按键"),

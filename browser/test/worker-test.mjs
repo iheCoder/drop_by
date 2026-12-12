@@ -11,9 +11,12 @@ function start(args, env = process.env) {
   const ended = once(proc, 'exit');
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
   const read = async () => JSON.parse((await lines.next()).value);
+  let current;
   const call = async (action, params = {}) => {
-    proc.stdin.write(JSON.stringify({ action, ...params }) + '\n');
-    return read();
+    proc.stdin.write(JSON.stringify({ current, input: { action, ...params } }) + '\n');
+    const response = await read();
+    current = response.result.current;
+    return response;
   };
   return {
     read, call,
@@ -41,7 +44,18 @@ try {
   const found = await run('find', { text: '显影', options: '{"exact":true}' });
   const button = found.matches[0].match(/\[ref=(\w+)\]/)[1];
   assert.match((await run('observe', { ref: button })).snapshot, /button "显影"/);
-  await run('click', { ref: button, snapshot: false });
+  const another = await run('new', { url: site.url + 'card?card=1' });
+  for (const [action, params] of [
+    ['click', { ref: button }],
+    ['screenshot', { options: JSON.stringify({ mask: [button] }) }],
+  ]) {
+    const rejected = await call(action, params);
+    assert.match(rejected.error, /不属于当前页面/);
+    assert.equal(rejected.result.execution, 'not_executed');
+  }
+  assert.ok(!(await run('observe')).snapshot.includes('已显影'));
+  await run('close', { tab: another.tab });
+  await run('click', { tab: card.tab, ref: button, snapshot: false });
   const ready = await run('wait', { text: '已显影' });
   assert.ok(!ready.snapshot.includes(site.cards[0].number));
 
@@ -76,7 +90,7 @@ try {
   // observe 自己未拿到快照时不能误记为已完成。附带快照失败时点击的事实仍然保留。
   const rejected = await call('screenshot', { options: '{"path":"unused.png"}' });
   assert.equal(rejected.result.execution, 'not_executed');
-  const failed = await call('observe', { ref: 'e99999', options: '{"timeout":200}' });
+  const failed = await call('observe', { ref: canvas.replace(/e\d+$/, 'e99999'), options: '{"timeout":200}' });
   assert.ok(failed.error);
   assert.notEqual(failed.result.execution, 'completed');
   console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots OK');

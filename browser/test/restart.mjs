@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { dailyProfile, isolatedProfile } from './profile.mjs';
 import { startFixture } from './fixture.mjs';
-import { connect } from './session.mjs';
+import { connect } from '../session.mjs';
 
 if (process.argv.includes('--worker')) {
   const [options] = await once(process, 'message');

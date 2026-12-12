@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { connect } from './session.mjs';
+import { connect } from '../session.mjs';
 import { dailyProfile } from './profile.mjs';
 import { focusMonitor } from './focus.mjs';
 

@@ -1,0 +1,75 @@
+// 使用正式入口和真实扩展。临时 Profile 在父进程中存活，Worker 可以正常退出或崩溃。
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { isolatedProfile } from './profile.mjs';
+import { startFixture } from './fixture.mjs';
+
+const profile = await isolatedProfile();
+const site = await startFixture();
+const session = 'Drop By · ' + randomUUID();
+const draft = randomUUID();
+function open() {
+  const proc = spawn(process.execPath, [fileURLToPath(new URL('../main.mjs', import.meta.url))], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    env: { ...process.env, DROPBY_BROWSER_TOKEN: profile.token, DROPBY_BROWSER_ENDPOINT: profile.endpoint, DROPBY_BROWSER_SESSION: session },
+  });
+  const ended = once(proc, 'exit');
+  const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
+  return {
+    async call(input, current, expectError = false) {
+      proc.stdin.write(JSON.stringify({ input, current }) + '\n');
+      const reply = JSON.parse((await lines.next()).value);
+      if (expectError) assert.ok(reply.error);
+      else assert.equal(reply.error, undefined);
+      return reply.result;
+    },
+    async close(crash = false) {
+      if (crash) proc.kill('SIGKILL');
+      else proc.stdin.end();
+      assert.deepEqual(await ended, crash ? [null, 'SIGKILL'] : [0, null]);
+    },
+  };
+}
+
+let worker;
+try {
+  worker = open();
+  // 真实扩展恢复一个空白地址的动态页面，另一项工作首次 goto 应另外建页。
+  const initial = (await worker.call({ action: 'tabs' })).tabs[0];
+  const blank = profile.owner.pages().find(page => page.url() === initial.url && page !== profile.control);
+  assert.ok(blank);
+  await blank.setContent('<textarea>keep this draft</textarea>');
+  await worker.close();
+  worker = open();
+  const origin = await worker.call({ action: 'goto', url: site.home + '/first' });
+  assert.equal(await blank.getByRole('textbox').inputValue(), 'keep this draft');
+  const ref = origin.snapshot.match(/textbox [^\n]*?\[ref=(\w+)\]/)[1];
+  await worker.call({ action: 'fill', ref, text: draft }, origin.current);
+  const peer = await worker.call({ action: 'goto', url: site.home + '/second' });
+  assert.notEqual(peer.current, origin.current);
+  assert.ok((await worker.call({ action: 'observe' }, origin.current)).snapshot.includes(draft));
+
+  for (const crash of [false, true]) {
+    await worker.close(crash);
+    worker = open();
+    const result = await worker.call({ action: 'tabs' });
+    assert.equal(result.tabs.length, 3);
+    assert.equal(result.current, undefined);
+    // 旧页面编号以及未选择页面时的按键都不能误中恢复后的标签页。
+    await worker.call({ action: 'press', key: 'Enter', tab: origin.tab }, undefined, true);
+    await worker.call({ action: 'press', key: 'Enter' }, undefined, true);
+    const first = result.tabs.find(t => t.url === site.home + '/first');
+    assert.ok((await worker.call({ action: 'observe', tab: first.tab })).snapshot.includes(draft));
+    await worker.call({ action: 'fill', ref, text: 'wrong' }, first.tab, true);
+    assert.ok((await worker.call({ action: 'observe' }, first.tab)).snapshot.includes(draft));
+    console.log(crash ? 'SIGKILL' : 'disconnect', 'recovered three pages and original drafts, stale selection rejected');
+  }
+} finally {
+  await worker?.close();
+  site.close();
+  await profile.close();
+}

@@ -1,7 +1,7 @@
 // 扩展不会把所有网站弹出的新窗口交给客户端。模拟已分配弹窗的两种到达顺序。
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { trackTabs } from './tabs.mjs';
+import { trackTabs } from '../tabs.mjs';
 
 const page = (url) => Object.assign(new EventEmitter(), { url: () => url, isClosed: () => false });
 const origin = page('origin');
