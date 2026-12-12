@@ -64,6 +64,49 @@ window.addEventListener('DOMContentLoaded', async () => {
     await theirs.set(['meeting.time',''],1);
     await mine.get('meeting.time');
     await fails(mine.set(['meeting.time',''],2),409,'带点键被当成了子路径');
+
+    // 让一次 HTTP 请求真正提交，再丢掉响应。订阅看到新版本后，重试仍应
+    // 取回最初的回执。重开网页后也不能重复执行或覆盖期间的其他操作。
+    const originalFetch = page.fetch.bind(page);
+    function disconnect(afterCommit) {
+      page.fetch = async (url,options) => {
+        if (JSON.parse(options.body).op !== 'patch') return originalFetch(url,options);
+        page.fetch = originalFetch;
+        if (afterCommit) {
+          const response = await originalFetch(url,options);
+          assert(response.ok,'首次提交未成功');
+          await response.json();
+        }
+        throw Object.assign(Error('断开连接'),{status:0});
+      };
+    }
+    const retry = state => state.set('done',true,{requestId:'lost'});
+    const before = (await mine.read([])).revision;
+    disconnect(true);
+    await fails(retry(mine),0,'应当丢失第一次响应');
+    await new Promise((resolve,reject) => {
+      const off = mine.subscribe('done', value => { off(); value ? resolve() : reject(Error('没有读到已保存的勾选')); },reject);
+    });
+    assert((await retry(mine)).revision === before+1,'订阅后没有取回首次回执');
+    await theirs.get('done');
+    await theirs.set('done',false);
+    const reopened = (await openPage()).dropby.state;
+    assert((await retry(reopened)).revision === before+1,'重开网页后没有取回首次回执');
+    await fails(reopened.set('done',false,{requestId:'lost'}),400,'操作号允许更改内容');
+    await fails(reopened.set('done',true,{requestId:'lost',base:before}),400,'自动依据被替换为显式依据');
+    const check = await theirs.read('done');
+    assert(!check.value && check.revision === before+2,'重试实际写入了数据');
+
+    // 如果首次请求没有送达，回执表是空的。重试必须沿用断网前的依据，
+    // 否则重新读取之后会把其他页面刚写入的内容覆盖掉。
+    const resend = () => mine.set('note','原来的草稿',{requestId:'offline'});
+    disconnect(false);
+    await fails(resend(),0,'断网请求本应失败');
+    await fails(mine.set('note','改过的草稿',{requestId:'offline'}),400,'未确认的操作允许复用编号变更内容');
+    await theirs.set('note','另一页的修改');
+    await mine.get('note');
+    await fails(resend(),409,'未送达的请求在重试时更换了依据');
+    assert(await theirs.get('note') === '另一页的修改','重试覆盖了新内容');
   } catch (e) { error = e.stack || String(e); }
   await fetch('/result?error=' + encodeURIComponent(error), {method:'POST'});
 });

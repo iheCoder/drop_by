@@ -92,6 +92,15 @@ func (r appRequest) checkBase(tx *sql.Tx, rev int64) error {
 	return nil
 }
 
+// 自动推导的路径进度只在首次写入时参与冲突检查。重开网页可能重新推导出
+// 不同的进度，已保存的操作仍是同一次。显式 base 和完整业务参数继续参与比对。
+func (r appRequest) receiptDigest() [sha256.Size]byte {
+	if r.Op == "patch" {
+		r.AutoBases = nil
+	}
+	return sha256.Sum256([]byte(asJSON(r)))
+}
+
 // 同一请求跨断线重试时返回首次提交的结果。操作号由每次动作生成，不按内容去重。
 // 无变化的动作也保留回执，避免另一个人修改后重试却产生意外的新操作。
 func (r appRequest) receipt(tx *sql.Tx, actor appActor) (*appSnapshot, error) {
@@ -107,7 +116,7 @@ func (r appRequest) receipt(tx *sql.Tx, actor appActor) (*appSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256([]byte(asJSON(r)))
+	sum := r.receiptDigest()
 	if !slices.Equal(digest, sum[:]) {
 		return nil, errors.New("操作号已用于不同请求")
 	}
@@ -122,7 +131,7 @@ func (r appRequest) remember(tx *sql.Tx, out appSnapshot) error {
 	if r.RequestID == "" {
 		return nil
 	}
-	sum := sha256.Sum256([]byte(asJSON(r)))
+	sum := r.receiptDigest()
 	_, err := tx.Exec(`INSERT INTO app_receipts(room,artifact_id,instance,actor_id,request_id,digest,response)
 		VALUES(?,?,?,?,?,?,?)`, r.Room, r.ID, r.Instance, out.Actor.ID, r.RequestID, sum[:], asJSON(out))
 	return err

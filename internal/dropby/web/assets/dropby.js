@@ -62,6 +62,9 @@
     observe(parts, item.revision);
     return item;
   }
+  // 只有调用者自带的操作号会用于重试。请求没送达时服务器没有回执，
+  // 因此在拿到明确结果前，页面还要保留最初那次提交的自动依据。
+  const pendingWrites = new Map();
   async function write(payload, options = {}) {
     const patch = payload.op === 'patch';
     const base = options.base ?? undefined;
@@ -71,8 +74,25 @@
     } else if (!version) await request({op:'read',path:[]});
 
     // 普通动作由服务器在最新存档上运行。只有直接修改才需要逐项推导依据。
-    const auto_bases = patch && base === undefined ? payload.changes.map(c => baseFor(c.path)) : undefined;
-    const data = await request({...payload, base, auto_bases, request_id:options.requestId || crypto.randomUUID()});
+    const requestId = options.requestId || crypto.randomUUID();
+    const retry = pendingWrites.get(requestId);
+    const automatic = patch && base === undefined;
+    if (retry && (!automatic || retry.changes !== JSON.stringify(payload.changes))) {
+      throw Object.assign(new Error('操作号已用于不同请求'), {status:400});
+    }
+    const bases = retry?.bases ?? (automatic ? payload.changes.map(c => baseFor(c.path)) : undefined);
+    if (automatic && options.requestId && !retry) {
+      pendingWrites.set(requestId, {changes:JSON.stringify(payload.changes), bases});
+    }
+    let data;
+    try {
+      data = await request({...payload, base, auto_bases:bases, request_id:requestId});
+    } catch (error) {
+      // 内嵌页的网络错误由聊天页转成 503，和直接请求断网一样保留依据。
+      if (error.status >= 400 && error.status < 500) pendingWrites.delete(requestId);
+      throw error;
+    }
+    pendingWrites.delete(requestId);
     if (patch) {
       initial ??= base;
       for (const c of payload.changes) observe(c.path, data.revision);

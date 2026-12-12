@@ -330,3 +330,39 @@ func TestAppSDKBrowser(t *testing.T) {
 	<script type="application/dropby+javascript">({actions:{ping:{run(){return {result:"ok"}}}}})</script>`)
 	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/app-sdk-check.js")
 }
+
+// 同一请求跨页面或服务重启后，SDK 可能重新推导出一组不同的路径进度。
+// 仍需复用整批操作原回执，且不能放松对显式 base、内容或顺序的核对。
+func TestAppRetryAcrossRestart(t *testing.T) {
+	s, c, m := fixture(t)
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	id := saveTestApp(t, s, c, m, "<p>打包</p>")
+	const first = `{"op":"patch","version":1,"request_id":"pack","auto_bases":[0,0],"changes":[{"path":["bag"],"value":true},{"path":["map"],"value":true}]}`
+	const explicit = `{"op":"patch","version":1,"request_id":"undo","base":1,"changes":[{"path":["bag"],"remove":true}]}`
+	original := readApp(t, h, id, first)
+	readApp(t, h, id, explicit)
+	dir := filepath.Dir(s.path)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	h = NewHandler(NewEngine(again, nil, testConfig()))
+	retry := strings.Replace(first, "[0,0]", "[2,1]", 1)
+	if got := readApp(t, h, id, retry); asJSON(got) != asJSON(original) {
+		t.Fatal(got)
+	}
+	for _, changed := range []string{
+		strings.Replace(explicit, `"base":1`, `"base":2`, 1),
+		strings.Replace(retry, "true", "false", 1),
+		strings.NewReplacer("bag", "map", "map", "bag").Replace(retry),
+	} {
+		requestChat(t, h, "POST", "/api/artifacts/"+id+"/app", changed, 400)
+	}
+	if got := readApp(t, h, id, `{"op":"read"}`); got.Revision != 2 || asJSON(got.Value) != `{"map":true}` {
+		t.Fatal(got)
+	}
+}
