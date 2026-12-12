@@ -6,6 +6,11 @@ server:
 
 # 自动加载 data_dir/skills/<目录>/SKILL.md，也可在个人中心导入其他位置。
 capabilities:
+  # 在 Docker 的独立 Linux 工作环境里运行命令，联网安装依赖。已有配置省略时保持关闭。
+  workspace:
+    enabled: true
+    image: node:22-bookworm
+    timeout: 0s  # 命令默认跟随工作取消，成员可以为每次调用指定超时。
   suggestions: 3  # 在正式行动的现场提示可能相关的已启用技能名。0 关闭，不影响主动搜索和 /点名。
   # 可选。这个目录中的技能允许成员按需安装，所有成员共享。填写受信任的本机目录。
   # skill_library: /path/to/skill-library

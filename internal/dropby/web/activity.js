@@ -323,7 +323,7 @@ function browserTimeline(steps) {
   }).join('');
   return `<section class="detail-part"><h4>浏览器操作</h4><ol class="browser-timeline">${rows}</ol></section>`;
 }
-const toolNamesForDetail = {search_capabilities:'查找工具与技能',load_skill:'阅读技能',install_skill:'安装技能',call_mcp_tool:'调用外部工具',browser:'使用浏览器',search:'搜索网页',read_page:'阅读网页',send_message:'发送消息',ask_question:'提问',remember:'保存笔记',save_artifact:'保存作品',schedule_exploration:'安排后续',schedule_followup:'安排后续',cancel_work:'取消后续'};
+const toolNamesForDetail = {run_command:'运行命令',search_capabilities:'查找工具与技能',load_skill:'阅读技能',install_skill:'安装技能',call_mcp_tool:'调用外部工具',browser:'使用浏览器',search:'搜索网页',read_page:'阅读网页',send_message:'发送消息',ask_question:'提问',remember:'保存笔记',save_artifact:'保存作品',schedule_exploration:'安排后续',schedule_followup:'安排后续',cancel_work:'取消后续'};
 
 async function showEvidence(id) {
   const room=selected;

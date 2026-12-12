@@ -15,6 +15,7 @@ import (
 
 	"drop_by/internal/dropby/tools/browser"
 	"drop_by/internal/dropby/tools/mcptools"
+	"drop_by/internal/dropby/tools/workspace"
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,6 +39,7 @@ func (cfg Config) windowPolicy() windowPolicy {
 }
 
 type capabilityConfig struct {
+	Workspace    workspace.Config           `yaml:"workspace"`
 	MCP          map[string]mcptools.Config `yaml:"mcp_servers"`
 	SkillLibrary string                     `yaml:"skill_library"`
 	Suggestions  *int                       `yaml:"suggestions"`
@@ -162,6 +164,9 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
+	}
+	if c.Capabilities.Workspace.Timeout < 0 {
+		return c, errors.New("capabilities.workspace.timeout 不能为负数")
 	}
 	for name, server := range c.Capabilities.MCP {
 		if server.Timeout != nil && *server.Timeout < 0 {

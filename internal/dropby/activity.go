@@ -118,6 +118,7 @@ func (s *Store) workSummary(w Work) (ActivitySummary, error) {
 }
 
 var actionTitles = map[string]string{
+	"run_command":         "运行命令",
 	"search_capabilities": "查找工具与技能", "load_skill": "阅读技能", "install_skill": "安装技能", "call_mcp_tool": "调用外部工具",
 	"browser":          "使用浏览器",
 	reactionTool:       "回应表情",

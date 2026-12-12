@@ -13,6 +13,7 @@ import (
 	"drop_by/internal/dropby/tools/records"
 	"drop_by/internal/dropby/tools/web"
 	"drop_by/internal/dropby/tools/work"
+	"drop_by/internal/dropby/tools/workspace"
 )
 
 func defaultMemberTools() []string {
@@ -150,6 +151,9 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		memberTool{chat.Read(), withArgs((*toolUse).readConversation), "", reread},
 		memberTool{discovery.Search(), withArgs((*toolUse).searchCapabilities), "正在查找工具与技能", reread},
 		memberTool{discovery.Load(), withArgs((*toolUse).loadSkill), "正在阅读技能", reread})
+	if t.Config.Capabilities.Workspace.Enabled && (all || !c.ResearchPaused) {
+		list = append(list, memberTool{workspace.Command(), withArgs((*toolUse).runCommand), "正在运行命令", noReplay})
+	}
 	if t.Config.Capabilities.SkillLibrary != "" {
 		list = append(list, memberTool{discovery.Install(), withArgs((*toolUse).installSkill), "正在安装技能", idempotent})
 	}
