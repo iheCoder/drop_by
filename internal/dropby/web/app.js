@@ -806,7 +806,11 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
   const files = clearDraft ? imageDraft : [], quote = clearDraft ? artifactQuoteDraft : null, reply = replyTo;
   // 只在提交当前草稿时将选中的技能还原为斜杠原文。快捷答复和互动卡片沿用自己的内容。
   const skills = clearDraft ? skillPicker.picks() : [];
-  if (skills.length) body = skills.map(skill => '/' + skill.name).join(' ') + ' ' + body;
+  if (skills.length) {
+    // 围栏必须留在行首，否则贴出的脚本里的 /名称 会被当成一次额外点名。
+    const separator = /^[ \t]*(?:```|~~~)/.test(body) ? '\n' : ' ';
+    body = skills.map(skill => '/' + skill.name).join(' ') + separator + body;
+  }
   if (!selected || (!body.trim() && !files.length && !quote) || sending) return;
   if (clearDraft) skillPicker.close();
   const id = selected, original = $('message-input').value;

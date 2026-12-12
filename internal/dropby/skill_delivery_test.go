@@ -16,6 +16,16 @@ import (
 	"unicode/utf8"
 )
 
+func TestSlashSelectionBeforeFencedCode(t *testing.T) {
+	// 点选的前缀独立成行后，代码内的斜杠不参与点名，围栏后的正文仍可点名。
+	for _, fence := range []string{"```", "~~~"} {
+		names := slashNames("/table\n" + fence + "sh\n/story\n" + fence + "\n/edit")
+		if strings.Join(names, " ") != "table edit" {
+			t.Fatal(names)
+		}
+	}
+}
+
 func writeStorySkill(t *testing.T, s *Store, body string) string {
 	t.Helper()
 	dir := filepath.Join(filepath.Dir(s.path), "skills", "story")
