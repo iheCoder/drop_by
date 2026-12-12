@@ -87,15 +87,17 @@ func (s *Store) memorySource(member, id string, includeBody bool) (MemoryEvidenc
 	err := s.db.QueryRow(`SELECT conversation_id,author_id,created_at,CASE WHEN ? THEN body ELSE '' END FROM messages WHERE id=?`, includeBody, id).
 		Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.Body)
 	if errors.Is(err, sql.ErrNoRows) {
-		var name, status string
+		run := ToolRun{ID: id}
 		err = s.db.QueryRow(`SELECT conversation_id,member_id,created_at,reread_at,name,status,CASE WHEN ? THEN result ELSE '' END FROM tool_runs WHERE id=?`, includeBody, id).
-			Scan(&e.ConversationID, &e.AuthorID, &e.CreatedAt, &e.RereadAt, &name, &status, &e.Body)
+			Scan(&e.ConversationID, &run.MemberID, &e.CreatedAt, &e.RereadAt, &run.Name, &run.Status, &run.Result)
 		// 失败的行动和旧笔记也可以成为反思的来源，照实返回工具名称与状态。
 		if err == nil {
-			if !toolResultVisibleTo(ToolRun{Name: name, MemberID: e.AuthorID}, member) {
+			if !toolResultVisibleTo(run, member) {
 				return MemoryEvidence{}, fmt.Errorf("这不是本人的记忆记录：%s", id)
 			}
-			e.Kind = "tool:" + name + ":" + status
+			// 展开截图出处时保留网页信息和原图 ID，避免把整张图片的编码复制到记忆正文。
+			e.AuthorID, e.Body = run.MemberID, run.contextResult()
+			e.Kind = "tool:" + run.Name + ":" + run.Status
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {

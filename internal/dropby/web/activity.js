@@ -255,6 +255,7 @@ async function openActivityRecord(work, actor, invoker) {
       ${d.source ? `<section class="detail-part"><h4>${d.reply_reference ? '回复的消息' : '从这条消息开始'}</h4>${activityQuote(d.source)}${sourceLink(d.source.id)}</section>` : ''}
       ${d.messages?.length ? `<section class="detail-part"><h4>发出的消息</h4>${d.messages.map(m => activityQuote(m) + sourceLink(m.id)).join('')}</section>` : ''}
       ${activitySources(d.tools)}
+      ${browserTimeline(d.browser)}
       ${d.work || trace || tools ? `<details class="technical-record activity-technical"><summary>技术细节</summary>${trace}${tools}${d.work ? technicalJSON({work:d.work,failure_reason:d.failure_reason}) : ''}</details>` : ''}`;
   } catch (error) {
     if (activityFeed === feed && detail.isConnected) detail.textContent = error.message || '无法读取行动详情。';
@@ -290,7 +291,39 @@ function activitySources(tools) {
   }
   return items.length ? `<section class="detail-part"><h4>搜索和阅读</h4><ul class="activity-source-list">${[...new Set(items)].join('')}</ul></section>` : '';
 }
-const toolNamesForDetail = {search:'搜索网页',read_page:'阅读网页',send_message:'发送消息',ask_question:'提问',remember:'保存笔记',save_artifact:'保存作品',schedule_exploration:'安排后续',schedule_followup:'安排后续',cancel_work:'取消后续'};
+// 只为实际记录的网页地址提供跳转，页面标题和成员说明都按普通文本显示。
+function browserPageLink(raw, title) {
+  const text = escapeHTML(title || raw || '');
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      const site = title && title !== raw ? ` <small>${escapeHTML(url.host)}</small>` : '';
+      return `<a href="${escapeHTML(url.href)}" title="${escapeHTML(url.href)}" target="_blank" rel="noopener noreferrer">${text}</a>${site}`;
+    }
+  } catch { /* 旧回执可能没有地址。 */ }
+  return text;
+}
+
+function browserTimeline(steps) {
+  if (!steps?.length) return '';
+  const states = {failed:'操作失败', cancelled:'已停止', running:'进行中', unconfirmed:'结果未确认'};
+  const rows = steps.map(step=>{
+    const time = new Date(step.at).toLocaleTimeString('zh-CN', {hour12:false});
+    const status = states[step.status] || step.outcome;
+    const target = step.target && step.target !== step.label ? ' · '+escapeHTML(step.target) : '';
+    return `<li>
+      <time title="${escapeHTML(activityTime(step.at))}">${escapeHTML(time)}</time>
+      <div><strong>${escapeHTML(step.label)}</strong>${target}
+        ${status ? `<small class="${step.status==='failed' ? 'activity-failure' : ''}">${escapeHTML(status)}</small>` : ''}
+        ${step.page ? `<div>${browserPageLink(step.url, step.page)}</div>` : ''}
+        ${step.destination ? `<div>进入 ${browserPageLink(step.destination)}</div>` : ''}
+        ${step.description ? `<div>成员说明 · ${escapeHTML(step.description)}</div>` : ''}
+      </div>
+    </li>`;
+  }).join('');
+  return `<section class="detail-part"><h4>浏览器操作</h4><ol class="browser-timeline">${rows}</ol></section>`;
+}
+const toolNamesForDetail = {browser:'使用浏览器',search:'搜索网页',read_page:'阅读网页',send_message:'发送消息',ask_question:'提问',remember:'保存笔记',save_artifact:'保存作品',schedule_exploration:'安排后续',schedule_followup:'安排后续',cancel_work:'取消后续'};
 
 async function showEvidence(id) {
   const room=selected;

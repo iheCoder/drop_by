@@ -20,6 +20,7 @@ var toolActivityLabels = map[string]string{
 	"organize_context":     "正在整理思路",
 	"search":               "正在搜索网页",
 	"read_page":            "正在阅读网页",
+	"browser":              "正在使用浏览器",
 	"save_artifact":        "正在保存成果",
 	"remember":             "正在整理经历",
 	"schedule_exploration": "正在安排后续探索",
@@ -61,6 +62,7 @@ func textField(desc string) any { return map[string]string{"type": "string", "de
 // 简介只用来发现能力。分组按这位成员实际拥有的函数组成，例如研究暂停时
 // “后续工作”仍可介绍取消安排，但不会宣称此时能安排新的研究。
 var deferredMemberTools = map[string]*model.ToolGroup{
+	"browser":              {Name: "local_browser", Description: "需要操作网页、查看截图或访问已登录的网站时，可用本地浏览器。"},
 	"apply_instruction":    {Name: "member_settings", Description: "落实真人对人物、群聊开关、工作和分工的明确要求"},
 	"set_wakeup_rhythm":    {Name: "member_settings", Description: "调整长期自主活动的作息"},
 	"schedule_followup":    {Name: "future_work", Description: "预约稍后回访"},
@@ -326,6 +328,12 @@ func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work,
 	if err != nil {
 		status = "failed"
 		failure := map[string]any{"error": err.Error(), "failed_at": now()}
+		// 失败时网页可能已跳转，仍保留执行前采集到的目标。不能把点击超时当成操作已生效。
+		if run.Name == "browser" {
+			if partial, ok := result.(json.RawMessage); ok && len(partial) > 0 {
+				failure["browser"] = partial
+			}
+		}
 		result = failure
 		if errors.Is(err, ErrBudget) {
 			failure["status"] = "not_sent"

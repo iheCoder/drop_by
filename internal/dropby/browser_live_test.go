@@ -75,7 +75,7 @@ func experimentalBrowser(t *testing.T, mode string, box *Toolbox) browserFixture
 			return nil, err
 		}
 		if result.Error != "" {
-			return nil, fmt.Errorf("%s (tabs=%s)", result.Error, result.Tabs)
+			return result.Result, fmt.Errorf("%s (tabs=%s)", result.Error, result.Tabs)
 		}
 		return result.Result, ctx.Err()
 	}
@@ -175,7 +175,7 @@ func TestLiveBrowserMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tools, usage string
-	if err = s.db.QueryRow(`SELECT json_group_array(json_object('id',id,'name',name,'arguments',json(arguments),'status',status,'result',CASE WHEN json_valid(result) THEN json(json_remove(result,'$.screenshot.data')) ELSE result END)) FROM (SELECT * FROM tool_runs ORDER BY rowid)`).Scan(&tools); err != nil {
+	if err = s.db.QueryRow(`SELECT json_group_array(json_object('id',id,'name',name,'arguments',json(arguments),'status',status,'result',CASE WHEN json_valid(result) THEN json(json_remove(result,'$.screenshot.data','$.browser.screenshot.data')) ELSE result END)) FROM (SELECT * FROM tool_runs ORDER BY rowid)`).Scan(&tools); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.db.QueryRow(`SELECT json_group_array(json_object('id',id,'purpose',purpose,'provider',provider,'model',model,'status',status,'outcome',outcome,'input',input_tokens,'cached',cached_tokens,'output',output_tokens,'cost_micros',cost_micros,'reserved_micros',reserved_micros)) FROM (SELECT * FROM usage_calls ORDER BY id)`).Scan(&usage); err != nil {

@@ -5,6 +5,7 @@ import { startVisualFixture } from './visual-fixture.mjs';
 import { dailyProfile, isolatedProfile } from './profile.mjs';
 import { startFixture } from './fixture.mjs';
 import { connect } from './session.mjs';
+import { inspectTarget } from './activity.mjs';
 
 const daily = process.argv.includes('--profile');
 let profile, browser, context, site;
@@ -32,7 +33,7 @@ try {
   }
   const inventory = () => Array.from(tabs, ([tab, page]) => ({ tab, url: page.url() }));
 
-  async function perform(input) {
+  async function perform(input, activity) {
     // 同时开放三种工具时，纯搜索任务无需连接 Chrome，也不应留下空白标签页。
     if (!context) {
       profile ??= await (daily ? dailyProfile() : isolatedProfile());
@@ -41,7 +42,7 @@ try {
       context.pages().forEach(track);
       context.on('page', track);
     }
-    const { action, tab = current, ref, url, text, key, snapshot = action !== 'screenshot' } = input;
+    const { action, tab = current, ref } = input;
     const opts = JSON.parse(input.options ?? '{}');
     const view = { mode: 'ai', ...JSON.parse(input.snapshot_options ?? '{}') };
     if (action === 'tabs') return { current, tabs: inventory() };
@@ -51,6 +52,25 @@ try {
     if (!page) throw new Error('标签页不存在，可用 tabs 查看当前页面');
     current = id;
     const locator = ref ? page.getByRef(ref) : undefined;
+    // 即使 snapshot=false 或调用失败，仍能把交互归到当时的标签页和页面。
+    activity.tab = id;
+    activity.url = page.url();
+    if (opts?.trial && (action === 'click' || action === 'hover')) activity.trial = true;
+    activity.title = await page.title().catch(() => undefined);
+    const finish = await inspectTarget(page, locator, action, activity).catch(() => undefined);
+    let result;
+    try {
+      result = await operate(input, id, page, locator, opts, view);
+      if (result.url) result.title = await page.title().catch(() => undefined);
+      return result;
+    } finally {
+      // 取证失败不改变工具调用结果。Playwright 的 trial 只检查能否操作。
+      if (finish) await finish(result && !activity.trial).catch(() => {});
+    }
+  }
+
+  async function operate(input, id, page, locator, opts, view) {
+    const { action, url, text, key, snapshot = action !== 'screenshot' } = input;
     const target = () => {
       if (!locator) throw new Error('此操作需要当前页面的元素 ref');
       return locator;
@@ -132,11 +152,13 @@ try {
   }
 
   for await (const line of createInterface({ input: process.stdin })) {
+    const activity = {};
     try {
-      reply({ result: await perform(JSON.parse(line)) });
+      const result = await perform(JSON.parse(line), activity);
+      reply({ result: { ...result, activity } });
     } catch (error) {
       const message = profile?.token ? error.message.replaceAll(profile.token, '[hidden]') : error.message;
-      reply({ error: message, tabs: inventory() });
+      reply({ error: message, tabs: inventory(), result: { activity } });
     }
   }
 } finally {
