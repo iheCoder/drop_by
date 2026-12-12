@@ -45,7 +45,8 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       const view = { mode: 'ai', ...JSON.parse(input.snapshot_options ?? '{}') };
       if (action === 'tabs') {
         state.execution = 'completed';
-        return { current: tabs.get(current) && current };
+        // 使用者可将已打开的网页拖入这个组。这里只枚举扩展实际分配的标签页。
+        return { session: name, current: tabs.get(current) && current };
       }
       // 另一项工作首次访问网址时新建页，已有工作中的草稿和滚动位置保持不变。
       let id = tab;

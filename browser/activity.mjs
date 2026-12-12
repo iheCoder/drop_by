@@ -21,6 +21,7 @@ function describeTarget(element) {
     name: name?.trim() || undefined,
     role: control.getAttribute('role') || control.localName,
     href: control.href || undefined,
+    linkTarget: control.target || undefined,
     frame: window !== window.top ? doc.URL : undefined,
     subject: subject && subject !== doc.title && !doc.title.startsWith(subject + ' - ') ? subject : undefined,
     author: byline?.content || byline?.innerText?.trim() || undefined,

@@ -1,6 +1,7 @@
 // 使用正式入口和真实扩展。临时 Profile 在父进程中存活，Worker 可以正常退出或崩溃。
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -68,6 +69,39 @@ try {
     assert.ok((await worker.call({ action: 'observe' }, first.tab)).snapshot.includes(draft));
     console.log(crash ? 'SIGKILL' : 'disconnect', 'recovered three pages and original drafts, stale selection rejected');
   }
+  // 由临时 Chrome 的持有者把已打开页面移入组，模拟用户拖动标签。只在这个实验
+  // 里用扩展的 chrome.tabs.group 触发真实分组事件，正式 Worker 只接收扩展分配的页。
+  const original = profile.control;
+  await original.goto(site.home + '/user');
+  await original.getByRole('textbox').fill('original ' + draft);
+  const prior = await worker.call({ action: 'tabs' });
+  assert.equal(prior.session, session);
+  assert.ok(!prior.tabs.some(t => t.url === original.url()));
+  const chosen = prior.tabs.find(t => t.url === site.home + '/second').tab;
+  await worker.call({ action: 'observe', tab: chosen });
+  const extension = profile.owner.serviceWorkers()[0];
+  await extension.evaluate(async ({ session, url }) => {
+    const tab = (await chrome.tabs.query({})).find(t => t.url === url);
+    const group = (await chrome.tabGroups.query({})).find(g => g.title === session);
+    await chrome.tabs.group({ groupId: group.id, tabIds: [tab.id] });
+  }, { session, url: original.url() });
+
+  let handed;
+  for (let i = 0; i < 50 && !handed; i++) {
+    const list = await worker.call({ action: 'tabs' }, chosen);
+    assert.equal(list.current, chosen);
+    handed = list.tabs.find(t => t.url === original.url());
+    if (!handed) await delay(100);
+  }
+  assert.ok(handed);
+  const view = await worker.call({ action: 'observe', tab: handed.tab }, chosen);
+  assert.ok(view.snapshot.includes('original ' + draft));
+  const field = view.snapshot.match(/textbox [^\n]*?\[ref=(\w+)\]/)[1];
+  await worker.call({ action: 'fill', ref: field, text: 'updated ' + draft }, handed.tab);
+  await worker.close();
+  worker = undefined;
+  assert.equal(await original.getByRole('textbox').inputValue(), 'updated ' + draft);
+  console.log('existing tab attached, draft continued, page survived client disconnect');
 } finally {
   await worker?.close();
   site.close();

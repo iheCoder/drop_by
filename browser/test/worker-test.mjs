@@ -39,6 +39,13 @@ const { run, read, call, close } = start(['--visual']);
 try {
   const site = await read();
   const gallery = await run('goto', { url: site.url });
+  // 真实 target=_blank。扩展未接管新页时仍有链接目标可用，不能暗中再导航一次。
+  const link = gallery.snapshot.match(/link "甲卡" [^\n]*?\[ref=(\w+)\]/)[1];
+  const clicked = await run('click', { ref: link });
+  assert.equal(clicked.tab, gallery.tab);
+  assert.equal(clicked.activity.target.linkTarget, '_blank');
+  assert.equal(clicked.activity.target.href, site.url + 'card?card=0');
+  assert.equal((await run('tabs')).current, gallery.tab);
   const card = await run('new', { url: site.url + 'card?card=0' });
   assert.notEqual(gallery.tab, card.tab);
   const found = await run('find', { text: '显影', options: '{"exact":true}' });
