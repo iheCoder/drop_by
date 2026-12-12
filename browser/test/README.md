@@ -11,6 +11,8 @@ DROPBY_BROWSER_ACTIVITY_TEST=1 go test -race -count=1 -run '^TestBrowser' ./inte
 
 覆盖实际服务调度、工具发现、同一群工作中两位成员并发、工作切换、终止等待中的点击、重连、草稿和用户主动移入的标签页。测试程序只在临时配置中模拟用户更改 Chrome 标签组，正式工具不拥有改变其他分组的能力。
 
+`TestBrowserStreamObservation` 在本地测试页控制第二轮内容的到达顺序。页面加载、首段出现、上一轮复制按钮可见、当前轮旧控件消失都可能早于本轮结束。测试同时传 `ref` 和 `text` 在第二轮区域内等待反馈，再用局部 `observe` 核对随机尾句或重试按钮。这项测试验证了通用操作能取回这些证据，不能推断任意网站已经生成完毕。
+
 需要真实模型时，沿用下文第二轮的环境变量，加上 `DROPBY_BROWSER_ACTIVITY_TEST=1 DROPBY_BROWSER_MODE=engine`。指定独立的新目录。此模式运行正式 `NewEngine` 和工作处理流程，使用临时 Chrome 和本地测试网站。显式提供 `DROPBY_BROWSER_TASK` 时执行自定义任务。真实模型会计费，测试报告可能包含页面内容。
 
 ### 2026-12-12 正式执行路径验收
