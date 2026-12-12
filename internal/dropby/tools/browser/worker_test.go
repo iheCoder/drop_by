@@ -1,10 +1,31 @@
-package dropby
+package browser
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
+
+// 例如依赖缺失时，实验进程可能连首条测试站点信息都没有发出就退出。
+func TestStartupWithoutGreeting(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		_, err := StartWorker(exec.Command("sh", "-c", "exit 2"), time.Second, &struct{}{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("子进程已退出，仍在等待读取首条消息")
+	}
+}
 
 // Worker 回传了 JSON 并不等于网页操作成功。快照失败则仍可能有已完成的操作。
 func TestBrowserWorkerConfirmation(t *testing.T) {

@@ -28,7 +28,6 @@ type Engine struct {
 	running     map[string]*runningWork
 	activities  map[*Activity]struct{}
 	wg          sync.WaitGroup
-	browsers    *browserManager
 	memberGates sync.Map
 	wakeReviews sync.Map
 
@@ -43,10 +42,7 @@ func NewEngine(s *Store, m Model, c Config) *Engine {
 		running: map[string]*runningWork{}, activities: map[*Activity]struct{}{},
 		shuffleGroup: rand.Shuffle, drawGroupWait: rand.IntN, drawGroupModel: rand.Float64,
 	}
-	e.Tools = &Toolbox{Store: s, Model: m, Config: c, Hub: e.Hub, Activity: e.beginActivity}
-	if c.Browser.Enabled {
-		e.connectBrowser(c.Browser)
-	}
+	e.Tools = newToolbox(s, m, c, e.Hub, e.beginActivity)
 	return e
 }
 
@@ -116,9 +112,7 @@ func (e *Engine) Run(ctx context.Context) {
 			}
 			e.mu.Unlock()
 			e.wg.Wait()
-			if e.browsers != nil {
-				e.browsers.close()
-			}
+			e.Tools.Close()
 			return
 		case <-tick.C:
 		}
@@ -301,8 +295,8 @@ func (e *Engine) dispatch(ctx context.Context) {
 			}
 			if finishErr := e.Store.Finish(w, status, result, due); finishErr != nil {
 				slog.Error("保存工作状态失败", "error", finishErr)
-			} else if e.browsers != nil {
-				e.browsers.finish(w.ID)
+			} else {
+				e.Tools.finishWork(w.ID)
 			}
 
 			// 失败原因和已有结果留在行动记录；前端显示可恢复的提示，不把内部报错
@@ -1000,28 +994,18 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		var taskUpdated bool
 		var organization *organizedContext
 		var organizationReceipt organizedReceipt
-		// 成员尚未看到这一批操作的实际结果。网页状态一旦没有按预期建立，
-		// 先让成员看到回执，不能接着把旧草稿提交。其他工具仍独立执行。
-		var browserBlockedBy string
+		batch := e.Tools.newBatch()
 		for _, call := range r.ToolCalls {
 			if err = refreshPause(); err != nil {
 				return Outcome{}, err
 			}
-			result, err := e.Tools.execute(ctx, c, m, w, call, browserBlockedBy)
+			result, err := batch.Execute(ctx, c, m, w, call)
 			if errors.Is(err, errActionStopped) || errors.Is(err, ErrBudget) || errors.Is(err, ErrStale) || errors.Is(err, context.Canceled) {
 				return Outcome{}, err
 			}
 			if err != nil {
 				// 参数等问题可能没有执行记录，只标明这一次收到报错的时刻。
 				result = asJSON(map[string]string{"error": err.Error(), "status": "failed", "reported_at": now()})
-			}
-			if call.Function.Name == "browser" && browserBlockedBy == "" {
-				// 普通失败、重启时结果未确认、已完成动作的快照失败都以回执为准。
-				// 后者仍是 succeeded，不能将已提交的动作视为失败。
-				var receipt struct{ Status string }
-				if parseJSON(result, &receipt) != nil || receipt.Status != "succeeded" {
-					browserBlockedBy = call.ID
-				}
 			}
 			messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
 			if call.Function.Name == "apply_instruction" && err == nil {

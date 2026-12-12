@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"drop_by/internal/dropby/tools/browser"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,7 +37,7 @@ func (cfg Config) windowPolicy() windowPolicy {
 }
 
 type Config struct {
-	Browser                browserConfig
+	Browser                browser.Config
 	Window                 windowPolicy
 	Models                 modelConfig
 	Address, DataDir       string
@@ -158,7 +159,7 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		if err != nil || grace <= 0 {
 			return c, fmt.Errorf("browser.shutdown_grace 须为正时长")
 		}
-		c.Browser = browserConfig{
+		c.Browser = browser.Config{
 			Enabled:       true,
 			Endpoint:      "extension://chrome/" + fileValue(raw.Browser.Profile, "Default"),
 			Worker:        fileValue(raw.Browser.Worker, "internal/dropby/tools/browser/main.mjs"),

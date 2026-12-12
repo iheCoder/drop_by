@@ -19,7 +19,7 @@ func TestBrowserStreamObservation(t *testing.T) {
 	cfgEngine := testConfig()
 	cfgEngine.Browser = cfg
 	e := NewEngine(s, nil, cfgEngine)
-	defer e.browsers.close()
+	defer e.Tools.Close()
 	for _, outcome := range []string{"complete", "interrupted"} {
 		t.Run(outcome, func(t *testing.T) {
 			next, last := make(chan struct{}), make(chan struct{})

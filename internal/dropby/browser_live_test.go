@@ -1,6 +1,7 @@
 package dropby
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"drop_by/internal/dropby/tools/browser"
 )
 
 // 本地测试的真值独立于成员看到的浏览器回执。
@@ -33,18 +36,19 @@ func experimentalBrowser(t *testing.T, mode string, box *Toolbox) browserFixture
 	}
 	cmd := exec.Command("node", args...)
 	cmd.Stderr = os.Stderr
-	worker, err := startBrowserWorker(cmd, 3*time.Second)
+	var fixture browserFixture
+	var greeting any
+	if mode == "local" || mode == "visual" {
+		greeting = &fixture
+	}
+	worker, err := browser.StartWorker(cmd, 3*time.Second, greeting)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(worker.close)
-	var fixture browserFixture
-	if mode == "local" || mode == "visual" {
-		if err := worker.dec.Decode(&fixture); err != nil {
-			t.Fatal(err)
-		}
+	t.Cleanup(worker.Close)
+	box.browser = func(ctx context.Context, run ToolRun) (json.RawMessage, error) {
+		return worker.Call(ctx, run.WorkID, run.Arguments)
 	}
-	box.browser = worker.call
 	return fixture
 }
 
@@ -102,7 +106,7 @@ func TestLiveBrowserMember(t *testing.T) {
 		// 浏览器走项目正式入口。实验库与日常数据使用不同的标签组。
 		m.Tools = defaultMemberTools()
 	} else {
-		cfg.Browser = browserConfig{}
+		cfg.Browser = browser.Config{}
 	}
 	if mode == "choice" || mode == "daily" {
 		if cfg.SearchKey == "" {
@@ -123,7 +127,7 @@ func TestLiveBrowserMember(t *testing.T) {
 	}
 	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: &http.Client{Timeout: cfg.ModelRequestTimeout}}, cfg)
 	if mode == "engine" {
-		defer e.browsers.close()
+		defer e.Tools.Close()
 	} else {
 		fixture = experimentalBrowser(t, mode, e.Tools)
 	}
@@ -293,7 +297,7 @@ func testBrowserContinuation(t *testing.T, cfg Config, s *Store, m Member, c Con
 		job := latestChatWork(t, s, c.ID)
 		e.dispatch(t.Context())
 		e.wg.Wait()
-		e.browsers.close()
+		e.Tools.Close()
 		done, err := s.ReadWork(c.ID, job.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -325,7 +329,7 @@ func TestBrowserTrialConfiguration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.yaml")
 	t.Setenv("DROPBY_CONFIG", path)
 	t.Setenv("DROPBY_BROWSER_TOKEN_FILE", filepath.Join(t.TempDir(), "example"))
-	load := func(yaml string) browserConfig {
+	load := func(yaml string) browser.Config {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
 			t.Fatal(err)

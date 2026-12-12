@@ -44,7 +44,7 @@ func TestBrowserStopPendingClick(t *testing.T) {
 	config := testConfig()
 	config.Browser = cfg
 	e := NewEngine(s, nil, config)
-	defer e.browsers.close()
+	defer e.Tools.Close()
 	w := addWork(t, s, c, m, "chat")
 	if ok, err := s.Claim(w.ID); !ok || err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestBrowserStopScope(t *testing.T) {
 				return jsonReply(map[string]string{"outcome": "ok"}), nil
 			})
 			e := NewEngine(s, model, config)
-			defer e.browsers.close()
+			defer e.Tools.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 16*time.Second)
 			defer func() { cancel(); enable(); e.wg.Wait() }()
 			e.dispatch(ctx)

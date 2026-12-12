@@ -1,0 +1,24 @@
+package browser
+
+import (
+	"drop_by/internal/dropby/model"
+	"drop_by/internal/dropby/tools"
+)
+
+// 页面引用来自 Playwright 当前快照。成员自行决定查看、操作、切页和重新观察的时机。
+func Definition() model.ToolDefinition {
+	return tools.Define("browser", "操作本地浏览器。goto 打开网址，observe 查看结构，find 按文字查找，screenshot 查看画面或指定元素原图，点击、输入、按键、滚动等按当前快照里的 ref 定位。页面变化后用新引用。tabs 查看成员标签组和可操作页面（可接续用户移入组的网页），new 新建，close 关闭。标签页会跨工作保留。用完且无需接续的页面可以关闭，需要后续接续的可以保留。", map[string]any{
+		"action":           map[string]any{"type": "string", "enum": []string{"tabs", "new", "close", "goto", "back", "forward", "reload", "observe", "find", "screenshot", "click", "fill", "press", "hover", "scroll", "wait"}},
+		"tab":              tools.Text("默认延续本项工作的操作页。弹窗不切页，跨工作或重连可从 tabs 选择标签页 ID 再 observe。无当前页时 goto 会新建页。changed_tabs 标明新页和来源变化，source 为 this_work 本工作创建、other_work 其他工作创建、popup 弹窗、unknown 来源未确认（含用户移入或重连的页）"),
+		"description":      tools.Text("可选，简述这一步想对什么对象做什么，供最近行动回看"),
+		"url":              tools.Text("goto 目标地址，new 时可选"),
+		"ref":              tools.Text("元素编号。observe 可指定局部，scroll 可指定滚动区域，press 省略则在页面按键"),
+		"text":             tools.Text("fill 填写的内容，find 查找的文字，wait 按网页正文匹配，和 ref 同用时只在指定区域内查找。图标按钮的无障碍名称可能没有对应正文，可直接等它的 ref"),
+		"key":              tools.Text("press 的按键或组合键"),
+		"dx":               map[string]any{"type": "number", "description": "滚动的水平像素，默认 0"},
+		"dy":               map[string]any{"type": "number", "description": "滚动的垂直像素，向下为正，默认一屏"},
+		"snapshot":         map[string]any{"type": "boolean", "description": "操作后附上页面快照，默认开启，截图默认不附。observe 返回快照，find 返回匹配项"},
+		"options":          tools.Text("Playwright 原生选项的 JSON 字符串。screenshot 可传 fullPage、clip、scale、type 等，mask 用 ref 数组，文件由系统保存。wait 有文字或 ref 时可等 state=visible/hidden/attached/detached，否则等页面加载，timeout 是上限。无条件时也可单独用本工具的 time 指定等待毫秒数。控件消失可能只是重绘，流式内容可结合本轮区域的状态和正文判断。"),
+		"snapshot_options": tools.Text("可选 ariaSnapshot 原生选项 JSON 对象字符串，默认 mode=ai 带元素编号"),
+	}, "action")
+}

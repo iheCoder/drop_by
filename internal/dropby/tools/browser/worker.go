@@ -1,4 +1,4 @@
-package dropby
+package browser
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 
 // 一个进程只服务一个浏览器连接。调用方按顺序交给它操作，取消只中断这条连接。
 // 标准输入结束也是父服务退出的通知，Node 能在 Playwright 等待期间收到它。
-type browserWorker struct {
+type Worker struct {
 	cmd      *exec.Cmd
 	in       io.WriteCloser
 	out      *os.File
@@ -24,7 +24,7 @@ type browserWorker struct {
 	current  sync.Map // workID → 本次连接中的标签页编号，工作交替时保留，断线时丢弃。
 }
 
-func startBrowserWorker(cmd *exec.Cmd, grace time.Duration) (*browserWorker, error) {
+func StartWorker(cmd *exec.Cmd, grace time.Duration, greeting any) (*Worker, error) {
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -35,21 +35,31 @@ func startBrowserWorker(cmd *exec.Cmd, grace time.Duration) (*browserWorker, err
 		in.Close()
 		return nil, err
 	}
-	defer writer.Close()
 	cmd.Stdout = writer
-	if err = cmd.Start(); err != nil {
+	err = cmd.Start()
+	// 子进程启动后，父进程必须在等待实验站点首条消息前放下写端。
+	// 否则进程提前退出时，读取方仍要等待父进程自己关闭管道。
+	writer.Close()
+	if err != nil {
 		in.Close()
 		out.Close()
 		return nil, err
 	}
-	w := &browserWorker{cmd: cmd, in: in, out: out, dec: json.NewDecoder(out), done: make(chan struct{}), grace: grace}
+	w := &Worker{cmd: cmd, in: in, out: out, dec: json.NewDecoder(out), done: make(chan struct{}), grace: grace}
 	go func() { cmd.Wait(); close(w.done) }()
+	// 临时测试站先报告网址，正式进程从首条请求开始通信。
+	if greeting != nil {
+		if err = w.dec.Decode(greeting); err != nil {
+			w.Close()
+			return nil, err
+		}
+	}
 	return w, nil
 }
 
 // 先通知执行端断开 Playwright 并返回已经取得的证据。仅在进程无法退出时兜底回收，
 // 这个宽限期不限制成员可以等待网页多久。
-func (w *browserWorker) stop() {
+func (w *Worker) stop() {
 	w.stopOnce.Do(func() {
 		go func() {
 			select {
@@ -62,26 +72,26 @@ func (w *browserWorker) stop() {
 	})
 }
 
-func (w *browserWorker) close() {
+func (w *Worker) Close() {
 	w.stop()
 	<-w.done
 	w.out.Close()
 }
 
-func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage, error) {
+func (w *Worker) Call(ctx context.Context, workID string, arguments json.RawMessage) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
-		return browserNotExecuted(), err
+		return notExecuted(), err
 	}
 	// 等待响应时同样接收取消。此回调只绑定本进程，不能在下一次调用中途才关闭管道。
 	stopped := make(chan struct{})
 	unregister := context.AfterFunc(ctx, func() { w.stop(); close(stopped) })
 	var reply workerReply
-	current, _ := w.current.Load(run.WorkID)
+	current, _ := w.current.Load(workID)
 	err := json.NewEncoder(w.in).Encode(struct {
 		Input   json.RawMessage `json:"input"`
 		Current any             `json:"current,omitempty"`
 		Work    string          `json:"work"`
-	}{run.Arguments, current, run.WorkID})
+	}{arguments, current, workID})
 	if err == nil {
 		err = w.dec.Decode(&reply)
 	}
@@ -89,7 +99,7 @@ func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage,
 		<-stopped
 	}
 	if err != nil || ctx.Err() != nil {
-		w.close()
+		w.Close()
 		if len(reply.Result) == 0 {
 			// 子进程在调用中退出时无法推断网页是否已收到动作。
 			reply.Result = json.RawMessage(`{"execution":"unconfirmed"}`)
@@ -102,9 +112,9 @@ func (w *browserWorker) call(ctx context.Context, run ToolRun) (json.RawMessage,
 	// 失败也可能使原页面失效。只认执行端最后确认仍存在的操作页。
 	page, err := reply.confirm()
 	if page == "" {
-		w.current.Delete(run.WorkID)
+		w.current.Delete(workID)
 	} else {
-		w.current.Store(run.WorkID, page)
+		w.current.Store(workID, page)
 	}
 	return reply.Result, err
 }
@@ -144,6 +154,6 @@ func (reply *workerReply) confirm() (string, error) {
 	}
 }
 
-func browserNotExecuted() json.RawMessage {
+func notExecuted() json.RawMessage {
 	return json.RawMessage(`{"execution":"not_executed"}`)
 }

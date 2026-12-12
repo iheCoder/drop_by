@@ -24,7 +24,7 @@ models: {}`, enabled)), func(string) string { return "" })
 			t.Fatal(err)
 		}
 		e := NewEngine(s, nil, cfg)
-		if (e.browsers != nil) != enabled {
+		if (e.Tools.sessions != nil) != enabled {
 			t.Fatal("配置与执行器不一致")
 		}
 		if enabled && (cfg.Browser.Endpoint != "extension://chrome/Profile 2" || cfg.Browser.TokenFile != "local-pairing" || cfg.Browser.Worker != "custom/main.mjs" || cfg.Browser.ShutdownGrace != 7*time.Second) {
@@ -54,7 +54,9 @@ models: {}`, enabled)), func(string) string { return "" })
 			}
 		}
 		if enabled {
-			e.browsers.workers.Range(func(_, _ any) bool { t.Error("仅列工具就启动了浏览器"); return false })
+			if e.Tools.sessions.Worker(m.ID) != nil {
+				t.Error("仅列工具就启动了浏览器")
+			}
 		}
 		after, err := s.Member(m.ID)
 		if err != nil || !slices.Equal(m.Tools, after.Tools) || after.Profile != m.Profile {
@@ -108,14 +110,14 @@ func TestBrowserEngineLifecycle(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("没有收到已登录页面")
 	}
-	proc, ok := e.browsers.workers.Load(m.ID)
-	if !ok {
+	proc := e.Tools.sessions.Worker(m.ID)
+	if proc == nil {
 		t.Fatal("正式服务没有启动成员浏览器")
 	}
 	stop()
 	<-done
 	select {
-	case <-proc.(*browserWorker).done:
+	case <-proc.Done():
 	default:
 		t.Fatal("服务退出时 Worker 仍在执行")
 	}

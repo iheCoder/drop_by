@@ -98,7 +98,7 @@ func TestBrowserBatchSubmission(t *testing.T) {
 				}
 			})
 			e := NewEngine(s, model, config)
-			defer e.browsers.close()
+			defer e.Tools.Close()
 			if _, err := e.memberAction(t.Context(), c, m, w); err != nil {
 				t.Fatal(err)
 			}

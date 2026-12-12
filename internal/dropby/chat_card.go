@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"drop_by/internal/dropby/tools"
 )
 
 type ChatCard struct {
@@ -41,13 +43,13 @@ type cardArgs struct {
 }
 
 func chatCardDefinition() ToolDefinition {
-	return definition("chat_card", "在聊天中发起投票、接龙，或发布点击后揭晓的内容。普通闲聊不用发卡。要参与已有卡，填写 message_id 和自己的 option（从 0 开始）或 entry。要了解当前接龙或自己投票后的结果，可只填 message_id。", map[string]any{
+	return tools.Define("chat_card", "在聊天中发起投票、接龙，或发布点击后揭晓的内容。普通闲聊不用发卡。要参与已有卡，填写 message_id 和自己的 option（从 0 开始）或 entry。要了解当前接龙或自己投票后的结果，可只填 message_id。", map[string]any{
 		"kind": map[string]any{"type": "string", "enum": []string{"poll", "chain", "reveal"}},
-		"text": textField("新卡片的简短问题、邀请或描述"), "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"reveal":     textField("揭晓卡点开后显示的内容；投票可选填，投完才显示。支持 Markdown"),
-		"message_id": textField("已发布卡片的消息 ID；新建时省略"),
+		"text": tools.Text("新卡片的简短问题、邀请或描述"), "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"reveal":     tools.Text("揭晓卡点开后显示的内容；投票可选填，投完才显示。支持 Markdown"),
+		"message_id": tools.Text("已发布卡片的消息 ID；新建时省略"),
 		"option":     map[string]any{"type": "integer", "minimum": 0, "description": "提交自己的最终选项，每人一票"},
-		"entry":      textField("自己想补充的一项接龙内容"),
+		"entry":      tools.Text("自己想补充的一项接龙内容"),
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"drop_by/internal/dropby/tools/browser"
 	"drop_by/internal/observe"
 )
 
@@ -74,7 +75,7 @@ type activityDetail struct {
 	Source         *activityMessage        `json:"source,omitempty"`
 	Messages       []activityMessage       `json:"messages,omitempty"`
 	Tools          []ToolRun               `json:"tools,omitempty"`
-	Browser        []browserStep           `json:"browser,omitempty"`
+	Browser        []browser.Step          `json:"browser,omitempty"`
 	Errors         []observe.ActivityEvent `json:"errors,omitempty"`
 	Work           *Work                   `json:"work,omitempty"`
 	ReplyReference bool                    `json:"reply_reference,omitempty"`

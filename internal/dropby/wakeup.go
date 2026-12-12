@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"drop_by/internal/dropby/tools"
 )
 
 const (
@@ -875,8 +877,8 @@ func wakeRhythmDefinition() ToolDefinition {
 	window := func(mean bool) map[string]any {
 		props := map[string]any{
 			"weekdays": map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1, "maximum": 7}, "description": "1 到 7 表示周一到周日。省略表示每天"},
-			"start":    textField("开始时刻 HH:MM，含该分钟"),
-			"end":      textField("结束时刻 HH:MM，不含该分钟。24:00 表示当天结束；早于 start 表示跨过午夜"),
+			"start":    tools.Text("开始时刻 HH:MM，含该分钟"),
+			"end":      tools.Text("结束时刻 HH:MM，不含该分钟。24:00 表示当天结束；早于 start 表示跨过午夜"),
 		}
 		required := []string{"start", "end"}
 		if mean {
@@ -885,9 +887,9 @@ func wakeRhythmDefinition() ToolDefinition {
 		}
 		return map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required}
 	}
-	return definition("set_wakeup_rhythm", "读取或调整自己的长期自主活动节律。唤醒是自主活动机会，不要求发消息。没有提供修改参数时，返回当前节律。当真人要求调整你的长期主动性、活动时间，或明确修改了与主动性、作息有关的人格时，可以使用本工具调整节律。结合当前节律、你的人格和真人的意思决定调整方式；真人给出了明确时间或频率时，遵照其要求。只改变本次要求涉及的部分，未涉及的部分保持不变。一次活动、情绪或临时安排不改变长期节律。某件具体事情的后续安排使用 schedule_followup。关闭自主唤醒不影响待办和普通回复。", map[string]any{
+	return tools.Define("set_wakeup_rhythm", "读取或调整自己的长期自主活动节律。唤醒是自主活动机会，不要求发消息。没有提供修改参数时，返回当前节律。当真人要求调整你的长期主动性、活动时间，或明确修改了与主动性、作息有关的人格时，可以使用本工具调整节律。结合当前节律、你的人格和真人的意思决定调整方式；真人给出了明确时间或频率时，遵照其要求。只改变本次要求涉及的部分，未涉及的部分保持不变。一次活动、情绪或临时安排不改变长期节律。某件具体事情的后续安排使用 schedule_followup。关闭自主唤醒不影响待办和普通回复。", map[string]any{
 		"enabled":        map[string]any{"type": "boolean", "description": "省略则保持开关。false 关闭自主唤醒"},
-		"timezone":       textField("IANA 时区，省略则保持。例如 Asia/Shanghai"),
+		"timezone":       tools.Text("IANA 时区，省略则保持。例如 Asia/Shanghai"),
 		"set_windows":    map[string]any{"type": "array", "description": "新增或按相同星期和时间范围替换时段。不提交的时段保持原样", "items": window(true)},
 		"remove_windows": map[string]any{"type": "array", "description": "按星期和时间范围删除时段", "items": window(false)},
 	})

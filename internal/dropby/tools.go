@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"drop_by/internal/dropby/model"
+	"drop_by/internal/dropby/tools"
+	"drop_by/internal/dropby/tools/browser"
 )
 
 var toolActivityLabels = map[string]string{
@@ -39,7 +41,8 @@ var toolActivityLabels = map[string]string{
 
 type Toolbox struct {
 	// 工具记录中已有成员、工作和调用身份，由服务传入，成员只提供浏览动作。
-	browser func(context.Context, ToolRun) (json.RawMessage, error)
+	sessions *browser.Manager
+	browser  func(context.Context, ToolRun) (json.RawMessage, error)
 
 	webCache webResultCache
 	Store    *Store
@@ -72,15 +75,6 @@ func (t *Toolbox) memberTools(m Member, c Conversation) []string {
 
 const groupChatGuidance = "从你的人格、相关领域画像和当前状态出发，默认带点群里还没说过的东西。结论一样，也可以换个角度，用自己的理由、观察、经历或联想来接；别人说得绕，你也可以把关键说透。只是认同，就简短接一句、用表情，或不接，不用再讲一遍。用你平时在群里聊天的口气，前情能省就省，说到点上就停，不用拿问题收尾。"
 
-func definition(name, desc string, properties map[string]any, required ...string) ToolDefinition {
-	// JSON Schema 的 required 必须是数组；无必填参数的检索工具传 []，不能传 null。
-	if required == nil {
-		required = []string{}
-	}
-	return ToolDefinition{Type: "function", Function: ToolFunction{Name: name, Description: desc, Parameters: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}}}
-}
-func textField(desc string) any { return map[string]string{"type": "string", "description": desc} }
-
 // 简介只用来发现能力。分组按这位成员实际拥有的函数组成，例如研究暂停时
 // “后续工作”仍可介绍取消安排，但不会宣称此时能安排新的研究。
 var deferredMemberTools = map[string]*model.ToolGroup{
@@ -97,47 +91,47 @@ var deferredMemberTools = map[string]*model.ToolGroup{
 
 func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition {
 	defs := []ToolDefinition{instructionDefinition(), wakeRhythmDefinition(),
-		definition(personalFocusTool, "写下你最近对哪类事感兴趣，尤其在意其中哪一点。根据自己的经历，只留眼下仍想留意的方向。临时要办的事留在待办里，做过的事留在行动记录里。", map[string]any{
-			"body": textField("更新后保留的全部近期关注。没写进来的旧关注会被删掉。全部放下时传空字符串 \"\"。"),
+		tools.Define(personalFocusTool, "写下你最近对哪类事感兴趣，尤其在意其中哪一点。根据自己的经历，只留眼下仍想留意的方向。临时要办的事留在待办里，做过的事留在行动记录里。", map[string]any{
+			"body": tools.Text("更新后保留的全部近期关注。没写进来的旧关注会被删掉。全部放下时传空字符串 \"\"。"),
 		}, "body"),
-		definition("read_domain_profile", "按 self.domain_names 中的名称读取本人的领域画像全文和版本。", map[string]any{"domain": textField("要读取的领域名称")}, "domain"),
-		definition("organize_context", "用新便笺和选中的记录替换当前工作窗口。只选留与眼下话题或任务强相关、还需直接使用的记录。结合你的人格、相关领域画像和当前状态回看这段经历，你以后还想记得什么？用自己的话记下在意的具体之处，旁边附上能找回相关原文的来源。其余移出窗口。", map[string]any{
-			"note":                        textField("概括和对应的来源索引写在一起，不只留 ID。可为空。"),
+		tools.Define("read_domain_profile", "按 self.domain_names 中的名称读取本人的领域画像全文和版本。", map[string]any{"domain": tools.Text("要读取的领域名称")}, "domain"),
+		tools.Define("organize_context", "用新便笺和选中的记录替换当前工作窗口。只选留与眼下话题或任务强相关、还需直接使用的记录。结合你的人格、相关领域画像和当前状态回看这段经历，你以后还想记得什么？用自己的话记下在意的具体之处，旁边附上能找回相关原文的来源。其余移出窗口。", map[string]any{
+			"note":                        tools.Text("概括和对应的来源索引写在一起，不只留 ID。可为空。"),
 			"keep_message_ids":            map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "措辞会影响理解时保留原话，可选本人参与聊天中的消息 ID"},
 			"keep_tool_run_ids":           map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "仍需在窗口中使用的工具结果 ID，可以选一次分段读取的结果"},
 			"next_exploration_memory_ids": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "下次自己有空时还想记起哪些经历？可选已有的本人记忆 ID，无需重写。"},
 		}, "note"),
-		definition("send_message", "可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
-			"conversation_id": textField("目的聊天 ID，普通聊天省略则发在当前聊天"),
+		tools.Define("send_message", "可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
+			"conversation_id": tools.Text("目的聊天 ID，普通聊天省略则发在当前聊天"),
 			"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息"},
-			"reply_to":        textField("平常接话直接发，默认不填。需要让读者知道你特指哪一条消息时，再填那条消息的 ID。"),
+			"reply_to":        tools.Text("平常接话直接发，默认不填。需要让读者知道你特指哪一条消息时，再填那条消息的 ID。"),
 			"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选成果 tool_run ID"},
 			"notify":          map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"},
 		}, "messages"),
-		definition("read_tool_result", "查找或读取本人可访问的工具记录。省略 id 可按 query 检索或浏览索引，提供 id 按需读取正文。", map[string]any{"id": textField("真实 tool_run ID"), "offset": map[string]any{"type": "integer", "minimum": 0}}, "id"),
+		tools.Define("read_tool_result", "查找或读取本人可访问的工具记录。省略 id 可按 query 检索或浏览索引，提供 id 按需读取正文。", map[string]any{"id": tools.Text("真实 tool_run ID"), "offset": map[string]any{"type": "integer", "minimum": 0}}, "id"),
 		recallDefinition(),
-		definition("remember", "按自己的视角保存个人经历。真人明确托你记住或订正某件事，用 scope=user 当场写入「关于我」。只写这次托付的部分，同一条消息里顺带聊起的事和旧聊天留给后台。更新带 id 和 revision，正文为空时删除指定条目。", map[string]any{
-			"id": textField("更新已有笔记的 ID；新建省略"), "revision": map[string]any{"type": "integer", "minimum": 1, "description": "更新/删除时填写读到的 revision；发生冲突先重新读取"},
+		tools.Define("remember", "按自己的视角保存个人经历。真人明确托你记住或订正某件事，用 scope=user 当场写入「关于我」。只写这次托付的部分，同一条消息里顺带聊起的事和旧聊天留给后台。更新带 id 和 revision，正文为空时删除指定条目。", map[string]any{
+			"id": tools.Text("更新已有笔记的 ID；新建省略"), "revision": map[string]any{"type": "integer", "minimum": 1, "description": "更新/删除时填写读到的 revision；发生冲突先重新读取"},
 			"scope":            map[string]any{"type": "string", "enum": []string{"conversation", "member", "user"}, "description": "个人经历新建默认 conversation，更新沿用原范围，member 可跨聊天使用。新建或修改「关于我」填 user"},
-			"body":             textField("要记下的完整内容"),
+			"body":             tools.Text("要记下的完整内容"),
 			"subject_ids":      map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关人的真实 ID，不限当前聊天成员"},
 			"source_ids":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "个人经历可引用消息或行动。关于我以首个 ID 指向真人要求保存的消息，可附其他聊天依据。省略用本次触发消息"},
-			"time_scope":       textField("关于我：本人所说的适用时间，省略沿用"),
-			"valid_until":      textField("关于我：能从发言时间确定的截止时刻（RFC3339），空字符串清除"),
+			"time_scope":       tools.Text("关于我：本人所说的适用时间，省略沿用"),
+			"valid_until":      tools.Text("关于我：能从发言时间确定的截止时刻（RFC3339），空字符串清除"),
 			"next_exploration": map[string]any{"type": "boolean", "description": "如果你希望下次自己有空时还能想起这段经历，可以把它留给那次活动。true 带上，false 撤回这次选择，省略沿用原选择。"},
 		}, "body"),
-		definition("read_work", "查看当前聊天的实际工作状态与结果。提供 id 读完整工作；省略 id 列出未完工作，可按 member_id 筛选、offset 翻页。可用 conversation_id 选择本人参与的其他聊天。", map[string]any{"id": textField("实际工作ID"), "member_id": textField("可选，浏览某位成员的未完工作"), "offset": map[string]any{"type": "integer", "minimum": 0}}),
+		tools.Define("read_work", "查看当前聊天的实际工作状态与结果。提供 id 读完整工作；省略 id 列出未完工作，可按 member_id 筛选、offset 翻页。可用 conversation_id 选择本人参与的其他聊天。", map[string]any{"id": tools.Text("实际工作ID"), "member_id": tools.Text("可选，浏览某位成员的未完工作"), "offset": map[string]any{"type": "integer", "minimum": 0}}),
 		// 本地成果创作是基本能力，旧成员不必重新配置工具才能生成网页。
-		definition("save_artifact", "保存可查看的 Markdown 或 HTML 成果，如小卡片、文章、网页草稿。HTML 使用完整自包含文档和内联样式，不依赖 CDN 或外部资源。修改时提供原 id，新版本保留历史。", map[string]any{"id": textField("修改已有成果的 ID，新建时省略"), "title": textField("具体标题"), "format": map[string]any{"type": "string", "enum": []string{"markdown", "html"}, "description": "新建默认 markdown；修改省略时沿用原格式"}, "content": textField("完整内容；HTML 使用完整源代码")}, "title", "content"),
-		definition("cancel_work", "取消自己在当前聊天里已经安排、但现在不再需要的后续或研究；不能取消同伴的工作，自己的已结束工作会返回实际终态。先从已有工作中取真实 ID；用户改意或事情已解决时及时取消。", map[string]any{"id": textField("自己的待执行工作 ID")}, "id"),
+		tools.Define("save_artifact", "保存可查看的 Markdown 或 HTML 成果，如小卡片、文章、网页草稿。HTML 使用完整自包含文档和内联样式，不依赖 CDN 或外部资源。修改时提供原 id，新版本保留历史。", map[string]any{"id": tools.Text("修改已有成果的 ID，新建时省略"), "title": tools.Text("具体标题"), "format": map[string]any{"type": "string", "enum": []string{"markdown", "html"}, "description": "新建默认 markdown；修改省略时沿用原格式"}, "content": tools.Text("完整内容；HTML 使用完整源代码")}, "title", "content"),
+		tools.Define("cancel_work", "取消自己在当前聊天里已经安排、但现在不再需要的后续或研究；不能取消同伴的工作，自己的已结束工作会返回实际终态。先从已有工作中取真实 ID；用户改意或事情已解决时及时取消。", map[string]any{"id": tools.Text("自己的待执行工作 ID")}, "id"),
 	}
 	// 声明本身交付群聊说明，成员第一次决定要不要接话时就能看到。
 	if groupReply(c, w) {
-		defs = append(defs, definition("group_chat", groupChatGuidance, map[string]any{}))
+		defs = append(defs, tools.Define("group_chat", groupChatGuidance, map[string]any{}))
 	}
 	if !c.ResearchPaused {
-		defs = append(defs, definition("schedule_followup", "预约稍后检查某件事，例如邀请后是否有人回应、约定是否有进展。到期会读取最新消息和工作，再自行决定行动；服务需运行。", map[string]any{"instruction": textField("到时要核对的具体事情或相关消息，以及自己的打算"), "reason": textField("来自哪段交流、兴趣或真实进展"), "delay_seconds": map[string]any{"type": "integer", "minimum": 1}, "due_at": textField("可选绝对时间，RFC3339且含时区，例如2026-11-08T09:00:00+08:00；与delay_seconds只选一个。一次定时，不是周期任务，服务需运行。")}, "instruction"))
-		defs = append(defs, definition("schedule_exploration", "安排后台研究或制作。", map[string]any{"instruction": textField("可用现有工具执行的具体方向，不是泛泛关注"), "reason": textField("来自什么兴趣、经历或新材料"), "delay_seconds": map[string]any{"type": "integer", "minimum": 0}}, "instruction"))
+		defs = append(defs, tools.Define("schedule_followup", "预约稍后检查某件事，例如邀请后是否有人回应、约定是否有进展。到期会读取最新消息和工作，再自行决定行动；服务需运行。", map[string]any{"instruction": tools.Text("到时要核对的具体事情或相关消息，以及自己的打算"), "reason": tools.Text("来自哪段交流、兴趣或真实进展"), "delay_seconds": map[string]any{"type": "integer", "minimum": 1}, "due_at": tools.Text("可选绝对时间，RFC3339且含时区，例如2026-11-08T09:00:00+08:00；与delay_seconds只选一个。一次定时，不是周期任务，服务需运行。")}, "instruction"))
+		defs = append(defs, tools.Define("schedule_exploration", "安排后台研究或制作。", map[string]any{"instruction": tools.Text("可用现有工具执行的具体方向，不是泛泛关注"), "reason": tools.Text("来自什么兴趣、经历或新材料"), "delay_seconds": map[string]any{"type": "integer", "minimum": 0}}, "instruction"))
 	}
 	// 本轮已看到的本人临时职责允许重复确认结束；Store 仍核对本人和事项。
 	// 真正委托权限每次查当前记录，结束职责后不能继续安排同伴。
@@ -145,41 +139,41 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		if responsibility.MemberID != m.ID || responsibility.ScopeID == "" {
 			continue
 		}
-		defs = append(defs, definition("close_responsibility", "当前事项已经完成时，结束自己对应的临时组织职责。不取消研究、不修改长期约定；需先收齐实际结果，有未完工作时返回 waiting 及具体工作。", map[string]any{"id": textField("conversation.responsibilities 中自己的临时职责ID")}, "id"))
+		defs = append(defs, tools.Define("close_responsibility", "当前事项已经完成时，结束自己对应的临时组织职责。不取消研究、不修改长期约定；需先收齐实际结果，有未完工作时返回 waiting 及具体工作。", map[string]any{"id": tools.Text("conversation.responsibilities 中自己的临时职责ID")}, "id"))
 		break
 	}
 	if t.Store.CanDelegate(c, m, w) {
-		defs = append(defs, definition("delegate_work", "依据当前真实约定，委托同群成员完成一项具体工作。coordinate=true 可请对方组织这个子事项，不扩大原授权。写明预期结果、边界及选择理由；完成或遇到问题后会获得复看机会。", map[string]any{"member_id": textField("本群另一成员ID"), "instruction": textField("具体任务、预期结果和边界"), "reason": textField("为什么需要这件事、为什么选择这位成员"), "coordinate": map[string]any{"type": "boolean", "description": "是否委托对方组织这项子工作；默认自己完成具体产出"}}, "member_id", "instruction"))
+		defs = append(defs, tools.Define("delegate_work", "依据当前真实约定，委托同群成员完成一项具体工作。coordinate=true 可请对方组织这个子事项，不扩大原授权。写明预期结果、边界及选择理由；完成或遇到问题后会获得复看机会。", map[string]any{"member_id": tools.Text("本群另一成员ID"), "instruction": tools.Text("具体任务、预期结果和边界"), "reason": tools.Text("为什么需要这件事、为什么选择这位成员"), "coordinate": map[string]any{"type": "boolean", "description": "是否委托对方组织这项子工作；默认自己完成具体产出"}}, "member_id", "instruction"))
 	}
 	{ // 交流能力属于成员；目标房间在执行时检查。
 		faces := make([]string, 0, len(reactionPalette))
 		for _, face := range reactionPalette {
 			faces = append(faces, face.Emoji)
 		}
-		defs = append(defs, definition(reactionTool, "用表情回应当前聊天的一条消息，或撤回自己的回应。回应显示在原消息下，不发送新消息。可只回应表情，也可以继续交流。", map[string]any{
-			"message_id": textField("本人参与聊天中的实际消息 ID"),
+		defs = append(defs, tools.Define(reactionTool, "用表情回应当前聊天的一条消息，或撤回自己的回应。回应显示在原消息下，不发送新消息。可只回应表情，也可以继续交流。", map[string]any{
+			"message_id": tools.Text("本人参与聊天中的实际消息 ID"),
 			"emoji":      map[string]any{"type": "string", "enum": faces},
 			"present":    map[string]any{"type": "boolean", "description": "true 添加自己的回应；false 撤回自己的回应"},
 		}, "message_id", "emoji", "present"))
 		defs = append(defs, chatCardDefinition())
-		defs = append(defs, definition("ask_question", "在聊天里发布一个可自由回答的选择题。用户也可以直接聊别的；调用成功即已发布。", map[string]any{"text": textField("一个简短自然的问题"), "options": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "minItems": 2, "description": "可选答案"}}, "text", "options"))
-		defs = append(defs, definition("send_private", "向真人发送私聊消息。", map[string]any{"message": textField("自然的私聊内容"), "notify": map[string]string{"type": "boolean"}}, "message", "notify"))
+		defs = append(defs, tools.Define("ask_question", "在聊天里发布一个可自由回答的选择题。用户也可以直接聊别的；调用成功即已发布。", map[string]any{"text": tools.Text("一个简短自然的问题"), "options": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "minItems": 2, "description": "可选答案"}}, "text", "options"))
+		defs = append(defs, tools.Define("send_private", "向真人发送私聊消息。", map[string]any{"message": tools.Text("自然的私聊内容"), "notify": map[string]string{"type": "boolean"}}, "message", "notify"))
 	}
 	for _, name := range t.memberTools(m, c) {
 		switch name {
 		case "browser":
-			defs = append(defs, browserDefinition())
+			defs = append(defs, browser.Definition())
 		case "search":
 			if !c.ResearchPaused && t.Config.SearchKey != "" {
-				defs = append(defs, definition("search", "搜索公开网页，返回标题、链接和摘要。", map[string]any{"query": textField("1 到 128 个 Unicode 字符；支持 site:、-site:、lang:、after:、before: 等搜索语法"), "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "结果数量，省略默认 8"}, "need_content": map[string]any{"type": "boolean", "description": "是否获取正文，默认 false"}, "ori_question": map[string]any{"type": []string{"string", "null"}, "description": "原始问题，最多 128 字符"}, "localization": textField("本地化搜索使用的 IP 地址")}, "query"))
+				defs = append(defs, tools.Define("search", "搜索公开网页，返回标题、链接和摘要。", map[string]any{"query": tools.Text("1 到 128 个 Unicode 字符；支持 site:、-site:、lang:、after:、before: 等搜索语法"), "count": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "结果数量，省略默认 8"}, "need_content": map[string]any{"type": "boolean", "description": "是否获取正文，默认 false"}, "ori_question": map[string]any{"type": []string{"string", "null"}, "description": "原始问题，最多 128 字符"}, "localization": tools.Text("本地化搜索使用的 IP 地址")}, "query"))
 			}
 		case "read_page":
 			if !c.ResearchPaused && t.Config.SearchKey != "" {
-				defs = append(defs, definition("read_page", "读取公开网页，返回正文或本次读取结果。", map[string]any{"url": textField("公开 HTTP(S) 地址")}, "url"))
+				defs = append(defs, tools.Define("read_page", "读取公开网页，返回正文或本次读取结果。", map[string]any{"url": tools.Text("公开 HTTP(S) 地址")}, "url"))
 			}
 		}
 	}
-	defs = append(defs, definition("read_conversation", "查看自己所在聊天的信息和最近消息。", map[string]any{"conversation_id": textField("conversations 中的聊天 ID")}, "conversation_id"))
+	defs = append(defs, tools.Define("read_conversation", "查看自己所在聊天的信息和最近消息。", map[string]any{"conversation_id": tools.Text("conversations 中的聊天 ID")}, "conversation_id"))
 	scene := actionScene(c.Kind == "personal", w.Kind)
 	for i := range defs {
 		props := defs[i].Function.Parameters.(map[string]any)["properties"].(map[string]any)
@@ -188,7 +182,7 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 			defs[i].Discovery = deferredMemberTools[name]
 		}
 		if name == "read_work" || name == "read_tool_result" || name == "remember" || name == "ask_question" {
-			props["conversation_id"] = textField("可选，自己参与的聊天 ID；省略使用当前场景")
+			props["conversation_id"] = tools.Text("可选，自己参与的聊天 ID；省略使用当前场景")
 		}
 
 		switch name {
@@ -200,10 +194,10 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 			props["limit"] = map[string]any{"type": "integer", "minimum": 1, "description": "列表条数；省略使用默认值"}
 		}
 		if name == "read_conversation" {
-			props["after_message_id"] = textField("只看这个聊天里某条消息之后的新发言。用上次看到的最后一条消息 ID 接着读；省略则看最近消息。")
+			props["after_message_id"] = tools.Text("只看这个聊天里某条消息之后的新发言。用上次看到的最后一条消息 ID 接着读；省略则看最近消息。")
 		}
 		if name == "read_work" {
-			props["conversation_id"] = textField("省略看当前场景；填本人参与的聊天 ID 看该聊天，显式填空字符串看自己的个人活动和安排")
+			props["conversation_id"] = tools.Text("省略看当前场景；填本人参与的聊天 ID 看该聊天，显式填空字符串看自己的个人活动和安排")
 		}
 		switch name {
 		case "read_tool_result":
@@ -211,17 +205,17 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 		}
 		if name == "read_tool_result" {
 			defs[i].Function.Parameters.(map[string]any)["required"] = []string{}
-			props["arguments_path"] = textField("按 ID 读取入参中的 JSON 路径，如 /content 或 /messages/0。query、offset 和 length 作用于该字段，省略路径时沿用结果读取。")
-			props["query"] = textField("省略 id 时检索当前聊天可见工具的参数和结果；提供 id 时从 offset 起定位此文本")
+			props["arguments_path"] = tools.Text("按 ID 读取入参中的 JSON 路径，如 /content 或 /messages/0。query、offset 和 length 作用于该字段，省略路径时沿用结果读取。")
+			props["query"] = tools.Text("省略 id 时检索当前聊天可见工具的参数和结果；提供 id 时从 offset 起定位此文本")
 		}
 		if name == "schedule_exploration" {
-			props["due_at"] = textField("绝对预约时间，RFC3339，含时区；与 delay_seconds 二选一")
+			props["due_at"] = tools.Text("绝对预约时间，RFC3339，含时区；与 delay_seconds 二选一")
 		}
 		if name == "schedule_exploration" || name == "schedule_followup" || name == "delegate_work" {
 			props["context_sources"] = map[string]any{
 				"type": "array", "description": "如果接手的人需要知道前面为什么这样约、已经查到了哪里，可以附上当时的对话或已有结果。",
 				"items": map[string]any{"type": "object", "properties": map[string]any{
-					"id":      textField("相关消息、作品、工作或工具记录 ID"),
+					"id":      tools.Text("相关消息、作品、工作或工具记录 ID"),
 					"version": map[string]any{"type": "integer", "minimum": 1, "description": "作品版本，省略则选定现在能看到的最新版"},
 				}, "required": []string{"id"}},
 			}
@@ -231,11 +225,22 @@ func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition
 	return defs
 }
 
-func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (string, error) {
-	return t.execute(ctx, c, m, w, call, "")
+type toolBatch struct {
+	box     *Toolbox
+	browser browser.Batch
 }
 
-func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall, browserBlockedBy string) (string, error) {
+func (t *Toolbox) newBatch() *toolBatch { return &toolBatch{box: t} }
+
+func (t *Toolbox) Execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (string, error) {
+	return t.newBatch().Execute(ctx, c, m, w, call)
+}
+
+func (batch *toolBatch) Execute(ctx context.Context, c Conversation, m Member, w Work, call ToolCall) (receipt string, failure error) {
+	t := batch.box
+	if call.Function.Name == "browser" {
+		defer func() { batch.browser.Observe(call.ID, receipt, failure) }()
+	}
 	// 首次向当前群发送的调用结束就放行，失败或复用回执也走这一出口。
 	// 参数无法解析时没有可执行的发送，也让同伴继续；明确发往别处则与本群无关。
 	if turn, ok := ctx.Value(groupTurnKey{}).(*groupTurn); ok && (call.Function.Name == "send_message" || call.Function.Name == "ask_question" || call.Function.Name == "chat_card") {
@@ -319,12 +324,11 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 	defer release()
 	// 直接以未执行状态落盘，避免进程退出后把从未下发的调用误报为执行中断。
 	// beginToolRun 优先认领旧回执，即使旧版本已经执行了后续动作也不能改写历史。
-	if run.Name == "browser" && browserBlockedBy != "" {
-		run.Status = "not_executed"
-		run.Result = asJSON(map[string]any{
-			"browser": browserNotExecuted(), "blocked_by_call_id": browserBlockedBy,
-			"reason": "同批前序浏览器操作未成功，未执行此操作",
-		})
+	if run.Name == "browser" {
+		if skipped := batch.browser.Skipped(); skipped != nil {
+			run.Status = "not_executed"
+			run.Result = asJSON(skipped)
+		}
 	}
 	existed, err := t.Store.beginToolRun(&run)
 	if err != nil {
@@ -649,7 +653,7 @@ func (t *Toolbox) performRun(ctx context.Context, c Conversation, m Member, w Wo
 		} else {
 			page["arguments"] = json.RawMessage(originalArguments)
 			if run.Name == "browser" {
-				summary := string(browserReceipt(args.ID, json.RawMessage(body)))
+				summary := string(browser.Receipt(args.ID, json.RawMessage(body)))
 				if summary != body {
 					page["browser_image_id"] = args.ID
 					body = summary

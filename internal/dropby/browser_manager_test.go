@@ -14,11 +14,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"drop_by/internal/dropby/tools/browser"
 )
 
 // 原始浏览器由独立进程持有，和用户运行 Chrome 时一样，关闭服务不会销毁 Profile。
 // 测试不继承日常配对值，两个成员只能连接这份临时 Chrome。
-func browserHost(t *testing.T) (browserConfig, browserFixture) {
+func browserHost(t *testing.T) (browser.Config, browserFixture) {
 	t.Helper()
 	if os.Getenv("DROPBY_BROWSER_ACTIVITY_TEST") == "" {
 		t.Skip("需要 Chrome for Testing 和扩展")
@@ -49,7 +51,7 @@ func browserHost(t *testing.T) (browserConfig, browserFixture) {
 	if err = json.NewDecoder(out).Decode(&host); err != nil {
 		t.Fatal(err)
 	}
-	return browserConfig{Enabled: true, Worker: "tools/browser/main.mjs", TokenFile: path, Endpoint: host.Endpoint, ShutdownGrace: 3 * time.Second}, browserFixture{URL: host.Home, Answer: host.Answer}
+	return browser.Config{Enabled: true, Worker: "tools/browser/main.mjs", TokenFile: path, Endpoint: host.Endpoint, ShutdownGrace: 3 * time.Second}, browserFixture{URL: host.Home, Answer: host.Answer}
 }
 
 // 两位成员参与同一个群工作。只有两台浏览器连接同时抵达才放行，验证真实并发，
@@ -117,7 +119,7 @@ func TestBrowserMembersConcurrent(t *testing.T) {
 	config := testConfig()
 	config.Browser = cfg
 	e := NewEngine(s, model, config)
-	defer e.browsers.close()
+	defer e.Tools.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	errs := make(chan error, 2)
@@ -133,8 +135,7 @@ func TestBrowserMembersConcurrent(t *testing.T) {
 		t.Fatalf("抵达 %d 完成 %d", visits.Load(), finished.Load())
 	}
 	// 一位成员的连接退出后，另一位继续使用原来的操作页。重连后只能认领本人的网页。
-	wa, _ := e.browsers.workers.Load(a.ID)
-	wa.(*browserWorker).close()
+	e.Tools.sessions.Worker(a.ID).Close()
 	check := func(member Member, action string) {
 		t.Helper()
 		result, err := e.Tools.Execute(t.Context(), room, member, w, toolCall("browser", map[string]string{"action": action}))
@@ -157,9 +158,9 @@ func TestBrowserMembersConcurrent(t *testing.T) {
 	check(b, "observe")
 	check(a, "tabs")
 	// 服务关闭时收回全部管道，另一个 Engine 在原数据目录下恢复同一组。
-	e.browsers.close()
+	e.Tools.Close()
 	e = NewEngine(s, model, config)
-	defer e.browsers.close()
+	defer e.Tools.Close()
 	check(a, "tabs")
 	check(b, "tabs")
 }
@@ -172,12 +173,6 @@ func TestBrowserResearchContinuation(t *testing.T) {
 	e := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
 		return jsonReply(map[string]any{"outcome": "继续看原文", "unfinished": true}), nil
 	}), testConfig())
-	e.connectBrowser(browserConfig{})
-	a, b := &browserWorker{}, &browserWorker{}
-	for id, worker := range map[string]*browserWorker{m.ID: a, "peer": b} {
-		worker.current.Store(w.ID, "original")
-		e.browsers.workers.Store(id, worker)
-	}
 	if ok, err := s.Claim(w.ID); !ok || err != nil {
 		t.Fatal(err)
 	}
@@ -187,11 +182,8 @@ func TestBrowserResearchContinuation(t *testing.T) {
 	if err := s.Finish(w, "done", "", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	e.browsers.finish(w.ID)
-	for _, worker := range []*browserWorker{a, b} {
-		if got, _ := worker.current.Load(w.ID); got != "original" {
-			t.Fatal("未完成的研究丢失操作页")
-		}
+	if s.workFinished(w.ID) {
+		t.Fatal("未完成的研究被判为终态")
 	}
 	if _, err := s.db.Exec("UPDATE work SET status='stopped' WHERE id=?", w.ID); err != nil {
 		t.Fatal(err)
@@ -199,10 +191,7 @@ func TestBrowserResearchContinuation(t *testing.T) {
 	if err := s.Finish(w, "pending", "", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	e.browsers.finish(w.ID)
-	for _, worker := range []*browserWorker{a, b} {
-		if _, ok := worker.current.Load(w.ID); ok {
-			t.Fatal("已停止的研究未释放操作页引用")
-		}
+	if !s.workFinished(w.ID) {
+		t.Fatal("已停止的研究仍未释放")
 	}
 }

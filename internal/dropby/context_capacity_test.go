@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"drop_by/internal/dropby/tools"
 )
 
 // 旧聊天里有一段特别长的已读原文。新一轮并行读取资料、保存作品，
@@ -254,7 +256,7 @@ func TestCapacityKeepsNativeStateWhenNewResultNeedsPaging(t *testing.T) {
 	cfg.setModelEndpoint(server.URL)
 	cfg.editScenes(modelScenes[:], func(s *modelSettings) { s.ContextTokenBudget = 16_000 })
 	model := &HTTPModel{Config: cfg, Store: s, Client: server.Client()}
-	defs := []ToolDefinition{definition("read_tool_result", "分页读取", map[string]any{"id": textField("来源")}, "id")}
+	defs := []ToolDefinition{tools.Define("read_tool_result", "分页读取", map[string]any{"id": tools.Text("来源")}, "id")}
 	if _, err := completeModel(context.Background(), model, &chain, defs, false); err != nil {
 		t.Fatal(err)
 	}
