@@ -250,7 +250,7 @@ function renderWelcome() {
 
 // 草稿属于具体会话。切换聊天时保留输入和引用，回来后可以接着写。
 function rememberDraft() {
-  if (selected) drafts.set(selected, {body: $('message-input').value, reply: replyTo, images: imageDraft, artifact: artifactQuoteDraft});
+  if (selected) drafts.set(selected, {skills:skillPicker.picks(), body: $('message-input').value, reply: replyTo, images: imageDraft, artifact: artifactQuoteDraft});
 }
 function sizeComposer() {
   const input = $('message-input'); input.style.height = 'auto';
@@ -261,7 +261,7 @@ function sizeComposer() {
     const height = Math.max(40, room) + 'px';
     list.style.maxHeight = list.id === 'skill-options' ? `min(45dvh, ${height})` : height;
   }
-  $('send').disabled = sending || (!input.value.trim() && !imageDraft.length && !artifactQuoteDraft);
+  $('send').disabled = sending || (!input.value.trim() && !skillPicker.picks().length && !imageDraft.length && !artifactQuoteDraft);
 }
 async function openRoom(id) {
   showCardPicker(false);
@@ -271,6 +271,7 @@ async function openRoom(id) {
     skillPicker.close();
     rememberDraft(); closePanel(); selected = id; messages = []; renderedMessages = '';
     const draft = drafts.get(id); replyTo = draft?.reply || null; artifactQuoteDraft = draft?.artifact || null;
+    skillPicker.restore(draft?.skills);
     $('message-input').value = draft?.body || ''; setImageDraft(draft?.images || []); renderReply(); sizeComposer();
   }
   localStorage.setItem('dropby-room', id); $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); renderSidebar();
@@ -803,6 +804,9 @@ document.addEventListener('keydown', event => {
 
 async function sendMessage(body, quotedID = '', clearDraft = true) {
   const files = clearDraft ? imageDraft : [], quote = clearDraft ? artifactQuoteDraft : null, reply = replyTo;
+  // 只在提交当前草稿时将选中的技能还原为斜杠原文。快捷答复和互动卡片沿用自己的内容。
+  const skills = clearDraft ? skillPicker.picks() : [];
+  if (skills.length) body = skills.map(skill => '/' + skill.name).join(' ') + ' ' + body;
   if (!selected || (!body.trim() && !files.length && !quote) || sending) return;
   if (clearDraft) skillPicker.close();
   const id = selected, original = $('message-input').value;
@@ -822,12 +826,15 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
       await api(path,{method:'POST',body:form});
     } else await post(path,data);
     if (id === selected) {
-      if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && replyTo === reply && imageDraft === files) { $('message-input').value = ''; setImageDraft([]); drafts.delete(id); replyTo = null; artifactQuoteDraft = null; renderReply(); }
+      if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && replyTo === reply && imageDraft === files && skillPicker.picks() === skills) {
+        $('message-input').value = ''; skillPicker.restore(); setImageDraft([]); drafts.delete(id);
+        replyTo = null; artifactQuoteDraft = null; renderReply();
+      }
       $('mention-options').hidden = true;
       await loadConversation(id,true); $('chat-body').scrollTop = $('chat-body').scrollHeight; updateLatestButton();
     } else {
       const draft = drafts.get(id);
-      if (clearDraft && draft?.body === original && draft.artifact === quote && draft.reply === reply && draft.images === files) drafts.delete(id);
+      if (clearDraft && draft?.body === original && draft.artifact === quote && draft.reply === reply && draft.images === files && draft.skills === skills) drafts.delete(id);
     }
     scheduleRefresh();
   } finally { sending = false; sizeComposer(); if (id === selected) $('message-input').focus(); }

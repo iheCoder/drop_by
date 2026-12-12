@@ -64,3 +64,14 @@ func TestOnlineDiscovery(t *testing.T) {
 		t.Fatal(out.Body.String())
 	}
 }
+
+func TestDirectoryDescription(t *testing.T) {
+	// 结构化详情保留全文，搜索站的默认描述往往只有开头。
+	body := `<meta name="description" content="预览…"><script type="application/ld+json">{"@type":"WebSite","description":"站点"}</script><script type="application/ld+json">{"@type":"SoftwareApplication","description":"预览和正文末尾"}</script>`
+	if got := skillDescription(strings.NewReader(body)); got != "预览和正文末尾" {
+		t.Fatal(got)
+	}
+	if got := skillDescription(strings.NewReader(`<meta content="A &amp; B" name="description"/>`)); got != "A & B" {
+		t.Fatal(got)
+	}
+}
