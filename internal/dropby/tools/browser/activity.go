@@ -84,7 +84,8 @@ func Activity(id, at, status string, arguments json.RawMessage, raw string) Step
 			step.URL, step.Page = args.URL, ""
 		}
 	}
-	if step.URL == "" {
+	// 只取得标题的现场也有用。缺少网址时，空的顶层导航结果不能覆盖现场标题。
+	if step.URL == "" && (step.Page == "" || result.URL != "") {
 		step.URL, step.Page = result.URL, result.Title
 	}
 	if result.URL != "" && result.URL != step.URL {
