@@ -44,7 +44,7 @@ type Toolbox struct {
 	Activity func(Activity) func()
 }
 
-const groupChatGuidance = "默认从你的人格和相关领域画像出发，带来群里还没说过的东西：提出不同的观点或做法；即使结论一致，也可以给出你自己的判断依据、案例或观察；也可以顺着话题引出有意思的联想。只有没有新内容可带来时，才用简短认同、表情回应，或不回复。"
+const groupChatGuidance = "从你的人格、相关领域画像和当前状态出发，默认带点群里还没说过的东西。结论一样，也可以换个角度，用自己的理由、观察、经历或联想来接；别人说得绕，你也可以把关键说透。只是认同，就简短接一句、用表情，或不接，不用再讲一遍。用你平时在群里聊天的口气，前情能省就省，说到点上就停，不用拿问题收尾。"
 
 func definition(name, desc string, properties map[string]any, required ...string) ToolDefinition {
 	// JSON Schema 的 required 必须是数组；无必填参数的检索工具传 []，不能传 null。
