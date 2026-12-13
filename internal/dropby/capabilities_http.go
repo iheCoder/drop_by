@@ -75,6 +75,13 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 			item.Title = "处理互动卡片"
 		case "group_chat":
 			item.Title = "查看群聊说明"
+		case "run_command", "workspace_file", "build_environment", "install_mcp":
+			item.Enabled = box.Config.Capabilities.Workspace.Enabled
+			if f.Name == "run_command" {
+				item.Description = "在 Mac 沙盒中直接编写、运行和验证程序。可联网下载依赖，保留个人项目，也可以只做一次临时计算。"
+			}
+		case "call_mcp_tool":
+			item.Enabled = box.Config.Capabilities.Workspace.Enabled || len(box.Config.Capabilities.MCP) > 0
 		case "browser":
 			item.Enabled = box.browser != nil
 		case "search", "read_page":

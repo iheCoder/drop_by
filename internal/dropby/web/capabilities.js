@@ -69,7 +69,7 @@ function openCapabilities(slash) {
     if (s.sourceID) return s.sourceID.split('/').slice(0,-1).join('/');
     if (s.record) return s.record.origin;
     if (s.kind === 'tool') return s.source;
-    return s.installable ? '本机技能库' : s.managed ? '本机导入' : '本机目录';
+    return s.installable ? '本机技能库' : '本机目录';
   }
   function source(s) {
     if (!s.sourceID) return esc(publisher(s));
@@ -373,6 +373,8 @@ function openCapabilities(slash) {
       <section class="identity">${mark(s,62)}<div><h2>${title(s)}</h2><p>${source(s)}</p></div></section>
       <p class="description">${esc(s.description)}${esc(s.more)}</p>
       ${example(s)}
+      ${s.id === 'tool:run_command' ? `<div class="example"><b>${s.enabled ? '可以直接使用' : '尚未启用'}</b>
+        <p>${s.enabled ? '无需安装技能。朋友可以在临时目录运行命令，也可以把项目放进个人目录，留到下次继续。' : '在 Mac 上将 capabilities.workspace.enabled 设为 true，重启 Drop By 后即可使用。'}</p></div>` : ''}
       <dl><dt>${tool?'工具名':'点名使用'}</dt><dd>${code(s)}</dd>
       ${s.installs ? `<dt>安装量</dt><dd>${esc(s.installs.toLocaleString('zh-CN'))} · skills.sh</dd>` : ''}
       ${s.aliases?.length ? `<dt>别名</dt><dd>${esc(s.aliases.join('、'))}</dd>` : ''}
@@ -430,7 +432,7 @@ function openCapabilities(slash) {
     modal('朋友如何安装技能', `<section class="identity">${glyph('toolbox',46)}
       <div><h2>让朋友自己找技能</h2><p>聊天时可以直接说需求，也可以用 / 点名已安装的技能。</p></div></section>
       <p>朋友可以先查找现有工具和技能，需要时再从可用来源安装。安装后，可以在「已安装」中停用技能，在「安装记录」中查看来源和版本。</p>
-      <div class="example"><b>本机工作区</b><p>${workspace == null ? '尚未读取到配置状态。' : workspace ? '已配置。朋友可以在独立环境里联网安装软件、运行命令或连接 MCP。可在最近行动查看执行情况。' : '未配置命令环境。可以安装和阅读技能。要让朋友运行脚本或搭建 MCP，请在本机配置 capabilities.workspace.enabled 并启动 Docker。'}</p></div>
+      <div class="example"><b>本机工作区</b><p>${workspace == null ? '尚未读取到配置状态。' : workspace ? '已开启 macOS 沙盒。朋友可以直接运行命令、联网安装工具或连接 MCP。在最近行动中可以查看执行情况。' : '可以安装和阅读技能。要让朋友执行命令或安装 MCP，请在 Mac 上将 capabilities.workspace.enabled 设为 true 并重启 Drop By。'}</p></div>
       <footer><button class="link" data-tab="history">安装记录${glyph('CaretRight')}</button><button class="btn" data-do="dismiss">知道了</button></footer>`);
   }
 

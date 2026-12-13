@@ -244,3 +244,31 @@ func TestMemberWorkspaceBoundaries(t *testing.T) {
 	w = addWork(t, s, c, other, "chat")
 	run(other, w, `test "$(cat "$SHARED_DIR/copy")" = 42 && test ! -e "$HOME/setting" && ! cat "$SHARED_DIR/../members/member_wei/workspace/result" && ! head -c 1 "$SHARED_DIR/../dropby.sqlite"`)
 }
+
+// 即使尚未启用，用户也能从个人中心找到命令及其启用方式。
+// 在已启用的聊天中按成员真实可用范围展示，开关不影响技能目录。
+func TestCommandCatalog(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	for _, enabled := range []bool{false, true} {
+		e.Tools.Config.Capabilities.Workspace.Enabled = enabled
+		var list struct{ Items []capability }
+		if err := json.Unmarshal(requestChat(t, h, "GET", "/api/capabilities?conversation_id="+c.ID, "", 200).Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, item := range list.Items {
+			if item.ID != "tool:run_command" {
+				continue
+			}
+			n++
+			if item.Enabled != enabled || item.Kind != "tool" || enabled && (len(item.Members) != 1 || item.Members[0] != m.ID) || !enabled && len(item.Members) != 0 {
+				t.Fatal(item)
+			}
+		}
+		if n != 1 {
+			t.Fatal("命令没有独立展示", n)
+		}
+	}
+}
