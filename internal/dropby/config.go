@@ -93,6 +93,7 @@ type configFile struct {
 		Scenes    map[modelScene]struct {
 			modelSettings `yaml:",inline"`
 			Candidates    []modelCandidate `yaml:"candidates"`
+			Mode          *actionMode      `yaml:"mode"`
 		} `yaml:"scenes"`
 	} `yaml:"models"`
 	GroupChat struct {
@@ -213,6 +214,12 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	}
 	for scene, settings := range raw.Models.Scenes {
 		c.Models.Scenes[scene] = settings.modelSettings
+		if settings.Mode != nil {
+			if c.Models.modes == nil {
+				c.Models.modes = make(map[modelScene]actionMode)
+			}
+			c.Models.modes[scene] = *settings.Mode
+		}
 		if settings.Candidates != nil {
 			if len(settings.Candidates) == 0 || settings.Provider != "" || settings.Model != "" || settings.Options != nil || settings.ContextTokenBudget != 0 {
 				return c, fmt.Errorf("models.scenes.%s 请使用单模型配置或非空 candidates 列表", scene)

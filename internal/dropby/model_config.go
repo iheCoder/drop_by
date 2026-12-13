@@ -50,6 +50,7 @@ type modelConfig struct {
 	Providers map[string]modelProvider     `yaml:"providers"`
 	Scenes    map[modelScene]modelSettings `yaml:"scenes"`
 	pools     map[modelScene][]modelCandidate
+	modes     map[modelScene]actionMode
 }
 
 type modelProvider struct {
@@ -128,9 +129,16 @@ func (cfg *modelConfig) resolve(getenv func(string) string) error {
 			cfg.pools[sceneUserMemory] = slices.Clone(pool)
 		}
 	}
+	// 只有显式声明 mode 的附加场景才作为可切换模型加载。内置场景的拼写检查保持不变。
+	scenes := slices.Clone(modelScenes[:])
+	for scene := range cfg.modes {
+		if !slices.Contains(scenes, scene) {
+			scenes = append(scenes, scene)
+		}
+	}
 	// 只有场景没有指定接入点时，才使用原有 OpenAI 环境配置。
 	needsDefault := false
-	for _, scene := range modelScenes {
+	for _, scene := range scenes {
 		if pool := cfg.pools[scene]; len(pool) > 0 {
 			for _, item := range pool {
 				if item.Provider == "" {
@@ -196,7 +204,7 @@ func (cfg *modelConfig) resolve(getenv func(string) string) error {
 		provider.BaseURL = url
 		cfg.Providers[name] = provider
 	}
-	for _, scene := range modelScenes {
+	for _, scene := range scenes {
 		if pool := cfg.pools[scene]; len(pool) > 0 {
 			for i := range pool {
 				if err := cfg.resolveSettings(&pool[i].modelSettings, scene, fmt.Sprintf("models.scenes.%s.candidates[%d]", scene, i), getenv); err != nil {
@@ -216,7 +224,7 @@ func (cfg *modelConfig) resolve(getenv func(string) string) error {
 		}
 		cfg.Scenes[scene] = settings
 	}
-	if len(cfg.Scenes) != len(modelScenes) {
+	if len(cfg.Scenes) != len(scenes) {
 		return fmt.Errorf("models.scenes 包含未识别的场景")
 	}
 	return nil

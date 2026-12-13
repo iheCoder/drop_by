@@ -22,13 +22,14 @@ type actionCheckpoint struct {
 	Messages        []ChatMessage
 	MemoryPicks     []int64 // 首次响应落盘前仍待交付的选择；不传给模型。
 	RouteOrder      []string
+	Mode            modelScene // 仅属于这次行动，不能随聊天窗口传给下一次行动。
 	Pressure        windowPressure
 }
 
 func (s *Store) loadAction(work, member string) (actionCheckpoint, error) {
 	var cp actionCheckpoint
 	var raw, routes, pressure, picks string
-	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure,memory_picks FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw, &routes, &pressure, &picks)
+	err := s.db.QueryRow("SELECT id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure,memory_picks,action_mode FROM action_checkpoints WHERE work_id=? AND member_id=?", work, member).Scan(&cp.ID, &cp.WorkID, &cp.MemberID, &cp.Revision, &cp.ProfileRevision, &cp.Seen, &raw, &routes, &pressure, &picks, &cp.Mode)
 	if err != nil {
 		return cp, err
 	}
@@ -75,7 +76,7 @@ func (s *Store) saveAction(cp actionCheckpoint) error {
 }
 
 func (cp actionCheckpoint) write(exec func(string, ...any) (sql.Result, error)) error {
-	_, err := exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure,memory_picks) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages,route_order=excluded.route_order,window_pressure=excluded.window_pressure,memory_picks=excluded.memory_picks", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages), asJSON(cp.RouteOrder), asJSON(cp.Pressure), asJSON(cp.MemoryPicks))
+	_, err := exec("INSERT INTO action_checkpoints(id,work_id,member_id,revision,profile_revision,seen,messages,route_order,window_pressure,memory_picks,action_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(work_id,member_id) DO UPDATE SET revision=excluded.revision,profile_revision=excluded.profile_revision,seen=excluded.seen,messages=excluded.messages,route_order=excluded.route_order,window_pressure=excluded.window_pressure,memory_picks=excluded.memory_picks,action_mode=excluded.action_mode", cp.ID, cp.WorkID, cp.MemberID, cp.Revision, cp.ProfileRevision, cp.Seen, asJSON(cp.Messages), asJSON(cp.RouteOrder), asJSON(cp.Pressure), asJSON(cp.MemoryPicks), cp.Mode)
 	return err
 }
 
@@ -134,6 +135,7 @@ func (s *Store) pendingActions(work string) ([]string, error) {
 // 给旧窗口与未完行动补齐运行元数据。原消息格式及内容无需改写。
 func (s *Store) initWindowColumns() error {
 	for _, col := range []struct{ table, name, fallback string }{
+		{"action_checkpoints", "action_mode", "''"},
 		{"action_checkpoints", "route_order", "'[]'"},
 		{"action_checkpoints", "window_pressure", "'{}'"},
 		{"action_checkpoints", "memory_picks", "'[]'"},

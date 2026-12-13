@@ -128,6 +128,7 @@ var actionTitles = map[string]string{
 	"send_message": "发送消息", "read_conversation": "看看聊天近况", "send_private": "发起私聊", "recall": "回顾",
 	"read_work": "查看进展", "read_tool_result": "核对材料",
 	"read_domain_profile": "查看领域画像",
+	"switch_mode":         "切换模式",
 }
 
 func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {

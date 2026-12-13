@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestExampleModelConfigPreservesSceneDefaults(t *testing.T) {
+func TestExampleModelConfigScenes(t *testing.T) {
 	// 示例是迁移入口。直接从文件解析，防止示例与启动校验或当前默认行为脱节。
 	file, err := os.Open("../../config.example.yaml")
 	if err != nil {
@@ -38,9 +38,9 @@ func TestExampleModelConfigPreservesSceneDefaults(t *testing.T) {
 		effort string
 		output int
 	}{
-		{sceneChat, "gpt-6.1-terra", "none", 8000},
+		{sceneChat, "gpt-6.1-terra", "high", 8000},
 		{sceneQuickDecision, "gpt-6-luna", "none", 400},
-		{sceneResearch, "gpt-6.1-sol", "high", 25000},
+		{sceneResearch, "gpt-6.2-sol", "high", 25000},
 		{sceneExploration, "gpt-6.1-sol", "high", 25000},
 		{sceneMemberSettings, "gpt-6.1-sol", "low", 8000},
 		{sceneUserMemory, "gpt-6.1-sol", "low", 8000},
@@ -180,7 +180,7 @@ func TestModelConfigRejectsInvalidRoutes(t *testing.T) {
 		{"max_output_tokens: 8000", "max_output_tokens: 0", "options.max_output_tokens"},
 		{"max_output_tokens: 8000", "max_output_tokens: 100000", "context_token_budget"},
 		{"max_output_tokens: 8000", "input: forged", "options.input"},
-		{"  chat:", "  misspelled_chat:", "models.scenes 包含未识别"},
+		{"  personal_exploration:", "  misspelled_exploration:", "models.scenes 包含未识别"},
 	} {
 		config := strings.Replace(string(raw), tc.from, tc.to, 1)
 		if _, err := decodeConfig(strings.NewReader(config), os.Getenv); err == nil || !strings.Contains(err.Error(), tc.want) {

@@ -790,7 +790,11 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		// 预算恢复也重新判断。保留已经发生的事实，不把未发送的旧工具当作新请求。
 		if taskChanged || w.BudgetRequired > 0 || seen > cp.Seen || cp.Revision != c.Revision || cp.ProfileRevision != m.ProfileRevision {
+			before := len(messages)
 			messages, err = e.resumeReceipts(messages, w, m)
+			if err == nil && before > 0 && len(messages) > before {
+				cp.Mode = e.Config.Models.selectedMode(cp.Mode, messages[before-1].ToolCalls, messages[before:])
+			}
 			if err != nil {
 				return Outcome{}, err
 			}
@@ -839,17 +843,50 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	persist := func() error { return e.Store.saveWindowAction(cp, c.ID, &window.Pressure) }
 	cp.Revision = c.Revision
 	cp.ProfileRevision = m.ProfileRevision
-	// 一次成员回复（包括工具往返和断点恢复）共享选择。私聊与其他场景从名单首项开始。
-	weighted := groupReply(c, w)
-	if pool := e.Config.Models.replyPool(scene, weighted, cp.RouteOrder, e.drawGroupModel); pool != nil {
-		cp.RouteOrder = pool.keys()
-		pool.save = func(keys []string) error {
-			cp.RouteOrder = keys
-			return persist()
-		}
-		ctx = context.WithValue(ctx, replyPoolKey{}, pool)
+	// 模式随成员断点恢复。上一次行动保存在窗口里的系统消息不决定本次模式。
+	baseCtx := ctx
+	baseScene := scene
+	if _, ok := e.Config.Models.modes[cp.Mode]; !ok {
+		cp.Mode = baseScene
 	}
-	defs := e.Tools.Definitions(m, c, w)
+	// 切回聊天时复用本次选中的候选，避免每次查资料都重新抽取群聊模型。
+	pools := map[modelScene]*replyPool{}
+	activate := func(target modelScene) {
+		scene = target
+		cp.Mode = target
+		ctx = context.WithValue(baseCtx, modelSceneKey{}, target)
+		if target != baseScene {
+			ctx = withUsageCall(ctx, workUsage(string(target), m.ID, c, w))
+		}
+		pool, exists := pools[target]
+		if !exists {
+			pool = e.Config.Models.replyPool(target, groupReply(c, w), cp.RouteOrder, e.drawGroupModel)
+			pools[target] = pool
+		}
+		if pool != nil {
+			cp.RouteOrder = pool.keys()
+			pool.save = func(keys []string) error {
+				cp.RouteOrder = keys
+				return persist()
+			}
+			ctx = context.WithValue(ctx, replyPoolKey{}, pool)
+		}
+	}
+	// 重建而非叠加场景提示，切回聊天后不保留研究要求。身份更新和窗口整理也走同一路径。
+	refreshSystem := func() {
+		currentSystem = actionSystem(c, w, m, instruction)
+		if prompt := e.Config.Models.modes[scene].Prompt; prompt != "" {
+			currentSystem.Content += "\n" + prompt
+		}
+		if len(messages) == 0 || messages[0].Role != "system" {
+			messages = append([]ChatMessage{currentSystem}, messages...)
+		} else {
+			messages[0] = currentSystem
+		}
+	}
+	activate(cp.Mode)
+	refreshSystem()
+	defs := e.Tools.modeDefinitions(m, c, w, scene)
 	// 模型或工具等待期间都可能收到暂停。切换版本时一并更新模型现场，
 	// 保留本轮已经交付的原话，新消息仍由原有的增量读取路径交付。
 	refreshPause := func() error {
@@ -1050,8 +1087,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				currentInput = ChatMessage{Role: "user", Content: asJSON(fresh)}
 				// 工具结果先完整配对，再交付新现场；同时刷新唯一的人物正文，
 				// 同批整理和故障恢复都不能带回修改前的人物。
-				currentSystem = actionSystem(c, w, m, instruction)
-				messages[0] = currentSystem
+				refreshSystem()
 				updateAfterTools = currentInput.Content
 			}
 			if call.Function.Name == personalFocusTool {
@@ -1085,7 +1121,11 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		// 落实指令、取消工作或结束职责都可能改变下一步可用的能力。
 		// 等整批回执配对完，再按现有权限重新声明。
-		defs = e.Tools.Definitions(m, c, w)
+		if next := e.Config.Models.selectedMode(scene, r.ToolCalls, messages[batchStart+1:]); next != scene {
+			activate(next)
+			refreshSystem()
+		}
+		defs = e.Tools.modeDefinitions(m, c, w, scene)
 		// 重放旧调用只复用回执。下一次模型请求和整理后的便笺窗口都以库里本人的最新关注为准。
 		if focusCalled {
 			focus, err := e.Store.personalActivity(m.ID)

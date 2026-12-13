@@ -93,12 +93,14 @@ models:
   # context_token_budget 是 Drop By 为完整请求和输出留出的本地容量。
   scenes:
     chat:
+      mode:
+        description: 日常聊天，继续当前交流。
       provider: OpenAI
       model: gpt-6.1-terra
       context_token_budget: 100000
       options:
         reasoning:
-          effort: "none"
+          effort: high
         max_output_tokens: 8000
 
     # 试用 Gemini 时，用下面一整段替换上面的 chat。其他场景也可独立选择。
@@ -126,13 +128,18 @@ models:
     #     - {provider: Gemini, model: gemini-4-hydrogen, probability: 20, options: {generationConfig: {maxOutputTokens: 32768}}}
 
     quick_decision:
+      mode:
+        description: 快速决定，适合需要尽快作出简单判断时。
       provider: OpenAI
       model: gpt-6-luna
       options: {reasoning: {effort: none}, max_output_tokens: 400}
 
     research:
+      mode:
+        description: 切换到深入研究模式，用更强的思考能力继续当前对话。当你觉得值得深究，或从对方的要求、追问和反馈中感受到这样的期待时，可以使用。
+        prompt: 你现在处于深入研究模式。
       provider: OpenAI
-      model: gpt-6.1-sol
+      model: gpt-6.2-sol
       context_token_budget: 100000
       options:
         reasoning:

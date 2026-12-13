@@ -133,6 +133,9 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		{artifact.Save(chatScene), withArgs((*toolUse).save), "正在保存成果", noReplay},
 		{work.Cancel(), withArgs((*toolUse).cancel), "正在取消已不需要的安排", noReplay},
 	}
+	if len(t.Config.Models.modes) > 0 {
+		list = append(list, memberTool{t.Config.Models.switchDefinition(actionScene(c.Kind == "personal", w.Kind)), withArgs((*toolUse).switchMode), "正在切换模式", idempotent})
+	}
 	if all || !c.ResearchPaused {
 		list = append(list, memberTool{work.Schedule(), withArgs((*toolUse).schedule), "正在安排后续工作", noReplay})
 	}
@@ -184,10 +187,17 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 }
 
 func (t *Toolbox) Definitions(m Member, c Conversation, w Work) []ToolDefinition {
+	return t.modeDefinitions(m, c, w, actionScene(c.Kind == "personal", w.Kind))
+}
+
+func (t *Toolbox) modeDefinitions(m Member, c Conversation, w Work, current modelScene) []ToolDefinition {
 	list := t.available(m, c, w)
 	defs := make([]ToolDefinition, len(list))
 	for i, tool := range list {
 		defs[i] = tool.definition
+		if defs[i].Function.Name == "switch_mode" && current != actionScene(c.Kind == "personal", w.Kind) {
+			defs[i] = t.Config.Models.switchDefinition(current)
+		}
 	}
 	return defs
 }
