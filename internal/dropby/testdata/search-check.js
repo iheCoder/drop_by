@@ -64,6 +64,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       };
       return release;
     }
+    // 首次连接和切群可能排队了额外同步。等它们完成后再发起唯一一次刷新，
+    // 避免测试把更新的同步正常取代本次请求误判为引用跳转丢弃了刷新。
+    await waitFor(() => !syncingMessages && !refreshTimer, '初始化同步没有完成');
     const release = delayNext('around=item1');
     const before = roomData;
     const refresh = loadConversation(room, true);
@@ -192,6 +195,17 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (chat.scrollTop !== top || row.top < bounds.top || row.bottom > bounds.bottom) pulled.push(kind);
     }
     check(!pulled.length, '卡片刷新拉走了搜索位置 ' + pulled);
+
+    // 新开的卡片编辑页应与资料编辑窗口一样，保留尚未发送的内容。
+    const resumeHistory = delayNext('around=item1');
+    const historyHit = openSearchHit({type:'message',room,id:'item1'});
+    openCardEditor('poll');
+    const title = $('card-editor').elements.titleText;
+    title.value = '尚未发送的投票';
+    resumeHistory();
+    await historyHit;
+    check(title.isConnected && title.value === '尚未发送的投票', '搜索关闭了卡片编辑器');
+    closeCardEditor();
 
     // 后来从侧栏选中相同目标群，也不能接着打开先前搜索的作品。
     const releaseRoom = delayNext('/api/conversations/' + other + '?');
