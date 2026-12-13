@@ -95,7 +95,7 @@ func (s *Store) delegateWork(c Conversation, coordinator Member, source Work, me
 			return fmt.Errorf("研究已暂停，不能通过委托继续安排工作")
 		}
 		if memberID == coordinator.ID {
-			return fmt.Errorf("自己的行动请使用 schedule_exploration，不必委托给自己")
+			return fmt.Errorf("自己的行动请使用 schedule_work 的 exploration，不必委托给自己")
 		}
 		var present int
 		if err := tx.QueryRow(`SELECT count(*) FROM participants WHERE conversation_id=? AND member_id=?`, c.ID, memberID).Scan(&present); err != nil {

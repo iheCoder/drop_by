@@ -111,10 +111,10 @@ func TestWorkspaceFileRoundTrip(t *testing.T) {
 		}
 		switch calls.Add(1) {
 		case 1:
-			if !strings.Contains(asJSON(req.Tools), "workspace_file") || !strings.Contains(asJSON(req.Tools), `"enum":["import","export"]`) || !strings.Contains(input, msg.Media[0].URL) {
+			if !strings.Contains(asJSON(req.Tools), "workspace") || !strings.Contains(asJSON(req.Tools), `"enum":["run","import","export"]`) || !strings.Contains(input, msg.Media[0].URL) {
 				t.Error("文件传递动作或附件地址不符")
 			}
-			call("get", "workspace_file", map[string]string{"action": "import", "url": msg.Media[0].URL, "path": "输入/开支.csv"})
+			call("get", "workspace", map[string]string{"action": "import", "url": msg.Media[0].URL, "path": "输入/开支.csv"})
 		case 2:
 			raw, err := os.ReadFile(filepath.Join(dir, "输入", "开支.csv"))
 			if err != nil || !bytes.Equal(raw, data) || !strings.Contains(input, "输入/开支.csv") {
@@ -123,7 +123,7 @@ func TestWorkspaceFileRoundTrip(t *testing.T) {
 			if err = os.WriteFile(filepath.Join(dir, "汇总 结果.csv"), outData, 0600); err != nil {
 				t.Error(err)
 			}
-			call("put", "workspace_file", map[string]string{"action": "export", "path": "汇总 结果.csv"})
+			call("put", "workspace", map[string]string{"action": "export", "path": "汇总 结果.csv"})
 		case 3:
 			var raw string
 			if err := s.db.QueryRow("SELECT json_extract(result,'$.url') FROM tool_runs WHERE member_id=? AND call_id='put' AND status='succeeded'", m.ID).Scan(&raw); err != nil || raw == "" || !strings.Contains(input, raw) {
@@ -164,6 +164,11 @@ func TestWorkspaceFileRoundTrip(t *testing.T) {
 		t.Fatal("聊天历史缺少附件或分享", err)
 	}
 	checkWorkspaceDownload(t, h, download, "汇总 结果.csv", outData)
+	// 同一份原件换回旧工具名，历史聊天里的地址仍能下载。
+	if _, err := s.db.Exec("UPDATE tool_runs SET name='workspace_file' WHERE call_id='put'"); err != nil {
+		t.Fatal(err)
+	}
+	checkWorkspaceDownload(t, h, download, "汇总 结果.csv", outData)
 }
 
 func TestWorkspaceFileAccessAndReplay(t *testing.T) {
@@ -177,7 +182,7 @@ func TestWorkspaceFileAccessAndReplay(t *testing.T) {
 	msg := uploadWorkspaceFiles(t, h, c, []byte("附件原文"))
 	work := addWork(t, s, c, m, "chat")
 	call := func(action, path, source string) ToolCall {
-		return toolCall("workspace_file", map[string]string{"action": action, "path": path, "url": source})
+		return toolCall("workspace", map[string]string{"action": action, "path": path, "url": source})
 	}
 	exec := func(c Conversation, m Member, w Work, cmd ToolCall, status string) workspaceTransfer {
 		t.Helper()
@@ -250,10 +255,10 @@ func TestWorkspaceNativeTransfer(t *testing.T) {
 		}
 		return receipt.Result
 	}
-	exec("workspace_file", map[string]string{"action": "import", "url": msg.Media[0].URL, "path": "输入.csv"})
-	exec("run_command", map[string]string{"command": `python3 -c 'print(sum(map(int,open("输入.csv").read().split(","))))' > 结果.txt`})
+	exec("workspace", map[string]string{"action": "import", "url": msg.Media[0].URL, "path": "输入.csv"})
+	exec("workspace", map[string]string{"command": `python3 -c 'print(sum(map(int,open("输入.csv").read().split(","))))' > 结果.txt`})
 	var saved workspaceTransfer
-	if err := json.Unmarshal(exec("workspace_file", map[string]string{"action": "export", "path": "结果.txt"}), &saved); err != nil {
+	if err := json.Unmarshal(exec("workspace", map[string]string{"action": "export", "path": "结果.txt"}), &saved); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("UPDATE work SET status='done' WHERE id=?", work.ID); err != nil {

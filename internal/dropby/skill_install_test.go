@@ -31,10 +31,10 @@ func TestSkillLibraryUpgrade(t *testing.T) {
 	if strings.Contains(search(), "skill:edit") || strings.Contains(requestChat(t, h, "GET", "/api/capabilities", "", 200).Body.String(), "skill:edit") {
 		t.Fatal("旧库被当成候选或自动启用")
 	}
-	if tool, ok := e.Tools.lookup(m, c, w, "install_skill"); !ok || strings.Contains(asJSON(tool.definition.Function.Parameters), `"name":`) {
+	if tool, ok := e.Tools.lookup(m, c, w, "install_capability"); !ok || strings.Contains(asJSON(tool.definition.Function.Parameters), `"name":`) {
 		t.Fatal("安装仍依赖本机库或不能从网络安装")
 	}
-	if raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", map[string]string{"name": "edit"})); err != nil || !strings.Contains(raw, `"status":"failed"`) {
+	if raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", map[string]string{"kind": "skill", "name": "edit"})); err != nil || !strings.Contains(raw, `"status":"failed"`) {
 		t.Fatal(raw, err)
 	}
 	if _, err := s.db.Exec("INSERT INTO skill_settings(name,directory,enabled) VALUES('edit',?,1)", dir); err != nil {

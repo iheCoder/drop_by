@@ -28,7 +28,7 @@ func activityScopeMember(c Conversation) string {
 	return ""
 }
 
-const listedActivityTools = `'browser','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
+const listedActivityTools = `'browser','web','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
 
 type activityKey struct {
 	At         string
@@ -142,7 +142,7 @@ WITH scope AS MATERIALIZED (
  AND m.id=CASE WHEN json_valid(t.result) THEN json_extract(t.result,
   CASE t.name WHEN 'ask_question' THEN '$.id' ELSE '$.message_id' END) END
  JOIN work w ON w.id=t.work_id
- WHERE t.status='succeeded' AND t.name IN ('send_message','send_private','ask_question')
+ WHERE t.status='succeeded' AND t.name IN ('send_message','send_private','ask_question') AND json_extract(t.arguments,'$.reaction') IS NULL
  GROUP BY m.id HAVING count(DISTINCT t.work_id)=1
 ), observed AS (
  SELECT m.id,min(w.id) AS work_id FROM json_each(:deliveries) e
@@ -234,6 +234,7 @@ SELECT id,work_id,conversation_id,member_id,name,
   'id',json_extract(arguments,'$.id'),'query',json_extract(arguments,'$.query'),
   'url',json_extract(arguments,'$.url'),'title',json_extract(arguments,'$.title'),
   'instruction',json_extract(arguments,'$.instruction'),'text',json_extract(arguments,'$.text'),
+  'target',json_extract(arguments,'$.target'),'reaction',json_extract(arguments,'$.reaction'),
   'conversation_id',json_extract(arguments,'$.conversation_id'),
   'options',json_extract(arguments,'$.options'),'member_id',json_extract(arguments,'$.member_id')) ELSE '{}' END,
  CASE WHEN name='browser' AND json_valid(result) THEN json_object(
@@ -241,6 +242,8 @@ SELECT id,work_id,conversation_id,member_id,name,
   'activity',json_extract(result,'$.activity'),'execution',json_extract(result,'$.execution'),
   'browser',json_object('activity',json_extract(result,'$.browser.activity'),'execution',json_extract(result,'$.browser.execution')),
   'observation_error',json_extract(result,'$.observation_error'))
+ WHEN name='web' AND json_valid(result) AND json_type(result,'$.pages')='array' THEN
+  (SELECT json_object('pages',json_group_array(json_object('url',json_extract(value,'$.url'),'error',json_extract(value,'$.error'),'reused',json_extract(value,'$.reused')))) FROM json_each(tool_runs.result,'$.pages'))
  WHEN json_valid(result) THEN json_object(
   'id',json_extract(result,'$.id'),'message_id',json_extract(result,'$.message_id'),
   'artifact_id',json_extract(result,'$.artifact_id'),'version',CASE WHEN name='save_artifact' THEN json_extract(result,'$.version') END,'title',json_extract(result,'$.title'),
@@ -266,16 +269,45 @@ ORDER BY rowid`
 		}
 		// Explicitly targeted operations may have another room's arguments.
 		var target struct {
-			Room string `json:"conversation_id"`
+			Target   string
+			Reaction *reactionChange
+			Room     string `json:"conversation_id"`
 		}
 		json.Unmarshal([]byte(args), &target)
-		if (target.Room != "" && target.Room != c.ID) || (r.Name == "send_private" && r.Status != "succeeded" && c.Kind != "direct") {
+		if (target.Room != "" && target.Room != c.ID) || (r.Name == "send_message" && target.Reaction != nil) || ((r.Name == "send_private" || target.Target == "private") && r.Status != "succeeded" && c.Kind != "direct") {
 			continue
 		}
 		if detail && !json.Valid([]byte(args)) {
 			args = asJSON(args)
 		}
 		r.Arguments = json.RawMessage(args)
+		// 列表使用每次真实请求的结果，详情仍保留未改动的统一工具参数和回执。
+		if !detail && r.Name == "web" {
+			var input activityArgs
+			decode(args, &input)
+			r.Name = "read_page"
+			if input.Query != "" {
+				r.Name = "search"
+			}
+			var batch struct {
+				Pages []struct {
+					URL, Error string
+					Reused     int
+				}
+			}
+			if json.Unmarshal([]byte(r.Result), &batch) == nil && len(batch.Pages) > 0 {
+				for _, page := range batch.Pages {
+					step := r
+					step.Arguments = json.RawMessage(asJSON(map[string]string{"url": page.URL}))
+					step.Result = asJSON(map[string]bool{"reused": page.Reused != 0})
+					if page.Error != "" {
+						step.Status = "failed"
+					}
+					runs = append(runs, step)
+				}
+				continue
+			}
+		}
 		runs = append(runs, r)
 	}
 	return runs, rows.Err()
@@ -397,11 +429,18 @@ func (a *API) loadActivity(c Conversation, k activityKey, events []observe.Activ
 		for _, tool := range rawTools {
 			// Do not bring another conversation's private message into this panel.
 			switch tool.Name {
-			case "send_private", "send_message", "ask_question":
+			case "chat_card", "send_private", "send_message", "ask_question":
+				var card cardArgs
+				if tool.Name == "chat_card" {
+					_ = json.Unmarshal(tool.Arguments, &card)
+					if card.Kind != "question" {
+						break
+					}
+				}
 				var r activityReceipt
 				decode(tool.Result, &r)
 				id := r.MessageID
-				if tool.Name == "ask_question" {
+				if tool.Name == "ask_question" || card.Kind == "question" {
 					id = r.ID
 				}
 				if (tool.Status == "succeeded" || tool.Name == "send_private") && !slices.ContainsFunc(d.Messages, func(m activityMessage) bool { return m.ID == id }) {
@@ -521,9 +560,9 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 					note = strings.SplitN(receipt.Memory.Body, "\n", 2)[0]
 				}
 			}
-		case "schedule_exploration", "schedule_followup", "cancel_work", "delegate_work", "close_responsibility", "apply_instruction", "set_wakeup_rhythm":
+		case "schedule_work", "schedule_exploration", "schedule_followup", "cancel_work", "delegate_work", "close_responsibility", "apply_instruction", "set_wakeup_rhythm":
 			labels := map[string]string{
-				"schedule_exploration": "安排后续", "schedule_followup": "安排后续", "cancel_work": "取消后续",
+				"schedule_work": "安排后续", "schedule_exploration": "安排后续", "schedule_followup": "安排后续", "cancel_work": "取消后续",
 				"delegate_work": "安排协作", "close_responsibility": "结束分工", "apply_instruction": "更新约定", "set_wakeup_rhythm": "调整自主活动",
 			}
 			label := labels[tool.Name]

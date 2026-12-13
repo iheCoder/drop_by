@@ -31,7 +31,7 @@
 | --- | --- |
 | `skills/<目录>/SKILL.md` | 技能入口。直接放入一整个技能文件夹，下次读取时即能发现。点名用文件里的 `name`。 |
 | `skills/.versions/<安装 ID>/` | 本机导入、下载或成员创建的技能快照。当前入口通过相对链接指向选中的版本，历史版本不重复出现在目录里。 |
-| `tools/<安装 ID>/` | 用 `build_environment` 安装的共享命令行工具或程序库。 |
+| `tools/<安装 ID>/` | 用 `install_capability` 的 `kind=environment` 安装的共享命令行工具或程序库。 |
 | `mcp/<安装 ID>/` | 成员安装的本机 MCP 服务。远程服务只需保存连接配置及工具声明。 |
 
 通过界面选择或拖入的技能会复制到数据目录。移动、修改或删除原件不会影响已安装版本。移除登记后仍可从安装记录恢复。之前用路径登记的技能继续链接原件。需要直接编辑时，也可以把技能文件夹放进 `skills/`，移走文件夹即可移除。
@@ -78,14 +78,14 @@
 
 ### 安装与复用
 
-- `install_skill` 接受 `{"source":"skills.sh","id":"anthropics/skills/pptx"}` 或 `{"source":"github","id":"anthropics/skills","path":"skills/pptx"}`。GitHub 可传 `ref`，省略取 HEAD。仓库内有多个匹配时会返回可直接重试的目录。对于官网托管的 `域名/技能名`，按官网 `.well-known/skills/index.json` 中的文件清单获取整包。
-- 成员也可以在工作区创建包含 `SKILL.md` 的目录，用 `{"source":"workspace","path":"notes"}` 保存成技能。以后其他工作也能使用。
+- `install_capability（kind=skill）` 接受 `{"kind":"skill","source":"skills.sh","id":"anthropics/skills/pptx"}` 或 `{"kind":"skill","source":"github","id":"anthropics/skills","path":"skills/pptx"}`。GitHub 可传 `ref`，省略取 HEAD。仓库内有多个匹配时会返回可直接重试的目录。对于官网托管的 `域名/技能名`，按官网 `.well-known/skills/index.json` 中的文件清单获取整包。
+- 成员也可以在工作区创建包含 `SKILL.md` 的目录，用 `{"kind":"skill","source":"workspace","path":"notes"}` 保存成技能。以后其他工作也能使用。
 - 技能、托管的 MCP 和运行环境供成员共享。技能可用 `update: true` 更新同一来源，MCP 和环境也可传 `update: true` 更新。更新保留用户的停用选择。移除登记会保留安装记录和版本目录，可从「安装记录」恢复。
 - 同一个 skills.sh ID 已有登记时，安装、更新或恢复的版本如果改了技能名称，操作会停止并告知两个名称。可以选用同名版本，或在工具中心移除原登记后再切换。直接从 GitHub 导入时，同一仓库里的多个技能仍可一起使用。
 
 ## 直接运行命令
 
-在 Mac 的「个人中心 → 工具与技能 → 工具」中搜索「运行命令」可以查看状态。已有配置省略 `capabilities.workspace.enabled` 时保持关闭，仍可查找、安装和阅读网络技能。要启用命令、文件传递、环境安装和动态 MCP，请在已有的配置中合入以下内容并重启 Drop By。完整配置见 [config.example.yaml](../config.example.yaml)。
+在 Mac 的「个人中心 → 工具与技能 → 工具」中搜索「工作区」可以查看状态。已有配置省略 `capabilities.workspace.enabled` 时保持关闭，仍可查找、安装和阅读网络技能。要启用命令、文件传递、环境安装和动态 MCP，请在已有的配置中合入以下内容并重启 Drop By。完整配置见 [config.example.yaml](../config.example.yaml)。
 
 ```yaml
 capabilities:
@@ -96,7 +96,7 @@ capabilities:
 
 从之前的容器试验版升级时，删除旧的 `capabilities.workspace.image` 字段。保留已有的技能包和安装记录。依赖旧镜像的 CLI 环境和本机 MCP 需在 Mac 上重新安装，可指定同名并传入 `update: true`。服务不会自动重跑旧安装脚本。
 
-启用后，`run_command` 是成员正式行动第一轮就可以选择的独立工具。无需先搜索、安装或加载技能。例如可直接验证一段计算。
+启用后，`workspace` 可以独立运行命令，默认操作为 run。无需先搜索、安装或加载技能。例如可直接验证一段计算。
 
 ```json
 {"command":"read n && echo $((n * 2))","stdin":"21\n"}
@@ -117,10 +117,10 @@ capabilities:
 
 成员要把聊天里的表格做成演示文稿时，可以这样安排。
 
-1. 用 `workspace_file` 的 `import` 动作传入附件的 `url` 和目标 `path`。相对路径指向本次工作，传入 `$PERSONAL_DIR/项目/输入.csv` 可以留到下一次工作。
-2. 用 `run_command` 执行脚本。可直接读取 `load_skill` 返回的只读目录。需要修改时，可以用命令在工作区制作副本，例如 `cp -RH "$SKILLS_DIR/reading-notes" ./notes`。
-3. 如果要复用程序库或 CLI，可用 `build_environment` 提供 `name`、`description`、`setup` 和可选的 `verify`。安装和验证在新版本目录下执行，失败保留旧版本。后续工作可搜索 `environment:名称` 并在 `run_command` 的 `environment` 参数中选择。安装目录的 `bin` 和 `node_modules/.bin` 自动加入 PATH。
-4. 用 `workspace_file` 的 `export` 动作保存文件快照，把返回的下载地址发给对方。即使临时目录已经释放，聊天中的链接仍能下载。
+1. 用 `workspace` 的 `import` 动作传入附件的 `url` 和目标 `path`。相对路径指向本次工作，传入 `$PERSONAL_DIR/项目/输入.csv` 可以留到下一次工作。
+2. 用 `workspace` 执行脚本。可直接读取 `load_skill` 返回的只读目录。需要修改时，可以用命令在工作区制作副本，例如 `cp -RH "$SKILLS_DIR/reading-notes" ./notes`。
+3. 如果要复用程序库或 CLI，可用 `install_capability（kind=environment）` 提供 `name`、`description`、`setup` 和可选的 `verify`。安装和验证在新版本目录下执行，失败保留旧版本。后续工作可搜索 `environment:名称` 并在 `workspace` 的 `environment` 参数中选择。安装目录的 `bin` 和 `node_modules/.bin` 自动加入 PATH。
+4. 用 `workspace` 的 `export` 动作保存文件快照，把返回的下载地址发给对方。即使临时目录已经释放，聊天中的链接仍能下载。
 
 等待预算、暂停和失败的工作保留临时目录供恢复使用。没有执行者的工作被停止或替代时，服务下次启动会补清理残留目录。中断时结果无法确认的外部操作不会自动重复执行。
 
@@ -134,7 +134,7 @@ capabilities:
 
 本机服务的 `setup` 在安装包中执行。安装时用空的工作和个人目录试启动，调用时从当前成员的工作目录启动。自建服务可以在 `setup` 中把可执行入口写到 `bin/`，用程序名启动。这样脚本随安装包保留，仍能读取每次工作中不同的输入文件。
 
-`install_mcp` 可以指定 `name` 与 `url` 接入远程 Streamable HTTP 服务，或传入 `command`、`args` 和可选的 `env`、`setup` 在 macOS 沙盒中启动 stdio 服务。安装时会实际请求工具声明，登记后搜索直接使用保存的声明。在线 MCP 注册表返回的 `id` 和 `version` 标识待接入的服务。连接完成后，使用 `call_mcp_tool` 提供完整的 `mcp:服务名:工具名` 和原生 `arguments`。每次调用单独建立连接或进程。需要跨调用维持进程状态、交互登录或等待人工输入的服务可能无法完成操作。
+`install_capability（kind=mcp）` 可以指定 `name` 与 `url` 接入远程 Streamable HTTP 服务，或传入 `command`、`args` 和可选的 `env`、`setup` 在 macOS 沙盒中启动 stdio 服务。安装时会实际请求工具声明，登记后搜索直接使用保存的声明。在线 MCP 注册表返回的 `id` 和 `version` 标识待接入的服务。连接完成后，使用 `call_mcp_tool` 提供完整的 `mcp:服务名:工具名` 和原生 `arguments`。每次调用单独建立连接或进程。需要跨调用维持进程状态、交互登录或等待人工输入的服务可能无法完成操作。
 
 | 配置 | 作用 |
 | --- | --- |

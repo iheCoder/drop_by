@@ -458,7 +458,7 @@ function showDirectory(slash, fromAccount) {
       <p class="description">${esc(s.summary || s.description)}${esc(s.more)}</p>
       ${s.summary && s.description ? `<details><summary>原始工具说明</summary><p>${esc(s.description)}</p></details>` : ''}
       ${tool ? '' : example(s)}
-      ${s.id === 'tool:run_command' ? `<div class="example"><b>${s.enabled ? '可以直接使用' : '尚未启用'}</b>
+      ${s.id === 'tool:workspace' ? `<div class="example"><b>${s.enabled ? '可以直接使用' : '尚未启用'}</b>
         <p>${s.enabled ? '无需安装技能。朋友可以在临时目录运行命令，也可以把项目放进个人目录，留到下次继续。' : '在 Mac 上将 capabilities.workspace.enabled 设为 true，重启 Drop By 后即可使用。'}</p></div>` : ''}
       <dl><dt>${tool?'工具名':'点名使用'}</dt><dd>${code(s)}</dd>
       ${s.installs ? `<dt>安装量</dt><dd>${esc(s.installs.toLocaleString('zh-CN'))} · skills.sh</dd>` : ''}

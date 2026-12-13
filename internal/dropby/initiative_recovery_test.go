@@ -93,7 +93,7 @@ func TestPersonalSocialToolsTargetConversation(t *testing.T) {
 	p, _ := s.personalConversation(m.ID)
 	w := addWork(t, s, p, m, "explore")
 	e := NewEngine(s, nil, testConfig())
-	call := toolCall("ask_question", map[string]any{"conversation_id": c.ID, "text": "想看哪种？", "options": []string{"声音", "图像"}})
+	call := toolCall("chat_card", map[string]any{"kind": "question", "conversation_id": c.ID, "text": "想看哪种？", "options": []string{"声音", "图像"}})
 	for range 2 {
 		r, err := e.Tools.Execute(context.Background(), p, m, w, call)
 		if err != nil || !strings.Contains(r, "succeeded") {
@@ -104,7 +104,7 @@ func TestPersonalSocialToolsTargetConversation(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].Question == nil {
 		t.Fatal(msgs)
 	}
-	r, err := e.Tools.Execute(context.Background(), p, m, w, toolCall(reactionTool, map[string]any{"message_id": msgs[0].ID, "emoji": "👍", "present": true}))
+	r, err := e.Tools.Execute(context.Background(), p, m, w, toolCall("send_message", map[string]any{"reaction": map[string]any{"message_id": msgs[0].ID, "emoji": "👍", "present": true}}))
 	if err != nil || !strings.Contains(r, "succeeded") {
 		t.Fatal(r, err)
 	}

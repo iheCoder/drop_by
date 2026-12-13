@@ -346,7 +346,7 @@ func TestToolFailureHasRealRecordAndCannotBecomeSuccess(t *testing.T) {
 	cfg := testConfig()
 	cfg.SearchURL = upstream.URL
 	tbox := Toolbox{Store: s, Config: cfg, Hub: NewHub()}
-	result, err := tbox.Execute(context.Background(), c, m, w, toolCall("search", map[string]string{"query": "纸自行车"}))
+	result, err := tbox.Execute(context.Background(), c, m, w, toolCall("web", map[string]string{"query": "纸自行车"}))
 	if err != nil || !strings.Contains(result, `"status":"failed"`) {
 		t.Fatalf("工具失败应交回给本人: %s %v", result, err)
 	}
@@ -734,14 +734,14 @@ func TestFirstReplyAllowsToolsAndRespectsPause(t *testing.T) {
 	for _, d := range e.Tools.Definitions(m, c, first) {
 		names[d.Function.Name] = true
 	}
-	for _, name := range []string{"search", "read_page", "save_artifact", "read_tool_result"} {
+	for _, name := range []string{"web", "save_artifact", "read_tool_result"} {
 		if !names[name] {
 			t.Fatalf("missing %s", name)
 		}
 	}
 	c.ResearchPaused = true
 	for _, d := range e.Tools.Definitions(m, c, first) {
-		if d.Function.Name == "search" || d.Function.Name == "read_page" || d.Function.Name == "schedule_exploration" {
+		if d.Function.Name == "web" || d.Function.Name == "schedule_work" {
 			t.Fatal("pause ignored")
 		}
 	}

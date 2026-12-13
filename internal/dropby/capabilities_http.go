@@ -68,18 +68,14 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 			item.Title = "落实真人指令"
 		case "chat_card":
 			item.Title = "处理互动卡片"
-		case "group_chat":
-			item.Title = "查看群聊说明"
-		case "run_command", "workspace_file", "build_environment", "install_mcp":
+
+		case "workspace":
 			item.Enabled = box.Config.Capabilities.Workspace.Enabled
-			if f.Name == "run_command" {
-				item.Description = "在 Mac 沙盒中直接编写、运行和验证程序。可联网下载依赖，保留个人项目，也可以只做一次临时计算。"
-			}
 		case "call_mcp_tool":
 			item.Enabled = box.Config.Capabilities.Workspace.Enabled || len(box.Config.Capabilities.MCP) > 0
 		case "browser":
 			item.Enabled = box.browser != nil
-		case "search", "read_page":
+		case "web":
 			item.Enabled = box.Config.SearchKey != ""
 		}
 		if room != "" {
@@ -87,13 +83,13 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, item)
 	}
-	if box.Config.Capabilities.Workspace.Enabled && (room == "" || len(byTool["run_command"]) > 0) {
+	if box.Config.Capabilities.Workspace.Enabled && (room == "" || len(byTool["workspace"]) > 0) {
 		envs, err := s.environments(r.Context())
 		if err != nil {
 			idx.issues = append(idx.issues, err.Error())
 		}
 		for _, env := range envs {
-			items = append(items, capability{ID: env.ID, Kind: "tool", Name: env.Name, Description: env.Description, Enabled: true, Source: "运行环境", Members: byTool["run_command"]})
+			items = append(items, capability{ID: env.ID, Kind: "tool", Name: env.Name, Description: env.Description, Enabled: true, Source: "运行环境", Members: byTool["workspace"]})
 		}
 	}
 	if room == "" || len(byTool["call_mcp_tool"]) > 0 {

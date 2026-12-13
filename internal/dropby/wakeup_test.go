@@ -339,7 +339,7 @@ func TestWakeRhythmEditsKeepUnmentionedWindows(t *testing.T) {
 			for _, def := range defs {
 				names[def.Function.Name] = true
 			}
-			if !names["set_wakeup_rhythm"] || !names["schedule_followup"] {
+			if !names["set_wakeup_rhythm"] || !names["schedule_work"] {
 				t.Error("节律工具或待办预约缺失", names)
 			}
 			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("set_wakeup_rhythm", map[string]any{

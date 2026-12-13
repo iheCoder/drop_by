@@ -49,16 +49,16 @@ func TestExplorationWebOpeningAndResume(t *testing.T) {
 		}
 		return call, raw, receipt.ID
 	}
-	page, pageBody, pageID := execute("read_page", map[string]string{"url": "https://example.org/old"})
-	search, searchBody, searchID := execute("search", map[string]string{"query": "同类实验"})
-	_, _, selectedID := execute("read_page", map[string]string{"url": "https://example.org/selected"})
+	page, pageBody, pageID := execute("web", map[string]string{"url": "https://example.org/old"})
+	search, searchBody, searchID := execute("web", map[string]string{"query": "同类实验"})
+	_, _, selectedID := execute("web", map[string]string{"url": "https://example.org/selected"})
 	note, err := s.organizeContext(personal, m, asJSON(map[string]any{"note": "下次想核对分组", "keep_tool_run_ids": []string{selectedID}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	history := []ChatMessage{
 		{Role: "user", Content: organizedContextPrefix + asJSON(note)},
-		{Role: "user", Content: organizedReceiptsPrefix + asJSON([]organizedReceipt{{Name: "search", CallID: search.ID, Result: searchBody}})},
+		{Role: "user", Content: organizedReceiptsPrefix + asJSON([]organizedReceipt{{Name: "web", CallID: search.ID, Result: searchBody}})},
 		{Role: "assistant", ToolCalls: []ToolCall{page}},
 		{Role: "tool", ToolCallID: page.ID, Content: pageBody},
 	}
@@ -89,7 +89,7 @@ func TestExplorationWebOpeningAndResume(t *testing.T) {
 		}
 		switch turn {
 		case 1:
-			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","name":"read_page","call_id":"current-paper","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, asJSON(map[string]string{"url": "https://example.org/current"}))
+			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","name":"web","call_id":"current-paper","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, asJSON(map[string]string{"url": "https://example.org/current"}))
 		case 2, 3:
 			if !strings.Contains(input, "实验正文-current") {
 				t.Errorf("第 %d 轮丢失正在读的论文正文", turn)
@@ -129,7 +129,7 @@ func TestExplorationWebReferencesKeepTheirSource(t *testing.T) {
 	}
 	old := addWork(t, s, personal, m, "explore")
 	current := addWork(t, s, personal, m, "explore")
-	paper := ToolRun{ID: "paper", CallID: "read-paper", Name: "read_page", Arguments: json.RawMessage(`{"url":"https://example.org/paper"}`),
+	paper := ToolRun{ID: "paper", CallID: "read-paper", Name: "web", Arguments: json.RawMessage(`{"url":"https://example.org/paper"}`),
 		MemberID: m.ID, WorkID: old.ID, Status: "succeeded", CreatedAt: now(), Result: `{"title":"原始报告","content":"分组实验相关原文"}`}
 	if err := s.RecordTool(paper); err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestExplorationWebReferencesKeepTheirSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pageCall := toolCall("read_page", map[string]string{"url": "https://example.org/paper"})
+	pageCall := toolCall("web", map[string]string{"url": "https://example.org/paper"})
 	history := []ChatMessage{{Role: "assistant", ToolCalls: []ToolCall{pageCall}}, {Role: "tool", ToolCallID: pageCall.ID, Content: asJSON(paper.receipt())}}
 	for _, tc := range []struct {
 		c    Conversation

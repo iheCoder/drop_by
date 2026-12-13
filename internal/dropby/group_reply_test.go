@@ -80,7 +80,7 @@ func TestGroupReplyPredecessor(t *testing.T) {
 					}
 					return jsonReply(Outcome{}), nil
 				}
-				if !strings.Contains(asJSON(defs), chat.Guidance) || !strings.Contains(ms[0].Content, "用你平时说话的口气聊天。") {
+				if !strings.Contains(ms[0].Content, chat.Guidance) || !strings.Contains(ms[0].Content, "用你平时说话的口气聊天。") {
 					t.Error("群聊首次请求缺少说明")
 				}
 				calls <- request{id, asJSON(ms)}
@@ -201,7 +201,7 @@ func TestGroupToolScope(t *testing.T) {
 			c.Kind = room
 			defs := e.Tools.Definitions(m, c, Work{Kind: kind})
 			want := room == "group" && (kind == "chat" || kind == "followup")
-			if strings.Contains(asJSON(defs), chat.Guidance) != want {
+			if strings.Contains(asJSON(defs), chat.Guidance) || strings.Contains(actionSystem(c, Work{Kind: kind}, m, "").Content, chat.Guidance) != want {
 				t.Fatalf("工具场景 %s/%s", room, kind)
 			}
 		}
@@ -213,4 +213,45 @@ type groupTestModel modelFunc
 
 func (f groupTestModel) Complete(ctx context.Context, ms []ChatMessage, defs []ToolDefinition, json bool) (ChatMessage, error) {
 	return f(ctx, ms, defs, json)
+}
+
+// 在群聊发起私聊应复用同一会话和发送回执，不向群里发消息或提前释放轮次。
+func TestPrivateTargetFromGroup(t *testing.T) {
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	w := addWork(t, s, c, m, "chat")
+	call := toolCall("send_message", map[string]any{"target": "private", "messages": []string{"第一条", "第二条"}, "notify": true})
+	if chat.ReleasesTurn("send_message", call.Function.Arguments, c.ID) || chat.ReleasesTurn("send_message", `{"reaction":{"message_id":"anchor","emoji":"👍","present":true}}`, c.ID) {
+		t.Fatal("跨会话或表情提前释放轮次")
+	}
+	for range 2 {
+		out, err := e.Tools.Execute(t.Context(), c, m, w, call)
+		if err != nil || !strings.Contains(out, "succeeded") {
+			t.Fatal(out, err)
+		}
+	}
+	direct, err := s.CreateConversation(m.Name, "direct", []string{m.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Messages(direct.ID, 0, -1)
+	if err != nil || len(got) != 2 || got[1].Body != "第二条" || !got[0].Notify {
+		t.Fatal(got, err)
+	}
+	if group, err := s.Messages(c.ID, 0, -1); err != nil || len(group) != 0 {
+		t.Fatal(group, err)
+	}
+	// 原来的发起私聊只投递，不像向其他群发言那样额外建立回访。
+	var pending int
+	if err := s.db.QueryRow("SELECT count(*) FROM work WHERE conversation_id=? AND kind='followup'", direct.ID).Scan(&pending); err != nil || pending != 0 {
+		t.Fatal("私聊意外新增回访", pending, err)
+	}
+	if _, err := s.db.Exec("UPDATE conversations SET discussion_paused=1 WHERE id=?", direct.ID); err != nil {
+		t.Fatal(err)
+	}
+	call.ID = "another"
+	out, err := e.Tools.Execute(t.Context(), c, m, w, call)
+	if err != nil || !strings.Contains(out, "暂停") {
+		t.Fatal(out, err)
+	}
 }

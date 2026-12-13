@@ -5,6 +5,7 @@ const timeFormat = new Intl.DateTimeFormat("zh-CN", {
 const stepNames = {
   input_tokens: "输入计数", input_tokens_local: "本地输入估算", websocket: "建立连接",
   compact: "原生压缩", send_message: "发消息", steer: "真人补充",
+  web: "搜索与阅读网页", workspace: "工作区", install_capability: "安装扩展能力", schedule_work: "安排后续", chat_card: "互动卡片",
   react_to_message: "回应消息", search: "搜索网页", read_page: "读网页",
   read_conversation: "看聊天近况", recall: "回顾记录", organize_context: "整理思路",
   remember: "整理经历", schedule_followup: "记下后续", schedule_exploration: "安排探索"
@@ -290,7 +291,7 @@ export async function observeSource() {
   }
   const toolPurpose = {
     react_to_message: "给一条消息加了回应",
-    send_message: "写了消息，没有发出去",
+    send_message: "发送消息或回应表情",
     search: "搜索网页", read_page: "读网页", read_conversation: "看了聊天近况",
     recall: "回顾了记录", organize_context: "整理了思路", remember: "整理了经历",
     schedule_followup: "记下之后想继续的事", schedule_exploration: "安排了探索",
@@ -311,7 +312,7 @@ export async function observeSource() {
     const tools = [...new Set(roundOf(work.steps, step).filter(one => one.kind === "tool").map(one => one.name))];
     const note = nextNote(work, step);
     let purpose = "";
-    if (tools.length) purpose = tools.map(name => toolPurpose[name] || name).join("，");
+    if (tools.length) purpose = tools.map(name => toolPurpose[name] || stepNames[name] || name).join("，");
     else if (step.failed && /预算/.test(note)) purpose = "想发言，预算不够";
     else if (step.failed && /超时/.test(note)) purpose = "想发言，服务超时";
     else if (step.failed && /连接/.test(note)) purpose = "想发言，服务没有连上";

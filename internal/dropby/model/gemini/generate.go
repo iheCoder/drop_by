@@ -41,6 +41,7 @@ func (m *Client) Build(messages []model.ChatMessage, _ int, defs []model.ToolDef
 	}
 
 	// 复用本地工具的 JSON Schema，确保可声明的字段与执行器收到的参数一致。
+	defs = model.LocalTools(messages, defs)
 	if len(defs) > 0 {
 		declarations := make([]any, 0, len(defs))
 		for _, def := range defs {

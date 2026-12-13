@@ -295,7 +295,7 @@ func TestAskQuestionToolPublishesOneMessage(t *testing.T) {
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "first_reply")
 	tb := Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
-	result, err := tb.Execute(context.Background(), c, m, w, toolCall("ask_question", map[string]any{"text": "更想聊哪一面？", "options": []string{"日常里的小事", "一个没想通的问题"}}))
+	result, err := tb.Execute(context.Background(), c, m, w, toolCall("chat_card", map[string]any{"kind": "question", "text": "更想聊哪一面？", "options": []string{"日常里的小事", "一个没想通的问题"}}))
 	if err != nil || !strings.Contains(result, "succeeded") {
 		t.Fatalf("问题工具失败: %s %v", result, err)
 	}

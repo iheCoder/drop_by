@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"drop_by/internal/dropby/tools/chat"
 	"drop_by/internal/observe"
 )
 
@@ -527,6 +528,14 @@ func (e *Engine) process(ctx context.Context, w Work) error {
 }
 
 // 正文随身份进入行动，领域画像按需读。取舍从构思时就由成员的性情和眼光决定。
+// 群聊说明沿用原来出现的场景，恢复行动时也只放在当前系统消息中。
+func actionSystem(c Conversation, w Work, m Member, instruction string) ChatMessage {
+	if groupReply(c, w) {
+		instruction += "\n" + chat.Guidance
+	}
+	return memberSystem(m, instruction)
+}
+
 func memberSystem(m Member, instruction string) ChatMessage {
 	return ChatMessage{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + instruction + `
 用你自己的眼光决定先留意什么、怎么取舍、要不要开口或动手。让你真正偏爱的东西和脾气改变你做的事及其后果。创作从起因到收尾，顺着自己的眼光推进。
@@ -749,7 +758,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	if err := e.Store.db.QueryRow(`SELECT coalesce(max(rowid),0) FROM tool_runs WHERE work_id=?`, w.ID).Scan(&toolStart); err != nil {
 		return Outcome{}, err
 	}
-	messages := []ChatMessage{memberSystem(m, instruction), {Role: "user", Content: asJSON(input), PendingDelivery: true}}
+	messages := []ChatMessage{actionSystem(c, w, m, instruction), {Role: "user", Content: asJSON(input), PendingDelivery: true}}
 	if original, ok := input["latest_messages"].([]Message); ok {
 		history := window.Messages
 		if loadErr == nil {
@@ -968,7 +977,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			out.Evidence = evidence
 			if out.Unfinished {
 				var delegated int
-				if err := e.Store.db.QueryRow(`SELECT count(*) FROM tool_runs r JOIN work child ON child.id=json_extract(r.result,'$.work_id') WHERE r.work_id=? AND r.rowid>? AND r.status='succeeded' AND r.name IN ('schedule_exploration','schedule_followup','delegate_work') AND child.status IN ('pending','running','waiting_budget')`, w.ID, toolStart).Scan(&delegated); err != nil {
+				if err := e.Store.db.QueryRow(`SELECT count(*) FROM tool_runs r JOIN work child ON child.id=json_extract(r.result,'$.work_id') WHERE r.work_id=? AND r.rowid>? AND r.status='succeeded' AND r.name IN ('schedule_work','schedule_exploration','schedule_followup','delegate_work') AND child.status IN ('pending','running','waiting_budget')`, w.ID, toolStart).Scan(&delegated); err != nil {
 					return out, err
 				}
 				if delegated > 0 {
@@ -1009,7 +1018,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				// 参数等问题可能没有执行记录，只标明这一次收到报错的时刻。
 				result = asJSON(map[string]string{"error": err.Error(), "status": "failed", "reported_at": now()})
 			}
-			messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
+			messages = append(messages, toolResponseMessage(call, result))
 			if call.Function.Name == "apply_instruction" && err == nil {
 				if c.ID != "" {
 					c, err = e.Store.Conversation(c.ID)
@@ -1041,7 +1050,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				currentInput = ChatMessage{Role: "user", Content: asJSON(fresh)}
 				// 工具结果先完整配对，再交付新现场；同时刷新唯一的人物正文，
 				// 同批整理和故障恢复都不能带回修改前的人物。
-				currentSystem = memberSystem(m, instruction)
+				currentSystem = actionSystem(c, w, m, instruction)
 				messages[0] = currentSystem
 				updateAfterTools = currentInput.Content
 			}

@@ -338,7 +338,7 @@ func (s *Store) organizedChatAction(w Work, member string, selected []Message) (
 	}
 	rows, err := s.db.Query(`SELECT ids.value FROM tool_runs t, json_each(
  CASE WHEN json_valid(t.result) THEN coalesce(json_extract(t.result,'$.message_ids'),json_array(json_extract(t.result,'$.message_id'))) END
- ) ids WHERE t.work_id=? AND t.member_id=? AND t.status='succeeded' AND t.name IN ('send_message','send_private') ORDER BY t.rowid, ids.key`, w.ID, member)
+ ) ids WHERE t.work_id=? AND t.member_id=? AND t.status='succeeded' AND t.name IN ('send_message','send_private') AND json_extract(t.arguments,'$.reaction') IS NULL ORDER BY t.rowid, ids.key`, w.ID, member)
 	if err != nil {
 		return ChatMessage{}, err
 	}
@@ -387,7 +387,7 @@ func completedHistory(history []ChatMessage) []ChatMessage {
 }
 
 // 新窗口没有供应商的搜索记录。按原接入点归集实际发现，跳过现有窗口仍携带
-// 的项目和已经撤回的能力。Gemini 继续使用自己的完整声明，不消费这些开发者记录。
+// 的项目和已经撤回的能力。本地发现也按同一索引恢复，声明以当前目录为准。
 func restoreDiscoveredTools(history, retained []ChatMessage, defs []ToolDefinition) []ChatMessage {
 	available := map[string]bool{}
 	for _, def := range defs {

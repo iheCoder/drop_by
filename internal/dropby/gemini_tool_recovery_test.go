@@ -20,7 +20,7 @@ import (
 func TestGeminiChatSearchWithoutCallIDs(t *testing.T) {
 	// 真实接入点可能在同一回复里提出多个同名搜索，连 responseId 也省略。
 	// 在正常执行和只完成第一项后重启两种情况下，下一轮都应收到对应的搜索结果。
-	const first = `{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"name":"search","args":{"query":"资料甲"}},"thoughtSignature":"c2ln"},{"functionCall":{"name":"search","args":{"query":"资料乙"}}}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"totalTokenCount":120}}`
+	const first = `{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"name":"web","args":{"query":"资料甲"}},"thoughtSignature":"c2ln"},{"functionCall":{"name":"web","args":{"query":"资料乙"}}}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"totalTokenCount":120}}`
 	for _, resume := range []bool{false, true} {
 		t.Run(fmt.Sprintf("resume=%v", resume), func(t *testing.T) {
 			checkGeminiSearchReply(t, first, []string{"资料甲", "资料乙"}, resume)
@@ -81,7 +81,7 @@ func checkGeminiSearchReply(t *testing.T, first string, queries []string, resume
 					if receipt == nil {
 						continue
 					}
-					if len(turn.Parts) != len(queries) || i >= len(queries) || receipt.Name != "search" || receipt.ID != nil || receipt.Response.Status != "succeeded" || !strings.Contains(string(receipt.Response.Result), "来源："+queries[i]) {
+					if len(turn.Parts) != len(queries) || i >= len(queries) || receipt.Name != "web" || receipt.ID != nil || receipt.Response.Status != "succeeded" || !strings.Contains(string(receipt.Response.Result), "来源："+queries[i]) {
 						t.Errorf("第 %d 个原生回执与原调用不匹配：%+v", i, receipt)
 					}
 					matched++

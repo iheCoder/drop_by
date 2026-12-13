@@ -216,7 +216,7 @@ func TestBrowserHostedDiscovery(t *testing.T) {
 						bytes.Contains(child.Parameters, []byte("snapshot_options"))
 				}
 			}
-			if direct["browser"] || !direct["search"] || !direct["read_page"] {
+			if direct["browser"] || !direct["web"] {
 				t.Error("首轮直接提供的网页工具有误", direct)
 			}
 			if !discovery || !deferred || strings.Contains(input, "snapshot_options") {

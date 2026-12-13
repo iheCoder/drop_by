@@ -174,7 +174,7 @@ func TestWorkCarriesEvidenceAcrossOrganizationAndChange(t *testing.T) {
 	artifact := save("", "当时的表：应收账款增加。")
 	instruction := "明天看新财报，核对回款原因"
 	reason := "上次确认应收账款增加，原因还没有查清。"
-	out := openingTool(t, base, personal, m, parent, toolCall("schedule_exploration", map[string]any{
+	out := openingTool(t, base, personal, m, parent, toolCall("schedule_work", map[string]any{"kind": "exploration",
 		"instruction": instruction, "reason": reason, "context_sources": []workSourceRef{{ID: original.ID}, {ID: artifact}},
 	}))
 	var scheduled struct {
@@ -260,9 +260,10 @@ func TestSelectedMaterialsForFollowupAndDelegate(t *testing.T) {
 	}
 	base := NewEngine(s, nil, testConfig())
 	refs := []workSourceRef{{ID: question.ID}}
-	for _, name := range []string{"schedule_followup", "delegate_work"} {
+	for _, name := range []string{"schedule_work", "delegate_work"} {
 		args := map[string]any{"instruction": "接着核对原始材料", "reason": "上次只完成了初步判断", "context_sources": refs}
-		if name == "schedule_followup" {
+		if name == "schedule_work" {
+			args["kind"] = "followup"
 			args["delay_seconds"] = 60
 		} else {
 			args["member_id"] = to.ID
@@ -344,7 +345,7 @@ func TestTaskKeepsItsOriginalQuestionAcrossChanges(t *testing.T) {
 	room, _ = s.Conversation(room.ID)
 	e := NewEngine(s, nil, testConfig())
 	parent := latestChatWork(t, s, room.ID)
-	result := openingTool(t, e, room, m, parent, toolCall("schedule_exploration", map[string]string{"instruction": "核对回款", "reason": "确认验收假设"}))
+	result := openingTool(t, e, room, m, parent, toolCall("schedule_work", map[string]string{"kind": "exploration", "instruction": "核对回款", "reason": "确认验收假设"}))
 	var scheduled struct {
 		ID string `json:"work_id"`
 	}

@@ -16,6 +16,7 @@ import (
 )
 
 type SearchArgs struct {
+	Load       []string       `json:"load"`
 	Online     []market.Query `json:"online"`
 	OnlineOnly bool           `json:"online_only"`
 	Query      string         `json:"query"`
@@ -51,7 +52,11 @@ func Search(online bool) model.ToolDefinition {
 				"offset": map[string]any{"type": "integer", "minimum": 0, "description": "该来源的 next_offset"},
 			}}}
 	}
-	return def
+	hint := "查找本机技能与工具，查看声明"
+	if online {
+		hint += "，搜索在线技能、MCP 和软件包"
+	}
+	return tools.Deferred(def, "capabilities", hint)
 }
 
 type InstallArgs struct {
@@ -63,15 +68,41 @@ type InstallArgs struct {
 	Restore string `json:"restore"`
 }
 
-func Install() model.ToolDefinition {
-	return tools.Deferred(tools.Define("install_skill", "安装技能供成员复用。安装后可 load_skill 阅读，可在 run_command 中用 $SKILLS_DIR/技能名 直接读取脚本。", map[string]any{
+func Install(local bool) model.ToolDefinition {
+	// 技能下载独立于工作区开关，只有启用工作区才声明本机环境和 MCP 参数。
+	kinds := []string{"skill"}
+	desc := "skill 从 source 安装技能，或用 restore 恢复技能。安装后用 load_skill 读取。"
+	hint := "安装、更新和恢复技能"
+	fields := map[string]any{
 		"source":  map[string]any{"type": "string", "enum": []string{"skills.sh", "github", "workspace"}, "description": "在线目录或工作区自建技能"},
 		"id":      tools.Text("skills.sh 的 owner/repo/slug 或 域名/技能名，或 github 的 owner/repo"),
 		"path":    tools.Text("仓库内技能目录，或自建技能目录，支持 $PERSONAL_DIR/ 和 $SHARED_DIR/ 前缀"),
 		"ref":     tools.Text("仅 Git 仓库可指定版本，默认 HEAD"),
-		"update":  map[string]any{"type": "boolean", "description": "更新同一来源的已安装版本"},
+		"update":  map[string]any{"type": "boolean", "description": "更新已安装版本"},
 		"restore": tools.Text("恢复某个已保存的安装记录 ID"),
-	}), "skill_packages", "从技能市场、GitHub 或工作目录安装、更新及恢复技能。")
+	}
+	if local {
+		kinds = append(kinds, "mcp", "environment")
+		desc += " mcp 用 name 加 url 或 command 接入服务，登记真实声明供 call_mcp_tool 调用。environment 用 name、description、setup 在独立的 $PACKAGE_DIR 安装共享 CLI 或程序库，后续可用 workspace 的 environment 选用。"
+		hint += "，接入 MCP 或搭建共享运行环境"
+		for key, value := range map[string]any{
+			"name":            tools.Text("MCP 服务名（不含冒号）或环境名"),
+			"description":     tools.Text("共享环境的能力和用法，供以后检索"),
+			"verify":          tools.Text("共享环境安装后的验证命令，失败保留旧版本"),
+			"origin":          tools.Text("来源标识，如 MCP 目录 ID 或软件包名"),
+			"version":         tools.Text("实际选择的版本备注。具体版本写在 setup 或 args 中"),
+			"url":             tools.Text("远程 Streamable HTTP 端点，与 command 二选一"),
+			"command":         tools.Text("可执行程序名或绝对路径。探测时使用空工作目录，调用时使用调用者的工作目录。安装包的 bin 和 node_modules/.bin 已加入 PATH"),
+			"args":            map[string]any{"type": "array", "items": map[string]string{"type": "string"}},
+			"env":             map[string]any{"type": "object", "additionalProperties": map[string]string{"type": "string"}},
+			"setup":           tools.Text("在 $PACKAGE_DIR 安装依赖的脚本，环境必填，本机 MCP 可选"),
+			"timeout_seconds": map[string]any{"type": "integer", "minimum": 0, "description": "启动与服务调用超时，0 跟随工作取消"},
+		} {
+			fields[key] = value
+		}
+	}
+	fields["kind"] = map[string]any{"type": "string", "enum": kinds}
+	return tools.Deferred(tools.Define("install_capability", desc, fields, "kind"), "installation", hint)
 }
 
 type LoadArgs struct {
@@ -82,12 +113,12 @@ type LoadArgs struct {
 }
 
 func Load() model.ToolDefinition {
-	return tools.Define("load_skill", "按名称读取已启用技能的 SKILL.md 原文或包内参考文件。读目录可查看文件名。返回的 directory 是 run_command 可用的只读目录。", map[string]any{
+	return tools.Deferred(tools.Define("load_skill", "按名称读取已启用技能的 SKILL.md 原文或包内参考文件。读目录可查看文件名。返回的 directory 是 workspace 可用的只读目录。", map[string]any{
 		"name":   tools.Text("技能名称"),
 		"file":   tools.Text("相对路径，默认 SKILL.md，传 . 看目录"),
 		"offset": map[string]any{"type": "integer", "minimum": 0, "description": "字符位置，从 0 起"},
 		"limit":  map[string]any{"type": "integer", "minimum": 1, "description": "字符数，省略读取剩余全文"},
-	}, "name")
+	}, "name"), "skill_files", "按名称读取技能说明或包内文件")
 }
 
 func Page(offset int, limit *int, total int) (int, error) {

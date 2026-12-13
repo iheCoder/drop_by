@@ -5,63 +5,32 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
 
 	"drop_by/internal/dropby/tools/chat"
 )
 
-func (u *toolUse) group() (any, error) { return chat.Guidance, nil }
-
-func (u *toolUse) react() (any, error) {
-	result, err := u.box.reactToMessage(u.ctx, u.room, u.member, u.call, u.run.ID)
-	u.receiptSaved = err == nil
-	return result, err
-}
-
 func (u *toolUse) send(a chat.SendArgs) (any, error) {
+	// 表情只更新原消息，回执随回应一起提交，不能产生新的气泡或释放群聊发言轮次。
+	if len(a.Reaction) > 0 {
+		if len(a.Messages) > 0 {
+			return nil, fmt.Errorf("请分开调用发送消息和回应表情")
+		}
+		result, err := u.box.reactToMessage(u.ctx, u.room, u.member, a.Reaction, u.run.ID)
+		u.receiptSaved = err == nil
+		return result, err
+	}
 	return u.box.sendMessage(u.ctx, u.room, u.member, u.work, messageIDForRun(u.run.ID), a)
 }
 
 func (u *toolUse) card(a chat.CardArgs) (any, error) {
+	if a.Kind == "question" && a.MessageID == "" {
+		room, err := u.targetRoom(a.ConversationID)
+		if err != nil {
+			return nil, err
+		}
+		return u.box.sendQuestion(u.ctx, room, u.member, u.work, messageIDForRun(u.run.ID), a.Text, a.Options)
+	}
 	return u.box.chatCard(u.ctx, u.room, u.member, u.work, messageIDForRun(u.run.ID), a)
-}
-
-func (u *toolUse) question(a chat.QuestionArgs) (any, error) {
-	room, err := u.targetRoom(a.ConversationID)
-	if err != nil {
-		return nil, err
-	}
-	return u.box.sendQuestion(u.ctx, room, u.member, u.work, messageIDForRun(u.run.ID), a.Text, a.Options)
-}
-
-func (u *toolUse) private(args chat.PrivateArgs) (any, error) {
-	t, c, m := u.box, u.room, u.member
-	if strings.TrimSpace(args.Message) == "" {
-		return nil, fmt.Errorf("私聊消息为空")
-	}
-	direct, err := t.Store.CreateConversation(m.Name, "direct", []string{m.ID}, t.Config.ExploreInterval)
-	if err != nil {
-		return nil, err
-	}
-	if t.Activity != nil {
-		defer t.Activity(Activity{ConversationID: direct.ID, MemberID: m.ID, Kind: "reply", Label: "正在发送消息"})()
-	}
-	message := Message{workID: u.work.ID, ID: t.Store.ids.New("msg"), ConversationID: direct.ID, AuthorID: m.ID, Body: args.Message, Notify: args.Notify, CreatedAt: now()}
-	err = t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
-		var paused bool
-		if err := tx.QueryRow(`SELECT discussion_paused FROM conversations WHERE id=?`, direct.ID).Scan(&paused); err != nil {
-			return err
-		}
-		if paused {
-			return fmt.Errorf("私聊已暂停，不能绕过停止要求")
-		}
-		return insertMessage(tx, message)
-	})
-	if err == nil {
-		t.Hub.Publish(direct.ID)
-		noteSentMessage(u.ctx, m.ID, c.ID, direct.ID, message.ID, false)
-	}
-	return map[string]string{"conversation_id": direct.ID, "message_id": message.ID, "message": message.Body}, err
 }
 
 func (u *toolUse) readConversation(args chat.ReadArgs) (any, error) {

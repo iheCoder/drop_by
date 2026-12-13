@@ -75,7 +75,14 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 			run.Status, run.Result = "unconfirmed", ""
 			if args.MessageID == "" {
 				id := messageIDForRun(run.ID)
-				published, err := cardWasPublished(e.Store.db, id, w.ID, m.ID, w.ConversationID, args.Kind)
+				var published bool
+				var err error
+				if args.Kind == "question" {
+					// 选择题允许跨聊天发布，归属用实际消息、作者和这次工作核对。
+					err = e.Store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM messages m JOIN message_questions q ON m.id=q.message_id WHERE m.id=? AND m.author_id=? AND m.work_id=?)", id, m.ID, w.ID).Scan(&published)
+				} else {
+					published, err = cardWasPublished(e.Store.db, id, w.ID, m.ID, w.ConversationID, args.Kind)
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -95,7 +102,7 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 		} else {
 			result = asJSON(run.receipt())
 		}
-		messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
+		messages = append(messages, toolResponseMessage(call, result))
 	}
 	presentRecallBatch(last.ToolCalls, messages[start:])
 	return messages, nil

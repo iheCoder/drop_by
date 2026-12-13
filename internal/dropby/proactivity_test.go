@@ -156,7 +156,7 @@ func TestQuietMemberCanScheduleReconsiderationWithoutPosting(t *testing.T) {
 	w := addWork(t, s, c, m, "explore")
 	e := NewEngine(s, modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		if len(ms) == 3 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_followup", map[string]any{"instruction": "晚点再想卡片的结尾", "delay_seconds": 3600})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_work", map[string]any{"kind": "followup", "instruction": "晚点再想卡片的结尾", "delay_seconds": 3600})}}, nil
 		}
 		return jsonReply(Outcome{}), nil
 	}), testConfig())
@@ -293,7 +293,7 @@ func TestDelegatedFollowupDoesNotDuplicateFinishedResearch(t *testing.T) {
 	e := NewEngine(s, modelFunc(func(_ context.Context, _ []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		calls++
 		if calls == 1 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_followup", map[string]any{"instruction": "稍后复看已完成的卡片", "reason": "留一点距离再判断", "delay_seconds": 60})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_work", map[string]any{"kind": "followup", "instruction": "稍后复看已完成的卡片", "reason": "留一点距离再判断", "delay_seconds": 60})}}, nil
 		}
 		return jsonReply(Outcome{Outcome: "卡片已完成，稍后复看已安排", Unfinished: true}), nil
 	}), testConfig())

@@ -56,7 +56,7 @@ async function copyTechnicalRecord(button) {
 function activityFiles(tools) {
   const links = [];
   for (const tool of tools || []) {
-    if (tool.name !== 'workspace_file' || tool.status !== 'succeeded' || tool.arguments?.action !== 'export') continue;
+    if (!['workspace_file','workspace'].includes(tool.name) || tool.status !== 'succeeded' || tool.arguments?.action !== 'export') continue;
     let file;
     try { file = JSON.parse(tool.result); } catch { continue; }
     if (file?.url === '/api/workspace-files/' + tool.id) links.push(fileDownload(file));
@@ -65,11 +65,11 @@ function activityFiles(tools) {
 }
 
 const toolNamesForDetail = {
-  build_environment:'搭建运行环境', install_mcp:'接入 MCP', run_command:'运行命令', workspace_file:'传递文件',
+  workspace:'工作区', install_capability:'安装扩展能力', build_environment:'搭建运行环境', install_mcp:'接入 MCP', run_command:'运行命令', workspace_file:'传递文件',
   search_capabilities:'查找工具与技能', load_skill:'阅读技能', install_skill:'安装技能', call_mcp_tool:'调用外部工具',
-  browser:'使用浏览器', search:'搜索网页', read_page:'阅读网页', send_message:'发送消息',
+  browser:'使用浏览器', web:'搜索与阅读网页', search:'搜索网页', read_page:'阅读网页', send_message:'发送消息',
   send_private:'发起私聊', ask_question:'提问', remember:'保存笔记', save_artifact:'保存作品',
-  schedule_exploration:'安排后续', schedule_followup:'安排后续', cancel_work:'取消后续',
+  schedule_work:'安排后续', schedule_exploration:'安排后续', schedule_followup:'安排后续', cancel_work:'取消后续',
   apply_instruction:'更新约定', delegate_work:'安排协作', close_responsibility:'结束分工',
   set_wakeup_rhythm:'调整自主活动', read_domain_profile:'查看领域画像', read_conversation:'查看聊天',
   organize_context:'整理思路', read_work:'查看进展', recall:'回顾', read_tool_result:'核对材料'
@@ -117,7 +117,16 @@ function stepPreview(text) {
 }
 function requestSteps(d, kind) {
   const search = kind === 'search', field = search ? 'query' : 'url';
-  const runs = (d.tools || []).filter(t => t.name === kind && t.arguments?.[field]);
+  const runs = (d.tools || []).flatMap(t => {
+    if (t.name === 'web' && !search && Array.isArray(t.arguments?.urls)) {
+      let pages = [];
+      try { pages = JSON.parse(t.result)?.pages || []; } catch { /* 未完成的批次没有正文 */ }
+      return t.arguments.urls.map((url, i) => ({
+        arguments:{url}, status:pages[i]?.error ? 'failed' : t.status, result:JSON.stringify(pages[i])
+      }));
+    }
+    return (t.name === 'web' || t.name === kind) && t.arguments?.[field] ? [t] : [];
+  });
   if (!runs.length) return '';
   const failed = runs.filter(t => t.status === 'failed');
   const done = runs.filter(t => t.status === 'succeeded');

@@ -27,7 +27,7 @@ func TestWebFailureReturnsToMember(t *testing.T) {
 			t.Fatal("行动未使用 JSON 输出协议")
 		}
 		if calls == 1 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_page", map[string]string{"url": "https://8.8.8.8/missing"})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("web", map[string]string{"url": "https://8.8.8.8/missing"})}}, nil
 		}
 		if !strings.Contains(ms[len(ms)-1].Content, `"status":"failed"`) {
 			t.Fatal("工具失败没有交回本人")

@@ -228,6 +228,6 @@ func (s *Store) recoverWorkspace() error {
 		slog.Warn("启动时清理已结束工作失败", "error", err)
 	}
 	_, err := s.db.Exec(`UPDATE tool_runs SET status='unconfirmed',result='{"error":"上一次服务退出时操作未取得回执，结果未确认"}'
-		WHERE status='running' AND name IN ('run_command','install_mcp','build_environment','call_mcp_tool')`)
+		WHERE status='running' AND (name IN ('run_command','install_mcp','build_environment','call_mcp_tool') OR (name='workspace' AND coalesce(json_extract(arguments,'$.action'),'run')='run') OR (name='install_capability' AND json_extract(arguments,'$.kind') IN ('environment','mcp')))`)
 	return err
 }

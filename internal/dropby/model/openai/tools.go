@@ -24,10 +24,15 @@ func (m *Client) PrepareToolHistory(history []model.ChatMessage, defs []model.To
 	active := map[string]json.RawMessage{}
 	versions := map[string]string{}
 	loaded := map[string]bool{}
+	local := map[string]bool{}
 	change := model.ToolChange{Initial: true, Deferred: map[string]string{}}
 	cloned := false
 	for i, msg := range history {
 		if msg.NativeSource != source {
+			// 跨供应商续接时，按当前接入点的 namespace 补回已点选的能力，不回放外部协议项目。
+			for _, name := range msg.LoadedTools {
+				local[name] = true
+			}
 			continue
 		}
 		update := msg.ToolChange
@@ -47,6 +52,7 @@ func (m *Client) PrepareToolHistory(history []model.ChatMessage, defs []model.To
 				if version == "" {
 					delete(versions, name)
 					delete(loaded, name)
+					delete(local, name)
 				} else {
 					versions[name] = version
 				}
@@ -87,6 +93,9 @@ func (m *Client) PrepareToolHistory(history []model.ChatMessage, defs []model.To
 		if group := def.Discovery; group != nil {
 			digest := sha256.Sum256(raw)
 			version := group.Name + "/" + hex.EncodeToString(digest[:])
+			if local[name] && !loaded[name] {
+				revised = append(revised, name)
+			}
 			if old := versions[name]; old != version {
 				change.Deferred[name] = version
 				if old != "" && loaded[name] {
@@ -109,7 +118,7 @@ func (m *Client) PrepareToolHistory(history []model.ChatMessage, defs []model.To
 		change.Deferred[name] = ""
 	}
 	slices.Sort(change.Removed)
-	if !change.Initial && len(change.Added) == 0 && len(change.Removed) == 0 && len(change.Deferred) == 0 {
+	if !change.Initial && len(revised) == 0 && len(change.Added) == 0 && len(change.Removed) == 0 && len(change.Deferred) == 0 {
 		return history, nil
 	}
 	// 只给已经展开过的函数追加新版；其余函数在下一次原生搜索时自然取到新版。

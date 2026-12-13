@@ -144,7 +144,7 @@ func TestSearchAndReadSkillScope(t *testing.T) {
 	}
 	c.ResearchPaused = true
 	got = run(toolCall("search_capabilities", map[string]any{"kind": "tool", "parameters": true, "limit": 200, "query": "search", "semantic": false}), "succeeded")
-	if strings.Contains(got, `"id":"tool:search"`) || !strings.Contains(got, "parameters") {
+	if strings.Contains(got, `"id":"tool:web"`) || !strings.Contains(got, "parameters") {
 		t.Fatal(got)
 	}
 	read := toolCall("load_skill", map[string]any{"name": "maps", "file": "guide.txt", "offset": 2, "limit": 1})

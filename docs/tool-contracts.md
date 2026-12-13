@@ -61,13 +61,20 @@
 
 新发送只声明 `messages`，历史调用仍按原参数回读。HTTP 400 未返回用量时，Drop By 按零费用释放预留。群聊的 Gemini 请求遇到这种拒绝后沿用现有备用顺序；带有效用量的失败按实际用量结算。该路径使用本地模拟供应商验收。
 
-## 2026-12-01 成员工具的渐进式加载
+## 成员工具的渐进式加载
 
-工具的可用范围由 [成员工具目录](../internal/dropby/tool_catalog.go) 决定。普通群聊中，私聊发消息、更新近期关注和群聊说明都直接可用。真人设置、长期作息、后续工作、互动卡片、保存作品和本地浏览器在各自的声明中用 `tools.Deferred` 提供简短的发现提示。研究和个人探索直接提供保存作品。没有发现提示的工具默认直接可用。
+[成员工具目录](../internal/dropby/tool_catalog.go) 以当前聊天、成员、工作和配置决定可用能力。个人中心展示全目录。普通聊天的直接工具包括 `send_message`、`read_conversation`、`web`、`recall`、`remember`、`organize_context`、`read_tool_result`、`read_domain_profile`、`set_personal_focus` 和 `read_work`。网页需要原有授权和搜索配置。研究和个人探索仍直接提供保存作品，临时职责和委托能力按真实条件提供。
 
-官方 OpenAI Responses 使用托管 `tool_search` 展开完整参数。调用业务函数、保存结果、管理成员人格和聊天历史仍由 Drop By 完成。新获得的直接能力或已展开工具的新版本通过 `additional_tools` 在当前输入位置追加。原生搜索记录按原顺序回放，独立压缩和成员整理后按当前权限恢复实际展开的工具。切换到 Gemini 时发送原生函数声明，并带上已有业务调用和回执。
+- `send_message` 用 `messages` 发送多条独立消息，`target=private` 从群内找到或新建真人私聊。单独用 `reaction` 指定 `message_id`、`emoji`、`present` 添加或撤回回应，不生成气泡。群聊说明原文随群聊接话的系统消息交付。
+- `chat_card` 的 `kind=question` 发布可自由回答的选择题。投票、接龙、揭晓和参与已有卡片保持原行为。
+- `schedule_work` 用 `kind=followup` 预约回访或用 `kind=exploration` 安排研究制作，保留各自的时间和材料语义。
+- `web` 用 `query` 搜索，用 `url` 直接读页，或用 `urls` 逐页读取。批量回执的 `pages` 按输入顺序保留各页正文或错误。缓存、刷新和账本按实际端点和单次请求处理。旧成员单独的搜索或读页权限继续生效。
 
-官方地址默认启用。其他 Responses 接入点可通过供应商配置 `tool_discovery` 按实际支持开启。配置示例见 [config.example.yaml](../config.example.yaml)。本地回归覆盖投递卡片后故障恢复、权限变化、跨厂商续接和压缩后的实际请求。
+启用托管发现的 OpenAI Responses 请求中，按需工具随 namespace 和 `defer_loading` 提交给供应商，模型通过 `tool_search` 展开。新增直接能力或已展开工具的新版本通过 `additional_tools` 追加。完整 HTTP 请求体仍有延迟声明。
+
+Gemini 和未启用托管发现的 Responses 通过精简的 `search_capabilities` 目录按名称选择 `load` 数组。只选名称不会启动 MCP 或访问在线目录。也可以展开 `search_capabilities` 本身来查询已安装技能和在线来源。成功回执保存展开结果，下一轮才附上所选工具的实际参数。恢复、整理和压缩后以当前仍可用的声明为准。用户通过斜杠点名的技能仍直接随消息交付。
+
+OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通过供应商配置 `tool_discovery` 按实际支持开启。配置示例见 [config.example.yaml](../config.example.yaml)。本地回归覆盖投递卡片后故障恢复、权限变化、跨厂商续接和压缩后的实际请求。
 
 ## 技能发现、安装和命令执行
 
@@ -75,7 +82,7 @@
 
 本机候选放在 `items`。只有成员明确给出的 `online` 查询发往公开目录。每条查询独立计时，按输入顺序在 `sources` 里返回候选、续页位置和错误。验收要检查下一次模型请求中能同时看到成功条目和失败原因，还要用该次搜索的 `tool_run_id` 通过 `read_tool_result` 读回响应头、上游扩展字段和错误页。
 
-`run_command` 可以独立使用。执行失败时保留退出码和原始输出，由成员决定如何修正。安装本机 MCP 时用空的工作和个人目录试启动，调用时再切换到当前成员的工作区。跨任务验收要清理原工作区，换成员调用，并检查失败更新后旧版本仍可使用。目录、版本和操作示例见[工具与技能](tool-skills.md)。
+`workspace` 的 `run` 可以独立使用。执行失败时保留退出码和原始输出，由成员决定如何修正。安装本机 MCP 时用空的工作和个人目录试启动，调用时再切换到当前成员的工作区。跨任务验收要清理原工作区，换成员调用，并检查失败更新后旧版本仍可使用。目录、版本和操作示例见[工具与技能](tool-skills.md)。
 
 ## 成员工具的代码归属
 

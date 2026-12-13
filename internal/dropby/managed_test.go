@@ -56,7 +56,7 @@ func TestManagedMCP(t *testing.T) {
 		}
 		return raw
 	}
-	install := toolCall("install_mcp", map[string]string{"name": "clock", "url": server.URL})
+	install := toolCall("install_capability", map[string]string{"kind": "mcp", "name": "clock", "url": server.URL})
 	raw := exec(install, "succeeded")
 	var saved struct{ Result installation }
 	json.Unmarshal([]byte(raw), &saved)
@@ -115,7 +115,7 @@ func TestLiveNativeMCP(t *testing.T) {
 		}
 		return raw
 	}
-	raw := exec("install_mcp", map[string]any{"name": "files", "setup": "npm install -g --no-audit --no-fund @modelcontextprotocol/server-filesystem", "command": "mcp-server-filesystem", "args": []string{"."}, "origin": "@modelcontextprotocol/server-filesystem"})
+	raw := exec("install_capability", map[string]any{"kind": "mcp", "name": "files", "setup": "npm install -g --no-audit --no-fund @modelcontextprotocol/server-filesystem", "command": "mcp-server-filesystem", "args": []string{"."}, "origin": "@modelcontextprotocol/server-filesystem"})
 	spec, err := s.managed(t.Context(), "mcp", "files")
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestLiveNativeMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec("run_command", map[string]string{"command": "touch installed-test.txt"})
+	exec("workspace", map[string]string{"command": "touch installed-test.txt"})
 	raw = exec("call_mcp_tool", map[string]any{"id": "mcp:files:list_directory", "arguments": map[string]string{"path": paths.Work}})
 	if !strings.Contains(raw, "installed-test.txt") {
 		t.Fatal(raw)
@@ -181,9 +181,9 @@ END
 chmod +x bin/show-file`
 	// 安装者把能运行的服务放在当次工作里。真实的探测应在安装时就说明
 	// 缺了哪个文件，成员可以修正后直接再装，不能留下假登记。
-	run("run_command", map[string]string{"command": setup + "\nmv bin/show-file server.py"})
-	bad := map[string]any{"name": "local", "command": "python3", "args": []string{"server.py", "two words", "--exact"}, "env": map[string]string{"SERVICE_LABEL": "文件"}}
-	failed, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_mcp", bad))
+	run("workspace", map[string]string{"command": setup + "\nmv bin/show-file server.py"})
+	bad := map[string]any{"kind": "mcp", "name": "local", "command": "python3", "args": []string{"server.py", "two words", "--exact"}, "env": map[string]string{"SERVICE_LABEL": "文件"}}
+	failed, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", bad))
 	if err != nil || !strings.Contains(failed, `"status":"failed"`) || !strings.Contains(failed, "server.py") || !strings.Contains(failed, "No such file or directory") {
 		t.Fatal("误用安装者工作目录，或未交付启动错误", failed, err)
 	}
@@ -191,7 +191,7 @@ chmod +x bin/show-file`
 		t.Fatal("探测失败仍遗留安装目录", entries, err)
 	}
 
-	run("install_mcp", map[string]any{"name": "local", "setup": setup, "command": "show-file", "args": []string{"two words", "--exact"}, "env": map[string]string{"SERVICE_LABEL": "文件"}})
+	run("install_capability", map[string]any{"kind": "mcp", "name": "local", "setup": setup, "command": "show-file", "args": []string{"two words", "--exact"}, "env": map[string]string{"SERVICE_LABEL": "文件"}})
 	spec, err := s.managed(t.Context(), "mcp", "local")
 	if err != nil || filepath.Dir(spec.Directory) != "mcp" {
 		t.Fatal(err, spec.Directory)
@@ -199,7 +199,7 @@ chmod +x bin/show-file`
 	// 错误更新保留原版本。清理安装者的工作后，换成员、换工作、重建引擎，
 	// 服务程序来自安装包，而服务读取的相对文件仍来自调用者。
 	bad["update"] = true
-	if got, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_mcp", bad)); err != nil || !strings.Contains(got, `"status":"failed"`) {
+	if got, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", bad)); err != nil || !strings.Contains(got, `"status":"failed"`) {
 		t.Fatal(got, err)
 	}
 	if _, err := s.db.Exec("UPDATE work SET status='done' WHERE id=?", w.ID); err != nil {
@@ -219,7 +219,7 @@ chmod +x bin/show-file`
 	}
 	e = NewEngine(s, nil, cfg)
 	w = addWork(t, s, c, m, "chat")
-	run("run_command", map[string]string{"command": "touch server.py; echo receipt-42 > result"})
+	run("workspace", map[string]string{"command": "touch server.py; echo receipt-42 > result"})
 	got := run("call_mcp_tool", map[string]any{"id": "mcp:local:read", "arguments": map[string]string{"path": "result"}})
 	if !strings.Contains(got, "receipt-42") {
 		t.Fatal(got)

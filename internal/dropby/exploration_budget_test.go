@@ -477,7 +477,7 @@ func TestExplorationOriginStaysOnContinuationsAndToolCalls(t *testing.T) {
 		text := `{"outcome":"看过了"}`
 		if !strings.Contains(string(raw), "function_call_output") {
 			query := fmt.Sprintf(`{"query":"origin-%d"}`, n)
-			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"call_%d","name":"search","arguments":%s}],"usage":{"input_tokens":20,"output_tokens":8}}`, n, asJSON(query))
+			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"call_%d","name":"web","arguments":%s}],"usage":{"input_tokens":20,"output_tokens":8}}`, n, asJSON(query))
 			return
 		}
 		fmt.Fprintf(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":%s}]}],"usage":{"input_tokens":20,"output_tokens":8}}`, asJSON(text))
@@ -872,8 +872,8 @@ func TestBudgetRecoveryLetsMemberReconsiderUnsentSearch(t *testing.T) {
 			}
 			work := addWork(t, s, c, m, "research")
 			send := toolCall("send_message", map[string]any{"messages": []string{"我先记下这件事"}})
-			oldSearch := toolCall("search", map[string]any{"query": "蓝色自行车"})
-			newSearch := toolCall("search", map[string]any{"query": "蓝色自行车"})
+			oldSearch := toolCall("web", map[string]any{"query": "蓝色自行车"})
+			newSearch := toolCall("web", map[string]any{"query": "蓝色自行车"})
 			e := NewEngine(s, modelFunc(func(ctx context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 				if autonomyRoot(ctx) != work.ID {
 					return jsonReply(Outcome{}), nil
@@ -1080,7 +1080,7 @@ func TestHumanDelegationAndTimedFollowupUseSiteBudget(t *testing.T) {
 		t.Fatalf("真人结果回报不应被自主窗口挡住: %v", err)
 	}
 	due := time.Now().Add(time.Hour).Truncate(time.Second)
-	follow := toolCall("schedule_followup", map[string]any{"instruction": "核对稍后有无变化", "due_at": due.Format(time.RFC3339)})
+	follow := toolCall("schedule_work", map[string]any{"kind": "followup", "instruction": "核对稍后有无变化", "due_at": due.Format(time.RFC3339)})
 	if _, err := e.Tools.Execute(context.Background(), c, members[0], review, follow); err != nil {
 		t.Fatalf("保存真人约定的明确时刻: %v", err)
 	}

@@ -1,6 +1,7 @@
 package dropby
 
 import (
+	"fmt"
 	"slices"
 
 	"drop_by/internal/dropby/tools/artifact"
@@ -17,7 +18,7 @@ import (
 )
 
 func defaultMemberTools() []string {
-	return []string{"search", "read_page", "save_artifact"}
+	return []string{"web", "save_artifact"}
 }
 
 // 新老成员共用同一个默认工具集合。在运行时展开以保留本地配置的可逆性，
@@ -25,16 +26,30 @@ func defaultMemberTools() []string {
 // 向成员介绍自己、描述协作者和实际声明工具时都使用同一份结果。
 func (t *Toolbox) memberTools(m Member, c Conversation) []string {
 	enabled := t.browser != nil && !c.ResearchPaused
-	if slices.Contains(m.Tools, "browser") {
-		if !enabled {
-			return slices.DeleteFunc(slices.Clone(m.Tools), func(name string) bool { return name == "browser" })
+	var result []string
+	for _, name := range m.Tools {
+		switch name {
+		case "search", "read_page", "web":
+			if c.ResearchPaused || t.Config.SearchKey == "" || slices.Contains(result, "web") {
+				continue
+			}
+			name = "web"
+		case "browser":
+			if !enabled {
+				continue
+			}
 		}
-		return m.Tools
+		result = append(result, name)
 	}
-	if enabled && t.Config.Browser.Enabled && slices.Equal(m.Tools, defaultMemberTools()) {
-		return append(slices.Clone(m.Tools), "browser")
+	if enabled && t.Config.Browser.Enabled && (slices.Equal(m.Tools, defaultMemberTools()) || slices.Equal(m.Tools, []string{"search", "read_page", "save_artifact"})) {
+		result = append(result, "browser")
 	}
-	return m.Tools
+	return result
+}
+
+func webAccess(m Member) (bool, bool) {
+	both := slices.Contains(m.Tools, "web")
+	return both || slices.Contains(m.Tools, "search"), both || slices.Contains(m.Tools, "read_page")
 }
 
 // 一次注册同时携带完整声明、执行入口和中断恢复方式。声明按请求创建，
@@ -59,6 +74,24 @@ const (
 // 不修改声明，也不改变下一次调用的默认行为。
 func (tool *memberTool) prepare(run *ToolRun, args map[string]any) {
 	switch run.Name {
+	case "web":
+		if args["query"] == nil {
+			tool.label = "正在阅读网页"
+		}
+	case "workspace":
+		// 执行命令中断后结果未知。文件操作沿用同一调用的快照，允许幂等恢复。
+		switch args["action"] {
+		case "import", "export":
+			tool.run, tool.replay, tool.label = withArgs((*toolUse).workspaceFile), idempotent, "正在传递文件"
+		case nil, "run":
+		default:
+			tool.run = func(*toolUse) (any, error) { return nil, fmt.Errorf("action 请选择 run、import 或 export") }
+		}
+	case "install_capability":
+		if args["kind"] == "skill" {
+			tool.replay = idempotent
+			tool.label = "正在安装技能"
+		}
 	case "remember":
 		if args["scope"] == "user" {
 			tool.run, tool.replay = (*toolUse).rememberUser, idempotent
@@ -100,13 +133,8 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		{artifact.Save(chatScene), withArgs((*toolUse).save), "正在保存成果", noReplay},
 		{work.Cancel(), withArgs((*toolUse).cancel), "正在取消已不需要的安排", noReplay},
 	}
-	if all || groupReply(c, w) {
-		list = append(list, memberTool{chat.Group(), inCurrentRoom((*toolUse).group), "正在使用工具", reread})
-	}
 	if all || !c.ResearchPaused {
-		list = append(list,
-			memberTool{work.Followup(), withArgs((*toolUse).schedule), "正在记下之后想继续的事", noReplay},
-			memberTool{work.Explore(), withArgs((*toolUse).schedule), "正在安排后续探索", noReplay})
+		list = append(list, memberTool{work.Schedule(), withArgs((*toolUse).schedule), "正在安排后续工作", noReplay})
 	}
 	// 本轮读到的临时职责允许再次确认结束，委托能力则按当前数据库判断。
 	closeWork := all
@@ -125,27 +153,18 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 
 	// 发送和读聊天的目标房间在执行时才确定。空标签表示由实际落点报告动态。
 	list = append(list,
-		memberTool{chat.React(), (*toolUse).react, "", idempotent},
-		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent},
-		memberTool{chat.Question(), withArgs((*toolUse).question), "正在提出一个问题", idempotent},
-		memberTool{chat.Private(), withArgs((*toolUse).private), "", noReplay})
+		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent})
 	optional := t.memberTools(m, c)
 	if all {
-		optional = []string{"search", "read_page", "browser"}
+		optional = []string{"web", "browser"}
 	}
 	for _, name := range optional {
 		switch name {
 		case "browser":
 			list = append(list, memberTool{browser.Definition(), (*toolUse).browse, "正在使用浏览器", noReplay})
-		case "search", "read_page":
-			if !all && (c.ResearchPaused || t.Config.SearchKey == "") {
-				continue
-			}
-			if name == "search" {
-				list = append(list, memberTool{web.Search(), inCurrentRoom((*toolUse).web), "正在搜索网页", reread})
-			} else {
-				list = append(list, memberTool{web.ReadPage(), inCurrentRoom((*toolUse).web), "正在阅读网页", reread})
-			}
+		case "web":
+			search, fetch := webAccess(m)
+			list = append(list, memberTool{web.Definition(all || search, all || fetch), inCurrentRoom((*toolUse).web), "正在搜索网页", reread})
 		}
 	}
 	list = append(list,
@@ -153,14 +172,10 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		memberTool{discovery.Search(all || !c.ResearchPaused), withArgs((*toolUse).searchCapabilities), "正在查找工具与技能", reread},
 		memberTool{discovery.Load(), withArgs((*toolUse).loadSkill), "正在阅读技能", reread})
 	if all || (t.Config.Capabilities.Workspace.Enabled && !c.ResearchPaused) {
-		list = append(list, memberTool{workspace.Environment(), withArgs((*toolUse).buildEnvironment), "正在搭建运行环境", noReplay},
-			memberTool{workspace.Command(), withArgs((*toolUse).runCommand), "正在运行命令", noReplay}, memberTool{workspace.File(), withArgs((*toolUse).workspaceFile), "正在传递文件", idempotent})
+		list = append(list, memberTool{workspace.Definition(), withArgs((*toolUse).runCommand), "正在运行命令", noReplay})
 	}
 	if all || !c.ResearchPaused {
-		list = append(list, memberTool{discovery.Install(), withArgs((*toolUse).obtainSkill), "正在安装技能", idempotent})
-	}
-	if all || (t.Config.Capabilities.Workspace.Enabled && !c.ResearchPaused) {
-		list = append(list, memberTool{mcptools.Install(), withArgs((*toolUse).installMCP), "正在接入 MCP", noReplay})
+		list = append(list, memberTool{discovery.Install(all || t.Config.Capabilities.Workspace.Enabled), (*toolUse).installCapability, "正在安装扩展能力", noReplay})
 	}
 	if all || ((len(t.Config.Capabilities.MCP) > 0 || t.Config.Capabilities.Workspace.Enabled) && !c.ResearchPaused) {
 		list = append(list, memberTool{mcptools.Definition(), withArgs((*toolUse).callMCP), "正在调用外部工具", noReplay})
@@ -184,4 +199,22 @@ func (t *Toolbox) lookup(m Member, c Conversation, w Work, name string) (memberT
 		}
 	}
 	return memberTool{}, false
+}
+
+// 各种安装仍按自身参数解码。工作区关闭时，技能原有的网络安装和历史恢复仍可用。
+func (u *toolUse) installCapability() (any, error) {
+	switch u.params["kind"] {
+	case "skill":
+		return withArgs((*toolUse).obtainSkill)(u)
+	case "mcp", "environment":
+		if !u.box.Config.Capabilities.Workspace.Enabled {
+			return nil, fmt.Errorf("工作区未启用")
+		}
+		if u.params["kind"] == "mcp" {
+			return withArgs((*toolUse).installMCP)(u)
+		}
+		return withArgs((*toolUse).buildEnvironment)(u)
+	default:
+		return nil, fmt.Errorf("请选择可用的安装类型 kind")
+	}
 }

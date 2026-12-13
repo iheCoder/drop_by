@@ -192,7 +192,7 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 	}
 	run.Status, run.Result = status, raw
 	finishTool(ctx, toolStep, status, run.contextResult())
-	if call.Function.Name != reactionTool && call.Function.Name != artifact.AppName {
+	if !(run.Name == "send_message" && args["reaction"] != nil) && call.Function.Name != artifact.AppName {
 		t.Hub.Publish(c.ID)
 	}
 	// 即使失败也返回实际记录 ID，成员可以如实说明失败的具体来由。

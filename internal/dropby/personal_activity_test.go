@@ -59,12 +59,12 @@ func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 			for _, d := range defs {
 				available[d.Function.Name] = true
 			}
-			for _, name := range []string{"search", "read_page", "save_artifact", "send_message", "read_conversation", "remember", personalFocusTool} {
+			for _, name := range []string{"web", "save_artifact", "send_message", "read_conversation", "remember", personalFocusTool} {
 				if !available[name] {
 					t.Errorf("行动缺少工具 %s", name)
 				}
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("search", map[string]any{"query": "纸结构与折叠机构", "count": 2})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("web", map[string]any{"query": "纸结构与折叠机构", "count": 2})}}, nil
 		}
 		if calls == 2 {
 			var result struct {
