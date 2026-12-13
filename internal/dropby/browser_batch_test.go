@@ -284,3 +284,53 @@ func TestBrowserDisabledOnResume(t *testing.T) {
 		t.Fatal("接受了不同操作的编号", err)
 	}
 }
+
+func TestBrowserTimeoutReceipt(t *testing.T) {
+	// 失败的浏览器工具也要把已读到的内容交给下一次思考，并能从工具原件找回。
+	s, c, m := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	w := addWork(t, s, c, m, "chat")
+	e.Tools.Config.Browser.Enabled = true
+	e.Tools.browser = func(_ context.Context, _ ToolRun) (json.RawMessage, error) {
+		return json.RawMessage(`{"execution":"unconfirmed","observed_page":{"tab":"p2","url":"https://example.org","title":"已出现","snapshot":"可继续阅读"}}`), errors.New("load timeout")
+	}
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("browser", map[string]string{"action": "goto", "url": "https://example.org"}))
+	if err != nil || !strings.Contains(raw, "failed") || !strings.Contains(raw, "load timeout") || !strings.Contains(raw, "可继续阅读") {
+		t.Fatal(raw, err)
+	}
+	var stored string
+	if err := s.db.QueryRow("select result from tool_runs where name='browser'").Scan(&stored); err != nil || !strings.Contains(stored, "可继续阅读") {
+		t.Fatal(err, stored)
+	}
+}
+
+// 从真实扩展到成员下一次请求，导航超时不自动重试，也不吞掉部分加载的正文。
+func TestBrowserNavigationTimeoutDelivery(t *testing.T) {
+	cfg, site := browserHost(t)
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "chat")
+	config := testConfig()
+	config.Browser = cfg
+	turn := 0
+	model := modelFunc(func(ctx context.Context, msgs []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
+		turn++
+		if turn == 1 {
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("browser", map[string]string{"action": "goto", "url": site.URL + "/slow", "options": `{"timeout":900}`})}}, nil
+		}
+		var receipt toolReceipt
+		if err := json.Unmarshal([]byte(msgs[len(msgs)-1].Content), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"observed_page", "unconfirmed", "已经可读", site.URL + "/slow", "Timeout"} {
+			if receipt.Status != "failed" || !strings.Contains(string(receipt.Result), want) {
+				t.Fatal("下一轮未收到超时现场", want, receipt.Status)
+			}
+		}
+		return jsonReply(Outcome{}), nil
+	})
+	e := NewEngine(s, model, config)
+	defer e.Tools.Close()
+	if _, err := e.actLocked(t.Context(), c, m, w, "看看页面"); err != nil || turn != 2 {
+		t.Fatal(turn, err)
+	}
+}

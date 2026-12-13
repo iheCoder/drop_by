@@ -42,13 +42,25 @@ function open(name = session) {
 
 let worker;
 try {
-  // 正式的 resume 入口首次建组。首个导航只有一个页面。
+  // 正式的 resume 入口首次建组。首个导航只有一个页面，超时保留快照、页号和原错误。
   worker = open(session + '-fresh');
   const start = await worker.call({ action: 'goto', url: site.home + '/first' });
   const inventory = await worker.call({ action: 'tabs' }, start.current);
   assert.deepEqual(inventory.tabs.map(t => t.url), [site.home + '/first']);
   assert.equal(inventory.tabs[0].source, 'this_work');
+  const slow = await worker.call({ action: 'goto', url: site.home + '/slow', options: '{"timeout":700}' }, start.current, true);
+  assert.equal(slow.execution, 'unconfirmed');
+  assert.equal(slow.observed_page.tab, start.tab);
+  assert.equal(slow.observed_page.url, site.home + '/slow');
+  assert.equal(slow.observed_page.title, '部分加载');
+  assert.match(slow.observed_page.snapshot, /已经可读/);
+  const retry = await worker.call({ action: 'observe', tab: slow.observed_page.tab });
+  assert.match(retry.snapshot, /已经可读/);
+  const quiet = await worker.call({ action: 'reload', snapshot: false, options: '{"timeout":700}' }, start.current, true);
+  assert.equal(quiet.observed_page.snapshot, undefined);
+  assert.equal(quiet.observed_page.title, '部分加载');
   await worker.close();
+  console.log('fresh group uses one tab; navigation timeout preserves observable page');
   worker = open();
   // 真实扩展恢复一个空白地址的动态页面，另一项工作首次 goto 应另外建页。
   const initial = (await worker.call({ action: 'tabs' })).tabs[0];

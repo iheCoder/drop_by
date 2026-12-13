@@ -103,6 +103,21 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         if (action !== 'close') current = id;
         if (result.url) result.title = await page.title().catch(() => undefined);
         return result;
+      } catch (error) {
+        // 导航超时只说明等待条件没满足。保留原错误和未确认状态，另附现场，
+        // 不重发动作、不切换默认页。观察到的可能仍是旧文档，以实际 URL 为准。
+        if (error.name === 'TimeoutError' && state.execution === 'unconfirmed' &&
+            ['new', 'goto', 'back', 'forward', 'reload'].includes(action) &&
+            !stopping && browser.isConnected() && !page.isClosed()) {
+          const observed = state.observed_page = { tab: id, url: page.url() };
+          try {
+            observed.title = await page.title();
+            if (input.snapshot !== false) observed.snapshot = await tabs.snapshot(page, page, view);
+          } catch (observation) {
+            observed.observation_error = observation.message;
+          }
+        }
+        throw error;
       } finally {
         // 取证失败不改变工具调用结果。Playwright 的 trial 只检查能否操作。
         if (finish) await finish(result && !activity.trial).catch(() => {});

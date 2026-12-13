@@ -24,6 +24,9 @@ export async function startFixture({ reply } = {}) {
   });
   other.url = other.url.replace('127.0.0.1', 'localhost');
   const home = await listen((req, res, url) => {
+    // 文档可读，图片一直未结束，稳定复现浏览器等待 load 超时。
+    if (url.pathname === '/slow') return res.end('<title>部分加载</title><h1>已经可读</h1><img src="/pending-image">');
+    if (url.pathname === '/pending-image') return;
     if (url.pathname === '/redirect') {
       res.writeHead(302, { Location: other.url + '/detail' }).end();
       return;
