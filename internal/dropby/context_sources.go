@@ -63,7 +63,7 @@ func readOrganizedReceipts(item ChatMessage) []organizedReceipt {
 
 // 只在硬上限不足时使用。选出一份已落库且当前工具确实能够回读的正文，
 // 每次换出后重新核对容量。单独选中的段落和小回执可以照常随行。
-func deferLargestSource(window []ChatMessage, canReadHistory, canReadResults bool) bool {
+func deferLargestSource(window []ChatMessage, canReadHistory, canReadResults, canReadSkills bool) bool {
 	var saved int
 	var replace func()
 	consider := func(gain int, apply func()) {
@@ -82,9 +82,19 @@ func deferLargestSource(window []ChatMessage, canReadHistory, canReadResults boo
 			continue
 		}
 		// 消息保留原 ID、作者和来源。回读说明独立于 body，不能充当作者原话。
-		if prefix, msgs, ok := messageBlock(item); canReadHistory && ok && prefix != "" {
+		if prefix, msgs, ok := messageBlock(item); ok && prefix != "" {
 			for j, msg := range msgs {
-				if msg.ConversationID == "" || msg.ID == "" {
+				// 技能与真人原话各自可读。一次只换出一份正文，保留同条消息中仍放得下的技能。
+				if canReadSkills {
+					const ref = "技能全文超出窗口，尚未交付。用 load_skill 指定 name、offset 和 limit 按字符分段读。"
+					for k, skill := range msg.RequestedSkills {
+						consider(len(skill.Content)-len(ref), func() {
+							msgs[j].RequestedSkills[k] = requestedSkill{Name: skill.Name, Issue: ref}
+							window[i].Content = prefix + asJSON(msgs)
+						})
+					}
+				}
+				if !canReadHistory || msg.ConversationID == "" || msg.ID == "" {
 					continue
 				}
 				consider(len(msg.Body)-len(messageReference), func() {
@@ -162,6 +172,7 @@ func referenceOldContext(history []ChatMessage, canReadHistory, canReadResults b
 				for j := range messages {
 					recoverable = recoverable && messages[j].ID != "" && messages[j].ConversationID != ""
 					messages[j].Body = ""
+					messages[j].RequestedSkills = nil
 				}
 				if recoverable {
 					ref := archivedChatPrefix + asJSON(messages)

@@ -211,6 +211,20 @@ const media = (() => {
     for (const el of body.querySelectorAll('a[href],img')) {
       if (el.closest('.media-ui,pre,code')) continue;
       const u = httpURL(el.getAttribute('href'));
+      // 工作区导出的下载链接不参与网页预览或媒体嗅探，也不预取大文件。
+      if (u?.origin === location.origin && attachmentKind(u.pathname) === 'file') {
+        if (el.tagName === 'IMG') {
+          const link = document.createElement('a');
+          link.href = u.href;
+          link.textContent = el.title || '下载文件';
+          el.replaceWith(link);
+          link.download = '';
+        } else {
+          el.removeAttribute('target');
+          el.download = '';
+        }
+        continue;
+      }
       if (el.tagName === 'IMG') {
         if (el.closest('a[hidden]')) continue;
         if (!u) {

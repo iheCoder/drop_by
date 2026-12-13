@@ -80,6 +80,14 @@ type Message struct {
 	Reactions []MessageReaction `json:"reactions,omitempty"`
 	// 仅在超限请求的窗口副本里标出正文回读入口。聊天库仍保存原话。
 	BodyReference string `json:"body_reference,omitempty"`
+	// 真人点名的技能只随这次行动的消息副本交付。聊天原话、引用和历史读取不附正文。
+	RequestedSkills []requestedSkill `json:"requested_skills,omitempty"`
+}
+
+type requestedSkill struct {
+	Name    string `json:"name"`
+	Content string `json:"content,omitempty"`
+	Issue   string `json:"issue,omitempty"`
 }
 
 type Memory struct {

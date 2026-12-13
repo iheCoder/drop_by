@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/url"
@@ -14,6 +15,9 @@ import (
 	"time"
 
 	"drop_by/internal/dropby/tools/browser"
+	"drop_by/internal/dropby/tools/market"
+	"drop_by/internal/dropby/tools/mcptools"
+	"drop_by/internal/dropby/tools/workspace"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,7 +40,14 @@ func (cfg Config) windowPolicy() windowPolicy {
 	return cfg.Window
 }
 
+type capabilityConfig struct {
+	Market    market.Config              `yaml:"market"`
+	Workspace workspace.Config           `yaml:"workspace"`
+	MCP       map[string]mcptools.Config `yaml:"mcp_servers"`
+}
+
 type Config struct {
+	Capabilities           capabilityConfig
 	Browser                browser.Config
 	Window                 windowPolicy
 	Models                 modelConfig
@@ -59,6 +70,12 @@ type Config struct {
 }
 
 type configFile struct {
+	// 试用版旧字段只在读入 YAML 时识别，避免升级后无法启动。
+	Capabilities struct {
+		Options            capabilityConfig `yaml:",inline"`
+		LegacySkillLibrary string           `yaml:"skill_library"`
+		LegacySuggestions  *int             `yaml:"suggestions"`
+	} `yaml:"capabilities"`
 	Browser struct {
 		Enabled       bool    `yaml:"enabled"`
 		Profile       *string `yaml:"profile"`
@@ -145,6 +162,7 @@ func readConfigFile(file io.Reader) (configFile, error) {
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c := Config{
+		Capabilities:          raw.Capabilities.Options,
 		Window:                raw.Window,
 		Models:                modelConfig{Providers: raw.Models.Providers, Scenes: make(map[modelScene]modelSettings), pools: make(map[modelScene][]modelCandidate)},
 		GroupReplyWaitPercent: 80,
@@ -154,6 +172,26 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
+	}
+	if timeout := c.Capabilities.Market.Timeout; timeout != nil && *timeout < 0 {
+		return c, errors.New("capabilities.market.timeout 不能为负数")
+	}
+	if c.Capabilities.Workspace.Timeout < 0 {
+		return c, errors.New("capabilities.workspace.timeout 不能为负数")
+	}
+	for name, server := range c.Capabilities.MCP {
+		if server.Timeout != nil && *server.Timeout < 0 {
+			return c, errors.New("MCP 服务 timeout 不能为负数")
+		}
+		if strings.TrimSpace(name) == "" || strings.Contains(name, ":") || (strings.TrimSpace(server.Command) == "") == (strings.TrimSpace(server.RemoteURL) == "") {
+			return c, errors.New("capabilities.mcp_servers 需要不含冒号的服务名，在 command 和 url 中选一种")
+		}
+	}
+	if raw.Capabilities.LegacySkillLibrary != "" {
+		slog.Warn("capabilities.skill_library 已停用，已登记的技能继续保留，其他包请在个人中心导入或放入数据目录的 skills 文件夹")
+	}
+	if n := raw.Capabilities.LegacySuggestions; n != nil && *n > 0 {
+		slog.Warn("capabilities.suggestions 已停用，成员可主动查找技能，聊天仍支持 / 点名")
 	}
 	// 服务启用与实际连接是两件事。未启用时不需要 Node、浏览器、扩展或配对值。
 	if raw.Browser.Enabled {

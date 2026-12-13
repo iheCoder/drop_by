@@ -1,0 +1,594 @@
+'use strict';
+
+// 目录覆盖聊天和列表。左栏和原来的聊天 DOM 都保留，返回时草稿、附件和阅读位置不变。
+function openCapabilities(slash) {
+  const page = $('capability-page');
+  if (!page.hidden) return;
+  skillPicker.close();
+  closeWorkspace(false);
+  closePanel();
+  closeTransient();
+  rememberDraft();
+  $('sidebar').classList.remove('open');
+  $('mobile-nav').setAttribute('aria-expanded','false');
+  const {glyph,mark,categories,featured,match} = skillCatalog;
+  const room = roomData?.conversation, esc = escapeHTML;
+  const lifetime = new AbortController(), {signal} = lifetime;
+  let tab='discover', category='', sort='推荐排序', query=slash?.query || '';
+  const pages = {}, requests = {};
+  let shown=[], scope=false, remote=null, lookup, saving=false;
+  let hovered, entering, leaving, detailItem;
+  const tabs = [
+    ['discover','发现技能','Compass'], ['installed','已安装','SquaresFour'],
+    ['tools','工具','Wrench'], ['history','安装记录','ClockCounterClockwise']
+  ];
+  page.hidden = false;
+  page.innerHTML = `
+    <header class="bar">
+      <div class="bar-title"><button class="square back" aria-label="返回个人中心" data-do="back">${glyph('ArrowLeft',20)}</button><h1 tabindex="-1">工具与技能</h1></div>
+      <nav aria-label="目录">${tabs.map(([key,label,icon]) => `<button data-tab="${key}">${glyph(icon,18)}${label}${key==='installed' ? '<small></small>':''}</button>`).join('')}</nav>
+      <div class="bar-tail"><button class="autobtn" data-do="how">${glyph('Lightning')}自动安装${glyph('CaretDown',13)}</button>
+      <button class="square" data-do="exit" aria-label="回到聊天">${glyph('X',18)}</button></div>
+    </header>
+    <div class="scroller"><div class="content">
+      <div data-head></div><div data-controls></div><div data-notice role="status"></div>
+      <div data-issues></div><div data-list></div>
+    </div></div>
+    <aside class="peek" aria-label="技能预览" hidden></aside>
+    <dialog></dialog>`;
+  const find = selector => page.querySelector(selector);
+  const scroller = find('.scroller'), preview = find('.peek'), dialog = find('dialog');
+  const list = find('[data-list]'), controls = find('[data-controls]'), notice = find('[data-notice]');
+  const installed = () => pages.installed?.items || [];
+  const records = () => pages.history?.items || [];
+  const buttons = () => page.querySelectorAll('[data-do="install"],[data-do="toggle"],[data-do="import"],[data-do="restore"],[data-do="remove"]');
+  function exit() {
+    dialog.close();
+    hidePreview();
+    lookup?.abort();
+    for (const request of Object.values(requests)) request.abort();
+    lifetime.abort();
+    page.replaceChildren();
+    page.hidden = true;
+    page.onclick = page.onpointerdown = page.onkeydown = null;
+    ($('composer-wrap').hidden ? $('welcome-action') : $('message-input')).focus({preventScroll:true});
+  }
+
+  // 公开推荐是可离线浏览的选单，安装态来自登记记录。同名技能按完整来源区分。
+  function decorate(item) {
+    const local = item.source !== 'skills.sh';
+    const record = records().find(r => r.kind === 'skill' && r.active &&
+      (local ? r.name === item.name : r.source === 'skills.sh' && r.origin === item.id));
+    const sourceID = local ? (record?.source === 'skills.sh' ? record.origin : '') : item.id;
+    const own = record && installed().find(s => s.name === record.name);
+    // 来源目录和实际名称可能不同。已安装页保留包的真实身份，
+    // 发现页同时标明它登记成了哪个名称，旧记录也不靠猜测改写。
+    const renamed = own && sourceID && sourceID.split('/').at(-1) !== own.name;
+    if (local && renamed) return {...own,sourceID,record};
+    const known = featured.find(s => s.id === sourceID);
+    // 发现页需要同时核对市场来源和本机目录。未读到、读取失败、两份数据不一致都不能冒充未安装。
+    let installState = '';
+    if (!local) {
+      if (!pages.installed || !pages.history) installState = '正在读取…';
+      else if (pages.installed.error || pages.history.error || (record && !own)) installState = '状态未知';
+    }
+    return {...known,...item,...own,installState,
+      installable:!installState && !own && Boolean(item.installable),title:known?.title || item.title || item.name,
+      description:item.description || known?.description || own?.description || '',sourceID,record,renamed};
+  }
+  const title = s => esc(s.title || s.name);
+  const usable = s => s.enabled && !s.issue && s.members?.length !== 0;
+  function publisher(s) {
+    if (s.sourceID) return s.sourceID.split('/').slice(0,-1).join('/');
+    if (s.record) return s.record.origin;
+    if (s.kind === 'tool') return s.source;
+    return '本机目录';
+  }
+  function source(s) {
+    if (!s.sourceID) return esc(publisher(s));
+    // 官网发布的技能与 GitHub 仓库在 skills.sh 使用不同的详情页路径。
+    const parts = s.sourceID.split('/');
+    const url = 'https://skills.sh/' + (parts.length === 2 ? 'site/' : '') + parts.map(encodeURIComponent).join('/');
+    return `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(publisher(s))}${glyph('ArrowUpRight',14)}</a>`;
+  }
+  function status(s) {
+    if (s.installState) return s.installState;
+    if (s.issue) return '有异常';
+    if (s.installable) return '未安装';
+    if (s.kind === 'tool') return usable(s) ? '可用' : '暂不可用';
+    return s.enabled ? '已启用' : '已停用';
+  }
+  const code = s => `<code>${s.kind === 'tool' ? '' : '/'}${esc(s.name)}</code>`;
+  function tile(s,i) {
+    const tool = s.kind === 'tool', manage = tab === 'installed';
+    let action;
+    if (tool) {
+      action = `<button class="square" data-do="detail" aria-label="查看工具${title(s)}">${glyph('CaretRight',17)}</button>`;
+    } else if (manage) {
+      action = `<button class="switch" role="switch" aria-checked="${s.enabled}" aria-label="${s.enabled?'停用':'启用'}${title(s)}" data-do="toggle"></button>`;
+    } else if (s.installState) {
+      action = `<button class="tagbtn owned" data-do="detail">${s.installState}</button>`;
+    } else if (s.installable && !s.issue) {
+      action = `<button class="tagbtn" data-do="install" aria-label="安装${title(s)}">${glyph('Plus',14)}安装</button>`;
+    } else {
+      const label = usable(s) ? (s.renamed ? '登记为 /'+esc(s.name) : '已安装') : status(s);
+      action = `<button class="tagbtn owned" data-do="detail">${glyph(usable(s)?'Check':'PauseCircle',15)}${label}</button>`;
+    }
+    const secondary = tool && s.title && !s.id.startsWith('mcp:') ? s.name : publisher(s);
+    return `<article class="tile ${s.issue || s.enabled === false ? 'paused':''}" data-index="${i}">
+      <div class="tile-top">${mark(s)}<div class="tile-identity">
+        <h3><button data-do="detail" aria-label="查看${title(s)}详情">${title(s)}</button></h3>
+        <div class="metadata"><span>${esc(secondary)}</span>${tool && !usable(s) ? '<em></em>暂不可用' : ''}</div>
+      </div><div class="tile-actions">${action}</div></div>
+      <p>${esc(s.issue || s.description || '查看来源与使用说明')}</p>
+      ${manage ? `<div class="tile-end">${code(s)}<button data-do="compose" ${!usable(s) || !room ? 'disabled':''}>${usable(s)?'去聊天':status(s)}${glyph('ArrowUpRight',14)}</button></div>` : ''}
+    </article>`;
+  }
+
+  const actor = r => !r.member_id || r.member_id === 'user' ? '你手动安装' : (member(r.member_id)?.name || r.member_id)+' 自动安装';
+  const when = r => new Date(r.created_at).toLocaleString('zh-CN',{dateStyle:'medium',timeStyle:'short'});
+  const recordStatus = r => r.active ? r.enabled === false ? '已停用' : '已登记' : '历史版本';
+  function recordList(items) {
+    return `<section class="records"><h2>安装记录</h2>${items.map((r,i) => `<button class="record" data-index="${i}" data-do="record">
+      ${mark(r,40)}<span><strong>${esc(r.name)}</strong><small>${esc(actor(r))} · ${esc(r.origin)}</small></span>
+      <small>${recordStatus(r)}</small><time>${esc(when(r))}</time>${glyph('CaretRight')}</button>`).join('')}
+      ${!items.length ? '<p>暂无安装记录。</p>' : ''}</section>`;
+  }
+
+  function heading() {
+    const discover = tab === 'discover', manage = tab === 'installed';
+    for (const button of page.querySelectorAll('nav [data-tab]')) {
+      if (button.dataset.tab === tab) button.setAttribute('aria-current','page');
+      else button.removeAttribute('aria-current');
+    }
+    find('.content').classList.toggle('non-discovery',!discover);
+    const prompt = matchMedia('(max-width:350px)').matches ? '搜索技能或用途' : '搜索技能，或输入你想做的事';
+    const placeholder = discover ? prompt : manage ? '搜索已安装的技能' : '搜索工具名或用途';
+    find('[data-head]').innerHTML = tab === 'history' ? '' : `
+      <section class="${discover ? 'scene' : 'manage-head'}">
+        <h2>${discover ? '想让朋友学会什么？' : manage ? '已安装的技能' : '可用工具'}</h2>
+        <form class="finder" role="search">
+          ${glyph('MagnifyingGlass',21)}
+          <input type="text" autocomplete="off" placeholder="${placeholder}" aria-label="搜索" value="${esc(query)}">
+          <button type="button" class="square clear" aria-label="清空搜索" data-do="clear" hidden>${glyph('X',14)}</button><kbd>⌘ K</kbd>
+          ${discover ? `<button class="online" aria-label="在线搜索 skills.sh" type="submit">${glyph('Globe',17)}在线搜索</button>` : ''}
+        </form>
+        ${discover ? '<div class="hint"></div>' : manage ? `<button class="btn white" data-do="import">${glyph('Plus')}导入技能</button>` : ''}
+      </section>`;
+    const form = find('.finder');
+    if (!form) return;
+    form.onsubmit = event => { event.preventDefault(); if (discover) online(); };
+    form.oninput = event => change(event.target.value);
+    const input = form.querySelector('input');
+    input.onfocus = input.onblur = () => requestAnimationFrame(() => {
+      if (form.isConnected) hint();
+    });
+  }
+
+  function hint() {
+    const input = find('.finder input');
+    if (!input) return;
+    find('.clear').hidden = !query;
+    find('kbd').hidden = Boolean(query);
+    if (tab !== 'discover') return;
+    const el = find('.hint');
+    if (query.trim()) {
+      el.textContent = remote ? '来源 · skills.sh 在线目录' : '回车或点「在线搜索」，将搜索词发给 skills.sh';
+    } else if (document.activeElement === input) {
+      el.innerHTML = '试试' + ['做 PPT','整理笔记','PDF','海报'].map(term => `<button data-do="term">${term}</button>`).join('');
+    } else {
+      el.innerHTML = `<button data-do="how">${glyph('PlayCircle',18)}了解朋友如何自动安装技能${glyph('ArrowRight',15)}</button>`;
+    }
+  }
+
+  // 一些公开索引只提供名称。只加载滚动到的卡片，并让悬停与详情共用这一份说明。
+  const descriptions = new Map();
+  const visible = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const card = entry.target;
+      if (!entry.isIntersecting || !card.isConnected) continue;
+      visible.unobserve(card);
+      const item = shown[card.dataset.index];
+      if (item.description || !item.sourceID) continue;
+      const id = item.sourceID;
+      if (!descriptions.has(id)) {
+        descriptions.set(id, api('/api/market/description?' + new URLSearchParams({id}), {signal})
+          .then(result => result.description).catch(() => ''));
+      }
+      descriptions.get(id).then(description => {
+        if (!card.isConnected || !description || signal.aborted) return;
+        item.description = description;
+        card.querySelector('p').textContent = description;
+        if (hovered === card) preview.querySelector('p').textContent = description;
+        if (dialog.open && detailItem === item) {
+          const target = dialog.querySelector('.description');
+          if (target) target.textContent = description;
+        }
+      });
+    }
+  },{root:scroller});
+  signal.addEventListener('abort', () => visible.disconnect());
+
+  function render() {
+    visible.disconnect();
+    hidePreview();
+    find('nav small').textContent = !pages.installed ? '…' : pages.installed.error ? '—' : installed().length;
+    const sources = tab === 'tools' ? [pages.tools] : [pages.installed, pages.history];
+    const issues = sources.flatMap(data => data?.error ? [data.error] : data?.issues || []);
+    find('[data-issues]').innerHTML = issues.length ? `<details><summary>有 ${issues.length} 项未能读取</summary>
+      ${issues.map(reason => `<p>${esc(reason)}</p>`).join('')}<button class="link" data-do="refresh">重新读取</button></details>` : '';
+    controls.innerHTML = '';
+    hint();
+    if (tab === 'history') {
+      list.innerHTML = !pages.history ? '正在读取…' : pages.history.error ? '暂时无法读取安装记录' : recordList(records());
+      return;
+    }
+    const q = query.trim(), discover = tab === 'discover', manage = tab === 'installed';
+    if (discover && !q) {
+      controls.innerHTML = `<div class="subnav">
+        <div class="cats">${categories.map((categoryName,i) => `<button aria-pressed="${category === (i ? categoryName : '')}" data-category="${i ? categoryName : ''}">${categoryName}</button>`).join('')}</div>
+        <label class="sort">${glyph('SortAscending',17)}<span>${sort}</span>${glyph('CaretDown',12)}
+          <select aria-label="排序"><option>推荐排序</option><option>名称排序</option></select></label>
+      </div>`;
+      find('.sort select').value = sort;
+      find('.sort select').onchange = event => { sort=event.target.value; render(); };
+    } else if (manage) {
+      controls.innerHTML = `<div class="info-line">聊天时输入 / 可以直接点名，也可以一次选多个技能。
+        ${room ? `<button data-do="compose">去聊天试试${glyph('ArrowUpRight',14)}</button>` : ''}</div>`;
+    } else if (!discover && room) {
+      controls.innerHTML = `<label class="info-line"><input type="checkbox" data-scope ${scope ? 'checked':''}>查看「${esc(room.name)}」中的可用情况</label>`;
+      find('[data-scope]').onchange = event => { scope = event.target.checked; refreshTools(); };
+    }
+    if (remote) {
+      shown = remote.items.map(decorate);
+    } else if (discover) {
+      shown = featured.filter(item => !category || item.category === category).map(decorate);
+    } else {
+      shown = manage ? installed().map(decorate) : (pages.tools?.items || []).filter(s => s.kind === 'tool');
+    }
+    // 目录到达后列表可能重排。筛选前按市场 ID 或本机 ID 找回同一条技能，同步打开的详情。
+    if (dialog.open && detailItem?.kind === 'skill') {
+      const current = shown.find(s => discover ? s.sourceID === detailItem.sourceID : s.id === detailItem.id);
+      if (current) detail(current);
+    }
+    if (q) {
+      if (!remote) shown = shown.map(s => ({s,score:match(s,q)})).filter(hit => hit.score)
+        .sort((a,b) => b.score-a.score).map(hit => hit.s);
+      controls.insertAdjacentHTML('beforeend',`<div class="subnav query"><span>${remote?'skills.sh 在线结果':discover?'精选技能':'搜索结果'} <small>${shown.length}</small></span>
+        <button class="link" data-do="${remote?'offline':'clear'}">${remote?'返回精选结果':'清空筛选'}${glyph(remote?'ArrowLeft':'X',14)}</button></div>`);
+    } else if (discover && sort === '名称排序') {
+      shown.sort((a,b) => (a.title || a.name).localeCompare(b.title || b.name,'zh-CN'));
+    }
+    let body = shown.length ? `<div class="grid">${shown.map(tile).join('')}</div>` : '';
+    if (remote?.loading || (!discover && !pages[tab])) {
+      body += '<p role="status">正在读取…</p>';
+    } else if (!discover && pages[tab].error) {
+      body = `<p role="status">暂时无法读取${manage?'已安装的技能':'工具目录'}</p>`;
+    } else if (remote?.error) {
+      body += `<div class="empty">${glyph('warning',50)}<h3>暂时无法读取在线目录</h3><p>${esc(remote.error)}</p><button class="btn" data-do="online">重试</button></div>`;
+    } else if (!shown.length) {
+      const empty = manage && !installed().length ? '还没有安装技能' : '没有匹配的结果';
+      body = `<div class="empty">${glyph('search_sparkle',54)}<h3>${empty}</h3>
+        ${discover && !remote && q ? '<button class="btn" data-do="online">去 skills.sh 搜索</button>' : discover ? '<button class="btn" data-do="clear">换个关键词</button>' : '<button class="btn" data-tab="discover">去发现技能</button>'}</div>`;
+    } else if (remote?.has_more) {
+      body += `<button class="btn more" data-do="online">查看更多结果${glyph('CaretDown',14)}</button>`;
+    }
+    list.innerHTML = body;
+    if (remote) list.querySelectorAll('.tile').forEach(card => visible.observe(card));
+    for (const button of buttons()) button.disabled = saving;
+  }
+
+  function change(value) {
+    lookup?.abort();
+    remote = null;
+    query = value;
+    category = '';
+    if (find('.finder input')) find('.finder input').value = value;
+    render();
+  }
+
+  // 输入仅过滤当前目录。主动提交搜索词才请求线上目录，连续翻页用服务端返回的游标。
+  async function online(more = false) {
+    if (!query.trim()) return find('.finder input').focus();
+    find('.finder input').blur();
+    lookup?.abort();
+    const request = lookup = new AbortController();
+    if (!more || !remote) remote = {items:[]};
+    remote.loading = true;
+    remote.error = '';
+    render();
+    try {
+      const params = new URLSearchParams({source:'skills.sh', query:query.trim(), offset:remote.next_offset || 0, limit:24});
+      const results = await api('/api/market?' + params, {signal:request.signal});
+      if (request.signal.aborted) return;
+      const found = (results.items || []).map(s => ({kind:'skill', ...s, installable:true}));
+      remote = {...results, items:[...remote.items, ...found]};
+    } catch (error) {
+      if (request.signal.aborted) return;
+      remote.loading = false;
+      remote.error = error.message;
+    }
+    render();
+  }
+
+  function navigate(key) {
+    lookup?.abort();
+    requests.tools?.abort();
+    tab = key;
+    query = category = '';
+    remote = null;
+    scroller.scrollTop = 0;
+    heading();
+    if (tab === 'tools') refreshTools();
+    else render();
+    find('nav [aria-current]').focus({preventScroll:true});
+  }
+
+  function hidePreview() {
+    clearTimeout(entering);
+    clearTimeout(leaving);
+    hovered?.classList.remove('raised');
+    hovered = null;
+    preview.hidden = true;
+  }
+  function showPreview(card) {
+    if (dialog.open || !matchMedia('(hover:hover) and (min-width:740px)').matches) return;
+    hidePreview();
+    entering = setTimeout(() => {
+      if (!card.isConnected) return;
+      const index = card.dataset.index, s = shown[index];
+      hovered = card;
+      card.classList.add('raised');
+      preview.innerHTML = `<header>${mark(s,27)}<b>${title(s)}</b></header>
+        <p>${esc(s.issue || s.more || s.description || publisher(s))}</p>
+        ${example(s)}<footer>${code(s)}<button class="link" data-index="${index}" data-do="detail">查看详情${glyph('CaretRight',12)}</button></footer>`;
+      preview.hidden = false;
+      const b = card.getBoundingClientRect(), w = preview.offsetWidth, h = preview.offsetHeight;
+      let x = b.right + 12, y = b.top + (b.height - h) / 2;
+      if (x + w > innerWidth - 12) x = b.left - w - 12;
+      if (x < 10) { x = b.left; y = b.bottom + 10; if (y+h > innerHeight) y = b.top-h-10; }
+      preview.style.top = Math.max(10,Math.min(y,innerHeight-h-10)) + 'px';
+      preview.style.left = Math.max(10,Math.min(x,innerWidth-w-10)) + 'px';
+    }, 400);
+  }
+  list.onpointerover = event => {
+    const card = event.target.closest('.tile');
+    if (!card || event.pointerType !== 'mouse') return;
+    if (event.target.closest('.tile-actions,.tile-end')) return hidePreview();
+    if (!card.contains(event.relatedTarget)) showPreview(card);
+  };
+  list.onpointerout = event => {
+    const card = event.target.closest('.tile');
+    if (card && !card.contains(event.relatedTarget)) {
+      clearTimeout(entering);
+      if (hovered === card) leaving = setTimeout(hidePreview, 180);
+    }
+  };
+  list.addEventListener('focusin', event => {
+    if (event.target.matches('.tile h3 button:focus-visible')) showPreview(event.target.closest('.tile'));
+  });
+  list.addEventListener('focusout', hidePreview);
+  preview.onpointerenter = () => clearTimeout(leaving);
+  preview.onpointerleave = hidePreview;
+  scroller.onscroll = hidePreview;
+  window.addEventListener('resize', hidePreview, {signal});
+
+  function example(s) {
+    return s.example ? `<div class="example"><b>可以这样说</b><p>${esc(s.example)}</p></div>` : '';
+  }
+  function modal(label, content, item) {
+    hidePreview();
+    detailItem = item;
+    dialog.setAttribute('aria-label',label);
+    dialog.innerHTML = `<div class="paper"><header><h2>${esc(label)}</h2>
+      <button class="square" data-do="dismiss" aria-label="关闭">${glyph('X',18)}</button></header>
+      <div class="dialog-body"><div role="alert"></div>${content}</div></div>`;
+    if (!dialog.open) dialog.showModal();
+  }
+  function detail(s) {
+    const tool = s.kind === 'tool';
+    let actions = '';
+    if (tool) {
+      actions = '<button class="btn" data-do="dismiss">知道了</button>';
+    } else if (s.installState) {
+      if (pages.installed && pages.history) actions = '<button class="btn" data-do="refresh">重新读取</button>';
+    } else if (s.installable) {
+      if (!s.issue) actions = `<button class="btn" data-do="install">${glyph('Plus')}安装技能</button>`;
+    } else {
+      actions = `${s.managed ? `<button class="link remove" data-do="remove">${glyph('TrashSimple')}移除登记</button>` : ''}
+        <button data-do="toggle" class="btn white">${s.enabled?'停用':'启用技能'}</button>
+        ${usable(s) && room ? `<button class="btn" data-do="compose">${glyph('ChatCircleDots',18)}在聊天中使用</button>` : ''}`;
+    }
+    modal(tool?'工具详情':'技能详情', `
+      <section class="identity">${mark(s,62)}<div><h2>${title(s)}</h2><p>${source(s)}</p></div></section>
+      <p class="description">${esc(s.description)}${esc(s.more)}</p>
+      ${example(s)}
+      ${s.id === 'tool:run_command' ? `<div class="example"><b>${s.enabled ? '可以直接使用' : '尚未启用'}</b>
+        <p>${s.enabled ? '无需安装技能。朋友可以在临时目录运行命令，也可以把项目放进个人目录，留到下次继续。' : '在 Mac 上将 capabilities.workspace.enabled 设为 true，重启 Drop By 后即可使用。'}</p></div>` : ''}
+      <dl><dt>${tool?'工具名':'点名使用'}</dt><dd>${code(s)}</dd>
+      ${s.installs ? `<dt>安装量</dt><dd>${esc(s.installs.toLocaleString('zh-CN'))} · skills.sh</dd>` : ''}
+      ${s.aliases?.length ? `<dt>别名</dt><dd>${esc(s.aliases.join('、'))}</dd>` : ''}
+      ${s.dependencies?.length ? `<dt>依赖</dt><dd>${esc(s.dependencies.join('、'))}</dd>` : ''}
+      ${!tool && s.source !== 'skills.sh' ? `<dt>本机目录</dt><dd>${esc(s.source)}</dd>` : ''}
+      ${s.members ? `<dt>可用成员</dt><dd>${esc(s.members.map(id => member(id)?.name || id).join('、') || '当前聊天中无人可用')}</dd>` : ''}
+      <dt>当前状态</dt><dd>${status(s)}${s.issue ? ' · '+esc(s.issue) : ''}</dd>
+      ${s.record ? `<dt>安装记录</dt><dd><button class="link" data-do="record">${esc(actor(s.record))} · ${esc(when(s.record))}${glyph('CaretRight',13)}</button></dd>` : ''}
+      </dl><footer>${actions}</footer>`, s);
+  }
+
+  function showRecord(r) {
+    const type = {mcp:'MCP 服务',environment:'运行环境',skill:'技能'}[r.kind];
+    const manage = r.active && (r.kind !== 'skill' || installed().some(s => s.name === r.name && s.managed));
+    modal('安装记录', `<section class="identity">${mark(r)}<div><h2>${esc(r.name)}</h2><p>${esc(actor(r))} · ${esc(when(r))}</p></div></section>
+      <dl><dt>类型</dt><dd>${type}</dd>
+      <dt>来源</dt><dd>${esc(r.source)} · ${esc(r.origin)}</dd>
+      <dt>版本</dt><dd>${esc(r.version)}</dd>
+      <dt>当前状态</dt><dd>${recordStatus(r)}</dd></dl>
+      <footer>
+        ${manage ? '<button class="link remove" data-do="remove">移除登记</button>' : ''}
+        ${r.active ? `<button class="btn" data-do="toggle">${r.enabled === false?'启用':'停用'}</button>` :
+          '<button class="btn" data-do="restore">恢复此版本</button>'}
+      </footer>`, r);
+  }
+
+  function importer() {
+    modal('导入技能', `<form id="skill-import">
+      <label>来源<select name="source"><option value="local">本机目录</option><option value="github">GitHub 仓库</option></select></label>
+      <div data-fields></div>
+      <footer><button class="btn" type="submit">导入</button></footer>
+    </form>`);
+    const form = $('skill-import');
+    const renderFields = () => {
+      find('[data-fields]').innerHTML = form.elements.source.value === 'local' ? `
+        <label>本机技能目录或 SKILL.md 文件的路径<input name="path" required autocomplete="off" spellcheck="false" placeholder="~/skills/reading-notes"></label>
+        <p>朋友能读取此目录及子目录中的文件。移除登记会保留原文件。</p>` : `
+        <label>仓库<input name="id" required placeholder="owner/repo" spellcheck="false"></label>
+        <label>技能目录（选填）<input name="path" placeholder="skills/reading-notes" spellcheck="false"></label>
+        <label>分支、标签或提交（选填）<input name="ref" spellcheck="false"></label>`;
+    };
+    renderFields();
+    form.elements.source.onchange = renderFields;
+    form.onsubmit = event => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const local = values.source === 'local';
+      save(() => local ? post('/api/skills', {path:values.path}) : post('/api/install', values), '技能已导入。');
+    };
+    form.elements.path.focus();
+  }
+
+  function how() {
+    const workspace = pages.history?.workspace;
+    modal('朋友如何安装技能', `<section class="identity">${glyph('toolbox',46)}
+      <div><h2>让朋友自己找技能</h2><p>聊天时可以直接说需求，也可以用 / 点名已安装的技能。</p></div></section>
+      <p>朋友可以先查找现有工具和技能，需要时再从可用来源安装。安装后，可以在「已安装」中停用技能，在「安装记录」中查看来源和版本。</p>
+      <div class="example"><b>本机工作区</b><p>${workspace == null ? '尚未读取到配置状态。' : workspace ? '已开启 macOS 沙盒。朋友可以直接运行命令、联网安装工具或连接 MCP。在最近行动中可以查看执行情况。' : '可以安装和阅读技能。要让朋友执行命令或安装 MCP，请在 Mac 上将 capabilities.workspace.enabled 设为 true 并重启 Drop By。'}</p></div>
+      <footer><button class="link" data-tab="history">安装记录${glyph('CaretRight')}</button><button class="btn" data-do="dismiss">知道了</button></footer>`);
+  }
+
+  // 每页独立返回，能先看到的技能或记录不必等另一份数据。切换范围或离开工具页时丢弃旧响应。
+  async function readPage(key, url) {
+    requests[key]?.abort();
+    const request = requests[key] = new AbortController();
+    const data = await api(url, {signal:request.signal}).catch(error => ({error:error.message}));
+    if (request.signal.aborted) return;
+    pages[key] = data;
+    render();
+  }
+
+  function refreshSkills() {
+    pages.installed = pages.history = null;
+    render();
+    return Promise.all([readPage('installed','/api/capabilities?kind=skill'), readPage('history','/api/installations')]);
+  }
+
+  // 完整目录可能启动预先配置的 MCP。仅在工具页读取，响应中的技能不覆盖本机技能页。
+  function refreshTools() {
+    pages.tools = null;
+    render();
+    return readPage('tools','/api/capabilities' + (scope ? '?conversation_id='+encodeURIComponent(room.id) : ''));
+  }
+
+  async function save(send, message, installButton) {
+    if (saving) return;
+    saving = true;
+    const original = installButton?.innerHTML;
+    if (installButton) installButton.textContent = '安装中…';
+    const form = dialog.querySelector('form'), errorBox = dialog.querySelector('[role=alert]');
+    notice.textContent = '正在处理…';
+    if (dialog.open) errorBox.textContent = '正在处理…';
+    if (form) form.inert = true;
+    for (const button of buttons()) button.disabled = true;
+    try {
+      await send();
+      if (signal.aborted) return;
+      if (errorBox?.isConnected) dialog.close();
+      if (form?.id === 'skill-import' && tab === 'installed') change('');
+      await refreshSkills();
+      if (!signal.aborted) { notice.textContent = ''; toast(message); }
+    } catch (error) {
+      if (signal.aborted) return;
+      notice.textContent = '';
+      if (dialog.open && errorBox?.isConnected) errorBox.textContent = error.message;
+      else {
+        notice.textContent = error.message;
+        notice.scrollIntoView({block:'nearest'});
+      }
+    } finally {
+      if (installButton?.isConnected) installButton.innerHTML = original;
+      if (form) form.inert = false;
+      if (!signal.aborted) {
+        saving = false;
+        for (const button of buttons()) button.disabled = false;
+      }
+    }
+  }
+
+  page.onclick = event => {
+    const target = event.target.closest('button');
+    if (!target) return;
+    const {tab:key, category:cat, do:action} = target.dataset;
+    if (key) { dialog.close(); return navigate(key); }
+    if (cat !== undefined) {
+      category = cat;
+      render();
+      find('.cats [aria-pressed=true]').scrollIntoView({block:'nearest', inline:'nearest'});
+      return;
+    }
+    const index = target.closest('[data-index]')?.dataset.index;
+    // 详情页操作使用当前弹窗对应的条目，避免列表重排后选错对象。
+    const item = dialog.contains(target) ? detailItem : shown[index];
+    switch (action) {
+      case 'exit': return exit();
+      case 'back': exit(); return account();
+      case 'detail': return detail(item);
+      case 'dismiss': return dialog.close();
+      case 'how': return how();
+      case 'record': return showRecord(dialog.contains(target) ? detailItem.record : records()[index]);
+      case 'import': return importer();
+      case 'refresh': return tab === 'tools' ? refreshTools() : refreshSkills();
+      case 'term': change(target.textContent); return find('.finder input').focus();
+      case 'clear': change(''); return find('.finder input').focus();
+      case 'offline': return change(query);
+      case 'online': return online(Boolean(remote));
+      case 'compose':
+        exit();
+        if (item) skillPicker.add(item,slash);
+        else skillPicker.open();
+        return;
+      case 'install': return save(() => post('/api/install', {source:item.source,id:item.id}), '已安装「'+item.name+'」。',target);
+      case 'restore': return save(() => post('/api/install', {restore:item.id}), '已恢复「'+item.name+'」。');
+      case 'remove':
+      case 'toggle': {
+        const remove = action === 'remove';
+        const resource = {mcp:'managed-mcp',environment:'managed-environments',skill:'skills'}[item.kind];
+        const path = '/api/' + resource + '/' + encodeURIComponent(item.name);
+        const options = remove ? {method:'DELETE'} : {method:'PATCH', body:JSON.stringify({enabled:!item.enabled})};
+        const result = remove ? '已移除登记。' : item.enabled ? '已停用。' : '已启用。';
+        return save(() => api(path,options), '「'+item.name+'」'+result);
+      }
+    }
+  };
+  dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+  page.onpointerdown = event => { if (event.target.closest('[data-do="term"]')) event.preventDefault(); };
+  page.onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      if (dialog.open) return;
+      event.preventDefault();
+      if (!preview.hidden) hidePreview();
+      else if (query) change('');
+      else exit();
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !dialog.open && find('.finder')) {
+      event.preventDefault();
+      find('.finder input').focus();
+      find('.finder input').select();
+    }
+  };
+  document.querySelector('.app-rail').addEventListener('click', exit, {capture:true,signal});
+  heading();
+  find('h1').focus({preventScroll:true});
+  refreshSkills();
+}

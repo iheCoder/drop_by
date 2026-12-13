@@ -255,6 +255,7 @@ async function openActivityRecord(work, actor, invoker) {
       ${d.source ? `<section class="detail-part"><h4>${d.reply_reference ? '回复的消息' : '从这条消息开始'}</h4>${activityQuote(d.source)}${sourceLink(d.source.id)}</section>` : ''}
       ${d.messages?.length ? `<section class="detail-part"><h4>发出的消息</h4>${d.messages.map(m => activityQuote(m) + sourceLink(m.id)).join('')}</section>` : ''}
       ${activitySources(d.tools)}
+      ${activityFiles(d.tools)}
       ${browserTimeline(d.browser)}
       ${d.work || trace || tools ? `<details class="technical-record activity-technical"><summary>技术细节</summary>${trace}${tools}${d.work ? technicalJSON({work:d.work,failure_reason:d.failure_reason}) : ''}</details>` : ''}`;
   } catch (error) {
@@ -275,6 +276,18 @@ function backToActivity() {
   (feed.invoker?.isConnected ? feed.invoker : $('panel-title')).focus({preventScroll:true});
   if (!feed.loaded || feed.next) feed.observer.observe(feed.end);
 }
+// 已导出的快照无需等到成员选择分享，也能从这次行动详情下载。
+function activityFiles(tools) {
+  const links = [];
+  for (const tool of tools || []) {
+    if (tool.name !== 'workspace_file' || tool.status !== 'succeeded' || tool.arguments?.action !== 'export') continue;
+    let file;
+    try { file = JSON.parse(tool.result); } catch { continue; }
+    if (file?.url === '/api/workspace-files/' + tool.id) links.push(fileDownload(file));
+  }
+  return links.length ? `<section class="detail-part"><h4>导出文件</h4>${links.join('')}</section>` : '';
+}
+
 function activitySources(tools) {
   const items = [];
   for (const tool of tools || []) {
@@ -323,7 +336,7 @@ function browserTimeline(steps) {
   }).join('');
   return `<section class="detail-part"><h4>浏览器操作</h4><ol class="browser-timeline">${rows}</ol></section>`;
 }
-const toolNamesForDetail = {browser:'使用浏览器',search:'搜索网页',read_page:'阅读网页',send_message:'发送消息',ask_question:'提问',remember:'保存笔记',save_artifact:'保存作品',schedule_exploration:'安排后续',schedule_followup:'安排后续',cancel_work:'取消后续'};
+const toolNamesForDetail = {build_environment:'搭建运行环境',install_mcp:'接入 MCP',run_command:'运行命令',workspace_file:'传递文件',search_capabilities:'查找工具与技能',load_skill:'阅读技能',install_skill:'安装技能',call_mcp_tool:'调用外部工具',browser:'使用浏览器',search:'搜索网页',read_page:'阅读网页',send_message:'发送消息',ask_question:'提问',remember:'保存笔记',save_artifact:'保存作品',schedule_exploration:'安排后续',schedule_followup:'安排后续',cancel_work:'取消后续'};
 
 async function showEvidence(id) {
   const room=selected;

@@ -88,8 +88,9 @@ function budgetResetLabel() {
   }
 }
 
-// 识别站内附件的两种原图地址和音视频地址，交给正文与作品共用的播放器。
+// 识别站内原图、音视频和文件下载地址，供聊天与作品正文使用。
 function attachmentKind(path) {
+  if (/^\/api\/(?:chat-media\/file\/[^/]+\/\d+|workspace-files\/tool_[a-zA-Z0-9_-]+)$/.test(path)) return 'file';
   if (/^\/api\/(?:chat-images\/[^/]+|conversations\/[^/]+\/messages\/[^/]+\/images)\/\d+$/.test(path)) return 'image';
   return path.match(/^\/api\/chat-media\/(audio|video)\/[^/]+\/\d+$/)?.[1] || '';
 }
@@ -250,25 +251,28 @@ function renderWelcome() {
 
 // 草稿属于具体会话。切换聊天时保留输入和引用，回来后可以接着写。
 function rememberDraft() {
-  if (selected) drafts.set(selected, {body: $('message-input').value, reply: replyTo, images: imageDraft, artifact: artifactQuoteDraft});
+  if (selected) drafts.set(selected, {skills:skillPicker.picks(), body: $('message-input').value, reply: replyTo, images: imageDraft, artifact: artifactQuoteDraft});
 }
 function sizeComposer() {
   const input = $('message-input'); input.style.height = 'auto';
   input.style.height = `${Math.min(160, input.scrollHeight)}px`;
-  // 群里人多时把提及名单留在输入区上方，名单自身滚动。
-  if (!$('mention-options').hidden) {
+  // 成员与技能候选共用输入框上方的空间，长名单自身滚动。
+  for (const list of document.querySelectorAll('.mention-options:not([hidden])')) {
     const room = $('composer').getBoundingClientRect().top - $('chat-header').getBoundingClientRect().bottom - 10;
-    $('mention-options').style.maxHeight = Math.max(40, room) + 'px';
+    const height = Math.max(40, room) + 'px';
+    list.style.maxHeight = list.id === 'skill-options' ? `min(45dvh, ${height})` : height;
   }
-  $('send').disabled = sending || (!input.value.trim() && !imageDraft.length && !artifactQuoteDraft);
+  $('send').disabled = sending || (!input.value.trim() && !skillPicker.picks().length && !imageDraft.length && !artifactQuoteDraft);
 }
 function selectRoom(id) {
   showCardPicker(false);
   closeTransient();
   closeWorkspace(false);
   if (id !== selected) {
+    skillPicker.close();
     rememberDraft(); closePanel(); selected = id; messages = []; renderedMessages = ''; hasLater = false;
     const draft = drafts.get(id); replyTo = draft?.reply || null; artifactQuoteDraft = draft?.artifact || null;
+    skillPicker.restore(draft?.skills);
     $('message-input').value = draft?.body || ''; setImageDraft(draft?.images || []); renderReply(); sizeComposer();
   }
   localStorage.setItem('dropby-room', id); $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); renderSidebar();
@@ -860,7 +864,15 @@ function captureReadingPosition() {
 
 async function sendMessage(body, quotedID = '', clearDraft = true) {
   const files = clearDraft ? imageDraft : [], quote = clearDraft ? artifactQuoteDraft : null, reply = replyTo;
+  // 只在提交当前草稿时将选中的技能还原为斜杠原文。快捷答复和互动卡片沿用自己的内容。
+  const skills = clearDraft ? skillPicker.picks() : [];
+  if (skills.length) {
+    // 围栏必须留在行首，否则贴出的脚本里的 /名称 会被当成一次额外点名。
+    const separator = /^[ \t]*(?:```|~~~)/.test(body) ? '\n' : ' ';
+    body = skills.map(skill => '/' + skill.name).join(' ') + separator + body;
+  }
   if (!selected || (!body.trim() && !files.length && !quote) || sending) return;
+  if (clearDraft) skillPicker.close();
   const id = selected, original = $('message-input').value, stillHere = captureReadingPosition();
   const mentions = roomData.conversation.member_ids.filter(memberID => {
     const name = authorName(memberID).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -878,7 +890,10 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
       await api(path,{method:'POST',body:form});
     } else await post(path,data);
     if (id === selected) {
-      if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && replyTo === reply && imageDraft === files) { $('message-input').value = ''; setImageDraft([]); drafts.delete(id); replyTo = null; artifactQuoteDraft = null; renderReply(); }
+      if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && replyTo === reply && imageDraft === files && skillPicker.picks() === skills) {
+        $('message-input').value = ''; skillPicker.restore(); setImageDraft([]); drafts.delete(id);
+        replyTo = null; artifactQuoteDraft = null; renderReply();
+      }
       // 回执只清理刚发出的草稿。用户已跳走时，交给下方的常规同步更新数据。
       if (stillHere()) {
         $('mention-options').hidden = true;
@@ -890,7 +905,7 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
       }
     } else {
       const draft = drafts.get(id);
-      if (clearDraft && draft?.body === original && draft.artifact === quote && draft.reply === reply && draft.images === files) drafts.delete(id);
+      if (clearDraft && draft?.body === original && draft.artifact === quote && draft.reply === reply && draft.images === files && draft.skills === skills) drafts.delete(id);
     }
     scheduleRefresh();
   } finally { sending = false; sizeComposer(); if (stillHere() && !$('global-search').open) $('message-input').focus(); }
@@ -900,6 +915,7 @@ $('composer').addEventListener('submit', async event => {
   try { await sendMessage($('message-input').value,replyTo?.id || ''); } catch (error) { toast(error.message); }
 });
 $('message-input').addEventListener('keydown', event => {
+  if (skillPicker.keydown(event)) return;
   // 输入法选词用的回车不发送消息；确认组词后再按回车才发送。
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault(); if (!$('send').disabled) $('composer').requestSubmit();

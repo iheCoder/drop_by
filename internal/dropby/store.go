@@ -76,6 +76,9 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, fmt.Errorf("此数据库仍使用旧记录号，请先运行 scripts/migrate_short_ids.py 生成短号副本")
 	}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS capability_installs(id TEXT PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,source TEXT NOT NULL,origin TEXT NOT NULL,version TEXT NOT NULL,member_id TEXT NOT NULL,created_at TEXT NOT NULL,spec TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS managed_capabilities(kind TEXT NOT NULL,name TEXT NOT NULL,install_id TEXT NOT NULL REFERENCES capability_installs(id),enabled INTEGER NOT NULL,PRIMARY KEY(kind,name));
+CREATE TABLE IF NOT EXISTS skill_settings(name TEXT PRIMARY KEY, directory TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
  discussion_paused INTEGER NOT NULL DEFAULT 0, research_paused INTEGER NOT NULL DEFAULT 0, guidance TEXT NOT NULL DEFAULT '', next_explore INTEGER NOT NULL, updated_at TEXT NOT NULL);
@@ -106,6 +109,8 @@ CREATE TABLE IF NOT EXISTS action_checkpoints(id TEXT PRIMARY KEY, work_id TEXT 
 CREATE INDEX IF NOT EXISTS participation_work ON participation(work_id);
 CREATE TABLE IF NOT EXISTS tool_runs(id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES work(id), conversation_id TEXT NOT NULL, member_id TEXT NOT NULL, name TEXT NOT NULL, arguments TEXT NOT NULL,
  result TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, call_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS workspace_file_blocks(run_id TEXT NOT NULL REFERENCES tool_runs(id) ON DELETE CASCADE,
+ offset INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(run_id,offset));
 CREATE TABLE IF NOT EXISTS artifacts(id TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL,
  title TEXT NOT NULL, content TEXT NOT NULL, source_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id,version));
 CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, cost_micros INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0);
@@ -171,6 +176,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.recoverUsageAtStartup(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.recoverWorkspace(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -352,7 +361,7 @@ func (s *Store) Conversations() ([]Conversation, error) {
 		if e != nil {
 			return nil, e
 		}
-		e = s.db.QueryRow(`SELECT CASE WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' ELSE '[视频]' END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
+		e = s.db.QueryRow(`SELECT CASE WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' WHEN mime LIKE 'video/%' THEN '[视频]' ELSE '[文件] '||name END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
@@ -421,7 +430,7 @@ func (s *Store) attachChatMessageDetails(result []Message) error {
 // 列表和按 ID 回读共用消息解码，保留引用、问题和原始作者信息。
 const artifactQuoteColumn = `(SELECT quote FROM message_artifact_quotes WHERE message_id=m.id)`
 const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)),
- (SELECT json_group_array(json_object('position',position,'name',name,'mime',mime)) FROM (SELECT position,name,mime FROM message_media WHERE message_id=m.id ORDER BY position)),
+ (SELECT json_group_array(json_object('position',position,'name',name,'mime',mime,'size',size)) FROM (SELECT position,name,mime,size FROM message_media WHERE message_id=m.id ORDER BY position)),
  COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn
 
 func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {

@@ -110,6 +110,9 @@ func runReaderBrowser(t *testing.T, engine *Engine, checkPath string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chrome, "--headless", "--disable-background-networking", "--no-first-run", "--window-size=1340,860", "--user-data-dir="+t.TempDir(), server.URL)
+	// Chrome 会在关闭时写测试配置。让它先收回子进程，避免临时目录清理与落盘并发。
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

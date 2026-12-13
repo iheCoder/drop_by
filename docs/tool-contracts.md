@@ -69,6 +69,14 @@
 
 官方地址默认启用。其他 Responses 接入点可通过供应商配置 `tool_discovery` 按实际支持开启。配置示例见 [config.example.yaml](../config.example.yaml)。本地回归覆盖投递卡片后故障恢复、权限变化、跨厂商续接和压缩后的实际请求。
 
+## 技能发现、安装和命令执行
+
+普通消息由成员决定是否查技能。`recall` 检索记忆和聊天等记录，`search_capabilities` 可以独立查已安装的技能。用户用 `/` 点名时直接交付指定技能，跳过排序。查技能只读包声明，保留作者写的依赖，避免启动无关的 MCP 服务或猜测本机缺少什么。
+
+本机候选放在 `items`。只有成员明确给出的 `online` 查询发往公开目录。每条查询独立计时，按输入顺序在 `sources` 里返回候选、续页位置和错误。验收要检查下一次模型请求中能同时看到成功条目和失败原因，还要用该次搜索的 `tool_run_id` 通过 `read_tool_result` 读回响应头、上游扩展字段和错误页。
+
+`run_command` 可以独立使用。执行失败时保留退出码和原始输出，由成员决定如何修正。安装本机 MCP 时用空的工作和个人目录试启动，调用时再切换到当前成员的工作区。跨任务验收要清理原工作区，换成员调用，并检查失败更新后旧版本仍可使用。目录、版本和操作示例见[工具与技能](tool-skills.md)。
+
 ## 成员工具的代码归属
 
 [工具包](../internal/dropby/tools/) 按业务划分。每个包维护自己的完整声明、发现提示、参数和独立执行逻辑。调用过程中需要当前成员、数据库或账本的部分由 `internal/dropby` 接入。各工具包无需导入引擎或访问其他成员的数据。
@@ -83,6 +91,9 @@
 | `records` | 整理上下文、按字段或位置回读工具记录 | `tool_records.go` |
 | `web` | 公开搜索和读页、请求参数和缓存 | `tool_web.go` |
 | `browser` | 本地浏览器、标签页、同批失败处理、截图与行动解析 | `tool_sessions.go`、`tool_images.go`、`browser_activity.go` |
+| `discovery`、`market` | 本机能力检索、在线查询、技能读取和安装 | `tool_discovery.go`、`skills.go`、`installations.go` |
+| `workspace` | 命令执行、文件导入导出、环境安装 | `tool_workspace.go`、`tool_workspace_file.go`、`environments.go` |
+| `mcptools` | MCP 服务接入、查询和调用 | `managed.go`、`tool_mcp.go` |
 
 新增工具时，在所属包定义声明和参数，在 `Toolbox.available` 一处登记场景、执行入口、活动文案和中断后的恢复方式。`Toolbox.Definitions` 与实际执行前的查询都使用这份目录。场景可以变化，每次请求都按当时的成员与工作重新生成声明。
 

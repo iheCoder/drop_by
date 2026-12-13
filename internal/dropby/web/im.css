@@ -154,7 +154,7 @@
 }
 
 /* 理解和依据分别按需展开。长消息保留换行，并在手机上换行。 */
-.memory-entry { margin-bottom:22px; }
+[data-action="capabilities-open"] { margin-bottom:22px; }
 .user-memory { padding-bottom:16px; }
 .user-memory small,.memory-facts dt,.memory-back { color:var(--muted); font-size:12px; }
 .user-memory h2 { font-size:14px; margin:22px 0 8px; }

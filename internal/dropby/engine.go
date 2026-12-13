@@ -599,9 +599,11 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 		return nil, err
 	}
 	unread := []string{}
-	for _, message := range messages {
+	for i, message := range messages {
 		if message.Seq > seen {
 			unread = append(unread, message.ID)
+			// 旧窗口缺失时这里也有已读的原话，不能因为重新带了历史就再次点名。
+			e.Store.attachRequestedSkills(&messages[i])
 		}
 	}
 	rhythm, err := e.Store.WakeRhythm(m.ID)
@@ -870,7 +872,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		if err := ctx.Err(); err != nil {
 			return Outcome{}, err
 		}
-		messages = distinctMessageSources(messages)
+		messages = distinctMessageSources(messages, false)
 		cp.Messages = messages
 		if err := persist(); err != nil {
 			return Outcome{}, err
@@ -1167,6 +1169,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				// 本人已发送的原文无需再作为一条新输入回流。
 				fresh := withoutDelivered(withoutDelivered(arrived, deliveredBeforeOrganization), messages)
 				if len(fresh) > 0 {
+					for i := range fresh {
+						e.Store.attachRequestedSkills(&fresh[i])
+					}
 					messages = append(messages, ChatMessage{Role: "user", Content: "接续收到的聊天原文（author_id 标明说话者）：" + asJSON(fresh), PendingDelivery: true})
 				}
 				seen = arrived[len(arrived)-1].Seq

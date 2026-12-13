@@ -68,7 +68,7 @@ func TestArgumentPagesSurviveFailedSaveAndOrganization(t *testing.T) {
 	}
 	// 真的超限时先换出整篇，正在用的页仍在。凭入口读取末尾验证原件完好。
 	window := []ChatMessage{{Role: "user", Content: organizedContextPrefix + asJSON(selected)}}
-	if !deferLargestSource(window, true, true) || strings.Contains(window[0].Content, prefix) || !strings.Contains(window[0].Content, page.ID) || !strings.Contains(window[0].Content, original.ID) || !strings.Contains(window[0].Content, "末段") {
+	if !deferLargestSource(window, true, true, false) || strings.Contains(window[0].Content, prefix) || !strings.Contains(window[0].Content, page.ID) || !strings.Contains(window[0].Content, original.ID) || !strings.Contains(window[0].Content, "末段") {
 		t.Fatal("分段与原文来源未同时保留")
 	}
 	if !strings.Contains(string(read("/content", 30000, 100, "").Result), "“尾声”🙂") {

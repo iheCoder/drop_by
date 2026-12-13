@@ -65,8 +65,12 @@ func readIncomingChatMessage(w http.ResponseWriter, r *http.Request, msg *incomi
 		if typ == "" || typ == "application/octet-stream" {
 			typ, _, _ = mime.ParseMediaType(mime.TypeByExtension(filepath.Ext(file.Filename)))
 		}
-		if strings.HasPrefix(typ, "audio/") || strings.HasPrefix(typ, "video/") {
-			msg.Media = append(msg.Media, ChatMedia{Name: filepath.Base(file.Filename), MIME: typ, Position: pos, file: file})
+		// 只有 PNG、JPEG 走视觉输入。其他文件沿用分块附件通道，保留上传次序和原件。
+		if chatMediaKind(typ) != "file" || (typ != "image/png" && typ != "image/jpeg" && pos < len(r.MultipartForm.File["attachments"])) {
+			if typ == "" {
+				typ = "application/octet-stream"
+			}
+			msg.Media = append(msg.Media, ChatMedia{Name: filepath.Base(file.Filename), MIME: typ, Position: pos, Size: file.Size, file: file})
 			continue
 		}
 		imageBytes += file.Size

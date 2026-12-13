@@ -118,6 +118,8 @@ func (s *Store) workSummary(w Work) (ActivitySummary, error) {
 }
 
 var actionTitles = map[string]string{
+	"build_environment": "搭建运行环境", "install_mcp": "接入 MCP", "run_command": "运行命令", "workspace_file": "传递文件",
+	"search_capabilities": "查找工具与技能", "load_skill": "阅读技能", "install_skill": "安装技能", "call_mcp_tool": "调用外部工具",
 	"browser":          "使用浏览器",
 	reactionTool:       "回应表情",
 	"organize_context": "整理思路", "delegate_work": "安排朋友协作", "close_responsibility": "结束临时分工", "cancel_work": "取消后续安排",
@@ -147,6 +149,7 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 	}
 	// 工具参数采用下划线字段，单独声明保证 ID 归属正确；只展示有业务含义的参数。
 	var args struct {
+		Name        string `json:"name"`
 		ID          string `json:"id"`
 		MemberID    string `json:"member_id"`
 		Instruction string `json:"instruction"`
@@ -185,6 +188,12 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		d.Detail = "这次操作未完成，可查看技术详情。"
 	}
 	switch run.Name {
+	case "load_skill", "install_skill", "install_mcp", "build_environment":
+		d.Detail = activityExcerpt(firstValue(args.Name, args.ID))
+	case "search_capabilities":
+		d.Detail = activityExcerpt(args.Query)
+	case "call_mcp_tool":
+		d.Detail = activityExcerpt(args.ID)
 	case "browser":
 		step := browserActivity(run)
 		d.Title = step.Label
