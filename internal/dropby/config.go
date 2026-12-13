@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/url"
@@ -44,7 +45,6 @@ type capabilityConfig struct {
 	Workspace    workspace.Config           `yaml:"workspace"`
 	MCP          map[string]mcptools.Config `yaml:"mcp_servers"`
 	SkillLibrary string                     `yaml:"skill_library"`
-	Suggestions  *int                       `yaml:"suggestions"`
 }
 
 type Config struct {
@@ -71,8 +71,12 @@ type Config struct {
 }
 
 type configFile struct {
-	Capabilities capabilityConfig `yaml:"capabilities"`
-	Browser      struct {
+	// 试用版旧字段只在读入 YAML 时识别，避免升级后无法启动。
+	Capabilities struct {
+		Options           capabilityConfig `yaml:",inline"`
+		LegacySuggestions *int             `yaml:"suggestions"`
+	} `yaml:"capabilities"`
+	Browser struct {
 		Enabled       bool    `yaml:"enabled"`
 		Profile       *string `yaml:"profile"`
 		TokenFile     *string `yaml:"token_file"`
@@ -158,7 +162,7 @@ func readConfigFile(file io.Reader) (configFile, error) {
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c := Config{
-		Capabilities:          raw.Capabilities,
+		Capabilities:          raw.Capabilities.Options,
 		Window:                raw.Window,
 		Models:                modelConfig{Providers: raw.Models.Providers, Scenes: make(map[modelScene]modelSettings), pools: make(map[modelScene][]modelCandidate)},
 		GroupReplyWaitPercent: 80,
@@ -183,8 +187,8 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 			return c, errors.New("capabilities.mcp_servers 需要不含冒号的服务名，在 command 和 url 中选一种")
 		}
 	}
-	if n := c.Capabilities.Suggestions; n != nil && *n < 0 {
-		return c, errors.New("capabilities.suggestions 不能为负数")
+	if n := raw.Capabilities.LegacySuggestions; n != nil && *n > 0 {
+		slog.Warn("capabilities.suggestions 已停用，成员可主动查找技能，聊天仍支持 / 点名")
 	}
 	// 服务启用与实际连接是两件事。未启用时不需要 Node、浏览器、扩展或配对值。
 	if raw.Browser.Enabled {

@@ -757,10 +757,6 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		}
 		filtered := withoutDelivered(original, history)
 		input["latest_messages"] = filtered
-		previous, _ := input["seen_through_seq"].(int64)
-		if hints := e.skillSuggestions(ctx, w, filtered, previous); len(hints) > 0 {
-			input["suggested_skills"] = hints
-		}
 		ids := []string{}
 		for _, message := range filtered {
 			ids = append(ids, message.ID)

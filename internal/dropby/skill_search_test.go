@@ -19,6 +19,11 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 	dir := filepath.Join(filepath.Dir(s.path), "skills", "story")
 	content := "---\nname: story\ndescription: 小说续写\naliases: [再写一段]\ndependencies: [save_artifact, missing_dependency]\nmetadata: {version: '2026'}\n---\n" + strings.Repeat("细节", 9000) + "正文尽头"
 	writeSkill(t, dir, content)
+	// 原话有直接的词法命中，只有主动查询后才应出现候选，点名另有独立测试。
+	message := userMessage(c, "关于小说续写，继续刚才的。")
+	if err := s.Publish(message, c.Revision); err != nil {
+		t.Fatal(err)
+	}
 	// 模拟供应商从名称都不知道开始。先独立搜索两个目标，再看所选技能原文，
 	// 并核对供应商实际拿到的工具、回执和大段正文。
 	var requests atomic.Int32
@@ -38,7 +43,7 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 		}
 		switch requests.Add(1) {
 		case 1:
-			if !strings.Contains(asJSON(req.Tools), "search_capabilities") || strings.Contains(input, "正文尽头") {
+			if !strings.Contains(asJSON(req.Tools), "search_capabilities") || !strings.Contains(input, message.Body) || strings.Contains(input, "suggested_skills") || strings.Contains(input, "正文尽头") {
 				t.Error("未提供发现工具或过早加载")
 			}
 			call("search_capabilities", `{"query":"继续刚才的","hints":["再写一段","save_artifact"],"semantic":false,"limit":27}`)
@@ -65,7 +70,8 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 	cfg := testConfig()
 	cfg.setModelEndpoint(server.URL)
 	e := NewEngine(s, &HTTPModel{Store: s, Config: cfg, Client: server.Client()}, cfg)
-	work := addWork(t, s, c, m, "followup")
+	work := addWork(t, s, c, m, "chat")
+	work.SourceID, work.Instruction = message.ID, message.Body
 	if _, err := e.memberAction(t.Context(), c, m, work); err != nil {
 		t.Fatal(err)
 	}

@@ -54,27 +54,3 @@ func TestLocalInstallUsesConfiguredLibrary(t *testing.T) {
 		t.Fatal(got)
 	}
 }
-
-func TestSkillSuggestionsScope(t *testing.T) {
-	s, _, _ := fixture(t)
-	cfg := testConfig()
-	cfg.Capabilities.Suggestions = new(1)
-	e := NewEngine(s, nil, cfg)
-	for _, name := range []string{"story", "style"} {
-		writeSkill(t, filepath.Join(filepath.Dir(s.path), "skills", name), "---\nname: "+name+"\ndescription: 小说续写\n---\n正文")
-	}
-	messages := []Message{{AuthorID: "user", Seq: 1, Body: "小说续写"}}
-	suggest := func(seen int64) []string { return e.skillSuggestions(t.Context(), Work{Kind: "chat"}, messages, seen) }
-	if len(suggest(0)) != 1 || len(suggest(1)) != 0 {
-		t.Fatal("建议条数或已读范围错误")
-	}
-	messages[0].RequestedSkills = s.requestedSkills("/style")
-	if len(suggest(0)) != 0 {
-		t.Fatal("明确点名时不再自动推荐")
-	}
-	messages[0].RequestedSkills = nil
-	e.Config.Capabilities.Suggestions = new(0)
-	if len(suggest(0)) != 0 {
-		t.Fatal("已关闭推荐")
-	}
-}

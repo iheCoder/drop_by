@@ -39,7 +39,7 @@
 
 ## 查找、排序与使用
 
-正式行动可用 `search_capabilities` 查看当前场景的工具和技能。空查询可以浏览，`kind` 可选 `skill` 或 `tool`，`parameters: true` 会提供工具声明。默认返回 8 条，成员可指定 `offset` 和 `limit`，根据 `next_offset`、`has_more` 续读。
+成员自行决定何时查找和阅读技能。普通消息不自动附加推荐，旧配置的 `capabilities.suggestions` 可以删除。正式行动可用 `search_capabilities` 查看当前场景的工具和技能。空查询可以浏览，`kind` 可选 `skill` 或 `tool`，`parameters: true` 会提供工具声明。默认返回 8 条，成员可指定 `offset` 和 `limit`，根据 `next_offset`、`has_more` 续读。
 
 ```json
 {
@@ -134,7 +134,6 @@ capabilities:
 
 | 配置 | 作用 |
 | --- | --- |
-| `capabilities.suggestions` | 正式行动按未读真人消息或工作内容，默认提示至多 3 个有词法命中的已启用技能名。设为 0 关闭。点名时跳过建议。 |
 | `capabilities.skill_library` | 可选的本机目录，每个直接子目录放一份技能包。移除登记后，库里的包会重新显示为可安装。 |
 | `capabilities.mcp_servers` | 预先配置的本机 stdio 服务或带可选 `headers` 的远程 HTTP 服务。本机 `command` 在宿主机执行，继承应用环境并叠加配置的 `env`。打开目录或检索时可能启动这些服务。 |
 
