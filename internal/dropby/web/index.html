@@ -47,6 +47,9 @@
   <script src="/artifact-edit.js" defer></script>
   <script src="/markdown-editor.js" defer></script>
   <script src="/artifact-mark.js" defer></script>
+  <link rel="stylesheet" href="/search.css">
+  <script src="/search-location.js" defer></script>
+  <script src="/search.js" defer></script>
 </head>
 <body>
   <svg id="island-paints" width="0" height="0" aria-hidden="true" focusable="false"></svg>
@@ -57,7 +60,7 @@
     <aside class="sidebar" id="sidebar" aria-label="聊天与朋友">
       <div class="brand-row"><button class="icon-button mobile-only" id="close-sidebar" aria-label="返回聊天"><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button><a class="brand" href="/" aria-label="drop_by 首页"><span class="brand-mark">d<span>·</span></span><span>drop_by</span></a><button class="icon-button mobile-only" data-action="start-chat" aria-label="发起聊天"><svg class="icon"><use href="/icons.svg#plus"/></svg></button></div>
       <div class="side-tabs" role="tablist" aria-label="浏览聊天或朋友"><button id="chats-tab" role="tab" aria-selected="true" aria-controls="conversation-list"><svg class="icon" aria-hidden="true"><use href="/icons.svg#message-circle"/></svg><svg class="nav-fill" aria-hidden="true"><use href="/island-material.svg#nav-chat"/></svg>聊天</button><button id="people-tab" role="tab" aria-selected="false" aria-controls="member-list"><svg class="icon" aria-hidden="true"><use href="/icons.svg#users"/></svg><svg class="nav-fill" aria-hidden="true"><use href="/island-material.svg#nav-people"/></svg>朋友</button></div>
-      <label class="side-search"><svg class="icon material-icon" aria-hidden="true"><use href="/island-material.svg#search"/></svg><input id="chat-search" type="search" placeholder="找聊天或朋友" aria-label="查找聊天或朋友"></label>
+      <button class="side-search" id="chat-search" aria-haspopup="dialog" aria-controls="global-search" aria-keyshortcuts="Meta+K Control+K"><svg class="icon material-icon" aria-hidden="true"><use href="/island-material.svg#search"/></svg>搜索<kbd aria-hidden="true"></kbd></button>
       <div class="side-scroll"><nav id="conversation-list" role="tabpanel" aria-labelledby="chats-tab"></nav><div id="member-list" role="tabpanel" aria-labelledby="people-tab" hidden></div></div>
       <button class="mobile-account mobile-only" data-action="account">个人中心</button><div class="side-bottom"><span class="connection"><i id="connection-dot"></i><span id="connection-label">正在连接</span></span><span class="side-signoff">有空，来坐坐。</span></div>
     </aside>
@@ -85,6 +88,7 @@
       <div id="chat-body" class="chat-body" hidden>
         <div class="history-top"><button class="quiet" id="earlier" hidden>查看更早的消息</button></div>
         <div id="messages" class="messages" role="log" aria-label="聊天记录" aria-live="off"></div>
+        <button class="quiet history-top" id="later" hidden>查看后续消息</button>
       </div>
       <div class="latest-anchor"><button id="latest-messages" class="latest-messages" hidden><svg class="icon"><use href="/icons.svg#arrow-down"/></svg><span>回到最新消息</span></button></div>
 
@@ -119,6 +123,29 @@
     <div class="message-menu-emoji" role="group" aria-label="表情回应"></div>
     <div class="message-menu-actions" role="group" aria-label="消息命令"></div>
   </div>
+  <dialog id="global-search" aria-label="全局搜索">
+    <div class="search-bar">
+      <button id="search-back" aria-label="返回搜索结果" hidden><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button>
+      <svg class="icon" aria-hidden="true"><use href="/icons.svg#search"/></svg>
+      <input id="search-query" autofocus autocomplete="off" spellcheck="false" placeholder="搜索聊天、朋友、消息或产物" aria-label="搜索内容" role="combobox" aria-controls="search-results" aria-expanded="true" aria-autocomplete="list" enterkeyhint="search">
+      <button id="search-close" aria-label="关闭搜索"><svg class="icon"><use href="/icons.svg#x"/></svg></button>
+    </div>
+    <div class="search-types" role="group" aria-label="搜索范围">
+      <button data-type="" aria-pressed="true">全部</button>
+      <button data-type="chat" aria-pressed="false">聊天</button>
+      <button data-type="friend" aria-pressed="false">朋友</button>
+      <button data-type="message" aria-pressed="false">消息</button>
+      <button data-type="product" aria-pressed="false">产物</button>
+    </div>
+    <div class="search-content">
+      <div id="search-results" role="listbox" aria-label="搜索结果"></div>
+      <section id="search-detail" aria-label="内容预览">
+        <div id="search-preview" tabindex="0"></div>
+        <button id="search-open" hidden><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6a3 3 0 0 1-3 3H4m5-5-5 5 5 5"/></svg></button>
+      </section>
+      <p id="search-status" role="status"></p>
+    </div>
+  </dialog>
   <dialog id="crop-dialog" class="crop-dialog" aria-labelledby="crop-title"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <dialog id="chat-image-viewer" aria-label="图片预览"><button type="button" id="image-viewer-close" class="icon-button" aria-label="关闭图片"><svg class="icon"><use href="/icons.svg#x"/></svg></button><img id="viewed-chat-image" alt=""></dialog>
