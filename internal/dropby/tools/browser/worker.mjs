@@ -32,7 +32,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
   }
   const reply = (data) => process.stdout.write(JSON.stringify(data) + '\n');
   try {
-    let tabs, current, work;
+    let tabs, current, work, initialSince;
     // 断开连接时 Playwright 也会给所有 Page 发送 close。此时只能确认失去
     // 连接，无法声称 Chrome 里的网页被关闭，交给下一次连接重新观察。
     const changes = () => !stopping && browser?.isConnected() ? tabs?.changes(work) : undefined;
@@ -44,6 +44,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       if (!browser?.isConnected()) {
         profile ??= await profileForConnection();
         checkRunning();
+        initialSince = Date.now();
         browser = await connect({ ...profile, name, resume, closeTabs });
         checkRunning();
         context = browser.contexts()[0];
@@ -52,6 +53,9 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         if (!resume && !current) current = tabs.initial;
       }
       const { action, tab = current, ref } = input;
+      // 列表查询不占用页面。首次实际操作后不再隐式接管初始页，显式 new 始终新建。
+      const since = initialSince;
+      if (action !== 'tabs') initialSince = undefined;
       // 关闭其他页不改变焦点。切换或新建一旦失败（包括选项解析），后续按键不能送回旧页。
       if (action === 'new' || (action !== 'tabs' && action !== 'close' && tab !== current)) current = undefined;
       const opts = JSON.parse(input.options ?? '{}');
@@ -67,9 +71,13 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       }
       // 另一项工作首次访问网址时新建页，已有工作中的草稿和滚动位置保持不变。
       let id = tab;
-      if (action === 'new' || (action === 'goto' && tab === undefined)) {
+      if (action === 'new') {
         state.execution = 'unconfirmed';
-        id = await tabs.create(action === 'new' ? opts : {}, work);
+        id = await tabs.create(opts, work);
+      } else if (action === 'goto' && tab === undefined) {
+        state.execution = 'unconfirmed';
+        if (since !== undefined) id = await tabs.takeInitial(since, work);
+        if (!id) id = await tabs.create({}, work);
       }
       const page = tabs.get(id);
       if (!page) throw new Error('标签页已关闭或未选择，请从 tabs 选择目标或 new 新建页面');

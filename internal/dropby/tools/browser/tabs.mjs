@@ -119,6 +119,21 @@ export function trackTabs(context) {
         throw new Error('元素编号不属于当前页面，请重新 observe 获取引用');
       return page.getByRef(match[2]);
     },
+    // 扩展在首次建组时会附送一个空白文档。重连时页面编号会重排，
+    // 只在本次连接期间诞生、仍是空文档的独页上接续首次导航。
+    async takeInitial(started, work) {
+      const id = this.initial;
+      const page = pages.get(id);
+      if (!page || pages.size !== 1 || page.url() !== 'about:blank') return;
+      const fresh = await page.evaluate(since =>
+        performance.timeOrigin >= since && location.href === 'about:blank' &&
+        !window.opener && !window.name && document.head?.childNodes.length === 0 &&
+        document.body?.childNodes.length === 0, started).catch(() => false);
+      if (!fresh || pages.size !== 1 || pages.get(id) !== page || page.url() !== 'about:blank') return;
+      creators.set(page, work);
+      changed.add(id);
+      return id;
+    },
     async create(options, work) {
       const page = await context.newPage({ background: true, ...options });
       creators.set(page, work);

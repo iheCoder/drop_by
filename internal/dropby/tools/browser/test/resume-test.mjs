@@ -13,10 +13,10 @@ const profile = await isolatedProfile();
 const site = await startFixture();
 const session = 'Drop By · ' + randomUUID();
 const draft = randomUUID();
-function open() {
+function open(name = session) {
   const proc = spawn(process.execPath, [fileURLToPath(new URL('../main.mjs', import.meta.url))], {
     stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, DROPBY_BROWSER_TOKEN: profile.token, DROPBY_BROWSER_ENDPOINT: profile.endpoint, DROPBY_BROWSER_SESSION: session },
+    env: { ...process.env, DROPBY_BROWSER_TOKEN: profile.token, DROPBY_BROWSER_ENDPOINT: profile.endpoint, DROPBY_BROWSER_SESSION: name },
   });
   const ended = once(proc, 'exit');
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
@@ -42,6 +42,13 @@ function open() {
 
 let worker;
 try {
+  // 正式的 resume 入口首次建组。首个导航只有一个页面。
+  worker = open(session + '-fresh');
+  const start = await worker.call({ action: 'goto', url: site.home + '/first' });
+  const inventory = await worker.call({ action: 'tabs' }, start.current);
+  assert.deepEqual(inventory.tabs.map(t => t.url), [site.home + '/first']);
+  assert.equal(inventory.tabs[0].source, 'this_work');
+  await worker.close();
   worker = open();
   // 真实扩展恢复一个空白地址的动态页面，另一项工作首次 goto 应另外建页。
   const initial = (await worker.call({ action: 'tabs' })).tabs[0];
