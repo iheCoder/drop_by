@@ -296,7 +296,8 @@ async function openRoom(id, {around = '', closeDetails = false} = {}) {
 }
 
 async function loadConversation(id, preserve, signal) {
-  const navigation = preserve ? roomNavigation : ++roomNavigation;
+  // 从历史发送后回最新也属于原发送流程，不能把刷新算作一次新的用户跳转。
+  const stillHere = captureReadingPosition();
   let sequence = ++loadSequence;
   const reset = !preserve || roomData?.conversation.id !== id;
   const query = new URLSearchParams({activity:'paged'});
@@ -309,7 +310,7 @@ async function loadConversation(id, preserve, signal) {
   const data = await api(`/api/conversations/${id}?${query}`, {signal});
   // 原地查看引用也会使旧跳转失效，但不应丢掉同一窗口正在同步的投票和接龙。
   // 真正换了会话或历史窗口时，selected 或 loadSequence 会拦住旧刷新。
-  if (selected !== id || (!preserve && navigation !== roomNavigation)) return;
+  if (selected !== id || (!preserve && !stillHere())) return;
   if (sequence !== loadSequence) {
     if (preserve) return;
     // 点“回到最新”时可能恰有旧片段的刷新在等待。先完成明确的跳转，
@@ -338,7 +339,8 @@ async function loadConversation(id, preserve, signal) {
     for (const m of incoming) if (m.seq >= first) combined.set(m.id, m);
     messages = [...combined.values()].filter(m => !m.id.startsWith('budget_')).sort((a, b) => a.seq - b.seq);
   }
-  return displayConversation(data, sequence, reset);
+  await displayConversation(data, sequence, reset);
+  return sequence === loadSequence && selected === id;
 }
 
 async function displayConversation(data, sequence, reset, targetID = '') {
@@ -849,10 +851,17 @@ document.addEventListener('keydown', event => {
   }
 });
 
+// 发送回执、刷新和滚动之间都可能发生新的跳转。同群内换了阅读位置也要停止跟随，
+// 但普通的实时数据刷新不代表用户主动离开。
+function captureReadingPosition() {
+  const room = selected, navigation = roomNavigation, request = readingRequest;
+  return () => selected === room && navigation === roomNavigation && request === readingRequest;
+}
+
 async function sendMessage(body, quotedID = '', clearDraft = true) {
   const files = clearDraft ? imageDraft : [], quote = clearDraft ? artifactQuoteDraft : null, reply = replyTo;
   if (!selected || (!body.trim() && !files.length && !quote) || sending) return;
-  const id = selected, original = $('message-input').value;
+  const id = selected, original = $('message-input').value, stillHere = captureReadingPosition();
   const mentions = roomData.conversation.member_ids.filter(memberID => {
     const name = authorName(memberID).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(^|\\s)[@＠]${name}(?=$|\\s|[，。！？：:,!?])`).test(body);
@@ -870,16 +879,21 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
     } else await post(path,data);
     if (id === selected) {
       if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && replyTo === reply && imageDraft === files) { $('message-input').value = ''; setImageDraft([]); drafts.delete(id); replyTo = null; artifactQuoteDraft = null; renderReply(); }
-      $('mention-options').hidden = true;
-      // 正在查看旧页时发送新消息，直接回到自己刚发的消息，跳过中间未浏览的记录。
-      await loadConversation(id,!hasLater);
-      if (id === selected) { $('chat-body').scrollTop = $('chat-body').scrollHeight; updateLatestButton(); }
+      // 回执只清理刚发出的草稿。用户已跳走时，交给下方的常规同步更新数据。
+      if (stillHere()) {
+        $('mention-options').hidden = true;
+        const applied = await loadConversation(id,!hasLater);
+        if (applied && stillHere()) {
+          $('chat-body').scrollTop = $('chat-body').scrollHeight;
+          updateLatestButton();
+        }
+      }
     } else {
       const draft = drafts.get(id);
       if (clearDraft && draft?.body === original && draft.artifact === quote && draft.reply === reply && draft.images === files) drafts.delete(id);
     }
     scheduleRefresh();
-  } finally { sending = false; sizeComposer(); if (id === selected) $('message-input').focus(); }
+  } finally { sending = false; sizeComposer(); if (stillHere() && !$('global-search').open) $('message-input').focus(); }
 }
 $('composer').addEventListener('submit', async event => {
   event.preventDefault();

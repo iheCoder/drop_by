@@ -51,10 +51,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     function delayNext(part) {
       let release, waiting = true;
       const gate = new Promise(resolve => { release = resolve; });
+      let intercepted;
+      release.started = new Promise(resolve => { intercepted = resolve; });
       window.fetch = async (path, options) => {
         const response = originalFetch(path, options);
         if (waiting && path.includes(part)) {
           waiting = false;
+          intercepted();
           await gate;
         }
         return response;
@@ -117,6 +120,53 @@ window.addEventListener('DOMContentLoaded', async () => {
     resumeSearch();
     await pending;
     check($('message-item1') && !panelView, '后台资料更新取消了搜索');
+
+    // 分别挂起发送回执和发送后的刷新。即使没有切换群，旧发送也不能
+    // 换掉历史窗口、滚到窗口底部或从新的输入位置抢回焦点。
+    const chat = $('chat-body'), composer = $('message-input');
+    const searchOld = () => openSearchHit({type:'message', room, id:'item12'});
+    const atHit = () => {
+      const row = $('message-item12')?.getBoundingClientRect(), view = chat.getBoundingClientRect();
+      return row && row.top >= view.top && row.bottom <= view.bottom;
+    };
+    const moved = [];
+    for (const stage of ['POST','GET']) {
+      await openRoom(room);
+      const resume = delayNext('/api/conversations/' + room + (stage === 'POST' ? '/messages' : '?activity'));
+      composer.value = '已发出的消息';
+      const delivery = sendMessage(composer.value);
+      await resume.started;
+      composer.value = '下一条草稿';
+      await searchOld();
+      const top = chat.scrollTop;
+      $('chat-search').focus();
+      resume();
+      await delivery;
+      if (!atHit() || chat.scrollTop !== top || document.activeElement === composer) moved.push(stage);
+      check(composer.value === '下一条草稿', '回执清掉了新草稿');
+    }
+    check(!moved.length, '发送后改变了定位或焦点 ' + moved);
+
+    // 在旧页发消息，随后搜索另一段历史。发送成功时搜索仍在路上，
+    // 回执不能通过一次“回到最新”让后发的搜索失效。
+    const resumePost = delayNext('/messages');
+    const sendingOld = sendMessage('等待定位');
+    await resumePost.started;
+    const resumeTarget = delayNext('around=item18');
+    const targeting = openSearchHit({type:'message',room,id:'item18'});
+    resumePost();
+    await sendingOld;
+    resumeTarget();
+    await targeting;
+    check(hasLater && $('message-item18')?.classList.contains('highlight'), '回执取消了在途的搜索');
+
+    // 没有后续跳转时，从历史发言仍要回到最新，再在最新页发一次。
+    for (const body of ['从历史发言','继续发言']) {
+      composer.value = body;
+      await sendMessage(body);
+      check(!hasLater && messages.at(-1).body === body && !composer.value &&
+        chat.scrollHeight - chat.clientHeight - chat.scrollTop < 2, '发送后没有跟到最新 ' + body);
+    }
 
     // 后来从侧栏选中相同目标群，也不能接着打开先前搜索的作品。
     const releaseRoom = delayNext('/api/conversations/' + other + '?');
