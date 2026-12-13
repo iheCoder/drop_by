@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>只记得两个词，也能回到那句话 · Drop By 全局搜索复盘</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#133c40;--sea:#086c63;--dim:#526e71;--line:#cfe1df;--paper:#f4f9f8;scroll-padding-top:80px}
+body{margin:0;color:var(--ink);font:16px/1.85 system-ui,"PingFang SC",sans-serif;overflow-wrap:anywhere}
+main,nav,header>div,footer{width:min(1060px,90%);margin:auto}
+nav,footer{display:flex;gap:1.5em;align-items:center;flex-wrap:wrap;padding:18px 0;font-size:14px}
+nav strong,footer strong{margin-right:auto}a{color:var(--sea);text-underline-offset:4px}nav a{text-decoration:none}a:hover{text-decoration:underline}
+header{background:radial-gradient(ellipse at 82% 80%,#afded2,transparent 48%),linear-gradient(120deg,#f2f8f6,#dcecf4);border-block:1px solid var(--line)}
+header>div,.pair{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:6%}
+header>div{padding:76px 0}
+h1,h2,h3,p{margin:0 0 16px}h1,h2{font-family:"Songti SC","Noto Serif CJK SC",serif;line-height:1.35}
+h1{font-size:clamp(32px,4.1vw,56px);letter-spacing:-.025em;margin:18px 0}
+h2{font-size:clamp(25px,3vw,35px)}h3{font-size:19px;margin-top:24px}
+small,.tag,figcaption{font-size:14px;color:var(--dim)}.tag{color:var(--sea);font-weight:650;letter-spacing:.09em}
+figure{margin:0;background:#ffffffd9;padding:26px;border:1px solid white;border-radius:22px;box-shadow:0 20px 50px #245e641c}
+.query{display:flex;align-items:center;gap:.5em;font-size:22px;font-weight:600;border-bottom:1px solid var(--line);padding-bottom:14px}
+kbd,code{font: .9em/1.6 ui-monospace,monospace;background:#eaf3f2;border-radius:5px;padding:2px 5px}kbd{margin-left:auto;font-size:14px}
+mark{color:inherit;background:#ffe3a3;border-radius:3px}blockquote{margin:12px 0;background:#d8f3e9;border-radius:5px 15px 15px 15px;padding:14px 18px}
+section{padding:54px 0;border-bottom:1px solid var(--line)}
+section>p{max-width:860px}.pair{align-items:start;gap:4%}
+aside,.demo{background:var(--paper);border-radius:16px;padding:24px;margin:20px 0}
+aside p:last-child,.demo p:last-child{margin-bottom:0}
+table{width:100%;border-collapse:collapse;font-size:15px;margin:18px 0}td,th{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:12px 10px}th{background:var(--paper);color:var(--sea)}td:first-child{width:23%;font-weight:600}
+ol{padding-left:1.4em}li{padding:4px 0 4px 6px}li::marker{color:var(--sea);font-weight:bold}
+button{font:inherit;font-size:15px;background:white;border:1px solid #b8cecc;color:var(--ink);padding:7px 15px;border-radius:24px;cursor:pointer;margin:3px}
+button[aria-pressed=true]{background:var(--sea);color:white;border-color:var(--sea)}
+#race{counter-reset:row;list-style:none;padding:0;margin:18px 0}
+#race li{display:flex;gap:15px;align-items:baseline;padding:8px;border-bottom:1px solid var(--line)}
+#race li:before{counter-increment:row;content:"0" counter(row);font:14px monospace;color:var(--sea)}
+#old{color:#903f24}#now{color:var(--sea)}
+details{border-bottom:1px solid var(--line);padding:13px 0}summary{cursor:pointer;font-weight:600}details p{margin:12px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#133c40;color:#edf9f6;padding:18px;border-radius:12px;font-size:14px}
+@media(max-width:760px){nav{gap:12px;font-size:13px}nav strong{width:100%}header>div,.pair{display:block}header>div,section{padding:36px 0}figure{margin-top:26px}figure,aside,.demo{padding:17px}td,th{padding:10px 5px;font-size:14px}td:first-child{width:26%}button{font-size:14px;padding:6px 10px}}
+@media print{nav,button{display:none}section,header>div{padding:16px 0}figure,aside,tr,.demo{break-inside:avoid}details>p{display:block}*{box-shadow:none!important}}
+</style>
+</head>
+<body>
+<nav aria-label="章节"><strong>Drop By　/　开发手记</strong><a href="#why">缘起</a><a href="#where">定位</a><a href="#race-note">请求时序</a><a href="#pitfalls">漏搜与翻页</a><a href="#verify">验证</a></nav>
+<header><div>
+<div><div class="tag">2026.12.13　·　全局搜索　/　MR #6</div>
+<h1>只记得两个词，<br>也能回到那句话。</h1>
+<p>还记得有人提过豆芽和素面，却想不起在哪个群、哪一天，甚至记不清原话。过去得先猜出聊天的名字。现在可以从记得的两个词出发，直接回到那段对话。</p>
+<a href="https://github.com/iheCoder/drop_by/pull/6">查看合并记录 ↗</a></div>
+<figure><div class="query"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>素面　豆芽<kbd>⌘ K</kbd></div>
+<p><small>消息　·　上下文示意</small></p>
+<small>前一句　今天聊过哪两件事？</small>
+<blockquote>三点半的<mark>豆芽</mark>，和四类人的<mark>素面</mark></blockquote>
+<p><small>后一句　我想再读一遍。</small></p>
+<figcaption>命中句取自匹配测试。顺序颠倒、两词隔开，依然能找到原文。上下句为示例。</figcaption></figure>
+</div></header>
+<main>
+<section id="why"><p class="tag">01　/　产品选择</p><h2>用户记住的是内容，入口却只认识聊天和朋友</h2>
+<p>一张投票里有去处，一条接龙里有名字，一篇旧稿里有一句后来删掉的话。要求用户先回忆它属于哪种组件，会把最难的那一步留给用户。于是我们把默认入口改成全局搜索。</p>
+<div class="pair"><div><h3>先搜，再缩小范围</h3><p>侧栏或 <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> 唤起居中的毛玻璃搜索窗口。默认选「全部」，按匹配度混排。需要时可以缩小到聊天、朋友、消息、产物。投票、接龙、揭晓、HTML 和 Markdown 都属于产物。</p>
+<p>桌面左右分栏预览，窄屏点入详情再返回。方向键选择，回车打开，Esc 退出。重新唤起时保留搜索词、筛选、选中项和列表位置。单选「产物」并留空搜索词，还可以按时间翻看。</p></div>
+<div><h3>为什么单独做，没有直接接 Recall？</h3><p>Recall 让成员回顾自己可见的资料和个人经历。聊天界面需要遵循用户已有的可见范围，返回可点击的会话、消息、版次和正文位置。两者的读者、资料范围和交付结果都不同。</p>
+<p>这次新增本地只读查询 <code>/api/search</code>，沿用聊天和卡片的展示规则。未分享的私人草稿不进入列表。没有改动成员 Recall，也没有引入模型、向量库或语义检索。</p></div></div>
+<h3>把记得不太准的输入，映射回准确的原文</h3>
+<table><thead><tr><th>输入</th><th>原文中的命中</th><th>判断依据</th></tr></thead><tbody>
+<tr><td>grok mvp</td><td>🎉 发布 <mark>MVP</mark> 的 <mark>Grok</mark> 演示</td><td>忽略大小写和词序，优先找彼此靠近的一组词。</td></tr>
+<tr><td>最后一局投降</td><td><mark>最后一局</mark>，不许<mark>投降</mark></td><td>连续中文按原文中能找到的片段拆分，容纳漏记的字。</td></tr>
+<tr><td>林之薇 / lin zhi wei</td><td><mark>林知微</mark></td><td>支持同音字与无声调拼音。首字母 LZW 只用于人名和聊天名。</td></tr>
+<tr><td>fanxin</td><td><mark>繁星</mark></td><td>放宽部分前后鼻音和平翘舌差异，近音的优先级低于原文直匹配。</td></tr>
+</tbody></table><small>例子来自 search_match_test.go。原文、关键词、片段、拼音和近音分层评分，标题命中有加分。同分时优先展示较新的内容。</small></section>
+<section id="where"><p class="tag">02　/　从列表到原文</p><h2>点开以后，还要自己翻半个月吗？</h2>
+<p>最重要的验收标准是点开结果后能看见那句话，以及它前后发生了什么。只验证进入了正确的群，会漏掉这个要求。</p>
+<ol><li><strong>搜索时记录落点。</strong> 把题目、选项和正文拼起来检索，再拆回原字段。每个命中保留原文、字段、条目标识、前后文和偏移。浏览器用忽略排版空白后的 UTF-16 位置消除重复句歧义，避免拿拼音长度去截汉字。</li>
+<li><strong>按消息 ID 直接取上下文。</strong> 用 <code>around=消息ID</code> 加载目标和两侧各最多 30 条记录。先定位目标，再判断已读。可以向前、向后续读，也可以主动回到最新。新消息到达时保留历史窗口。</li>
+<li><strong>按内容呈现。</strong> 长消息滚到命中段，接龙展开到对应条目。作品按最相关的已分享版次打开，等阅读页排版完成再高亮。第一版中写过、第三版已删的句子仍应打开第一版。</li></ol>
+<aside><strong>一个容易漏掉的验证</strong><p>同一句话在长文里出现两次，前面还夹着 emoji 和加粗标记。检查高亮是不是落在正确的一次、目标是否真的在可见区域。仅检查页面中存在这段文字，两次都能通过。</p></aside></section>
+<section id="race-note"><p class="tag">03　/　两轮评审</p><h2>最后返回的请求，可能是最早的决定</h2>
+<p>最严重的一次故障是跨群请求失败后，屏幕仍显示 A 群，发送目标却已经变成 B 群。另一类问题更隐蔽，虽然群没变，用户已经找到了半个月前的一句话，旧请求却把视口拉走了。</p>
+<div class="demo">
+<div class="tag">操作回放　/　切换案例查看修复前后</div>
+<div id="cases" role="group" aria-label="故障案例"></div>
+<div aria-live="polite"><ol id="race"><li>在 A 群搜索 B 群的作品。</li><li>打开 B 群失败，继续发言。</li></ol>
+<p id="old">原先　画面仍是 A 群，发送地址却指向 B 群。</p>
+<p id="now">修复后　请求成功并确认有效后才切换，失败时留在 A 群。</p></div>
+<small>根据浏览器回归场景整理的离线示意，不访问聊天数据，也不会发送消息。</small></div>
+<h3>为什么同一个群也需要重新检查？</h3>
+<p>发送完成后判断会话 ID，只能回答“还在不在这个群”。同一个群里的最新页、历史窗口和引用位置都共用这个 ID。发送完成可以清理已发出且未改动的草稿，但滚动、关闭窗口、恢复输入框焦点等操作，还要确认用户仍然停留在当时的位置。</p>
+<table><thead><tr><th>状态</th><th>它回答的问题</th><th>关键边界</th></tr></thead><tbody>
+<tr><td><code>roomNavigation</code></td><td>用户又去了别的聊天位置吗？</td><td>点击已加载的引用也算一次新定位，即使没有发起网络请求。</td></tr>
+<tr><td><code>readingRequest</code></td><td>用户转去看作品、资料或编辑内容了吗？</td><td>头像与搜索共用主动打开资料的入口。后台重绘资料不取消用户发起的搜索。</td></tr>
+<tr><td><code>loadSequence</code></td><td>这次刷新还属于当前窗口吗？</td><td>刷新失效后，调用方也要停止滚动。丢弃响应本身并不足够。</td></tr>
+</tbody></table>
+<p>普通消息与卡片发送共用 <code>captureReadingPosition()</code>。回执到达时检查一次，刷新真正生效后再检查一次。用户从历史页主动发言且没有后续跳转，仍然回到刚发出的消息。</p></section>
+<section id="pitfalls"><p class="tag">04　/　正确性与代价</p><h2>明明每个词都在，怎么还会漏掉？</h2>
+<div class="pair"><div><h3>重叠词被重复计数</h3>
+<p>搜索 <code>半导体 导体材料</code>，原文是「半导体材料」。窗口共 5 个字，旧公式减去两个词的长度，得到 5 − 3 − 4 = −2。算法把负数视为无效，提前丢弃了整条结果。</p>
+<figure><div>半<mark>导体</mark>材料</div><small>「导体」同时属于两个关键词</small><p>覆盖范围合并后共 5 个字，实际间距为 0。</p><figcaption>同样覆盖 Go / Golang、Redis / redis-py、北京 / 北京大学。</figcaption></figure>
+<p>修复时先合并嵌套和交叠的命中区间，再计算实际空隙。这样评分和高亮使用一致的覆盖范围。</p></div>
+<div><h3>滚动列表遇上实时消息</h3>
+<p>假设原有 61 条同分结果。第一批显示第 61 到第 2 条。此时又出现第 62 条，重新排序后跳过前 60 条，下一页就会再次返回第 2 条。前面的接龙被改掉时，还可能跳过旧结果。</p>
+<table><thead><tr><th>方式</th><th>第一批</th><th>继续滚动</th></tr></thead><tbody><tr><td>旧偏移</td><td>61 … 2</td><td><mark>2</mark>、1</td></tr><tr><td>本轮快照</td><td>61 … 2</td><td>1</td></tr></tbody></table>
+<p>一次返回排好序的结果摘要，浏览器每次追加 60 行。第 62 条在重新查询或点击筛选时出现。列表固定的是本轮顺序和摘要，打开时仍读取实际内容。</p></div></div>
+<aside><strong>快照的代价要记住</strong><p>开发时一次本机采样，空查询 760 条结果，响应从约 21 KB 增至 289 KB。搜索「的」命中 651 条，从约 33 KB 增至 373 KB。这里只比较响应体大小，不能据此推断请求耗时。当前查询仍会扫描并排序可见内容。若数据增长到数万条，应重新测量首屏耗时、传输量与内存，再决定是否需要索引或服务端快照。</p></aside></section>
+<section id="verify"><p class="tag">05　/　维护备忘</p><h2>下次改搜索，先试这几件事</h2>
+<p>合并前做过两轮评审修复。浏览器测试通过临时数据库和真实 Chrome 控制请求的返回顺序。遇到偶发失败时，先等初始化同步结束，再单独构造要验证的竞争。调整后，搜索浏览器测试在竞态检查下连续通过四轮。</p>
+<details open><summary>①　会话与表单是否一致？</summary><p>挂起跨群请求，模拟失败后核对标题、历史、草稿、本地记录和实际 POST 地址。再让旧请求成功返回，检查朋友编辑、个人资料、新群选择及卡片草稿仍在。</p></details>
+<details open><summary>②　消息是否仍在视口里？</summary><p>分别延迟发送 POST 和后继 GET，再搜索旧消息。检查目标矩形、滚动位置与焦点。测投票、接龙、揭晓时，让新卡片也出现在目标窗口，否则旧的滚动代码根本找不到卡片，测试容易误通过。</p></details>
+<details><summary>③　改检索或新增产物，从哪里看起？</summary><p>从 <code>internal/dropby/</code> 开始。<code>search_sources.go</code> 决定可检索字段，<code>search_match.go</code> 负责匹配，<code>search.go</code> 排序并生成定位信息。新组件尽量归入产物，同时检查正文可见性和如何打开具体条目。</p></details>
+<details><summary>④　定位、翻页和浏览器回归在哪？</summary><p><code>http.go</code> 负责上下文分页，<code>web/search.js</code> 维护列表，<code>web/search-location.js</code> 还原命中。检查 <code>web/app.js</code>、<code>web/card-composer.js</code> 的异步回调。复现步骤在 <code>testdata/search-check.js</code>。</p></details>
+<pre>go test ./internal/dropby -run '^Test(Search|GlobalSearch|MessageContext)' -count=1 -v
+go test -race ./internal/dropby -run '^TestGlobalSearchBrowser$' -count=4 -v
+go test ./... -count=1</pre>
+<p><small>浏览器用例需要 Chrome 或 Chromium。看清输出中的 PASS 和 SKIP，缺少浏览器时用例会跳过。</small></p>
+<h3>这一版仍有边界</h3><p>中文拆词依赖原文片段，近音可能误匹配，多音字没有完整的上下文消歧。网页检索静态可读文本，脚本运行后生成的内容、图片里的字和音视频中的原话不在本次覆盖范围。要凭含义找到完全不同措辞的句子，仍需新的需求和验证样例。</p>
+<p><a href="https://github.com/iheCoder/drop_by/tree/a66476079110e510fd8f38a9c6baf73b5c4bef07/internal/dropby">合并时的源码</a>　·　<a href="https://github.com/iheCoder/drop_by/compare/8ef67cf...9d9312a">第一轮修复</a>　·　<a href="https://github.com/iheCoder/drop_by/compare/9d9312a...24f79c6">第二轮修复</a></p></section>
+</main>
+<footer><strong>Drop By　·　全局搜索复盘</strong><a href="#">回到开头 ↑</a></footer>
+<script>
+const scenes = [
+ ['跨群失败',['在 A 群搜索 B 群的作品。','打开 B 群失败，继续发言。'],'画面仍是 A 群，发送地址却指向 B 群。','请求成功并确认有效后才切换，失败时留在 A 群。'],
+ ['引用跳转',['打开历史消息 A，请求仍在等待。','点击页面中已加载的引用 B。','A 的请求返回。'],'页面先到 B，又被拉回 A。','本地跳转也更新导航状态，停在 B。'],
+ ['朋友编辑',['打开一条旧消息，等待请求。','从头像进入编辑，写下尚未保存的特质。','旧消息返回，尝试切换聊天。'],'切换流程关闭编辑器并清空表单。','主动打开资料或编辑器时，取消此前的跳转。输入内容仍在。'],
+ ['发送回执',['发送普通消息，POST 仍在等待。','搜索并读到半个月前的对话。','发送回执到达。'],'根据此刻的历史状态重新加载最新页，替换掉刚打开的历史。','确认消息已发送，保留后来选择的历史窗口。'],
+ ['刷新返回',['发送成功，开始刷新聊天。','搜索并打开同群旧消息。','先前的刷新 GET 返回。'],'虽然响应被丢弃，外层代码仍把历史窗口滚到底部。','检查刷新是否生效和位置是否改变，保持命中句可见。'],
+ ['投票与接龙',['发出卡片，等待聊天刷新。','搜索稍早的一句话，新卡片也在这一页。','旧刷新完成，页面仍能找到这张卡片。'],'投票、接龙、揭晓都会触发滚动，把用户带回卡片。','卡片与普通消息共用位置检查，保留搜索落点。']
+];
+const cases = document.getElementById('cases');
+for (const [label, steps, before, after] of scenes) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = () => {
+    for (const option of cases.children) option.setAttribute('aria-pressed',String(option === button));
+    document.getElementById('race').replaceChildren(...steps.map(text => {
+      const li = document.createElement('li'); li.textContent = text; return li;
+    }));
+    document.getElementById('old').textContent = '原先　' + before;
+    document.getElementById('now').textContent = '修复后　' + after;
+  };
+  cases.append(button);
+}
+cases.firstElementChild.click();
+</script>
+</body></html>
