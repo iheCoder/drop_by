@@ -19,7 +19,9 @@ type sendReceipt struct {
 
 func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w Work, base string, args chat.SendArgs) (any, error) {
 	target, bodies := args.ConversationID, args.Messages
-	if target == "" {
+	if args.Target == "private" {
+		target = ""
+	} else if target == "" {
 		target = c.ID
 	}
 	if len(bodies) == 0 {
@@ -53,6 +55,16 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 	reused := make([]bool, len(bodies))
 	receipt := sendReceipt{ConversationID: destination.ID, MessageID: base}
 	err = t.Store.Guard(destination.ID, destination.Revision, func(tx *sql.Tx) error {
+		// 在群聊中发起私聊时，仍须尊重发送前来源聊天的停止操作。
+		if args.Target == "private" && c.ID != "" && c.ID != destination.ID {
+			var revision int64
+			if err := tx.QueryRow("SELECT revision FROM conversations WHERE id=?", c.ID).Scan(&revision); err != nil {
+				return err
+			}
+			if revision != c.Revision {
+				return ErrStale
+			}
+		}
 		for i, body := range bodies {
 			if err := ctx.Err(); err != nil {
 				return err

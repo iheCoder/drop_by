@@ -124,13 +124,27 @@ var actionTitles = map[string]string{
 	reactionTool:       "回应表情",
 	"organize_context": "整理思路", "delegate_work": "安排朋友协作", "close_responsibility": "结束临时分工", "cancel_work": "取消后续安排",
 	"search": "搜索网页", "read_page": "阅读网页", "save_artifact": "保存成果", "remember": "整理记忆",
-	"schedule_exploration": "安排探索", "schedule_followup": "留个后续", personalFocusTool: "更新近期关注", "set_wakeup_rhythm": "调整自主活动", "ask_question": "提出问题",
+	"schedule_work": "安排后续", "schedule_exploration": "安排探索", "schedule_followup": "留个后续", personalFocusTool: "更新近期关注", "set_wakeup_rhythm": "调整自主活动", "ask_question": "提出问题",
 	"send_message": "发送消息", "read_conversation": "看看聊天近况", "send_private": "发起私聊", "recall": "回顾",
 	"read_work": "查看进展", "read_tool_result": "核对材料",
 	"read_domain_profile": "查看领域画像",
 }
 
 func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
+	// 原始回执保留统一工具名，展示按实际动作区分。
+	var op struct {
+		Reaction     *reactionChange
+		Target, Kind string
+	}
+	_ = json.Unmarshal(run.Arguments, &op)
+	switch {
+	case run.Name == "send_message" && op.Reaction != nil:
+		run.Name = reactionTool
+	case run.Name == "send_message" && op.Target == "private":
+		run.Name = "send_private"
+	case run.Name == "chat_card" && op.Kind == "question":
+		run.Name = "ask_question"
+	}
 	d := ActivitySummary{Title: actionTitles[run.Name]}
 	var cached struct {
 		Reused bool `json:"reused"`
@@ -205,7 +219,7 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 				d.Status = step.Outcome
 			}
 		}
-	case "delegate_work", "schedule_exploration", "schedule_followup":
+	case "delegate_work", "schedule_work", "schedule_exploration", "schedule_followup":
 		d.Detail = activityExcerpt(args.Instruction)
 		if run.Name == "delegate_work" {
 			d.Title = "请" + s.activityMember(args.MemberID) + "协作"

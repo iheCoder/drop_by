@@ -68,8 +68,7 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 			item.Title = "落实真人指令"
 		case "chat_card":
 			item.Title = "处理互动卡片"
-		case "group_chat":
-			item.Title = "查看群聊说明"
+
 		case "run_command", "workspace_file", "build_environment", "install_mcp":
 			item.Enabled = box.Config.Capabilities.Workspace.Enabled
 			if f.Name == "run_command" {

@@ -49,7 +49,7 @@ func TestActionRecoveryDoesNotReplayQuestionOrReply(t *testing.T) {
 	failing := modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		calls++
 		if calls == 1 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("ask_question", map[string]any{"text": "你想从哪一方开始？", "options": []string{"利", "弊"}})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("chat_card", map[string]any{"kind": "question", "text": "你想从哪一方开始？", "options": []string{"利", "弊"}})}}, nil
 		}
 		return ChatMessage{}, &requestFailure{Stage: "故障注入", Temporary: true}
 	})
@@ -89,7 +89,7 @@ func TestToolCallReplayUsesRecordedResult(t *testing.T) {
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "followup")
 	box := Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
-	call := toolCall("ask_question", map[string]any{"text": "选一个切入点？", "options": []string{"岗位", "效率"}})
+	call := toolCall("chat_card", map[string]any{"kind": "question", "text": "选一个切入点？", "options": []string{"岗位", "效率"}})
 	first, err := box.Execute(context.Background(), c, m, w, call)
 	if err != nil {
 		t.Fatal(err)

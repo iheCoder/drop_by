@@ -26,9 +26,9 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 	defer box.Close()
 	want := []string{
 		"apply_instruction", "set_wakeup_rhythm", "set_personal_focus", "read_domain_profile", "organize_context",
-		"send_message", "read_tool_result", "recall", "remember", "read_work", "artifact_app", "save_artifact", "cancel_work", "group_chat",
-		"schedule_followup", "schedule_exploration", "close_responsibility", "delegate_work", "react_to_message",
-		"chat_card", "ask_question", "send_private", "search", "read_page", "browser", "read_conversation", "search_capabilities", "load_skill", "install_skill",
+		"send_message", "read_tool_result", "recall", "remember", "read_work", "artifact_app", "save_artifact", "cancel_work",
+		"schedule_work", "close_responsibility", "delegate_work",
+		"chat_card", "search", "read_page", "browser", "read_conversation", "search_capabilities", "load_skill", "install_skill",
 	}
 	var got []string
 	for _, def := range box.Definitions(m, c, w) {
@@ -56,7 +56,7 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 		}
 	}
 	c.ResearchPaused = true
-	for _, name := range []string{"search", "read_page", "browser", "schedule_exploration", "schedule_followup", "delegate_work"} {
+	for _, name := range []string{"search", "read_page", "browser", "schedule_work", "delegate_work"} {
 		if _, ok := box.lookup(m, c, w, name); ok {
 			t.Errorf("暂停后仍能执行 %s", name)
 		}

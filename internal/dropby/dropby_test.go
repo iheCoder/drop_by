@@ -741,7 +741,7 @@ func TestFirstReplyAllowsToolsAndRespectsPause(t *testing.T) {
 	}
 	c.ResearchPaused = true
 	for _, d := range e.Tools.Definitions(m, c, first) {
-		if d.Function.Name == "search" || d.Function.Name == "read_page" || d.Function.Name == "schedule_exploration" {
+		if d.Function.Name == "search" || d.Function.Name == "read_page" || d.Function.Name == "schedule_work" {
 			t.Fatal("pause ignored")
 		}
 	}

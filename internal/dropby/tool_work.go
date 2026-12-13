@@ -69,7 +69,10 @@ func (u *toolUse) schedule(a work.ScheduleArgs) (any, error) {
 		}
 		a.ContextSources = selected
 	}
-	followup := u.run.Name == "schedule_followup"
+	if a.Kind != "followup" && a.Kind != "exploration" {
+		return nil, fmt.Errorf("kind 请选择 followup 或 exploration")
+	}
+	followup := a.Kind == "followup"
 	due, err := a.Due(time.Now(), followup)
 	if err != nil {
 		return nil, err

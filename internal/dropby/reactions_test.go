@@ -68,7 +68,7 @@ func TestMessageReactionsOnOlderPage(t *testing.T) {
 		}
 		return raw
 	}
-	add := toolCall(reactionTool, map[string]any{"message_id": old.ID, "emoji": "👍", "present": true})
+	add := toolCall("send_message", map[string]any{"reaction": map[string]any{"message_id": old.ID, "emoji": "👍", "present": true}})
 	originalReceipt := runTool(add, "succeeded")
 	expectReactionEvent()
 	base := "/api/conversations/" + c.ID
@@ -140,7 +140,7 @@ func TestMessageReactionsOnOlderPage(t *testing.T) {
 	for len(engineEvents) > 0 {
 		<-engineEvents
 	}
-	runTool(toolCall(reactionTool, map[string]any{"message_id": old.ID, "emoji": "👍", "present": false}), "succeeded")
+	runTool(toolCall("send_message", map[string]any{"reaction": map[string]any{"message_id": old.ID, "emoji": "👍", "present": false}}), "succeeded")
 	expectReactionEvent()
 	if replay := runTool(add, "succeeded"); replay != originalReceipt {
 		t.Fatalf("重复调用没有返回原回执: %s", replay)
@@ -157,7 +157,7 @@ func TestMessageReactionsOnOlderPage(t *testing.T) {
 	if err := s.Publish(foreign, other.Revision); err != nil {
 		t.Fatal(err)
 	}
-	runTool(toolCall(reactionTool, map[string]any{"message_id": foreign.ID, "emoji": "👍", "present": true}), "succeeded")
+	runTool(toolCall("send_message", map[string]any{"reaction": map[string]any{"message_id": foreign.ID, "emoji": "👍", "present": true}}), "succeeded")
 	select {
 	case <-engineEvents:
 		t.Fatal("表情工具或用户回应向群聊引擎发布了消息事件")
@@ -192,10 +192,12 @@ func TestQuietMemberCanReactDuringExistingAction(t *testing.T) {
 		modelCalls[member]++
 		mu.Unlock()
 		if target != "" && member == members[0].ID && messages[len(messages)-1].Role != "tool" {
-			if !slices.ContainsFunc(defs, func(def ToolDefinition) bool { return def.Function.Name == reactionTool }) {
+			if !slices.ContainsFunc(defs, func(def ToolDefinition) bool {
+				return def.Function.Name == "send_message" && strings.Contains(asJSON(def), "reaction")
+			}) {
 				return ChatMessage{}, fmt.Errorf("安静成员的正常行动没有表情工具")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(reactionTool, map[string]any{"message_id": target, "emoji": "😊", "present": true})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"reaction": map[string]any{"message_id": target, "emoji": "😊", "present": true}})}}, nil
 		}
 		return jsonReply(Outcome{}), nil
 	}), testConfig())

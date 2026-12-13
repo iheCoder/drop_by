@@ -124,6 +124,10 @@ func TestNewArrangementsAreDistinctButReplaysAreSafe(t *testing.T) {
 			if name == "delegate_work" {
 				args = map[string]any{"instruction": "核对同一个节目", "reason": "本次自己的问题", "member_id": members[1].ID}
 			}
+			if name != "delegate_work" {
+				args["kind"] = strings.TrimPrefix(name, "schedule_")
+				name = "schedule_work"
+			}
 			call := toolCall(name, args)
 			call.ID = "first"
 			first, err := box.Execute(context.Background(), c, members[0], w, call)

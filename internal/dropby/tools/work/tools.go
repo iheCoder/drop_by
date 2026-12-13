@@ -39,6 +39,7 @@ func Read() model.ToolDefinition {
 }
 
 type ScheduleArgs struct {
+	Kind           string
 	Instruction    string
 	Reason         string
 	DelaySeconds   int      `json:"delay_seconds"`
@@ -46,17 +47,15 @@ type ScheduleArgs struct {
 	ContextSources []Source `json:"context_sources"`
 }
 
-func Followup() model.ToolDefinition {
-	return tools.Deferred(tools.Define("schedule_followup", "预约稍后检查某件事，例如邀请后是否有人回应、约定是否有进展。到期会读取最新消息和工作，再自行决定行动；服务需运行。", map[string]any{"instruction": tools.Text("到时要核对的具体事情或相关消息，以及自己的打算"), "reason": tools.Text("来自哪段交流、兴趣或真实进展"), "delay_seconds": map[string]any{"type": "integer", "minimum": 1}, "due_at": tools.Text("可选绝对时间，RFC3339且含时区，例如2026-11-08T09:00:00+08:00；与delay_seconds只选一个。一次定时，不是周期任务，服务需运行。"),
+func Schedule() model.ToolDefinition {
+	return tools.Deferred(tools.Define("schedule_work", "followup 预约稍后核对进展，到时查看最新消息和工作再决定行动。exploration 安排后台研究或制作。一次安排，服务需运行。", map[string]any{
+		"kind":            map[string]any{"type": "string", "enum": []string{"followup", "exploration"}},
+		"instruction":     tools.Text("具体要核对的事情或研究制作的方向"),
+		"reason":          tools.Text("来自什么交流、兴趣或新材料"),
+		"delay_seconds":   map[string]any{"type": "integer", "minimum": 0, "description": "回访至少 1 秒，探索可立即开始"},
+		"due_at":          tools.Text("绝对预约时间，RFC3339，含时区，与 delay_seconds 二选一"),
 		"context_sources": sources(),
-	}, "instruction"), "future_work", "预约稍后回访")
-}
-
-func Explore() model.ToolDefinition {
-	return tools.Deferred(tools.Define("schedule_exploration", "安排后台研究或制作。", map[string]any{"instruction": tools.Text("可用现有工具执行的具体方向，不是泛泛关注"), "reason": tools.Text("来自什么兴趣、经历或新材料"), "delay_seconds": map[string]any{"type": "integer", "minimum": 0},
-		"due_at":          tools.Text("绝对预约时间，RFC3339，含时区；与 delay_seconds 二选一"),
-		"context_sources": sources(),
-	}, "instruction"), "future_work", "安排后台研究或制作")
+	}, "kind", "instruction"), "future_work", "预约回访或安排后台研究、制作")
 }
 
 // 自然语言里的“明早九点”由模型根据当前时区转成绝对时刻，执行层只核对

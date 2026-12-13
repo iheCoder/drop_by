@@ -100,13 +100,8 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		{artifact.Save(chatScene), withArgs((*toolUse).save), "正在保存成果", noReplay},
 		{work.Cancel(), withArgs((*toolUse).cancel), "正在取消已不需要的安排", noReplay},
 	}
-	if all || groupReply(c, w) {
-		list = append(list, memberTool{chat.Group(), inCurrentRoom((*toolUse).group), "正在使用工具", reread})
-	}
 	if all || !c.ResearchPaused {
-		list = append(list,
-			memberTool{work.Followup(), withArgs((*toolUse).schedule), "正在记下之后想继续的事", noReplay},
-			memberTool{work.Explore(), withArgs((*toolUse).schedule), "正在安排后续探索", noReplay})
+		list = append(list, memberTool{work.Schedule(), withArgs((*toolUse).schedule), "正在安排后续工作", noReplay})
 	}
 	// 本轮读到的临时职责允许再次确认结束，委托能力则按当前数据库判断。
 	closeWork := all
@@ -125,10 +120,7 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 
 	// 发送和读聊天的目标房间在执行时才确定。空标签表示由实际落点报告动态。
 	list = append(list,
-		memberTool{chat.React(), (*toolUse).react, "", idempotent},
-		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent},
-		memberTool{chat.Question(), withArgs((*toolUse).question), "正在提出一个问题", idempotent},
-		memberTool{chat.Private(), withArgs((*toolUse).private), "", noReplay})
+		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent})
 	optional := t.memberTools(m, c)
 	if all {
 		optional = []string{"search", "read_page", "browser"}

@@ -100,7 +100,7 @@ func (t *Toolbox) unavailable(ctx context.Context, w Work, m Member, call ToolCa
 	// 重启后关闭浏览器或更改工具来源只影响新操作。按原工作、成员、调用、名称和参数
 	// 核对旧记录，仍交付当时的结果。这里不登记新调用，也不启动 Worker。
 	switch call.Function.Name {
-	case "browser", "call_mcp_tool", "install_skill", "build_environment", "install_mcp", "run_command", "workspace_file":
+	case "group_chat", "react_to_message", "send_private", "ask_question", "schedule_followup", "schedule_exploration", "browser", "call_mcp_tool", "install_skill", "build_environment", "install_mcp", "run_command", "workspace_file":
 		if w.ID == "" {
 			break
 		}

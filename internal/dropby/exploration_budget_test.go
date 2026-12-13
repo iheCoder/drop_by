@@ -1080,7 +1080,7 @@ func TestHumanDelegationAndTimedFollowupUseSiteBudget(t *testing.T) {
 		t.Fatalf("真人结果回报不应被自主窗口挡住: %v", err)
 	}
 	due := time.Now().Add(time.Hour).Truncate(time.Second)
-	follow := toolCall("schedule_followup", map[string]any{"instruction": "核对稍后有无变化", "due_at": due.Format(time.RFC3339)})
+	follow := toolCall("schedule_work", map[string]any{"kind": "followup", "instruction": "核对稍后有无变化", "due_at": due.Format(time.RFC3339)})
 	if _, err := e.Tools.Execute(context.Background(), c, members[0], review, follow); err != nil {
 		t.Fatalf("保存真人约定的明确时刻: %v", err)
 	}

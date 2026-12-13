@@ -338,7 +338,7 @@ func (s *Store) organizedChatAction(w Work, member string, selected []Message) (
 	}
 	rows, err := s.db.Query(`SELECT ids.value FROM tool_runs t, json_each(
  CASE WHEN json_valid(t.result) THEN coalesce(json_extract(t.result,'$.message_ids'),json_array(json_extract(t.result,'$.message_id'))) END
- ) ids WHERE t.work_id=? AND t.member_id=? AND t.status='succeeded' AND t.name IN ('send_message','send_private') ORDER BY t.rowid, ids.key`, w.ID, member)
+ ) ids WHERE t.work_id=? AND t.member_id=? AND t.status='succeeded' AND t.name IN ('send_message','send_private') AND json_extract(t.arguments,'$.reaction') IS NULL ORDER BY t.rowid, ids.key`, w.ID, member)
 	if err != nil {
 		return ChatMessage{}, err
 	}

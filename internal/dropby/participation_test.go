@@ -261,7 +261,7 @@ func TestFirstMemberMayResearchWithoutAnnouncingIt(t *testing.T) {
 		}
 		if input.Self.ID == members[0].ID {
 			if len(ms) == 3 {
-				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_exploration", map[string]any{"instruction": "查找纸飞机失速与重心的原始资料", "delay_seconds": 60})}}, nil
+				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_work", map[string]any{"kind": "exploration", "instruction": "查找纸飞机失速与重心的原始资料", "delay_seconds": 60})}}, nil
 			}
 			return jsonReply(Outcome{}), nil
 		}
@@ -400,7 +400,7 @@ func TestQuestionToolIsARealContributionAndKeepsQuestionContext(t *testing.T) {
 		}
 
 		if len(ms) == 3 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("ask_question", map[string]any{"text": "你喜欢我怎样分享新的想法？", "options": []string{"直接说出来", "先听我说完"}})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("chat_card", map[string]any{"kind": "question", "text": "你喜欢我怎样分享新的想法？", "options": []string{"直接说出来", "先听我说完"}})}}, nil
 		}
 		return jsonReply(Outcome{}), nil
 	}), cfg)

@@ -383,11 +383,11 @@ func TestGroupGemini400Fallback(t *testing.T) {
 						found := false
 						for _, tool := range req.Tools {
 							if tool.Name == "send_message" {
-								found = tool.Parameters.Properties["message"] == nil && tool.Parameters.Properties["messages"] != nil && slices.Equal(tool.Parameters.Required, []string{"messages"})
+								found = tool.Parameters.Properties["message"] == nil && tool.Parameters.Properties["messages"] != nil && tool.Parameters.Properties["reaction"] != nil && tool.Parameters.Properties["target"] != nil && !slices.Contains(tool.Parameters.Required, "messages")
 							}
 						}
 						if !found {
-							t.Error("实际请求的发送工具未统一为 messages")
+							t.Error("实际请求应允许多气泡、私聊和单独回应表情")
 						}
 						fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"send1","name":"send_message","arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, `{"messages":["我想去泉州。","逛老街也行。"]}`)
 					} else {

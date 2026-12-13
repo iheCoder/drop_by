@@ -102,9 +102,9 @@ func (s *Store) attachMessageReactions(messages []Message) error {
 	return nil
 }
 
-func (t *Toolbox) reactToMessage(ctx context.Context, c Conversation, m Member, call ToolCall, runID string) (reactionChange, error) {
+func (t *Toolbox) reactToMessage(ctx context.Context, c Conversation, m Member, raw json.RawMessage, runID string) (reactionChange, error) {
 	var change reactionChange
-	decoder := json.NewDecoder(strings.NewReader(call.Function.Arguments))
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&change); err != nil {
 		return change, fmt.Errorf("表情参数格式不正确")

@@ -94,7 +94,7 @@ func TestLiveCreativeToolsAndFollowup(t *testing.T) {
 		return n > 0
 	})
 	t.Log("真实模型已发布可点击问题")
-	if err := e.Submit(userMessage(c, "选荒诞又清爽的风格。请做一张完整的 HTML 小卡片，标题是《允许临阵脱逃》，有按钮可以切换三句反攻略。用 save_artifact 保存，不要联网。完成后用 schedule_followup 给自己安排一分钟后再看一眼：结合群里最新内容判断是否值得换个结尾，也可以保持安静，不用等我继续发话。")); err != nil {
+	if err := e.Submit(userMessage(c, "选荒诞又清爽的风格。请做一张完整的 HTML 小卡片，标题是《允许临阵脱逃》，有按钮可以切换三句反攻略。用 save_artifact 保存，不要联网。完成后用 schedule_work 给自己安排一分钟后再看一眼：结合群里最新内容判断是否值得换个结尾，也可以保持安静，不用等我继续发话。")); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(func() bool {
