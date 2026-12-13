@@ -27,10 +27,10 @@ func Install() model.ToolDefinition {
 		"origin":          tools.Text("来源标识，如 MCP 目录 ID 或软件包名"),
 		"version":         tools.Text("实际选择的版本备注。具体版本写在 setup 或 args 中"),
 		"url":             tools.Text("远程 Streamable HTTP 端点，与 command 二选一"),
-		"command":         tools.Text("可执行程序名或绝对路径。默认在本次工作目录启动，安装目录的 bin 和 node_modules/.bin 已加入 PATH"),
+		"command":         tools.Text("可执行程序名或绝对路径。探测时使用空工作目录，调用时使用调用者的工作目录。安装包的 bin 和 node_modules/.bin 已加入 PATH"),
 		"args":            map[string]any{"type": "array", "items": map[string]string{"type": "string"}},
 		"env":             map[string]any{"type": "object", "additionalProperties": map[string]string{"type": "string"}},
-		"setup":           tools.Text("可选的依赖安装脚本，在独立的 $PACKAGE_DIR 中执行，成功后长期保存"),
+		"setup":           tools.Text("可选。在独立的 $PACKAGE_DIR 中准备服务程序和依赖，成功后长期保存"),
 		"timeout_seconds": map[string]any{"type": "integer", "minimum": 0, "description": "启动与服务调用超时，0 跟随工作取消"},
 		"update":          map[string]any{"type": "boolean", "description": "更新已有登记"},
 	}, "name"), "mcp_installation", "安装 MCP 服务或接入远程 MCP。")

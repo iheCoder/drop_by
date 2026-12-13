@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // 模拟远程目录和原始大整数。安装时只查询一次，之后搜索不重复连接。
@@ -178,14 +179,47 @@ for line in sys.stdin:
     print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':result}),flush=True)
 END
 chmod +x bin/show-file`
+	// 安装者把能运行的服务放在当次工作里。真实的探测应在安装时就说明
+	// 缺了哪个文件，成员可以修正后直接再装，不能留下假登记。
+	run("run_command", map[string]string{"command": setup + "\nmv bin/show-file server.py"})
+	bad := map[string]any{"name": "local", "command": "python3", "args": []string{"server.py", "two words", "--exact"}, "env": map[string]string{"SERVICE_LABEL": "文件"}}
+	failed, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_mcp", bad))
+	if err != nil || !strings.Contains(failed, `"status":"failed"`) || !strings.Contains(failed, "server.py") || !strings.Contains(failed, "No such file or directory") {
+		t.Fatal("误用安装者工作目录，或未交付启动错误", failed, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(filepath.Dir(s.path), "mcp")); err != nil || len(entries) != 0 {
+		t.Fatal("探测失败仍遗留安装目录", entries, err)
+	}
+
 	run("install_mcp", map[string]any{"name": "local", "setup": setup, "command": "show-file", "args": []string{"two words", "--exact"}, "env": map[string]string{"SERVICE_LABEL": "文件"}})
 	spec, err := s.managed(t.Context(), "mcp", "local")
 	if err != nil || filepath.Dir(spec.Directory) != "mcp" {
 		t.Fatal(err, spec.Directory)
 	}
+	// 错误更新保留原版本。清理安装者的工作后，换成员、换工作、重建引擎，
+	// 服务程序来自安装包，而服务读取的相对文件仍来自调用者。
+	bad["update"] = true
+	if got, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_mcp", bad)); err != nil || !strings.Contains(got, `"status":"failed"`) {
+		t.Fatal(got, err)
+	}
+	if _, err := s.db.Exec("UPDATE work SET status='done' WHERE id=?", w.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.Tools.finishWork(w.ID)
+	if _, err := os.Stat(s.workRoot(w.ID)); !os.IsNotExist(err) {
+		t.Fatal("安装者的工作未清理", err)
+	}
+	m = Member{ID: "reader", Name: "读者", CreatedAt: now()}
+	if err := s.AddMember(m); err != nil {
+		t.Fatal(err)
+	}
+	c, err = s.CreateConversation("另一项工作", "direct", []string{m.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e = NewEngine(s, nil, cfg)
 	w = addWork(t, s, c, m, "chat")
-	run("run_command", map[string]string{"command": "echo receipt-42 > result"})
+	run("run_command", map[string]string{"command": "touch server.py; echo receipt-42 > result"})
 	got := run("call_mcp_tool", map[string]any{"id": "mcp:local:read", "arguments": map[string]string{"path": "result"}})
 	if !strings.Contains(got, "receipt-42") {
 		t.Fatal(got)

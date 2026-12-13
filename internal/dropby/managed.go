@@ -219,6 +219,20 @@ func (u *toolUse) installMCP(a mcptools.InstallArgs) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// 服务将由不同成员在各自工作目录启动。探测时保留安装包和共享资源，
+		// 用空目录代替安装者的工作与个人文件，避免临时脚本碰巧能运行。
+		probeDir, err := os.MkdirTemp(filepath.Dir(s.Work), ".probe-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(probeDir)
+		s.Work, s.Temp = filepath.Join(probeDir, "work"), filepath.Join(probeDir, "tmp")
+		s.Home, s.Personal = filepath.Join(probeDir, "home"), filepath.Join(probeDir, "personal")
+		for _, dir := range []string{s.Work, s.Temp, s.Home, s.Personal} {
+			if err := os.Mkdir(dir, 0700); err != nil {
+				return nil, err
+			}
+		}
 		sandbox = &s
 	}
 	probe := a.Config(sandbox)
