@@ -349,9 +349,9 @@ grep -q '^notes' notes/SKILL.md
 	run("run_command", map[string]string{"command": `grep -q '^one' "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + second + `/SKILL.md"`})
 }
 
-// 同一份上游仓库同时提供两个包。只允许在原 ID 的候选里用 path 消歧，
-// 仍支持目录名和技能正式名称不同，以及明确只给 GitHub 仓库的场景。
-func TestSkillSourceAndPreference(t *testing.T) {
+// 模拟一个包含多个技能的仓库。技能安装仍走解包、登记和切换目录的真实流程。
+func mockSkillRepository(t *testing.T) {
+	t.Helper()
 	old := http.DefaultClient
 	t.Cleanup(func() { http.DefaultClient = old })
 	var b bytes.Buffer
@@ -372,6 +372,28 @@ func TestSkillSourceAndPreference(t *testing.T) {
 	http.DefaultClient = &http.Client{Transport: directoryTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b.Bytes()))}, nil
 	})}
+}
+
+func TestCapabilityCenterBrowser(t *testing.T) {
+	mockSkillRepository(t)
+	s, _, _ := fixture(t)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	requestChat(t, h, "POST", "/api/install", `{"source":"skills.sh","id":"anthropics/skills/pptx"}`, 200)
+	requestChat(t, h, "PATCH", "/api/skills/pptx", `{"enabled":false}`, 200)
+	runReaderBrowser(t, e, "testdata/capabilities-check.js")
+
+	// 浏览器应当只启用已有技能，没有给它安装第二个版本。
+	var count int
+	if err := s.db.QueryRow("SELECT count(*) FROM capability_installs").Scan(&count); err != nil || count != 1 || len(s.requestedSkills("/pptx")) != 1 {
+		t.Fatal(count, err)
+	}
+}
+
+// 只允许在原 ID 的候选里用 path 消歧，仍支持目录名和技能正式名称不同，
+// 以及明确只给 GitHub 仓库的场景。
+func TestSkillSourceAndPreference(t *testing.T) {
+	mockSkillRepository(t)
 	t.Run("wrong-path", func(t *testing.T) {
 		s, c, m := fixture(t)
 		e := NewEngine(s, nil, testConfig())

@@ -15,8 +15,8 @@ function openCapabilities(slash) {
   const room = roomData?.conversation, esc = escapeHTML;
   const lifetime = new AbortController(), {signal} = lifetime;
   let tab='discover', category='', sort='推荐排序', query=slash?.query || '';
-  let items=[], records=[], shown=[], workspace, scope=false;
-  let remote=null, lookup, loading=true, saving=false, sequence=0;
+  const pages = {}, requests = {};
+  let shown=[], scope=false, remote=null, lookup, saving=false;
   let hovered, entering, leaving, detailItem;
   const tabs = [
     ['discover','发现技能','Compass'], ['installed','已安装','SquaresFour'],
@@ -39,12 +39,14 @@ function openCapabilities(slash) {
   const find = selector => page.querySelector(selector);
   const scroller = find('.scroller'), preview = find('.peek'), dialog = find('dialog');
   const list = find('[data-list]'), controls = find('[data-controls]'), notice = find('[data-notice]');
-  const installed = () => items.filter(item => item.kind === 'skill');
+  const installed = () => pages.installed?.items || [];
+  const records = () => pages.history?.items || [];
   const buttons = () => page.querySelectorAll('[data-do="install"],[data-do="toggle"],[data-do="import"],[data-do="restore"],[data-do="remove"]');
   function exit() {
     dialog.close();
     hidePreview();
     lookup?.abort();
+    for (const request of Object.values(requests)) request.abort();
     lifetime.abort();
     page.replaceChildren();
     page.hidden = true;
@@ -55,7 +57,7 @@ function openCapabilities(slash) {
   // 公开推荐是可离线浏览的选单，安装态来自登记记录。同名技能按完整来源区分。
   function decorate(item) {
     const local = item.source !== 'skills.sh';
-    const record = records.find(r => r.kind === 'skill' && r.active &&
+    const record = records().find(r => r.kind === 'skill' && r.active &&
       (local ? r.name === item.name : r.source === 'skills.sh' && r.origin === item.id));
     const sourceID = local ? (record?.source === 'skills.sh' ? record.origin : '') : item.id;
     const own = record && installed().find(s => s.name === record.name);
@@ -64,7 +66,14 @@ function openCapabilities(slash) {
     const renamed = own && sourceID && sourceID.split('/').at(-1) !== own.name;
     if (local && renamed) return {...own,sourceID,record};
     const known = featured.find(s => s.id === sourceID);
-    return {...known,...item,...own,installable:!own && Boolean(item.installable),title:known?.title || item.title || item.name,
+    // 发现页需要同时核对市场来源和本机目录。未读到、读取失败、两份数据不一致都不能冒充未安装。
+    let installState = '';
+    if (!local) {
+      if (!pages.installed || !pages.history) installState = '正在读取…';
+      else if (pages.installed.error || pages.history.error || (record && !own)) installState = '状态未知';
+    }
+    return {...known,...item,...own,installState,
+      installable:!installState && !own && Boolean(item.installable),title:known?.title || item.title || item.name,
       description:item.description || known?.description || own?.description || '',sourceID,record,renamed};
   }
   const title = s => esc(s.title || s.name);
@@ -83,6 +92,7 @@ function openCapabilities(slash) {
     return `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(publisher(s))}${glyph('ArrowUpRight',14)}</a>`;
   }
   function status(s) {
+    if (s.installState) return s.installState;
     if (s.issue) return '有异常';
     if (s.installable) return '未安装';
     if (s.kind === 'tool') return usable(s) ? '可用' : '暂不可用';
@@ -96,6 +106,8 @@ function openCapabilities(slash) {
       action = `<button class="square" data-do="detail" aria-label="查看工具${title(s)}">${glyph('CaretRight',17)}</button>`;
     } else if (manage) {
       action = `<button class="switch" role="switch" aria-checked="${s.enabled}" aria-label="${s.enabled?'停用':'启用'}${title(s)}" data-do="toggle"></button>`;
+    } else if (s.installState) {
+      action = `<button class="tagbtn owned" data-do="detail">${s.installState}</button>`;
     } else if (s.installable && !s.issue) {
       action = `<button class="tagbtn" data-do="install" aria-label="安装${title(s)}">${glyph('Plus',14)}安装</button>`;
     } else {
@@ -103,7 +115,7 @@ function openCapabilities(slash) {
       action = `<button class="tagbtn owned" data-do="detail">${glyph(usable(s)?'Check':'PauseCircle',15)}${label}</button>`;
     }
     const secondary = tool && s.title && !s.id.startsWith('mcp:') ? s.name : publisher(s);
-    return `<article class="tile ${s.issue || !s.enabled && !s.installable ? 'paused':''}" data-index="${i}">
+    return `<article class="tile ${s.issue || s.enabled === false ? 'paused':''}" data-index="${i}">
       <div class="tile-top">${mark(s)}<div class="tile-identity">
         <h3><button data-do="detail" aria-label="查看${title(s)}详情">${title(s)}</button></h3>
         <div class="metadata"><span>${esc(secondary)}</span>${tool && !usable(s) ? '<em></em>暂不可用' : ''}</div>
@@ -116,11 +128,11 @@ function openCapabilities(slash) {
   const actor = r => !r.member_id || r.member_id === 'user' ? '你手动安装' : (member(r.member_id)?.name || r.member_id)+' 自动安装';
   const when = r => new Date(r.created_at).toLocaleString('zh-CN',{dateStyle:'medium',timeStyle:'short'});
   const recordStatus = r => r.active ? r.enabled === false ? '已停用' : '已登记' : '历史版本';
-  function recordList() {
-    return `<section class="records"><h2>安装记录</h2>${records.map((r,i) => `<button class="record" data-index="${i}" data-do="record">
+  function recordList(items) {
+    return `<section class="records"><h2>安装记录</h2>${items.map((r,i) => `<button class="record" data-index="${i}" data-do="record">
       ${mark(r,40)}<span><strong>${esc(r.name)}</strong><small>${esc(actor(r))} · ${esc(r.origin)}</small></span>
       <small>${recordStatus(r)}</small><time>${esc(when(r))}</time>${glyph('CaretRight')}</button>`).join('')}
-      ${!records.length ? '<p>暂无安装记录。</p>' : ''}</section>`;
+      ${!items.length ? '<p>暂无安装记录。</p>' : ''}</section>`;
   }
 
   function heading() {
@@ -200,11 +212,15 @@ function openCapabilities(slash) {
   function render() {
     visible.disconnect();
     hidePreview();
-    find('nav small').textContent = loading ? '…' : installed().length;
+    find('nav small').textContent = !pages.installed ? '…' : pages.installed.error ? '—' : installed().length;
+    const sources = tab === 'tools' ? [pages.tools] : [pages.installed, pages.history];
+    const issues = sources.flatMap(data => data?.error ? [data.error] : data?.issues || []);
+    find('[data-issues]').innerHTML = issues.length ? `<details><summary>有 ${issues.length} 项未能读取</summary>
+      ${issues.map(reason => `<p>${esc(reason)}</p>`).join('')}<button class="link" data-do="refresh">重新读取</button></details>` : '';
     controls.innerHTML = '';
     hint();
     if (tab === 'history') {
-      list.innerHTML = loading ? '正在读取…' : recordList();
+      list.innerHTML = !pages.history ? '正在读取…' : pages.history.error ? '暂时无法读取安装记录' : recordList(records());
       return;
     }
     const q = query.trim(), discover = tab === 'discover', manage = tab === 'installed';
@@ -221,14 +237,19 @@ function openCapabilities(slash) {
         ${room ? `<button data-do="compose">去聊天试试${glyph('ArrowUpRight',14)}</button>` : ''}</div>`;
     } else if (!discover && room) {
       controls.innerHTML = `<label class="info-line"><input type="checkbox" data-scope ${scope ? 'checked':''}>查看「${esc(room.name)}」中的可用情况</label>`;
-      find('[data-scope]').onchange = event => { scope = event.target.checked; refreshDirectory(); };
+      find('[data-scope]').onchange = event => { scope = event.target.checked; refreshTools(); };
     }
     if (remote) {
       shown = remote.items.map(decorate);
     } else if (discover) {
       shown = featured.filter(item => !category || item.category === category).map(decorate);
     } else {
-      shown = manage ? installed().map(decorate) : items.filter(s => s.kind === 'tool');
+      shown = manage ? installed().map(decorate) : (pages.tools?.items || []).filter(s => s.kind === 'tool');
+    }
+    // 目录到达后列表可能重排。筛选前按市场 ID 或本机 ID 找回同一条技能，同步打开的详情。
+    if (dialog.open && detailItem?.kind === 'skill') {
+      const current = shown.find(s => discover ? s.sourceID === detailItem.sourceID : s.id === detailItem.id);
+      if (current) detail(current);
     }
     if (q) {
       if (!remote) shown = shown.map(s => ({s,score:match(s,q)})).filter(hit => hit.score)
@@ -239,8 +260,10 @@ function openCapabilities(slash) {
       shown.sort((a,b) => (a.title || a.name).localeCompare(b.title || b.name,'zh-CN'));
     }
     let body = shown.length ? `<div class="grid">${shown.map(tile).join('')}</div>` : '';
-    if (remote?.loading || (loading && !discover)) {
+    if (remote?.loading || (!discover && !pages[tab])) {
       body += '<p role="status">正在读取…</p>';
+    } else if (!discover && pages[tab].error) {
+      body = `<p role="status">暂时无法读取${manage?'已安装的技能':'工具目录'}</p>`;
     } else if (remote?.error) {
       body += `<div class="empty">${glyph('warning',50)}<h3>暂时无法读取在线目录</h3><p>${esc(remote.error)}</p><button class="btn" data-do="online">重试</button></div>`;
     } else if (!shown.length) {
@@ -290,12 +313,14 @@ function openCapabilities(slash) {
 
   function navigate(key) {
     lookup?.abort();
+    requests.tools?.abort();
     tab = key;
     query = category = '';
     remote = null;
     scroller.scrollTop = 0;
     heading();
-    render();
+    if (tab === 'tools') refreshTools();
+    else render();
     find('nav [aria-current]').focus({preventScroll:true});
   }
 
@@ -351,8 +376,9 @@ function openCapabilities(slash) {
   function example(s) {
     return s.example ? `<div class="example"><b>可以这样说</b><p>${esc(s.example)}</p></div>` : '';
   }
-  function modal(label, content) {
+  function modal(label, content, item) {
     hidePreview();
+    detailItem = item;
     dialog.setAttribute('aria-label',label);
     dialog.innerHTML = `<div class="paper"><header><h2>${esc(label)}</h2>
       <button class="square" data-do="dismiss" aria-label="关闭">${glyph('X',18)}</button></header>
@@ -360,11 +386,12 @@ function openCapabilities(slash) {
     if (!dialog.open) dialog.showModal();
   }
   function detail(s) {
-    detailItem = s;
     const tool = s.kind === 'tool';
     let actions = '';
     if (tool) {
       actions = '<button class="btn" data-do="dismiss">知道了</button>';
+    } else if (s.installState) {
+      if (pages.installed && pages.history) actions = '<button class="btn" data-do="refresh">重新读取</button>';
     } else if (s.installable) {
       if (!s.issue) actions = `<button class="btn" data-do="install">${glyph('Plus')}安装技能</button>`;
     } else {
@@ -386,11 +413,10 @@ function openCapabilities(slash) {
       ${s.members ? `<dt>可用成员</dt><dd>${esc(s.members.map(id => member(id)?.name || id).join('、') || '当前聊天中无人可用')}</dd>` : ''}
       <dt>当前状态</dt><dd>${status(s)}${s.issue ? ' · '+esc(s.issue) : ''}</dd>
       ${s.record ? `<dt>安装记录</dt><dd><button class="link" data-do="record">${esc(actor(s.record))} · ${esc(when(s.record))}${glyph('CaretRight',13)}</button></dd>` : ''}
-      </dl><footer>${actions}</footer>`);
+      </dl><footer>${actions}</footer>`, s);
   }
 
   function showRecord(r) {
-    detailItem = r;
     const type = {mcp:'MCP 服务',environment:'运行环境',skill:'技能'}[r.kind];
     const manage = r.active && (r.kind !== 'skill' || installed().some(s => s.name === r.name && s.managed));
     modal('安装记录', `<section class="identity">${mark(r)}<div><h2>${esc(r.name)}</h2><p>${esc(actor(r))} · ${esc(when(r))}</p></div></section>
@@ -402,7 +428,7 @@ function openCapabilities(slash) {
         ${manage ? '<button class="link remove" data-do="remove">移除登记</button>' : ''}
         ${r.active ? `<button class="btn" data-do="toggle">${r.enabled === false?'启用':'停用'}</button>` :
           '<button class="btn" data-do="restore">恢复此版本</button>'}
-      </footer>`);
+      </footer>`, r);
   }
 
   function importer() {
@@ -432,6 +458,7 @@ function openCapabilities(slash) {
   }
 
   function how() {
+    const workspace = pages.history?.workspace;
     modal('朋友如何安装技能', `<section class="identity">${glyph('toolbox',46)}
       <div><h2>让朋友自己找技能</h2><p>聊天时可以直接说需求，也可以用 / 点名已安装的技能。</p></div></section>
       <p>朋友可以先查找现有工具和技能，需要时再从可用来源安装。安装后，可以在「已安装」中停用技能，在「安装记录」中查看来源和版本。</p>
@@ -439,36 +466,27 @@ function openCapabilities(slash) {
       <footer><button class="link" data-tab="history">安装记录${glyph('CaretRight')}</button><button class="btn" data-do="dismiss">知道了</button></footer>`);
   }
 
-  // 并行读取两份真实数据。安装记录服务出错时仍可管理现有目录，目录暂时不可用时仍可查看历史。
-  async function refreshDirectory() {
-    const request = ++sequence;
-    loading = true;
+  // 每页独立返回，能先看到的技能或记录不必等另一份数据。切换范围或离开工具页时丢弃旧响应。
+  async function readPage(key, url) {
+    requests[key]?.abort();
+    const request = requests[key] = new AbortController();
+    const data = await api(url, {signal:request.signal}).catch(error => ({error:error.message}));
+    if (request.signal.aborted) return;
+    pages[key] = data;
     render();
-    const [catalog, log] = await Promise.allSettled([
-      api('/api/capabilities' + (scope ? '?conversation_id='+encodeURIComponent(room.id) : ''), {signal}),
-      api('/api/installations', {signal})
-    ]);
-    if (signal.aborted || request !== sequence) return;
-    loading = false;
-    const issues = [];
-    if (catalog.status === 'fulfilled') {
-      items = catalog.value.items || [];
-      issues.push(...(catalog.value.issues || []));
-    } else {
-      items = [];
-      issues.push(catalog.reason.message);
-    }
-    if (log.status === 'fulfilled') {
-      records = log.value.items || [];
-      workspace = log.value.workspace;
-    } else {
-      records = [];
-      workspace = undefined;
-      issues.push(log.reason.message);
-    }
-    find('[data-issues]').innerHTML = issues.length ? `<details><summary>有 ${issues.length} 项未能读取</summary>
-      ${issues.map(reason => `<p>${esc(reason)}</p>`).join('')}<button class="link" data-do="refresh">重新读取</button></details>` : '';
+  }
+
+  function refreshSkills() {
+    pages.installed = pages.history = null;
     render();
+    return Promise.all([readPage('installed','/api/capabilities?kind=skill'), readPage('history','/api/installations')]);
+  }
+
+  // 完整目录可能启动预先配置的 MCP。仅在工具页读取，响应中的技能不覆盖本机技能页。
+  function refreshTools() {
+    pages.tools = null;
+    render();
+    return readPage('tools','/api/capabilities' + (scope ? '?conversation_id='+encodeURIComponent(room.id) : ''));
   }
 
   async function save(send, message, installButton) {
@@ -486,7 +504,7 @@ function openCapabilities(slash) {
       if (signal.aborted) return;
       if (errorBox?.isConnected) dialog.close();
       if (form?.id === 'skill-import' && tab === 'installed') change('');
-      await refreshDirectory();
+      await refreshSkills();
       if (!signal.aborted) { notice.textContent = ''; toast(message); }
     } catch (error) {
       if (signal.aborted) return;
@@ -518,7 +536,7 @@ function openCapabilities(slash) {
       return;
     }
     const index = target.closest('[data-index]')?.dataset.index;
-    // 刷新目录时列表顺序可能变化。详情页操作始终使用打开时的对象。
+    // 详情页操作使用当前弹窗对应的条目，避免列表重排后选错对象。
     const item = dialog.contains(target) ? detailItem : shown[index];
     switch (action) {
       case 'exit': return exit();
@@ -526,9 +544,9 @@ function openCapabilities(slash) {
       case 'detail': return detail(item);
       case 'dismiss': return dialog.close();
       case 'how': return how();
-      case 'record': return showRecord(dialog.contains(target) ? detailItem.record : records[index]);
+      case 'record': return showRecord(dialog.contains(target) ? detailItem.record : records()[index]);
       case 'import': return importer();
-      case 'refresh': return refreshDirectory();
+      case 'refresh': return tab === 'tools' ? refreshTools() : refreshSkills();
       case 'term': change(target.textContent); return find('.finder input').focus();
       case 'clear': change(''); return find('.finder input').focus();
       case 'offline': return change(query);
@@ -572,5 +590,5 @@ function openCapabilities(slash) {
   document.querySelector('.app-rail').addEventListener('click', exit, {capture:true,signal});
   heading();
   find('h1').focus({preventScroll:true});
-  refreshDirectory();
+  refreshSkills();
 }
