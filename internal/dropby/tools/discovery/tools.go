@@ -28,7 +28,7 @@ type SearchArgs struct {
 }
 
 func Search(online bool) model.ToolDefinition {
-	def := tools.Define("search_capabilities", "按用途或名称查找本机技能和工具，也可留空浏览。已安装的技能可提供专用流程、规范、模板和脚本，独立于聊天记忆，用 load_skill 阅读。", map[string]any{
+	def := tools.Define("search_capabilities", "按用途或名称查找本机技能和工具，留空可浏览。用 kind=skill 离线查找已有的流程、规范、模板和脚本，再用 load_skill 阅读。recall 不检索技能目录。", map[string]any{
 		"query":      tools.Text("原话、用途、名称或 ID"),
 		"hints":      map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选。想象合适的能力会怎样描述自己，例如接受什么、产出什么。每条独立检索。"},
 		"kind":       map[string]any{"type": "string", "enum": []string{"tool", "skill"}, "description": "本机类别，省略查全部"},

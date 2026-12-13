@@ -3,6 +3,7 @@ package dropby
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,8 +25,20 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 	if err := s.Publish(message, c.Revision); err != nil {
 		t.Fatal(err)
 	}
-	// 模拟供应商从名称都不知道开始。先独立搜索两个目标，再看所选技能原文，
-	// 并核对供应商实际拿到的工具、回执和大段正文。
+	work := addWork(t, s, c, m, "chat")
+	work.SourceID, work.Instruction = message.ID, message.Body
+
+	// 一次搜索同时发现本机技能、工具和在线候选。另一个来源返回非 JSON
+	// 错误页，成员应当先看到失败原因，需要时再用回执里的 ID 调出原件。
+	old := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = old })
+	http.DefaultClient = &http.Client{Transport: directoryTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "skills.sh" {
+			data := `{"skills":[{"id":"org/online/writing"}],"extra":"extra-field"}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+		}
+		return &http.Response{StatusCode: 503, Status: "503 Service Unavailable", Header: http.Header{"X-Trace": {"upstream-id"}}, Body: io.NopCloser(strings.NewReader("error-page"))}, nil
+	})}
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/input_tokens") {
@@ -46,18 +59,33 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 			if !strings.Contains(asJSON(req.Tools), "search_capabilities") || !strings.Contains(input, message.Body) || strings.Contains(input, "suggested_skills") || strings.Contains(input, "正文尽头") {
 				t.Error("未提供发现工具或过早加载")
 			}
-			call("search_capabilities", `{"query":"继续刚才的","hints":["再写一段","save_artifact"],"semantic":false,"limit":27}`)
+			call("search_capabilities", `{"query":"继续刚才的","hints":["再写一段","save_artifact"],"semantic":false,"limit":27,"online":[{"source":"skills.sh","query":"writing"},{"source":"github","query":"story"}]}`)
 		case 2:
-			for _, want := range []string{"skill:story", "tool:save_artifact", `dependencies`, "missing_dependency"} {
+			for _, want := range []string{"skill:story", "tool:save_artifact", "dependencies", "missing_dependency", "org/online/writing", "github 查询失败", "503 Service Unavailable"} {
 				if !strings.Contains(input, want) {
 					t.Errorf("搜索回执缺少 %s", want)
 				}
 			}
-			if strings.Contains(input, "正文尽头") || strings.Contains(input, dir) || strings.Contains(input, "unavailable_dependencies") {
-				t.Error("候选不应包含技能路径和正文")
+			for _, unexpected := range []string{"正文尽头", dir, "unavailable_dependencies", "extra-field", "upstream-id", "error-page"} {
+				if strings.Contains(input, unexpected) {
+					t.Errorf("搜索回执意外附带 %s", unexpected)
+				}
+			}
+			// 核对模型看到的记录号与数据库中的同一次搜索相符，再请求原件。
+			runs, err := s.ToolRuns(c.ID, work.ID)
+			if err != nil || len(runs) != 1 || !strings.Contains(input, runs[0].ID) {
+				t.Error("没有可回读的搜索记录号", err)
+				return
+			}
+			call("read_tool_result", asJSON(map[string]any{"id": runs[0].ID, "length": 50000}))
+		case 3:
+			for _, want := range []string{"extra-field", "upstream-id", "error-page"} {
+				if !strings.Contains(input, want) {
+					t.Errorf("搜索原件缺少 %s", want)
+				}
 			}
 			call("load_skill", `{"name":"story"}`)
-		case 3:
+		case 4:
 			if !strings.Contains(input, "正文尽头") || !strings.Contains(input, "2026") {
 				t.Error("未交付完整原文")
 			}
@@ -70,13 +98,11 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 	cfg := testConfig()
 	cfg.setModelEndpoint(server.URL)
 	e := NewEngine(s, &HTTPModel{Store: s, Config: cfg, Client: server.Client()}, cfg)
-	work := addWork(t, s, c, m, "chat")
-	work.SourceID, work.Instruction = message.ID, message.Body
 	if _, err := e.memberAction(t.Context(), c, m, work); err != nil {
 		t.Fatal(err)
 	}
 	runs, err := s.ToolRuns(c.ID, work.ID)
-	if err != nil || requests.Load() != 3 || len(runs) != 2 {
+	if err != nil || requests.Load() != 4 || len(runs) != 3 {
 		t.Fatal(requests.Load(), len(runs), err)
 	}
 	for _, run := range runs {
