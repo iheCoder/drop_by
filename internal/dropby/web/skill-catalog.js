@@ -39,7 +39,7 @@ const skillCatalog = (() => {
     save_artifact:'document_folder', cancel_work:'flag',
     schedule_work:'calendar_clock', close_responsibility:'flag',
     delegate_work:'agents', chat_card:'data_pie',
-    search:'globe', read_page:'news',
+    web:'globe',
     browser:'globe', read_conversation:'chat_multiple', search_capabilities:'search_sparkle',
     load_skill:'book_open', install_capability:'toolbox', call_mcp_tool:'wrench', workspace:'code_block'
   };

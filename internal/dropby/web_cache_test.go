@@ -27,7 +27,7 @@ func TestWebCacheExactRequestsAndAccounting(t *testing.T) {
 	var firstTime string
 	for i, m := range members {
 		w := addWork(t, s, c, m, "research")
-		call := toolCall("search", map[string]string{"query": "节目 CP"})
+		call := toolCall("web", map[string]string{"query": "节目 CP"})
 		call.ID = fmt.Sprint(i)
 		raw, err := box.Execute(context.Background(), c, m, w, call)
 		if err != nil {
@@ -74,11 +74,11 @@ func TestWebCacheExactRequestsAndAccounting(t *testing.T) {
 	}
 	// 关键词变化即请求；有效期从取得结果起算，命中不会续期。
 	w := addWork(t, s, c, members[0], "research")
-	if _, err = box.Execute(context.Background(), c, members[0], w, toolCall("search", map[string]string{"query": "节目 二创"})); err != nil {
+	if _, err = box.Execute(context.Background(), c, members[0], w, toolCall("web", map[string]string{"query": "节目 二创"})); err != nil {
 		t.Fatal(err)
 	}
 	box.webCache.MaxAge = time.Nanosecond
-	if _, err = box.Execute(context.Background(), c, members[0], w, toolCall("search", map[string]string{"query": "节目 CP"})); err != nil {
+	if _, err = box.Execute(context.Background(), c, members[0], w, toolCall("web", map[string]string{"query": "节目 CP"})); err != nil {
 		t.Fatal(err)
 	}
 	if requests.Load() != 3 {
@@ -184,7 +184,7 @@ func TestPageCacheUsesExactURLAndDoesNotCacheEmptyContent(t *testing.T) {
 	cfg.SearchURL = upstream.URL
 	box := Toolbox{Store: s, Config: cfg, Hub: NewHub()}
 	for _, url := range []string{"https://8.8.8.8/page?a=1", "https://8.8.8.8/page?a=1", "https://8.8.8.8/page?a=2"} {
-		result, err := box.perform(context.Background(), c, m, w, toolCall("read_page", map[string]string{"url": url}))
+		result, err := box.perform(context.Background(), c, m, w, toolCall("web", map[string]string{"url": url}))
 		if err != nil || !strings.Contains(asJSON(result), "实际正文") {
 			t.Fatalf("page: %v %v", result, err)
 		}
@@ -193,7 +193,7 @@ func TestPageCacheUsesExactURLAndDoesNotCacheEmptyContent(t *testing.T) {
 		t.Fatalf("page requests=%d", requests.Load())
 	}
 	for i := 0; i < 2; i++ {
-		if _, err := box.perform(context.Background(), c, m, w, toolCall("read_page", map[string]string{"url": "https://8.8.8.8/empty"})); err == nil {
+		if _, err := box.perform(context.Background(), c, m, w, toolCall("web", map[string]string{"url": "https://8.8.8.8/empty"})); err == nil {
 			t.Fatal("empty body accepted")
 		}
 	}

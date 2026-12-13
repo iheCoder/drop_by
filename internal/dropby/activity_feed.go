@@ -28,7 +28,7 @@ func activityScopeMember(c Conversation) string {
 	return ""
 }
 
-const listedActivityTools = `'browser','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
+const listedActivityTools = `'browser','web','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
 
 type activityKey struct {
 	At         string
@@ -242,6 +242,8 @@ SELECT id,work_id,conversation_id,member_id,name,
   'activity',json_extract(result,'$.activity'),'execution',json_extract(result,'$.execution'),
   'browser',json_object('activity',json_extract(result,'$.browser.activity'),'execution',json_extract(result,'$.browser.execution')),
   'observation_error',json_extract(result,'$.observation_error'))
+ WHEN name='web' AND json_valid(result) AND json_type(result,'$.pages')='array' THEN
+  (SELECT json_object('pages',json_group_array(json_object('url',json_extract(value,'$.url'),'error',json_extract(value,'$.error'),'reused',json_extract(value,'$.reused')))) FROM json_each(tool_runs.result,'$.pages'))
  WHEN json_valid(result) THEN json_object(
   'id',json_extract(result,'$.id'),'message_id',json_extract(result,'$.message_id'),
   'artifact_id',json_extract(result,'$.artifact_id'),'version',CASE WHEN name='save_artifact' THEN json_extract(result,'$.version') END,'title',json_extract(result,'$.title'),
@@ -279,6 +281,33 @@ ORDER BY rowid`
 			args = asJSON(args)
 		}
 		r.Arguments = json.RawMessage(args)
+		// 列表使用每次真实请求的结果，详情仍保留未改动的统一工具参数和回执。
+		if !detail && r.Name == "web" {
+			var input activityArgs
+			decode(args, &input)
+			r.Name = "read_page"
+			if input.Query != "" {
+				r.Name = "search"
+			}
+			var batch struct {
+				Pages []struct {
+					URL, Error string
+					Reused     int
+				}
+			}
+			if json.Unmarshal([]byte(r.Result), &batch) == nil && len(batch.Pages) > 0 {
+				for _, page := range batch.Pages {
+					step := r
+					step.Arguments = json.RawMessage(asJSON(map[string]string{"url": page.URL}))
+					step.Result = asJSON(map[string]bool{"reused": page.Reused != 0})
+					if page.Error != "" {
+						step.Status = "failed"
+					}
+					runs = append(runs, step)
+				}
+				continue
+			}
+		}
 		runs = append(runs, r)
 	}
 	return runs, rows.Err()

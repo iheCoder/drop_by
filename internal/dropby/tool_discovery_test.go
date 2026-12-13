@@ -170,7 +170,7 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 				}
 			}
 			slices.Sort(deferred)
-			if !search || len(direct) != 13 || !slices.Contains(direct, "search_capabilities") || !slices.Contains(direct, "load_skill") || !slices.Contains(direct, "send_message") || !slices.Contains(direct, personalFocusTool) ||
+			if !search || len(direct) != 12 || !slices.Contains(direct, "search_capabilities") || !slices.Contains(direct, "load_skill") || !slices.Contains(direct, "send_message") || !slices.Contains(direct, personalFocusTool) ||
 				!slices.Equal(deferred, []string{"apply_instruction", "artifact_app", "cancel_work", "chat_card", "install_capability", "save_artifact", "schedule_work", "set_wakeup_rhythm"}) {
 				t.Error("首个群聊请求的直接工具与目录不符", direct, deferred)
 			}
@@ -349,7 +349,7 @@ func TestDiscoverySceneDefaultsAndCompatibleProviders(t *testing.T) {
 			added = append(added, f.Name)
 		}
 	}
-	if !slices.Equal(added, []string{"search", "read_page", "search_capabilities"}) {
+	if !slices.Equal(added, []string{"web", "search_capabilities"}) {
 		t.Fatal("恢复研究后的实际追加不符", added)
 	}
 }

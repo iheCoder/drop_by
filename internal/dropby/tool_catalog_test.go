@@ -28,7 +28,7 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 		"apply_instruction", "set_wakeup_rhythm", "set_personal_focus", "read_domain_profile", "organize_context",
 		"send_message", "read_tool_result", "recall", "remember", "read_work", "artifact_app", "save_artifact", "cancel_work",
 		"schedule_work", "close_responsibility", "delegate_work",
-		"chat_card", "search", "read_page", "browser", "read_conversation", "search_capabilities", "load_skill", "install_capability",
+		"chat_card", "web", "browser", "read_conversation", "search_capabilities", "load_skill", "install_capability",
 	}
 	var got []string
 	for _, def := range box.Definitions(m, c, w) {
@@ -56,12 +56,12 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 		}
 	}
 	c.ResearchPaused = true
-	for _, name := range []string{"search", "read_page", "browser", "schedule_work", "delegate_work"} {
+	for _, name := range []string{"web", "browser", "schedule_work", "delegate_work"} {
 		if _, ok := box.lookup(m, c, w, name); ok {
 			t.Errorf("暂停后仍能执行 %s", name)
 		}
 	}
-	if !slices.Equal(m.Tools, defaultMemberTools()) {
+	if !slices.Equal(m.Tools, []string{"search", "read_page", "save_artifact"}) {
 		t.Fatalf("成员配置被改写 %v", m.Tools)
 	}
 }
@@ -81,7 +81,7 @@ func TestSearchRejectsMalformedQueryBeforeBilling(t *testing.T) {
 	defer box.Close()
 	work := addWork(t, s, c, m, "research")
 	for _, query := range []any{[]string{"wrong"}, 42, true, map[string]string{"a": "b"}} {
-		call := toolCall("search", map[string]any{"query": query})
+		call := toolCall("web", map[string]any{"query": query})
 		raw, err := box.Execute(context.Background(), c, m, work, call)
 		var r toolReceipt
 		if err != nil || json.Unmarshal([]byte(raw), &r) != nil || r.ID == "" || r.Status != "failed" {

@@ -14,11 +14,35 @@ import (
 
 // 公开网页的缓存以最终请求为键。只有真正发出的请求才进入账本。
 func (u *toolUse) web() (any, error) {
-	t := u.box
-	request, err := web.Prepare(u.run.Name, u.call.Function.Arguments)
+	search, fetch := webAccess(u.member)
+	request, urls, err := web.Prepare(u.call.Function.Arguments, search, fetch)
 	if err != nil {
 		return nil, err
 	}
+	if len(urls) == 0 {
+		return u.webRequest(request)
+	}
+	// 每页独立走同一条缓存和账本路径。按输入顺序保留成功原件和失败原因，允许只重试失败页。
+	pages := make([]any, 0, len(urls))
+	for _, url := range urls {
+		request.URL = url
+		request.Body["url"] = url
+		page, err := u.webRequest(request)
+		if err != nil {
+			pages = append(pages, map[string]string{"url": url, "error": err.Error()})
+			if errors.Is(err, ErrBudget) || errors.Is(err, context.Canceled) || errors.Is(err, ErrStale) {
+				u.evidence = json.RawMessage(asJSON(pages))
+				return nil, err
+			}
+			continue
+		}
+		pages = append(pages, page)
+	}
+	return map[string]any{"pages": pages}, nil
+}
+
+func (u *toolUse) webRequest(request web.Request) (any, error) {
+	t := u.box
 	return t.webCache.Fetch(u.ctx, u.room.ID, t.Config.SearchURL, t.Config.SearchKey, request, func() (map[string]any, error) {
 		var out map[string]any
 		ctx := withUsageCall(u.ctx, workUsage(u.run.Name, u.member.ID, u.room, u.work))

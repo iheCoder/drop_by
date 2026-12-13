@@ -61,7 +61,7 @@ func TestSkillCatalogHTTP(t *testing.T) {
 	if item.Enabled || !item.Managed || !strings.Contains(item.Description, "写小说") || !slices.Equal(item.Dependencies, []string{"save_artifact"}) {
 		t.Fatal(item)
 	}
-	if byID["tool:search"].Members == nil || len(byID["tool:search"].Members) != 0 || !slices.Equal(byID["tool:send_message"].Members, []string{m.ID}) {
+	if byID["tool:web"].Members == nil || len(byID["tool:web"].Members) != 0 || !slices.Equal(byID["tool:send_message"].Members, []string{m.ID}) {
 		t.Fatal(raw)
 	}
 	request("PATCH", "skills/story", map[string]bool{"enabled": true}, 200)

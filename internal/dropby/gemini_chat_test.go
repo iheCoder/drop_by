@@ -433,7 +433,7 @@ func TestGeminiLocalEstimateKeepsSearchReceiptUntilItNeedsSegmenting(t *testing.
 			const excerpt = "据这篇报道，研究人员在现场进行了数次观察。"
 			const receiptID = "saved-search-result"
 			var requests atomic.Int32
-			searchCall := toolCall("search", map[string]any{"query": "观察记录"})
+			searchCall := toolCall("web", map[string]any{"query": "观察记录"})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !strings.HasSuffix(r.URL.Path, ":generateContent") {
 					t.Errorf("本地模式不应发计数请求：%s", r.URL.Path)
@@ -497,7 +497,7 @@ func TestGeminiFailureStageAndSettlement(t *testing.T) {
 		{"blocked", `"promptFeedback":{"blockReason":"SAFETY"}`, "模型服务因内容过滤停止生成（SAFETY）", "incomplete"},
 		{"truncated", `"candidates":[{"finishReason":"MAX_TOKENS"}]`, "模型达到输出上限（MAX_TOKENS）", "incomplete"},
 		{"unnamed", `"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"args":{}}}]}}]`, "读取 Gemini 工具调用失败：缺少函数名", "invalid_response"},
-		{"duplicate", `"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"id":"a","name":"search"}},{"functionCall":{"id":"a","name":"search"}}]}}]`, "同一响应内调用 ID \"a\" 重复", "invalid_response"},
+		{"duplicate", `"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"id":"a","name":"web"}},{"functionCall":{"id":"a","name":"web"}}]}}]`, "同一响应内调用 ID \"a\" 重复", "invalid_response"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _ := fixture(t)

@@ -57,7 +57,7 @@ func TestWebParametersFullResultsRefreshAndBilling(t *testing.T) {
 	// 联网工具共用的参数入口应先返回可回读的失败，真正发出的请求和账本仍从零开始。
 	// 随后成员照常使用自选搜索参数，完整结果还须通过工具回执读回。
 	var invalid toolReceipt
-	if raw := execute("read_page", nil); json.Unmarshal([]byte(raw), &invalid) != nil || invalid.ID == "" || invalid.Status != "failed" || calls != 0 {
+	if raw := execute("web", nil); json.Unmarshal([]byte(raw), &invalid) != nil || invalid.ID == "" || invalid.Status != "failed" || calls != 0 {
 		t.Fatalf("无效参数没有在联网前返回失败: %s, requests=%d", raw, calls)
 	}
 	records, err := s.ToolRuns(c.ID, work.ID)
@@ -65,38 +65,38 @@ func TestWebParametersFullResultsRefreshAndBilling(t *testing.T) {
 		t.Fatal(records, err)
 	}
 	params := map[string]any{"query": "different view", "count": 40, "need_content": true, "ori_question": "原问题", "localization": "1.1.1.1"}
-	first := execute("search", params)
+	first := execute("web", params)
 	if !strings.Contains(first, "2026-11-07") || !strings.Contains(first, "原正文") {
 		t.Fatal(first)
 	}
-	execute("search", params)
+	execute("web", params)
 	if calls != 1 {
 		t.Fatal("identical request not cached")
 	}
 	params["refresh"] = true
-	execute("search", params)
+	execute("web", params)
 	if calls != 2 {
 		t.Fatal("refresh reused stale result")
 	}
 	// 无效响应不能进入缓存；有效空结果免费且可缓存；400 可交还模型修正。
-	bad := execute("search", map[string]any{"query": "bad"})
+	bad := execute("web", map[string]any{"query": "bad"})
 	if !strings.Contains(bad, "query invalid") {
 		t.Fatal(bad)
 	}
-	execute("search", map[string]any{"query": "empty"})
-	execute("search", map[string]any{"query": "empty"})
+	execute("web", map[string]any{"query": "empty"})
+	execute("web", map[string]any{"query": "empty"})
 	usage, _ := s.Usage()
 	// 无用量的 HTTP 400 释放预留，两次成功按次估算。
 	if usage.CostMicros-usage.UnsettledMicros != 2*cfg.ToolCostMicros || usage.UnsettledMicros != 0 {
 		t.Fatalf("billing: %+v", usage)
 	}
 	before := calls
-	execute("search", map[string]any{"query": "broken"})
-	execute("search", map[string]any{"query": "broken"})
+	execute("web", map[string]any{"query": "broken"})
+	execute("web", map[string]any{"query": "broken"})
 	if calls != before+2 {
 		t.Fatal("malformed response cached")
 	}
-	page := execute("read_page", map[string]any{"url": "https://example.invalid/long"})
+	page := execute("web", map[string]any{"url": "https://example.invalid/long"})
 	if !strings.Contains(page, "尾部风险") {
 		t.Fatal("page tail lost")
 	}
@@ -167,7 +167,7 @@ func TestWebRetryReleasesKnownFreeReservations(t *testing.T) {
 	cfg.SearchURL = server.URL
 	box := Toolbox{Store: s, Config: cfg, Hub: NewHub()}
 	work := addWork(t, s, c, members[0], "research")
-	raw, err := box.Execute(context.Background(), c, members[0], work, toolCall("search", map[string]any{"query": "retry"}))
+	raw, err := box.Execute(context.Background(), c, members[0], work, toolCall("web", map[string]any{"query": "retry"}))
 	if err != nil || !strings.Contains(raw, "succeeded") {
 		t.Fatalf("%s %v", raw, err)
 	}

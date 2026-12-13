@@ -18,7 +18,7 @@ import (
 )
 
 func defaultMemberTools() []string {
-	return []string{"search", "read_page", "save_artifact"}
+	return []string{"web", "save_artifact"}
 }
 
 // 新老成员共用同一个默认工具集合。在运行时展开以保留本地配置的可逆性，
@@ -26,16 +26,30 @@ func defaultMemberTools() []string {
 // 向成员介绍自己、描述协作者和实际声明工具时都使用同一份结果。
 func (t *Toolbox) memberTools(m Member, c Conversation) []string {
 	enabled := t.browser != nil && !c.ResearchPaused
-	if slices.Contains(m.Tools, "browser") {
-		if !enabled {
-			return slices.DeleteFunc(slices.Clone(m.Tools), func(name string) bool { return name == "browser" })
+	var result []string
+	for _, name := range m.Tools {
+		switch name {
+		case "search", "read_page", "web":
+			if c.ResearchPaused || t.Config.SearchKey == "" || slices.Contains(result, "web") {
+				continue
+			}
+			name = "web"
+		case "browser":
+			if !enabled {
+				continue
+			}
 		}
-		return m.Tools
+		result = append(result, name)
 	}
-	if enabled && t.Config.Browser.Enabled && slices.Equal(m.Tools, defaultMemberTools()) {
-		return append(slices.Clone(m.Tools), "browser")
+	if enabled && t.Config.Browser.Enabled && (slices.Equal(m.Tools, defaultMemberTools()) || slices.Equal(m.Tools, []string{"search", "read_page", "save_artifact"})) {
+		result = append(result, "browser")
 	}
-	return m.Tools
+	return result
+}
+
+func webAccess(m Member) (bool, bool) {
+	both := slices.Contains(m.Tools, "web")
+	return both || slices.Contains(m.Tools, "search"), both || slices.Contains(m.Tools, "read_page")
 }
 
 // 一次注册同时携带完整声明、执行入口和中断恢复方式。声明按请求创建，
@@ -60,6 +74,10 @@ const (
 // 不修改声明，也不改变下一次调用的默认行为。
 func (tool *memberTool) prepare(run *ToolRun, args map[string]any) {
 	switch run.Name {
+	case "web":
+		if args["query"] == nil {
+			tool.label = "正在阅读网页"
+		}
 	case "workspace":
 		// 执行命令中断后结果未知。文件操作沿用同一调用的快照，允许幂等恢复。
 		switch args["action"] {
@@ -138,21 +156,15 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent})
 	optional := t.memberTools(m, c)
 	if all {
-		optional = []string{"search", "read_page", "browser"}
+		optional = []string{"web", "browser"}
 	}
 	for _, name := range optional {
 		switch name {
 		case "browser":
 			list = append(list, memberTool{browser.Definition(), (*toolUse).browse, "正在使用浏览器", noReplay})
-		case "search", "read_page":
-			if !all && (c.ResearchPaused || t.Config.SearchKey == "") {
-				continue
-			}
-			if name == "search" {
-				list = append(list, memberTool{web.Search(), inCurrentRoom((*toolUse).web), "正在搜索网页", reread})
-			} else {
-				list = append(list, memberTool{web.ReadPage(), inCurrentRoom((*toolUse).web), "正在阅读网页", reread})
-			}
+		case "web":
+			search, fetch := webAccess(m)
+			list = append(list, memberTool{web.Definition(all || search, all || fetch), inCurrentRoom((*toolUse).web), "正在搜索网页", reread})
 		}
 	}
 	list = append(list,

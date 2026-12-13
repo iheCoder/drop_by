@@ -42,7 +42,7 @@ func (s *Store) referencePreviousWebResults(ctx context.Context, w Work, history
 
 func (s *Store) previousWebReference(ctx context.Context, w Work, name, body string) string {
 	switch name {
-	case "read_page", "search", "browser", "read_tool_result":
+	case "web", "read_page", "search", "browser", "read_tool_result":
 	default:
 		return body
 	}
@@ -65,8 +65,8 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 		AND r.status='succeeded'
 		AND ((src.status='succeeded' AND (src.id=r.id OR json_extract(r.result,'$.content')=src.result))
 			OR (src.name='browser' AND r.name='read_tool_result' AND json_extract(r.result,'$.browser_image_id')=src.id))
-		AND (src.name='browser' OR (src.name='read_page' AND length(json_extract(src.result,'$.content'))>0)
-			OR (src.name='search' AND json_array_length(src.result,'$.results')>0))`,
+		AND (src.name='browser' OR (src.name IN ('web','read_page') AND length(json_extract(src.result,'$.content'))>0)
+			OR (src.name='web' AND json_array_length(src.result,'$.pages')>0) OR (src.name IN ('web','search') AND json_array_length(src.result,'$.results')>0))`,
 		receipt.ID, name, w.MemberID, w.ID).Scan(&sourceID, &sourceStatus, &title, &url, &query, &browserArgs)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {

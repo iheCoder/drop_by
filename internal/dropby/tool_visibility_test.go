@@ -43,7 +43,7 @@ func TestPrivateMemoryCannotLeakThroughSharedToolHistory(t *testing.T) {
 	}
 
 	// 搜索、网页、成果和工作依然是同群共享的实际行动；权限修复不能把协作切断。
-	for _, name := range []string{"search", "read_page", "save_artifact", "read_work"} {
+	for _, name := range []string{"web", "search", "read_page", "save_artifact", "read_work"} {
 		run := ToolRun{ID: "shared_" + name, WorkID: wa.ID, ConversationID: c.ID, MemberID: a.ID, Name: name,
 			Arguments: json.RawMessage(`{}`), Result: asJSON(map[string]string{"body": "可共享的实际行动"}), Status: "succeeded", CreatedAt: now()}
 		if err := s.RecordTool(run); err != nil {

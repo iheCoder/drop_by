@@ -75,7 +75,7 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 			item.Enabled = box.Config.Capabilities.Workspace.Enabled || len(box.Config.Capabilities.MCP) > 0
 		case "browser":
 			item.Enabled = box.browser != nil
-		case "search", "read_page":
+		case "web":
 			item.Enabled = box.Config.SearchKey != ""
 		}
 		if room != "" {

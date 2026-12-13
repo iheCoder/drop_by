@@ -123,7 +123,7 @@ var actionTitles = map[string]string{
 	"browser":          "使用浏览器",
 	reactionTool:       "回应表情",
 	"organize_context": "整理思路", "delegate_work": "安排朋友协作", "close_responsibility": "结束临时分工", "cancel_work": "取消后续安排",
-	"search": "搜索网页", "read_page": "阅读网页", "save_artifact": "保存成果", "remember": "整理记忆",
+	"web": "搜索与阅读网页", "search": "搜索网页", "read_page": "阅读网页", "save_artifact": "保存成果", "remember": "整理记忆",
 	"schedule_work": "安排后续", "schedule_exploration": "安排探索", "schedule_followup": "留个后续", personalFocusTool: "更新近期关注", "set_wakeup_rhythm": "调整自主活动", "ask_question": "提出问题",
 	"send_message": "发送消息", "read_conversation": "看看聊天近况", "send_private": "发起私聊", "recall": "回顾",
 	"read_work": "查看进展", "read_tool_result": "核对材料",
@@ -133,11 +133,17 @@ var actionTitles = map[string]string{
 func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 	// 原始回执保留统一工具名，展示按实际动作区分。
 	var op struct {
+		Query, URL   string
+		URLs         []string
 		Reaction     *reactionChange
 		Target, Kind string
 	}
 	_ = json.Unmarshal(run.Arguments, &op)
 	switch {
+	case run.Name == "web" && op.Query != "":
+		run.Name = "search"
+	case run.Name == "web" && op.URL != "":
+		run.Name = "read_page"
 	case run.Name == "send_message" && op.Reaction != nil:
 		run.Name = reactionTool
 	case run.Name == "send_message" && op.Target == "private":
@@ -290,6 +296,8 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 				d.Status = "未取消 · 工作已结束"
 			}
 		}
+	case "web":
+		d.Detail = activityExcerpt(strings.Join(op.URLs, "、"))
 	case "search":
 		d.Detail = activityExcerpt(args.Query)
 		if run.Status == "succeeded" {
