@@ -73,6 +73,8 @@ function closeCardEditor() {
 
 function openCardEditor(kind,fromHistory = false) {
   if (!selected || roomData?.conversation.id !== selected || !Object.hasOwn(cardKinds,kind)) return;
+  // 新打开的卡片编辑器也应保留，不能被迟到的搜索关闭。
+  readingRequest++;
   showCardPicker(false);
   const room = selected, c = roomData.conversation, title = '发起' + cardKinds[kind];
   const draft = cardDrafts.get(keyFor(room,kind)) || {title:'',options:['',''],first:'',answer:''};
@@ -139,6 +141,7 @@ function openCardEditor(kind,fromHistory = false) {
     if (kind === 'reveal') card.reveal = value.answer.trim();
     // 接龙第一条随题目一起发送，由服务端记在发起人的名下。
     if (kind === 'chain' && value.first.trim()) card.first_entry = value.first.trim();
+    const stillHere = captureReadingPosition();
     postingCards.add(key);
     button.disabled = true;
     try {
@@ -152,9 +155,11 @@ function openCardEditor(kind,fromHistory = false) {
         if (following) closeCardEditor();
       }
       scheduleRefresh();
-      if (selected !== room) return;
-      await loadConversation(room,true);
-      if (following && selected === room) {
+      // 搜索窗口里也可能包含刚发出的卡片。只有发送后一直停在原处，
+      // 且本次刷新生效时，才跟随到这张卡片。
+      if (!stillHere()) return;
+      const applied = await loadConversation(room, !(following && hasLater));
+      if (applied && following && stillHere()) {
         const row = $('message-'+sent.id);
         row?.classList.add('paper-delivered');
         row?.scrollIntoView({block:'nearest'});

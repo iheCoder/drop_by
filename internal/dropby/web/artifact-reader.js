@@ -19,108 +19,169 @@ function artifactMarkup(a) {
   template.content.querySelectorAll('script,style,noscript,template,iframe,svg,nav,[hidden]').forEach(el => el.remove());
   return template;
 }
+// 封面只读已有的站内图片。外部网页、播放器和脚本都留到打开阅读器时再加载。
+function artifactImage(doc) {
+  const candidate = doc.querySelector('meta[property="og:image"]')?.content || doc.querySelector('img[src]')?.getAttribute('src');
+  if (!candidate) return '';
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,/i.test(candidate)) return candidate;
+  try {
+    const url = new URL(candidate, location.origin);
+    if (url.origin === location.origin && (url.pathname.startsWith('/assets/') || attachmentKind(url.pathname) === 'image')) return url.href;
+  } catch { /* 无法呈现的图片留给作品本身处理。 */ }
+  return '';
+}
+
+// 以图片而非嵌套网页展示静态布局。SVG 图片模式不执行脚本、不会访问外部资源或抢走聊天焦点。
+// 应用可提供独立插画；没有封面的普通网页保留首屏的样式和排版，不为预览启动应用或写入状态。
+function webThumbnail(doc) {
+  const svg = doc.querySelector('svg[data-dropby-cover]');
+  if (!svg) {
+    const cover = artifactImage(doc);
+    if (cover) return cover;
+  }
+  doc.querySelectorAll('script,noscript,iframe,object,embed,link,base,meta,animate,animateMotion,animateTransform,set').forEach(el => el.remove());
+  const xml = new XMLSerializer();
+  let image;
+  if (svg) {
+    svg.removeAttribute('hidden');
+    svg.style.removeProperty('display');
+    svg.style.removeProperty('visibility');
+    image = xml.serializeToString(svg);
+  } else {
+    doc.querySelectorAll('img:not([src^="data:"]),source,video,audio,template,[hidden]').forEach(el => el.remove());
+    if (!doc.body.textContent.trim() && !doc.body.querySelector('svg,img')) return '';
+    const style = doc.createElement('style');
+    style.textContent = '*{animation:none!important;transition:none!important}body{min-height:100vh}';
+    if (!doc.querySelector('style,[style]')) style.textContent += 'body{font:22px/1.65 system-ui;color:#23454b;padding:28px;background:#f4fafa}';
+    doc.head.append(style);
+    image = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380"><foreignObject width="760" height="380">' +
+      xml.serializeToString(doc.documentElement) + '</foreignObject></svg>';
+  }
+  return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(image);
+}
+
+// 从文稿前几行选取排版片段。卡片仍是一个按钮，行内只保留强调、删除线和代码等非交互格式。
+function manuscriptSample(blocks) {
+  return blocks.slice(0, 3).map(el => {
+    const prefix = el.matches('li') ? '• ' : '';
+    const text = DOMPurify.sanitize(el.innerHTML, {
+      ALLOWED_TAGS:['strong','b','em','i','code','del','br'], ALLOWED_ATTR:[], ALLOW_DATA_ATTR:false, ALLOW_ARIA_ATTR:false
+    });
+    if (el.matches('h1,h2,h3')) return '<b>' + text + '</b>';
+    return prefix + text;
+  }).join('<br>');
+}
 function artifactPreview(a) {
-  const key = a.id + ':' + a.version;
-  if (artifactPreviews.has(key)) return artifactPreviews.get(key);
+  const cached = artifactPreviews.get(a.id);
+  if (cached?.version === a.version) return cached;
   const source = a.content ? a : roomData?.artifacts.find(v => v.id === a.id && v.version === a.version && v.content);
   if (!source) return null;
-  const doc = artifactMarkup(source).content;
+  const html = source.format === 'html';
+  const doc = html ? document.implementation.createHTMLDocument() : artifactMarkup(source).content;
+  if (html) doc.documentElement.innerHTML = source.content;
   const description = doc.querySelector('meta[name="description"]')?.content?.trim();
+  const summary = html && doc.querySelector('meta[name="dropby:summary"]')?.content?.trim();
   const text = el => el.textContent.replace(/\s+/g,' ').trim();
-  const excerpt = description || [...doc.querySelectorAll('p,blockquote,li,figcaption,h2,h3')].map(text).find(t => t && t !== a.title) || '';
-  // 卡面只取作品的静态封面，打开预览时再运行网页。
-  const candidate = doc.querySelector('meta[property="og:image"]')?.content || doc.querySelector('img[src]')?.getAttribute('src') || '';
-  let cover = '';
-  if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,/i.test(candidate)) cover = candidate;
-  else if (candidate) {
-    try {
-      const url = new URL(candidate, location.origin);
-      if (url.origin === location.origin && (/^\/assets\//.test(url.pathname) || /^\/api\/chat-images\/[^/]+\/\d+$/.test(url.pathname) || /^\/api\/conversations\/[^/]+\/messages\/[^/]+\/images\/\d+$/.test(url.pathname))) cover = url.href;
-    } catch { /* 无法呈现的封面留给作品自身的预览处理。 */ }
-  }
-  const preview = {excerpt,cover};
-  artifactPreviews.set(key,preview);
+  const blocks = [...doc.querySelectorAll('p,li,figcaption,h1,h2,h3,pre')].filter(el =>
+    !el.closest('nav,[hidden],svg') && !el.querySelector('p,li') && text(el) && text(el) !== displayTitle(a.title)
+  );
+  const excerpt = description || (blocks.length && text(blocks[0])) || '';
+  const sample = html ? escapeHTML(excerpt) : manuscriptSample(blocks) || escapeHTML(excerpt);
+  const cover = html ? webThumbnail(doc) : artifactImage(doc);
+  const preview = {version:a.version, excerpt, sample, cover, summary, app:isAppPage(source)};
+  // 连续编辑时只缓存这个作品刚用过的预览，不把各版的首屏图全部留在内存里。
+  artifactPreviews.set(a.id, preview);
   return preview;
 }
 function coverImage(preview) {
-  return preview?.cover ? `<img data-shared-cover class="artifact-cover" src="${escapeHTML(preview.cover)}" alt="">` : '';
+  return preview?.cover ? `<img data-shared-cover class="artifact-cover" loading="lazy" src="${escapeHTML(preview.cover)}" alt="">` : '';
 }
-function cardContents(a, preview) {
-  return `<span class="artifact-card-copy"><span class="artifact-kind">${icon(a.format === 'html' ? 'external-link' : 'notebook')}${a.format === 'html' ? '网页作品' : '文稿'}</span><strong data-shared-title>${escapeHTML(a.title)}</strong>${preview?.excerpt ? `<span class="artifact-excerpt">${escapeHTML(preview.excerpt)}</span>` : ''}<span class="artifact-read">${a.format === 'html' ? '打开作品' : '展开阅读'} ${icon('chevron-right')}</span></span>${coverImage(preview)}`;
+function cardNote(preview) {
+  const summary = preview?.summary ? `<span class="artifact-summary" data-summary="${escapeHTML(preview.summary)}"></span>` : '';
+  return summary + (preview?.sample ? `<span class="artifact-excerpt">${preview.sample}</span>` : '');
 }
-function artifactCard(a) {
-  a = roomData?.artifacts.find(v => v.id === a.id) || a;
-  const preview = artifactPreview(a);
-  return `<button type="button" class="artifact-card" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}" ${preview ? '' : 'data-needs-preview'}>${cardContents(a,preview)}</button>`;
+function cardKind(html, app) {
+  if (app) return icon('external-link') + '互动应用';
+  return html ? icon('external-link') + '网页作品' : icon('notebook') + '文稿';
 }
-// 仅更新有变化的摘要，保留原按钮、焦点、阅读状态以及聊天滚动位置。
-function refreshArtifactCard(button,a) {
-  button.dataset.version=a.version;
+function artifactCard(shared) {
+  // 展示选择属于这一次发送。原稿和普通卡片一样跟随当前聊天里的作品版本。
+  const a = roomData?.artifacts.find(v => v.id === shared.id) || shared;
+  if (shared.inline && a.format === 'html') return inlineArtifact(a);
+  const preview = artifactPreview(a), html = a.format === 'html';
+  return `<button type="button" class="artifact-card ${html ? 'web-card' : 'paper-card'}" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}" ${preview ? '' : 'data-needs-preview'}>
+    ${coverImage(preview)}
+    <span class="artifact-card-copy">
+      <span class="artifact-kind">${cardKind(html,preview?.app)}</span>
+      <strong data-shared-title>${escapeHTML(a.title)}</strong>
+      <span class="artifact-note">${cardNote(preview)}</span>
+      <span class="artifact-read">${html ? '打开作品' : '展开阅读'}${icon('chevron-right')}</span>
+    </span>
+  </button>`;
+}
+// 保存、异步取回历史内容时均只替换预览区域，保留焦点和“正在阅读”节点。
+function refreshArtifactCard(button, a) {
+  const preview = artifactPreview(a), html = a.format === 'html';
+  button.dataset.version = a.version;
   button.removeAttribute('data-needs-preview');
-  const preview=artifactPreview(a), copy=button.querySelector('.artifact-card-copy');
-  const kind=copy.querySelector('.artifact-kind'),html=a.format==='html';
-  if(kind.textContent!==(html?'网页作品':'文稿'))kind.innerHTML=icon(html?'external-link':'notebook')+(html?'网页作品':'文稿');
-  let excerpt=copy.querySelector('.artifact-excerpt');
-  if(!preview?.excerpt)excerpt?.remove();
-  else {
-    if(!excerpt){
-      excerpt=document.createElement('span');excerpt.className='artifact-excerpt';
-      copy.querySelector('.artifact-read').before(excerpt);
-    }
-    if(excerpt.textContent!==preview.excerpt)excerpt.textContent=preview.excerpt;
-  }
-  const cover=button.querySelector('[data-shared-cover]');
-  if(cover?.getAttribute('src')!==(preview?.cover||undefined)){
+  button.classList.toggle('web-card', html);
+  button.classList.toggle('paper-card', !html);
+  button.querySelector('.artifact-kind').innerHTML = cardKind(html,preview?.app);
+  button.querySelector('.artifact-note').innerHTML = cardNote(preview);
+  const cover = button.querySelector('[data-shared-cover]');
+  if (cover?.getAttribute('src') !== (preview?.cover || undefined)) {
     cover?.remove();
-    if(preview?.cover)button.insertAdjacentHTML('beforeend',coverImage(preview));
+    if (preview?.cover) button.insertAdjacentHTML('afterbegin',coverImage(preview));
   }
+  if (preview?.summary) refreshAppSummary(button);
 }
 async function fillArtifactPreview(button) {
   const {id, version} = button.dataset;
-  let pending = fetchingPreviews.get(id);
+  const key = selected + ':' + id;
+  let pending = fetchingPreviews.get(key);
   if (!pending) {
-    pending = api('/api/artifacts/' + encodeURIComponent(id)).then(data => {
-      const versions = data.versions || [];
-      versions.forEach(artifactPreview);
-      return versions;
-    }).finally(() => fetchingPreviews.delete(id));
-    fetchingPreviews.set(id,pending);
+    pending = readVersions(selected, id).finally(() => fetchingPreviews.delete(key));
+    fetchingPreviews.set(key,pending);
   }
   try {
     const a = (await pending).find(v => v.version === Number(version));
-    if (!a || !button.isConnected || button.dataset.version!==version) return;
-    // 补齐旧版摘录时不替换用户正在触碰的标题、按钮或焦点节点。
-    const preview = artifactPreview(a);
-    if (preview?.excerpt && !button.querySelector('.artifact-excerpt')) {
-      const text = document.createElement('span'); text.className = 'artifact-excerpt'; text.textContent = preview.excerpt;
-      button.querySelector('.artifact-read').before(text);
-    }
-    if (preview?.cover && !button.querySelector('img')) button.insertAdjacentHTML('beforeend',coverImage(preview));
-    button.removeAttribute('data-needs-preview');
+    if (a && button.isConnected && button.dataset.version === version) refreshArtifactCard(button, a);
   } catch { /* 标题仍可打开；用户打开时通过正常的读取路径重试。 */ }
 }
 const cardVisibility = new IntersectionObserver(entries => {
-  for (const entry of entries) if (entry.isIntersecting) {
-    cardVisibility.unobserve(entry.target); void fillArtifactPreview(entry.target);
+  for (const {target, isIntersecting} of entries) if (isIntersecting && target.isConnected) {
+    cardVisibility.unobserve(target);
+    if (target.hasAttribute('data-needs-preview')) void fillArtifactPreview(target);
+    else refreshAppSummary(target);
   }
 });
 function observeArtifactCards() {
   cardVisibility.disconnect();
-  document.querySelectorAll('[data-needs-preview]').forEach(el => cardVisibility.observe(el));
+  const active = new Set();
+  document.querySelectorAll('.message-artifacts .artifact-card').forEach(button => {
+    active.add(button.dataset.id);
+    if (button.hasAttribute('data-needs-preview') || button.querySelector('[data-summary]')) cardVisibility.observe(button);
+  });
+  for (const id of artifactPreviews.keys()) if (!active.has(id)) artifactPreviews.delete(id);
 }
+// 少数网页含有 XML 无法表示的属性。此时让原文摘录和打开入口接替损坏的缩略图。
+document.addEventListener('error', event => {
+  if (event.target.matches?.('.artifact-card img[data-shared-cover]')) event.target.remove();
+}, true);
 function findOriginButton(origin, fromList) {
   if (!origin || origin.room !== selected) return null;
   const scope = fromList ? $('panel-content') : $('message-' + origin.message);
   if (!scope) return null;
   if (origin.quoted) return scope.querySelector('[data-action="open-artifact-quote"]');
-  const cards = [...scope.querySelectorAll('.artifact-card')].filter(el => el.dataset.id === origin.id);
+  const cards = [...scope.querySelectorAll('.artifact-card,.inline-open')].filter(el => el.dataset.id === origin.id);
   return cards.find(el => Number(el.dataset.version) === origin.version) || cards[0];
 }
 function renderArtifact(index = 0, quote) {
   const a = currentVersions[index]; if (!a) return;
   rememberReading();
+  if (typeof quote?.instance === 'string' && isAppPage(a)) selectAppSlot(selected,a.id,quote.instance);
   currentArtifactIndex = index; pickedPassage = null; pickingPassage = false;
-  const html = a.format === 'html', base = '/api/artifacts/' + encodeURIComponent(a.id);
+  const html = a.format === 'html';
   // 网页保留同一个 iframe。供选句的正文取自保存时的静态文字，切换标签不重载作品。
   let prose;
   if (html) {
@@ -129,7 +190,7 @@ function renderArtifact(index = 0, quote) {
     prose = renderProse(template.innerHTML,['div','section','article','main','figcaption']);
   } else prose = media.markdown(a.content);
   const reading = `<article id="artifact-quote-text" class="artifact-content">${prose}</article>`;
-  const content = html ? `<div id="artifact-preview-pane"><iframe class="artifact-preview" title="${escapeHTML(a.title)}" src="${base}/preview?version=${a.version}"></iframe></div><div id="artifact-reading-pane" hidden>${reading}</div>` : reading;
+  const content = html ? `<div id="artifact-preview-pane"><iframe class="artifact-preview" title="${escapeHTML(a.title)}" src="${escapeHTML(appPreviewURL(a))}"></iframe></div><div id="artifact-reading-pane" hidden>${reading}</div>` : reading;
   showPanel(a.title,'',content,'artifact:' + a.id);
   presentArticle(a);
   beginReading(a,quote);
@@ -142,7 +203,9 @@ function renderArtifact(index = 0, quote) {
     selectArtifactTab(!readable && artifactMode === 'reading' ? 'preview' : artifactMode);
   }
   updateReadingActions();
-  if (quote?.text) highlightPassage(quote);
+  // 先完成正文排版和标签切换，再定位到搜索片段，避免旧阅读进度把视口拉走。
+  if (quote?.searchTargets?.length) locateArtifactMatch(quote.searchTargets);
+  else if (quote?.text) highlightPassage(quote);
   else resumeReading();
   updateProgress();
 }
@@ -161,20 +224,23 @@ function selectArtifactTab(mode) {
   if (mode === 'reading') resumeReading();
   updateProgress();
 }
+function quoteTitle(q) {
+  return escapeHTML(q.title) + (q.instance ? ' · ' + escapeHTML(q.instance) : '');
+}
 function artifactQuoteButton(message) {
   const q = message.artifact_quote;
   if (!q) return '';
-  return `<button class="quote artifact-quote" type="button" data-action="open-artifact-quote" data-id="${escapeHTML(message.id)}"><strong><span data-shared-title>${escapeHTML(q.title)}</span> · 第 ${q.version} 版</strong><span>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处':escapeHTML(q.text || '查看这篇作品')}</span></button>`;
+  return `<button class="quote artifact-quote" type="button" data-action="open-artifact-quote" data-id="${escapeHTML(message.id)}"><strong><span data-shared-title>${quoteTitle(q)}</span> · 第 ${q.version} 版</strong><span>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处':escapeHTML(q.text || '查看这篇作品')}</span></button>`;
 }
 function renderArtifactDraft() {
   const el = $('artifact-quote-draft'), q = artifactQuoteDraft;
   el.hidden = !q;
-  el.innerHTML = q ? `${q.snapshot?'<button type="button" class="mark-thumb" aria-label="查看标注"><img alt="" src="'+q.snapshot.url+'"></button>':''}<div><strong>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处 · ':''}${escapeHTML(q.title)}</strong>${q.text ? `<span>${escapeHTML(q.text)}</span>` : ''}</div><button type="button" class="icon-button" data-action="clear-artifact-quote" aria-label="移除作品引用">${icon('x')}</button>` : '';
+  el.innerHTML = q ? `${q.snapshot?'<button type="button" class="mark-thumb" aria-label="查看标注"><img alt="" src="'+q.snapshot.url+'"></button>':''}<div><strong>${q.annotation?'网页标注 · '+q.annotation.marks.length+' 处 · ':''}${quoteTitle(q)}</strong>${q.text ? `<span>${escapeHTML(q.text)}</span>` : ''}</div><button type="button" class="icon-button" data-action="clear-artifact-quote" aria-label="移除作品引用">${icon('x')}</button>` : '';
 }
 function updateReadingActions() {
   shell.classList.toggle("picking-quote",pickingPassage);
   const actions = $('artifact-reading-actions');
-  actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '引用这段' : '聊这篇';
+  actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '引用这段' : activePage && isAppPage(activePage) ? '聊这个应用' : '聊这篇';
   actions.querySelector('[data-action="pick-artifact-quote"]').setAttribute('aria-pressed',String(pickingPassage));
   actions.querySelector('[data-action="pick-artifact-quote"]').textContent = pickingPassage || pickedPassage ? '取消选句' : '选句聊聊';
   $('reading-selection').textContent = pickedPassage ? '“' + pickedPassage.text + '”' : pickingPassage ? '轻点一段，或拖选想聊的原文。' : '';
@@ -235,6 +301,7 @@ function carryArtifactQuote() {
   }
   const a = currentVersions[currentArtifactIndex]; if (!a) return;
   artifactQuoteDraft = {artifact_id:a.id,version:a.version,title:a.title};
+  if (isAppPage(a)) artifactQuoteDraft.instance = chosenSlot(selected,a.id);
   if (pickedPassage) {
     const {text, start} = pickedPassage;
     Object.assign(artifactQuoteDraft, {text, start});

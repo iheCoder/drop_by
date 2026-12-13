@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一份 HTML，大家一起用 · Drop By 技术回顾</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#113f43;--sea:#087268;--line:#d6e5e3;--mist:#eff7f5;--muted:#536f71;scroll-padding-top:76px;accent-color:var(--sea)}
+body{margin:0;color:var(--ink);font:16px/1.85 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;overflow-wrap:anywhere}
+.wrap,article{width:min(1120px,90%);margin:auto}
+header{background:white;position:sticky;inset:0 0 auto;z-index:3;border-bottom:1px solid var(--line)}
+.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{height:66px;gap:24px;flex-wrap:nowrap}
+nav a{text-decoration:none;color:var(--muted);font-size:14px;white-space:nowrap}
+nav a:first-child{margin-right:auto;font:bold 23px Georgia;color:var(--ink);letter-spacing:-1px}
+nav a:first-child i{color:var(--sea)}
+a{color:var(--sea);text-underline-offset:4px}
+nav a.active,nav a:hover{color:var(--sea);text-decoration:underline;text-underline-offset:8px}
+button,select,.primary{line-height:1.5;font-family:inherit;font-size:14px;font-weight:600;color:var(--ink);border:1px solid #c2d9d5;background:white;padding:9px 15px;border-radius:9px;cursor:pointer;min-height:40px}
+button:hover,select:hover{background:var(--mist);border-color:var(--sea)}
+.primary,button[aria-pressed=true]{background:var(--sea);color:white;border-color:var(--sea);text-decoration:none;display:inline-block}
+.primary:hover{background:#065750}
+:focus-visible{outline:3px solid #d77b22;outline-offset:3px}
+.hero{background:#e6f5f4;position:relative;isolation:isolate;overflow:hidden}
+.hero svg{position:absolute;right:0;height:100%;width:auto;top:0;mask-image:linear-gradient(90deg,transparent,black 41%);z-index:-1}
+.intro{padding:68px 0 76px;background:linear-gradient(90deg,#e6f5f4 30%,transparent 61%)}
+.kicker,code,pre,.number{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace}
+.kicker{color:var(--sea);font-size:13px;letter-spacing:.12em;font-weight:bold}
+h1,h2,h3{line-height:1.32;letter-spacing:-.03em;margin:12px 0}
+h1{font-size:clamp(44px,4.5vw,72px);line-height:1.17;margin:20px 0}
+h1 em{font-style:normal;color:var(--sea)}
+.intro p{max-width:min(440px,46%);margin:0 0 26px;color:#33595b;font-size:17px}
+article>section{padding:58px 0;border-bottom:1px solid var(--line)}
+h2{font-size:clamp(26px,3vw,37px)}
+h3{font-size:21px;margin-top:30px}
+p,li{color:#36595b;max-width:48em}
+b,strong{color:var(--ink)}
+small,.note{color:var(--muted);font-size:14px}
+.split{display:grid;grid-template-columns:1fr 2fr;gap:5%}
+.split>div,.lab>*{min-width:0}
+.split p:first-child{margin-top:0}
+ul,ol{padding-left:1.4em}
+li+li{margin-top:10px}
+code{background:var(--mist);font-size:.91em;padding:2px 4px;border-radius:4px}
+pre{background:#123f43;color:#d5f5ef;font-size:14px;white-space:pre-wrap;line-height:1.7;padding:18px 20px;border-radius:10px;tab-size:2}
+pre b{color:#ffcc80}
+pre i{color:#99e4d9;font-style:normal}
+.panel{border:1px solid var(--line);border-radius:18px;overflow:hidden;margin:22px 0}
+.bar{padding:16px 20px;border-bottom:1px solid var(--line)}
+.push{margin-left:auto}
+.lab{display:grid;grid-template-columns:1.8fr 1fr;align-items:start;background:var(--mist)}
+iframe{width:100%;display:block;border:0;min-height:500px}
+aside{padding:26px;background:white;align-self:stretch}
+aside h3{margin-top:0}
+aside pre{font-size:13px;max-height:320px;overflow:auto}
+aside ol{font-size:14px;max-height:210px;overflow:auto;padding:0;list-style:none}
+summary{font-weight:600;cursor:pointer;padding:14px 0}
+details{border-top:1px solid var(--line)}
+details p{margin-top:0}
+#stage:fullscreen{background:white;overflow:auto;border:0;border-radius:0}
+#stage:fullscreen .bar{position:sticky;top:0;background:white}
+.flow{counter-reset:phase;list-style:none;padding:0;margin-top:26px}
+.flow li{padding:0 0 18px 46px;position:relative;border-left:1px solid #aaccc5;margin:0 0 0 15px}
+.flow li:last-child{border:0;padding-bottom:0}
+.flow li:before{counter-increment:phase;content:counter(phase);position:absolute;left:-16px;background:var(--mist);width:32px;text-align:center;border-radius:50%;font-weight:bold;color:var(--sea)}
+.box{padding:24px;background:var(--mist);border-radius:14px;margin:20px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.grid>*{min-width:0}
+.box h3{margin-top:0}
+.number{font-size:clamp(24px,3vw,36px);display:block;letter-spacing:-.04em}
+.old{color:#a54923}
+input[type=range]{width:100%;margin:22px 0}
+
+.chart{display:block;width:100%;height:10px;border-radius:3px;background:#d4e6e1;overflow:hidden}
+.chart span{display:block;height:100%;background:currentColor;min-width:1px}
+footer{padding:32px 0 70px}
+
+@media(max-width:1050px){
+.hero svg{right:-11%}.intro{background:linear-gradient(90deg,#e6f5f4 34%,transparent 65%)}
+.lab{grid-template-columns:1.5fr 1fr}
+nav{gap:14px}
+}
+@media(max-width:820px){
+.split,.lab{display:block}
+nav{height:56px;gap:13px;overflow:auto}
+nav a{font-size:13px}nav a:first-child{font-size:20px}nav button{display:none}
+.intro{padding:36px 0 0;background:none}
+.intro p{max-width:100%;font-size:16px;margin-bottom:18px}
+.hero{display:flex;flex-direction:column;background:linear-gradient(#e6f5f4,#b8e1e9)}
+.hero svg{position:static;width:100%;height:auto;order:2;mask-image:linear-gradient(transparent,black 26%);margin-top:-5%}
+article>section{padding:36px 0}
+.bar,.box,aside{padding:16px}
+.row{gap:8px}
+.bar button,.bar select{padding:8px 10px}
+.grid{gap:14px}
+}
+@media(max-width:560px){
+nav{gap:11px}nav a:first-child{font-size:17px}nav a{font-size:12px}nav{gap:8px}
+.number{font-size:20px}
+h1{font-size:40px}
+#stage{margin-inline:-3%}
+#tabs{width:100%}
+.bar button,.bar select{font-size:13px}
+}
+@media print{
+header,.hero svg,.intro .row,.screen,iframe,.lab,.bar,button,select,input,.chart{display:none!important}
+.hero,.intro,pre,.box{background:white;color:#153b3a}
+pre b,pre i{color:inherit}
+article,.wrap,.intro p{width:100%;max-width:none}
+.intro,article>section,footer{padding:12px 0}
+h1{font-size:32px}h1 br{display:none}
+h2{font-size:23px}h3{font-size:17px}
+body,pre{font-size:12px}
+.split{display:block}
+.kicker,h2,h3,summary{break-after:avoid}
+#bugs,#cost{break-before:page}
+#cases>p:first-of-type,#bugs>p:first-of-type{display:none}
+pre,details,.box,.flow li{break-inside:avoid}
+.panel{display:none}
+}
+</style>
+<header><nav class="wrap" aria-label="章节">
+<a href="#top">Drop <i>By</i></a>
+<a href="#why">缘起</a><a href="#cases">体验</a><a href="#how">接入</a><a href="#bugs">排错</a><a href="#cost">性能</a><a href="#check">验收</a>
+<button id="print">打印 / PDF</button>
+</nav></header>
+<main id="top">
+<div class="hero">
+<svg data-dropby-cover xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320" aria-hidden="true">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#b8e1e9"/><stop offset="1" stop-color="#fff1ce"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#79bdbd"/><stop offset="1" stop-color="#277378"/>
+    </linearGradient>
+    <path id="pine" d="M-3 0V-25h-22l14-23h-9l13-23h-7L0-108l14 37H7l13 23h-9l14 23H3V0Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v170H0z"/>
+  <circle fill="#fff4cf" cx="408" cy="103" r="44"/>
+  <path fill="#a0c8c3" d="M0 138l86 17 68-24 58 12 85-28 81 29 47-12 34 13 98-49 83 22v62H0z"/>
+  <path fill="#609e9c" d="M0 137l50 6 46 13 84-6 87 14 114-9 37 5 73-24 64 3 85-21v60H0z"/>
+  <path fill="url(#sea)" d="M0 165h640v155H0z"/>
+  <path stroke="#faeed0" fill="none" stroke-linecap="round" stroke-width="3" d="M362 171h89m-70 7h53m-30 8h26m-58 7h37m-17 9h32M68 200h60m-36 8h62m66-21h68m-40 6h12"/>
+  <path fill="none" stroke="#397377" stroke-width="2.8" stroke-linecap="round" d="M294 67q9-2 13 5 6-9 16-9m-7 21q6-1 9 4 3-6 10-6"/>
+  <path fill="#26686a" d="M0 123l56 25 61 12 51 18-65 1-18 8H0z"/>
+  <g fill="#245d5f">
+    <use href="#pine" transform="translate(20 178) scale(.8)"/><use href="#pine" transform="translate(47 181) scale(.46)"/>
+    <use href="#pine" transform="translate(80 181) scale(.3)"/><use href="#pine" transform="translate(583 224) scale(1.55)"/>
+    <use href="#pine" transform="translate(531 220) scale(1)"/>
+  </g>
+  <path fill="#154d4d" d="M0 250q123 35 275 5t365-61v126H0z"/>
+  <use fill="#154d4d" href="#pine" transform="translate(625 239) scale(2.45)"/>
+  <path fill="#337468" d="M138 301q105-75 311-69l191 23v65H206z"/>
+  <path fill="#133f45" d="M0 255q120-14 244 27t396-3v41H0z"/>
+  <path fill="#bf5e34" d="M276 272l68-105 104-12 73 106-137 17z"/>
+  <path fill="#f3a749" d="M344 167l104-12 73 106-137 17z"/>
+  <path fill="#ffda7d" d="M276 272l68-105 40 111z"/>
+  <path fill="#743f32" d="M304 273l38-84 24 88z"/>
+  <path stroke="#fff3c3" stroke-width="2" fill="none" d="M242 270l102-103 102-12 109 105"/>
+  <path stroke="#143b40" stroke-width="3" d="M345 159v9m103-20v9M241 266v10m316-19v10"/>
+  <g fill="#ffdf8e"><circle cx="259" cy="264" r="8"/><circle cx="543" cy="250" r="8"/></g>
+</svg>
+<div class="wrap intro">
+<div class="kicker">DROP BY　/　技术回顾　/　MR #5</div>
+<h1>一份 HTML，<br><em>大家一起用</em></h1>
+<p>你勾上帐篷，林知微带上头灯。明天再打开聊天，你们还能看见彼此的勾选。这份进度存在哪里？</p>
+<div class="row"><a class="primary" href="#cases">动手试试三个作品　↓</a>　<a href="#how">查看接入方法</a></div>
+</div></div>
+<article>
+<section id="why" class="split">
+<div><div class="kicker">01　/　缘起</div><h2>一次勾选，<br>要出一版新网页吗？</h2></div>
+<div><p>最初，HTML 产物适合交付一张做好的网页。把清单发到聊天里，浏览器就能显示复选框。问题出在下一次打开时，页面按原始 HTML 重新绘制，刚才打的勾消失了。即便把勾选记在浏览器里，角色又该去哪里读取它？</p>
+<p>我们把<b>网页、进度和操作规则</b>分开。网页定义外观与默认内容，进度记录大家做过的有效修改，操作规则说明谁能做什么。AI 能一次写出清单、棋盘或画布，Drop By 负责把同一份进度交给网页和角色。</p>
+<p>于是，改帐篷的插画会产生新的网页版本；勾上帐篷只改变存档；鼠标悬停、拖动中的预览和动画帧留在页面里。普通 HTML 仍能直接展示，想跨页面保留的操作需要主动接入存档接口。</p>
+</div></section>
+<section id="cases">
+<div class="kicker">02　/　案例实验室</div>
+<h2>换个身份，再看同一份进度</h2>
+<p>先勾选一件行李，再把「我」切换成「林知微」。留意复选框旁的名字，以及操作记录里的路径。切换作品后再回来，进度也会保留。</p>
+<div class="panel" id="stage">
+<div class="row bar">
+<div id="tabs" class="row"><button aria-pressed="true">行前清单</button><button aria-pressed="false">飞行棋</button><button aria-pressed="false">拼贴工坊</button></div>
+<label class="note">模拟身份 <select id="who"><option>我</option><option>林知微</option><option>林川</option></select></label>
+<button id="reset" class="push">重置本例</button><button id="full">全屏</button>
+</div>
+<div class="lab"><div id="mount"></div>
+<aside><h3 id="lesson"></h3><p id="hint"></p>
+<div class="row"><strong>存档观察窗</strong><code id="rev" class="push"></code></div>
+<p id="status" role="status" class="note"></p>
+<pre id="delta"></pre>
+<details><summary>完整进度 JSON</summary><pre id="json"></pre></details>
+<details open><summary>操作记录 · 最新在前</summary><ol id="log"></ol></details>
+<button id="download">导出进度 JSON</button>
+</aside></div></div>
+<p class="note">离线实验复用仓库中三个作品的界面与动作代码。身份、动作执行和存档由本页模拟，刷新即清空。切换身份会重载示例并丢弃未提交的输入。导出的 JSON 供分析，不能直接导入正式存档。这里不调用模型，也不连接你的聊天数据。</p>
+<h3>为什么三种作品需要不同的写法？</h3>
+<ul>
+<li><b>清单按人分开。</b>同一件行李可以有多位携带者。<code>check</code> 用服务端给出的 <code>actor.id</code> 写自己的记录，取消也只删自己的那一条。重复提交相同状态不新增进度。个人完成数和全员勾选次数是两种统计。</li>
+<li><b>飞行棋按回合推进。</b>两到四个身份依次加入，由参赛者开局。先 <code>roll</code>，再从 <code>available</code> 选一架执行 <code>move</code>。掷出六点可以起飞并加掷。骰子、轮次和飞机位置一起保存，重新打开时可以从选飞机这一步继续。同屏对弈由一个人操作两队。</li>
+<li><b>拼贴按格子保存。</b>画布有 12 × 6 格。<code>place</code> 保存形状、颜色、旋转和作者，<code>erase</code> 让底稿重新露出来。两人先后覆盖同一格时，普通动作在最新画布上依次生效。若必须保留动笔时的画面，可带上当时的 <code>base</code>，让后来者先确认变化。</li>
+</ul>
+</section>
+<section id="how">
+<div class="kicker">03　/　从生成到协作</div>
+<h2>同一个作品，两种打开方式</h2>
+<div class="split"><div><h3>先决定怎么发</h3><p>行前清单适合随手勾选。棋盘需要空间，发一张可点开的预览卡片更合适。由发送者在每次发消息时选择，作品只写一份。</p></div>
+<div><p>成员先用 <code>save_artifact</code> 保存 HTML，再把回执中的 <code>tool_run_id</code> 放进 <code>send_message</code> 的 evidence。下面可以切换发送方式，观察参数变化。</p>
+<label class="screen"><input id="inline" type="checkbox" checked> 在消息里直接操作</label>
+<pre id="send"></pre><p id="mode"></p>
+<p>省略 <code>inline</code> 或设为 false 时，卡片可展示作品声明的 SVG 封面、静态缩略图或标题摘要，不运行网页脚本。一次发送多条消息时，只有最后一条内嵌所附的 HTML。</p></div></div>
+<h3>跟着一次勾选走完全过程</h3>
+<ol class="flow">
+<li><b>打开并读取。</b>聊天里的网页接近可见区域才加载。SDK 按「聊天 × 作品 ID × 存档名」定位数据。首次读取是空对象，默认物品由网页给出。换个聊天会得到独立进度。</li>
+<li><b>提交动作。</b>真人点复选框调用 <code>dropby.invoke</code>。角色用 <code>artifact_app</code> 的 describe 发现动作，通过 invoke 调用 list 查物品 ID，再调用 check。双方执行同一段规则。内嵌页通过 MessageChannel 请聊天页转发，完整页可直接请求服务端。</li>
+<li><b>按顺序执行。</b>同一存档的动作依次取得最新数据。服务端在独立的同步 JavaScript 进程中传入 state、actor 和 args。动作只返回结果、说明与变更清单。抛错会取消这次操作。脚本没有网页 DOM、网络或文件接口。</li>
+<li><b>一起落盘。</b>一次勾选和摘要共同写入 SQLite。<code>app_states</code> 保存当前值，<code>app_events</code> 保存变更历史，<code>app_receipts</code> 供重试找回回执。有效变更提交后才推进进度序号。</li>
+<li><b>其他页面重读。</b>事件流通知已打开的页面，订阅重新读取相关数据。断线恢复时再读取一次。勾选不会自动发聊天消息或唤醒角色，想邀请角色参与，可以引用作品并带上存档名。</li>
+</ol>
+<h3>给作品作者的两种接法</h3>
+<p>在 HTML 中引入 <code>&lt;script src="/assets/dropby.js"&gt;&lt;/script&gt;</code>。下面第一段用于上面的清单，第二段用于需要保护草稿的表单。两段都在 Drop By 阅读器中执行。</p>
+<pre><i>// 清单已有 check 动作。订阅会交付初值和后续更新。</i>
+<b>const</b> stop = dropby.state.subscribe("", render, showError)
+<b>await</b> dropby.invoke("check", {taskId: "tent", done: true})
+<i>// 页面不再需要更新时调用 stop()</i></pre>
+<pre><i>// 编辑开始时绑定版本。订阅更新不应改变这份草稿的依据。</i>
+<b>const</b> path = ["trip", "time"]
+<b>const</b> snapshot = <b>await</b> dropby.state.read(path)
+input.value = snapshot.value ?? ""
+save.onclick = <b>async</b> () => {
+  <b>try</b> {
+    <b>await</b> dropby.state.set(path, input.value, {base: snapshot.revision})
+    save.disabled = true  <i>// 再次编辑前重新读取</i>
+  } <b>catch</b> (error) {
+    <b>if</b> (error.status !== 409) throw error
+    showComparison(input.value, <b>await</b> dropby.state.get(path))
+  }
+}</pre>
+<p class="note">以上是接入片段。render、showError、showComparison 和表单元素由页面提供。要让角色也能调用新动作，在 HTML 中声明 <code>application/dropby+javascript</code> 脚本块，提供 actions、参数说明和 run 函数。可在<a href="https://github.com/iheCoder/drop_by/blob/c9ebec8436d63ee2a6d3c088799a301774ac01a4/docs/artifact-apps.md">接入手册</a>查看完整留言示例。</p>
+<details><summary>什么时候直接写字段，什么时候定义动作？</summary>
+<p>独立的字段可以用 set 或 remove；多处必须一起成功时用 patch。每项按自己的路径核对，有一项冲突整批拒绝。路径含点号时用键数组，数组值会整体替换，独立元素适合按稳定 ID 拆成对象。涉及轮次、随机数、身份或派生统计时，把规则写进动作。普通 invoke 默认基于最新状态运行，显式 base 才要求整个存档进度一致。</p></details>
+<details><summary>网页版本、进度序号、数据格式版次分别管什么？</summary>
+<p><code>version</code> 对应网页程序，<code>revision</code> 是该存档的操作进度，<code>data_version</code> 记录数据所用的网页格式。更换网页不会自动改写旧数据。阅读器顶部「网页版本」恢复程序，「存档」可新建、复制、切换或恢复进度。恢复会保留历史，引用中的 instance 指向这份存档的当前进度。想查看某一时刻，用 <code>state.at(revision, path)</code>。</p></details>
+</section>
+<section id="bugs">
+<div class="kicker">04　/　两轮审核</div>
+<h2>为什么明明有版本号，还是会覆盖？</h2>
+<p>一次保存能否通过，取决于用户实际看到的内容。拖动时间线，同时观察旧实现和修复后的结果。两个场景分别检验「写入依据」和「交付给页面的值」。</p>
+<div class="box screen" id="race">
+<div class="row screen"><button aria-pressed="true">跨字段写入</button><button aria-pressed="false">响应乱序</button></div>
+<p id="event" aria-live="polite"></p>
+<input type="range" min="0" max="4" value="0" aria-label="复现步骤" id="step">
+<div class="grid"><div><b class="old">修复前</b><div id="before"></div></div><div><b>修复后</b><div id="after"></div></div></div>
+<div class="row screen"><button id="back">上一步</button><button class="primary" id="next">下一步</button><small>按左右方向键也可调节滑块</small></div>
+</div>
+<p class="note screen">以上为预设时序推演。案例一按原草稿提交 10:30，案例二按屏幕所见推迟半小时。</p>
+<h3>六个问题与修复依据</h3>
+<details open><summary>01　保存地点后，旧的时间也能写入了</summary><p>全页共用的版本号被地点更新推高。现在 SDK 按路径记录读写依据。读过父对象就了解它的子项，只改地点却无法证明读过时间。服务端允许互不相交的变更合并，遇到同一字段或父子覆盖则返回 409。订阅刷新后仍保留的旧草稿，要像上面的表单一样显式带原 base。</p></details>
+<details><summary>02　真人和角色把积分迁移了两次</summary><p>把数字 8 转成 <code>{"total":8}</code> 后，如果再次套用相同规则，total 会再嵌一层。服务端现在按真实 data_version 与目标网页核对版本，省略的参数由服务端补全。已迁移或版本不符会在执行脚本前被拒绝。相同请求的合法重试仍优先返回已有回执。</p></details>
+<details><summary>03　保存成功后网络断开，重试却报操作号被占用</summary><p>第一次请求实际已提交，订阅刷新后自动推导的依据变了。现在同一页面在结果不确定时保留原自动依据，服务端判断请求是否相同时排除自动依据，仍核对显式 base 和操作内容。用同一 requestId、同一参数重试可找回回执。若请求根本没送达且页面已关闭，需要调用者一起保存原始草稿和显式 base。</p></details>
+<details><summary>04　添加再删除，复制空存档时丢失格式</summary><p>从未使用与清空后都显示 <code>{}</code>。前者复制后仍是第 0 步，后者复制后生成一条独立的「复制进度」，从第 1 步开始并保留来源的 data_version。这样网页升级时仍能判断是否需要迁移。</p></details>
+<details open><summary>05　较早发出的读取，最后才回来</summary><p>只记最高版本仍可能把旧值画回屏幕。现在更新的读取或相关写入会提高在途读取的最低可接受版本。旧响应低于门槛时，SDK 重读原路径，通过检查后才交给页面。相同字段、父子路径、独立读取与订阅交叉都受保护，兄弟字段互不干扰。</p></details>
+<details><summary>06　新图形越来越多，每次保存都要重扫历史</summary><p>新路径沿用最初读到的依据，旧实现会把此后的历史整段读出。直接提高所有字段的依据又会引入第一个问题。解决办法是让服务端记住哪些路径改过，保留客户端原本的依据。下一节比较两种方案的读取量。</p></details>
+</section>
+<section id="cost">
+<div class="kicker">05　/　性能实验</div>
+<h2>画 500 个图形，读了多少条历史？</h2>
+<p>设一张空画布只在开始时读取第 0 版，随后每次用直接写入添加一个新 ID，中途不刷新整份存档。第 1 次无需查历史，第 2 次读 1 条，第 3 次读 2 条，依此类推。这是针对独立路径的压力场景，拼贴示例使用 invoke，执行方式不同。</p>
+<div class="box">
+<label for="size">连续写入 <b id="count"></b> 次</label>
+<input id="size" type="range" min="2" max="10000" value="500">
+<div class="row screen" id="presets"><button>100</button><button>500</button><button>1000</button><button>10000</button></div>
+<p>累计读取的历史行数</p>
+<div class="old">逐次扫描 <b class="number old" id="scans"></b><span class="chart"><span style="width:100%"></span></span></div>
+<div>按路径建立索引 <b class="number">1</b><span class="chart"><span id="one"></span></span></div>
+<p id="measure" class="note" aria-live="polite"></p>
+</div>
+<p>旧实现的累计扫描量是 <code>N × (N − 1) / 2</code>。在这组条件下，新实现到第二次写入才需要核对历史，读入第一条后，每次事务成功就增量登记。比如写 <code>tiles.A1</code>，先查父对象有没有被整体替换，再查 A1 自己和它的子项。B1 的变更不会阻止 A1，替换整张 tiles 则必须考虑两个格子。</p>
+<p><b>这个数字只衡量冲突检测。</b>同一进程中索引按存档复用，更早的草稿可能触发补读，重启后按需重建。索引占用随路径数量增长，读写整份 JSON 也有成本。不能据此推算总耗时缩短了多少倍。</p>
+</section>
+<section id="check" class="split">
+<div><div class="kicker">06　/　回到项目</div><h2>怎么验证真实效果</h2>
+<p class="note">记录基于 <a href="https://github.com/iheCoder/drop_by/pull/5">MR #5</a> 的 <a href="https://github.com/iheCoder/drop_by/commit/c9ebec8436d63ee2a6d3c088799a301774ac01a4">c9ebec8</a>。下列命令在对应仓库根目录运行。</p></div>
+<div><p>先运行项目测试，再启动独立体验服务。体验页使用测试成员，不启动后台模型。可用 <code>DROPBY_APP_SHOWCASE_DIR</code> 指向独立测试目录的绝对路径，以便重启后继续核对进度。</p>
+<pre>go test ./internal/dropby ./internal/dropby/tools/artifact/runtime -count=1
+DROPBY_APP_SHOWCASE=1 go test ./internal/dropby -run '^TestAppShowcase$' -v -timeout=0</pre>
+<ol>
+<li>在<a href="http://127.0.0.1:18227/">本机体验页</a>勾选清单，展开完整页，确认两处的个人勾选和总数一致。重新打开后确认持久进度还在。</li>
+<li>打开飞行棋，选择同屏对弈。掷骰后刷新，检查点数与可选飞机。新建另一局，确认原局未变。</li>
+<li>打开拼贴工坊，覆盖两个格子再恢复到第一次操作。确认第二格恢复底稿，历史里仍能找到此前的操作。</li>
+</ol>
+<h3>已有证据与边界</h3>
+<p>该版本曾通过 Go 全量测试、静态检查和 13 项带竞态检测的定向测试。浏览器测试控制了响应返回顺序，SQLite 统计覆盖连续写入场景。真实模型曾生成并操作内嵌清单。飞行棋和拼贴是仓库示例，复杂作品能否由模型一次生成仍需单独验证。</p>
+<p>Drop By 当前是本机单用户，多开标签页仍代表同一个真人。成员各有自己的身份。内嵌页面使用隔离的 iframe，完整页沿用同源行为。下载的 HTML 离开 Drop By 后无法独立访问协作服务。动作进程默认超时 5 秒，可配置，未单独限制系统内存。</p>
+<details><summary>查代码和测试</summary><p id="sources"></p></details>
+</div></section>
+<footer class="row"><small>Drop By　/　HTML 互动作品回顾</small><a class="push" href="#top">回到开头 ↑</a></footer>
+</article></main>
+<!-- Snapshot of internal/dropby/testdata/apps at c9ebec8. Each entry is the complete source, escaped for HTML script data. -->
+<script type="application/json" id="examples">["\u003c!doctype html>\n\u003chtml lang=\"zh-CN\">\n\u003cmeta charset=\"utf-8\">\n\u003cmeta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\u003cmeta name=\"description\" content=\"一起去海边过夜。每个人都有自己的勾选记录，也能给大家添一件行李。\">\n\u003cmeta name=\"dropby:summary\" content=\"summary\">\n\u003ctitle>海边露营 · 行前清单\u003c/title>\n\u003cstyle>\n* { box-sizing:border-box }\nbody { margin:0; background:#f3f8f7; color:#173e43; font:15px/1.6 -apple-system,\"PingFang SC\",sans-serif }\nmain { width:min(100%,680px); margin:auto; padding:clamp(14px,4vw,32px) }\nheader { position:relative; overflow:hidden; border-radius:20px; background:#d4eced }\nheader svg { display:block; width:100% }\nh1 { position:absolute; top:8%; left:8%; margin:0; font-size:clamp(22px,6vw,38px); letter-spacing:.06em; line-height:1.35 }\nh1 small { display:block; font:600 .4em/2 ui-monospace,monospace; letter-spacing:.17em; color:#366467 }\nsection { margin-top:20px; border-radius:18px; padding:20px clamp(16px,4vw,25px); background:#fff; border:1px solid #deeae7 }\nsection div { display:flex; align-items:baseline; gap:.5em }\nh2 { margin:0; font-size:17px }\n#count { margin-left:auto; font:600 14px ui-monospace,monospace; color:#16716b }\nprogress { appearance:none; display:block; width:100%; height:6px; border:0; margin:12px 0 8px; overflow:hidden; border-radius:10px; background:#e5f0ee; accent-color:#13847a }\nprogress::-webkit-progress-bar { background:transparent }\nprogress::-webkit-progress-value { border-radius:10px; background:#13847a; transition:width .22s ease }\nul { list-style:none; padding:0; margin:0 }\nli, form { display:flex; gap:12px; align-items:center; min-height:58px; border-bottom:1px solid #edf2f0 }\nlabel { flex:1; display:flex; align-items:center; gap:12px; padding:14px 0; cursor:pointer; min-width:0; overflow-wrap:anywhere }\ninput[type=checkbox] { flex:none; appearance:none; margin:0; width:21px; height:21px; border:1.5px solid #a4beb9; border-radius:7px; cursor:pointer }\ninput:checked { background:#13847a; border-color:#13847a }\ninput:checked::before { content:\"\"; display:block; width:5px; height:10px; border:solid white; border-width:0 2px 2px 0; transform:translate(6px,2px) rotate(45deg) }\ninput:checked + span { color:#637f7c; text-decoration:line-through }\nlabel:hover input:not(:checked) { border-color:#13847a }\nli small { max-width:40%; font-size:12px; color:#35736f; text-align:right; overflow-wrap:anywhere }\nform { padding-top:15px; border:0 }\ninput[type=text] { min-width:0; flex:1; border:none; font:inherit; color:inherit; background:transparent; padding:8px 4px }\nbutton { padding:9px 16px; border:none; border-radius:10px; background:#e4f3ef; color:#106a62; font:inherit; font-size:14px; font-weight:600; cursor:pointer }\nbutton:hover { background:#c9ebe2 }\nbutton:disabled { opacity:.5 }\np { margin:14px 0 0; color:#577976; font-size:13px; text-align:center }\np:empty { margin:0 }\n[role=alert] { color:#b03f2d }\n:focus-visible { outline:2px solid #128079; outline-offset:3px }\n/* 窄屏把原插画收成横幅，进度条与标题并排，保留每个物品的点选空间。 */\n@media (max-width:500px) {\n  body { background:#fff }\n  main { padding:0 0 12px }\n  header { border-radius:0; background:linear-gradient(120deg,#e1f4f1,#c4e7e8) }\n  header svg { width:min(64%,204px); margin-left:auto; mask-image:linear-gradient(90deg,transparent,#000 33%) }\n  h1 { left:5%; top:50%; transform:translateY(-50%); font-size:clamp(19px,6.4vw,24px) }\n  h1 small { font-size:10px; letter-spacing:.13em }\n  section { display:grid; grid-template-columns:auto 1fr auto; align-items:center; column-gap:12px;\n    border:0; padding:0 5%; margin:14px 0 0 }\n  section div { display:contents }\n  h2 { font-size:15px }\n  #count { grid-column:3; font-size:13px }\n  progress { grid-area:1/2; height:5px; margin:0 }\n  ul, form { grid-column:1/-1 }\n  ul { margin-top:5px }\n  li, form { min-height:44px; gap:8px }\n  label { padding:10px 0; gap:10px }\n  form { padding-top:8px }\n  input[type=text] { font-size:16px; padding-left:0 }\n  input[type=text]::placeholder { font-size:14px }\n  button { min-height:44px }\n  p { padding:0 5%; margin-top:10px; font-size:12px }\n}\n@media (prefers-reduced-motion:reduce) { progress::-webkit-progress-value { transition:none } }\n\u003c/style>\n\u003cscript src=\"/assets/dropby.js\">\u003c/script>\n\u003cmain>\n\u003cheader>\n\u003csvg data-dropby-cover xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\" aria-hidden=\"true\">\n  \u003cdefs>\n    \u003clinearGradient id=\"sky\" x2=\"0\" y2=\"1\">\n      \u003cstop stop-color=\"#b8e1e9\"/>\u003cstop offset=\"1\" stop-color=\"#fff1ce\"/>\n    \u003c/linearGradient>\n    \u003clinearGradient id=\"sea\" x2=\"0\" y2=\"1\">\n      \u003cstop stop-color=\"#79bdbd\"/>\u003cstop offset=\"1\" stop-color=\"#277378\"/>\n    \u003c/linearGradient>\n    \u003cpath id=\"pine\" d=\"M-3 0V-25h-22l14-23h-9l13-23h-7L0-108l14 37H7l13 23h-9l14 23H3V0Z\"/>\n  \u003c/defs>\n  \u003cpath fill=\"url(#sky)\" d=\"M0 0h640v170H0z\"/>\n  \u003ccircle fill=\"#fff4cf\" cx=\"408\" cy=\"103\" r=\"44\"/>\n  \u003cpath fill=\"#a0c8c3\" d=\"M0 138l86 17 68-24 58 12 85-28 81 29 47-12 34 13 98-49 83 22v62H0z\"/>\n  \u003cpath fill=\"#609e9c\" d=\"M0 137l50 6 46 13 84-6 87 14 114-9 37 5 73-24 64 3 85-21v60H0z\"/>\n  \u003cpath fill=\"url(#sea)\" d=\"M0 165h640v155H0z\"/>\n  \u003cpath stroke=\"#faeed0\" fill=\"none\" stroke-linecap=\"round\" stroke-width=\"3\" d=\"M362 171h89m-70 7h53m-30 8h26m-58 7h37m-17 9h32M68 200h60m-36 8h62m66-21h68m-40 6h12\"/>\n  \u003cpath fill=\"none\" stroke=\"#397377\" stroke-width=\"2.8\" stroke-linecap=\"round\" d=\"M294 67q9-2 13 5 6-9 16-9m-7 21q6-1 9 4 3-6 10-6\"/>\n  \u003cpath fill=\"#26686a\" d=\"M0 123l56 25 61 12 51 18-65 1-18 8H0z\"/>\n  \u003cg fill=\"#245d5f\">\n    \u003cuse href=\"#pine\" transform=\"translate(20 178) scale(.8)\"/>\u003cuse href=\"#pine\" transform=\"translate(47 181) scale(.46)\"/>\n    \u003cuse href=\"#pine\" transform=\"translate(80 181) scale(.3)\"/>\u003cuse href=\"#pine\" transform=\"translate(583 224) scale(1.55)\"/>\n    \u003cuse href=\"#pine\" transform=\"translate(531 220) scale(1)\"/>\n  \u003c/g>\n  \u003cpath fill=\"#154d4d\" d=\"M0 250q123 35 275 5t365-61v126H0z\"/>\n  \u003cuse fill=\"#154d4d\" href=\"#pine\" transform=\"translate(625 239) scale(2.45)\"/>\n  \u003cpath fill=\"#337468\" d=\"M138 301q105-75 311-69l191 23v65H206z\"/>\n  \u003cpath fill=\"#133f45\" d=\"M0 255q120-14 244 27t396-3v41H0z\"/>\n  \u003cpath fill=\"#bf5e34\" d=\"M276 272l68-105 104-12 73 106-137 17z\"/>\n  \u003cpath fill=\"#f3a749\" d=\"M344 167l104-12 73 106-137 17z\"/>\n  \u003cpath fill=\"#ffda7d\" d=\"M276 272l68-105 40 111z\"/>\n  \u003cpath fill=\"#743f32\" d=\"M304 273l38-84 24 88z\"/>\n  \u003cpath stroke=\"#fff3c3\" stroke-width=\"2\" fill=\"none\" d=\"M242 270l102-103 102-12 109 105\"/>\n  \u003cpath stroke=\"#143b40\" stroke-width=\"3\" d=\"M345 159v9m103-20v9M241 266v10m316-19v10\"/>\n  \u003cg fill=\"#ffdf8e\">\u003ccircle cx=\"259\" cy=\"264\" r=\"8\"/>\u003ccircle cx=\"543\" cy=\"250\" r=\"8\"/>\u003c/g>\n\u003c/svg>\n\u003ch1>\u003csmall>WEEKEND CAMP\u003c/small>海边露营\u003c/h1>\n\u003c/header>\n\u003csection>\n  \u003cdiv>\u003ch2>我的行囊\u003c/h2>\u003cspan id=\"count\">\u003c/span>\u003c/div>\n  \u003cprogress value=\"0\" aria-label=\"我的准备进度\">\u003c/progress>\n  \u003cul aria-label=\"行李清单\">\u003c/ul>\n  \u003cform>\u003cinput type=\"text\" placeholder=\"还要带点什么？\" aria-label=\"行李名称\" required>\u003cbutton type=\"submit\">添加\u003c/button>\u003c/form>\n\u003c/section>\n\u003cp role=\"alert\">\u003c/p>\n\u003cp id=\"status\" role=\"status\">正在打开清单…\u003c/p>\n\u003c/main>\n\u003cscript type=\"application/dropby+javascript\">\n(() => {\n  // 角色用 list 看到与页面一致的默认物品。打开空存档时无需先创建记录。\n  const basics = {\n    tent:\"帐篷和防潮垫\", sleep:\"睡袋与保暖外套\", light:\"头灯和备用电池\",\n    water:\"饮用水和早餐\", bag:\"垃圾袋\"\n  };\n  // 完成状态按物品和实际操作人保存，取消勾选只移除自己的名字。\n  function rows(state) {\n    const items = Object.keys(basics).map(id => ({id,title:basics[id]}));\n    for (const [id,item] of Object.entries(state.items || {})) items.push({id,...item});\n    return items.map(item => ({...item, checks: (state.checks || {})[item.id] || {}}));\n  }\n  function changed(state,change,result,caption) {\n    const items = rows(state);\n    const count = items.reduce((sum,item) => sum + Object.keys(item.checks).length,0);\n    return {changes:[change,{path:[\"summary\"],value:items.length+\" 件行李 · \"+count+\" 次勾选\"}],result,caption};\n  }\n  return {actions:{\n    list:{\n      description:\"查看所有物品的 id、名称和每个人的勾选记录。\",\n      parameters:{type:\"object\",properties:{}},\n      run({state}) { return {changes:[],result:rows(state)} }\n    },\n    add:{\n      description:\"给所有人添加一件需要准备的物品。\",\n      parameters:{type:\"object\",properties:{title:{type:\"string\"}},required:[\"title\"]},\n      run({state,actor,args}) {\n        if (typeof args.title !== \"string\" || !args.title.trim()) throw Error(\"请写下物品名称\");\n        const id = Date.now().toString(36)+\"-\"+Math.random().toString(36).slice(2);\n        const value = {title:args.title.trim(),by:actor.name,at:Date.now()};\n        if (!state.items) state.items = {};\n        state.items[id] = value;\n        return changed(state,{path:[\"items\",id],value},{id,...value},\"添加了“\"+value.title+\"”\");\n      }\n    },\n    check:{\n      description:\"在我的行囊里勾选或取消一件物品。用 list 查 taskId，done 为 true 表示带好了。\",\n      parameters:{type:\"object\",properties:{taskId:{type:\"string\"},done:{type:\"boolean\"}},required:[\"taskId\",\"done\"]},\n      run({state,actor,args}) {\n        const {taskId,done} = args;\n        const item = rows(state).find(row => row.id === taskId);\n        if (!item || typeof done !== \"boolean\") throw Error(\"请核对物品编号和完成状态\");\n        const result = {taskId,done,name:actor.name};\n        if (Boolean(item.checks[actor.id]) === done) return {changes:[],result};\n        if (!state.checks) state.checks = {};\n        state.checks[taskId] = item.checks;\n        const path = [\"checks\",taskId,actor.id];\n        if (!done) {\n          delete item.checks[actor.id];\n          return changed(state,{path,remove:true},result,\"取消勾选“\"+item.title+\"”\");\n        }\n        const value = {name:actor.name,at:Date.now()};\n        item.checks[actor.id] = value;\n        return changed(state,{path,value},result,\"勾选了“\"+item.title+\"”\");\n      }\n    }\n  }};\n})()\n\u003c/script>\n\u003cscript>\nconst list = document.querySelector(\"ul\"), form = document.querySelector(\"form\");\nconst field = form.querySelector(\"input\"), alertBox = document.querySelector('[role=\"alert\"]');\nconst basics = {tent:\"帐篷和防潮垫\",sleep:\"睡袋与保暖外套\",light:\"头灯和备用电池\",water:\"饮用水和早餐\",bag:\"垃圾袋\"};\nlet me, current = {};\nfunction render(state) {\n  current = state;\n  const rows = Object.entries(basics).map(([id,title]) => ({id,title}));\n  const others = Object.entries(state.items || {}).map(([id,item]) => ({id,...item})).sort((a,b) => a.at - b.at);\n  rows.push(...others);\n  // 远端变化不替换正在操作的复选框，也不影响正在填写的新物品。\n  const previous = new Map([...list.children].map(row => [row.dataset.id,row]));\n  let done = 0;\n  rows.forEach(({id,title},index) => {\n    const row = previous.get(id) || document.createElement(\"li\");\n    if (!previous.delete(id)) {\n      row.dataset.id = id;\n      row.innerHTML = '\u003clabel>\u003cinput type=\"checkbox\">\u003cspan>\u003c/span>\u003c/label>\u003csmall>\u003c/small>';\n    }\n    const checks = state.checks?.[id] || {};\n    row.querySelector(\"span\").textContent = title;\n    row.querySelector(\"input\").checked = !!checks[me.id];\n    if (checks[me.id]) done++;\n    row.querySelector(\"small\").textContent = Object.entries(checks).filter(([uid]) => uid !== me.id)\n      .map(([,entry]) => entry.name).join(\"、\");\n    if (list.children[index] !== row) list.insertBefore(row,list.children[index] || null);\n  });\n  previous.forEach(row => row.remove());\n  const progress = document.querySelector(\"progress\");\n  progress.max = rows.length;\n  progress.value = done;\n  document.querySelector(\"#count\").textContent = done+\" / \"+rows.length;\n  document.querySelector(\"#status\").textContent = done === rows.length ? \"行囊已备好，海边见！\" : \"勾选你带好的物品，右侧显示谁也带了。\";\n}\nlist.addEventListener(\"change\",async event => {\n  const box = event.target, taskId = box.closest(\"li\").dataset.id;\n  box.disabled = true;\n  alertBox.textContent = \"\";\n  try { await dropby.invoke(\"check\",{taskId,done:box.checked}) }\n  catch (error) { render(current); alertBox.textContent = error.message }\n  finally { box.disabled = false }\n});\nform.addEventListener(\"submit\",async event => {\n  event.preventDefault();\n  const title = field.value, button = form.querySelector(\"button\");\n  button.disabled = true;\n  alertBox.textContent = \"\";\n  try {\n    await dropby.invoke(\"add\",{title});\n    if (field.value === title) field.value = \"\";\n    field.focus();\n  } catch (error) { alertBox.textContent = error.message }\n  finally { button.disabled = false }\n});\n(async () => {\n  me = await dropby.identity();\n  dropby.state.subscribe(\"\",render,error => { alertBox.textContent = error.message });\n})().catch(error => { document.querySelector(\"#status\").textContent = error.message });\n\u003c/script>\n\u003c/html>\n", "\u003c!doctype html>\n\u003chtml lang=\"zh-CN\">\n\u003cmeta charset=\"utf-8\">\n\u003cmeta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\u003cmeta name=\"description\" content=\"2–4 人的云上竞速。掷骰、起飞、跳格，先把四架飞机全部送回航站楼的机队获胜。\">\n\u003cmeta name=\"dropby:summary\" content=\"summary\">\n\u003ctitle>云上航线 · 飞行棋\u003c/title>\n\u003cstyle>\n* { box-sizing:border-box }\nbody { margin:0; background:#e8f3fb; color:#193652; font:14px/1.55 -apple-system,\"PingFang SC\",sans-serif }\nmain { margin:auto; width:min(100%,1040px); padding:clamp(12px,3vw,28px) }\nheader { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:13px }\nh1 { margin:0; display:flex; flex-wrap:wrap; gap:0 12px; align-items:center; font-size:clamp(20px,4.6vw,28px); letter-spacing:.07em }\nh1 small { font:600 11px ui-monospace,monospace; color:#537391; letter-spacing:.16em }\nbutton { border:0; cursor:pointer; font:inherit; color:inherit; font-weight:600; border-radius:12px; padding:11px 15px; touch-action:manipulation; background:#e9f2fa }\nbutton:hover { filter:brightness(.95) }\nbutton:focus-visible { outline:3px solid #183e65; outline-offset:2px }\nbutton:disabled { opacity:.6; cursor:wait }\n#help { background:transparent; white-space:nowrap; font-size:13px; padding:9px 0 9px 10px; color:#395c7b }\n#table { display:grid; gap:16px; align-items:start; grid-template-columns:minmax(0,1fr) minmax(248px,32%) }\n#board { display:block; width:100%; aspect-ratio:1; background:#fcfeff; border-radius:5%; box-shadow:0 4px 0 #cbdfef; overflow:visible }\n#board text { font:600 13px ui-monospace,monospace; text-anchor:middle }\n#board [data-plane] { cursor:pointer }\n#board [data-plane]:hover circle { stroke:#162e4a; stroke-width:4px }\naside { display:grid; gap:12px }\nsection { background:white; border-radius:18px; padding:17px; border:1px solid #dbe8f1 }\n#turn { font-size:17px; font-weight:650; display:flex; align-items:center; gap:10px; overflow-wrap:anywhere }\n#hint { margin:6px 0 0; color:#58718a; overflow-wrap:anywhere }\n#actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px }\n#actions:empty { display:none }\n#actions button { flex:auto }\n#actions .main { background:#1c527f; color:white }\n#actions .move { padding:10px 12px; background:#edf4fb; color:#204e79 }\n#die { flex:none; display:grid; grid-template-columns:repeat(3,5px); gap:4px; width:38px; height:38px; border-radius:9px; padding:7.5px; background:#173f68; box-shadow:0 2px 0 #0a2643 }\n#die b { border-radius:50%; background:white }\n#die[hidden] { display:none }\n#teams { display:grid; gap:8px; padding:10px }\n.team { display:flex; align-items:center; gap:9px; min-width:0; padding:8px; border-radius:11px }\n.team.active { background:var(--pale) }\n.team i { display:grid; place-items:center; min-width:29px; height:29px; border-radius:50%; background:var(--color); font:700 14px ui-monospace,monospace; color:#fff }\n.team span { overflow-wrap:anywhere; font-weight:550; line-height:1.4; font-size:13px }\n.team.empty span { color:#68829b; font-weight:400 }\n.team small { margin-left:auto; color:#486683; font:600 12px ui-monospace,monospace; white-space:nowrap }\n#last { color:#506b85; font-size:13px; margin:0; padding-inline:4px; overflow-wrap:anywhere }\n[role=alert] { margin:10px 0 0; color:#b44434 }\n[role=alert]:empty { margin:0 }\ndialog { border:0; border-radius:20px; width:min(90%,440px); padding:22px; color:inherit }\ndialog::backdrop { background:#182e4766 }\ndialog h2 { margin:0; font-size:20px }\ndialog ol { padding-left:22px; margin:12px 0 20px }\ndialog li { margin:7px 0 }\ndialog button { width:100% }\n@media (max-width:730px) {\n  main { max-width:600px }\n  #table { grid-template-columns:1fr }\n  #board { width:min(100%,max(51dvh,320px)); margin:auto }\n  #teams { grid-template-columns:1fr 1fr; gap:4px; padding:6px }\n  #teams:empty { display:none }\n  .team { padding:6px; gap:6px }\n  .team i { min-width:24px; height:24px; font-size:12px }\n  .team small { font-size:11px }\n  section { padding:14px }\n}\n@media (max-width:360px) { h1 small { display:none } }\n\u003c/style>\n\u003cscript src=\"/assets/dropby.js\">\u003c/script>\n\u003cdiv hidden>\n\u003csvg data-dropby-cover xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\">\n  \u003cdefs>\n    \u003clinearGradient id=\"sky\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\">\n      \u003cstop stop-color=\"#d2f0fc\"/>\u003cstop offset=\"1\" stop-color=\"#7ab7ed\"/>\n    \u003c/linearGradient>\n    \u003cpattern id=\"grid\" width=\"42\" height=\"42\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(12)\">\n      \u003cpath d=\"M0 42V0H42\" fill=\"none\" stroke=\"white\" stroke-width=\"2\" opacity=\".33\"/>\n    \u003c/pattern>\n    \u003cpath id=\"cloud\" fill=\"white\" d=\"M0 0a35 35 0 0 1 31-40 55 55 0 0 1 101 4 31 31 0 0 1 33 36z\"/>\n    \u003cg id=\"jet\">\n      \u003cpath d=\"M-5-10Q0-39 5-10L26 3V9L5 4 3 17 10 24V27L0 25-10 27V24L-3 17-5 4-26 9V3Z\" fill=\"#205892\" transform=\"translate(-2 3)\" opacity=\".3\"/>\n      \u003cpath d=\"M-5-10Q0-39 5-10L26 3V9L5 4 3 17 10 24V27L0 25-10 27V24L-3 17-5 4-26 9V3Z\" stroke=\"white\" stroke-width=\"1.2\"/>\n      \u003cpath d=\"M-3-8Q0-12 3-8L3-6Q0-8-3-6Z\" fill=\"#173f68\"/>\n    \u003c/g>\n  \u003c/defs>\n  \u003cpath fill=\"url(#sky)\" d=\"M0 0h640v320H0z\"/>\n  \u003cpath fill=\"url(#grid)\" d=\"M0 0h640v320H0z\"/>\n  \u003cuse href=\"#cloud\" transform=\"translate(3 80)\" opacity=\".61\"/>\n  \u003cuse href=\"#cloud\" transform=\"translate(470 244) scale(1.4)\" opacity=\".75\"/>\n  \u003cuse href=\"#cloud\" transform=\"translate(138 308) scale(.8)\" opacity=\".62\"/>\n  \u003cpath d=\"M40 279Q321 68 555 44\" fill=\"none\" stroke=\"white\" stroke-width=\"4\" stroke-dasharray=\"9 13\" stroke-linecap=\"round\"/>\n  \u003cuse href=\"#jet\" fill=\"#e25b4f\" transform=\"translate(333 132) rotate(62) scale(2.84)\"/>\n  \u003cuse href=\"#jet\" fill=\"#1c73c4\" transform=\"translate(174 145) rotate(61) scale(1.47)\"/>\n  \u003cuse href=\"#jet\" fill=\"#eb9c17\" transform=\"translate(272 247) rotate(60) scale(1.5)\"/>\n  \u003cuse href=\"#jet\" fill=\"#198d75\" transform=\"translate(451 92) rotate(59) scale(1.2)\"/>\n  \u003cg transform=\"translate(492 211) rotate(13)\">\n    \u003crect x=\"-41\" y=\"-36\" width=\"88\" height=\"88\" rx=\"18\" fill=\"#266598\" opacity=\".25\"/>\n    \u003crect x=\"-44\" y=\"-44\" width=\"88\" height=\"88\" rx=\"18\" fill=\"white\"/>\n    \u003cg fill=\"#255987\">\u003ccircle cx=\"-22\" cy=\"-22\" r=\"7\"/>\u003ccircle cx=\"22\" cy=\"-22\" r=\"7\"/>\u003ccircle cx=\"-22\" cy=\"22\" r=\"7\"/>\u003ccircle cx=\"22\" cy=\"22\" r=\"7\"/>\u003ccircle r=\"7\"/>\u003c/g>\n  \u003c/g>\n\u003c/svg>\n\u003c/div>\n\u003cmain>\n  \u003cheader>\u003ch1>云上航线\u003csmall>AIR RALLY\u003c/small>\u003c/h1>\u003cbutton id=\"help\">玩法说明\u003c/button>\u003c/header>\n  \u003cdiv id=\"table\">\n    \u003csvg id=\"board\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-8 -8 616 616\" role=\"img\" aria-label=\"四队飞行棋棋盘\">\u003c/svg>\n    \u003caside>\n      \u003csection>\n        \u003cdiv id=\"turn\" role=\"status\">\u003cspan id=\"die\" aria-hidden=\"true\" hidden>\u003c/span>\u003cspan id=\"who\">连接航站楼…\u003c/span>\u003c/div>\n        \u003cp id=\"hint\">\u003c/p>\n        \u003cdiv id=\"actions\">\u003c/div>\n        \u003cp role=\"alert\">\u003c/p>\n      \u003c/section>\n      \u003csection id=\"teams\" aria-label=\"机队\">\u003c/section>\n      \u003cp id=\"last\">\u003c/p>\n    \u003c/aside>\n  \u003c/div>\n\u003c/main>\n\u003cdialog>\n  \u003ch2>怎样飞到终点？\u003c/h2>\n  \u003col>\n    \u003cli>2–4 人加入后就能开局。也可以选择同屏对弈，两位朋友在同一台设备上轮流操作。\u003c/li>\n    \u003cli>每队一架飞机已在跑道。掷骰后点击飞机或对应编号。掷出 6 可从机库起飞到起点，或移动一架在途飞机，并获得额外一轮。\u003c/li>\n    \u003cli>沿外环顺时针飞。停在同色圆点向前跳 4 格，碰到同色星标飞跃 12 格，效果只结算一次。起点和即将进站的格子不会跳跃。\u003c/li>\n    \u003cli>最终落点上的其他机队飞机全部返回机库。同队可以重叠，重叠时可按下方编号选飞机。\u003c/li>\n    \u003cli>绕行一圈后沿同色直线进站。超出终点按多余的格数折返，先到齐四架的机队获胜。\u003c/li>\n  \u003c/ol>\n  \u003cbutton>知道了\u003c/button>\n\u003c/dialog>\n\u003cscript type=\"application/dropby+javascript\">\n(() => {\n  const colors = [\"蓝\",\"珊瑚\",\"绿\",\"金\"];\n  const seats = team => team.planes.filter(step => step === 56).length;\n  function fresh(actor,name) { return {id:actor.id,name,planes:[0,-1,-1,-1]} }\n  function options(game) {\n    if (!game.die || game.phase !== \"playing\") return [];\n    return game.teams[game.turn].planes.map((step,i) => step === 56 || (step \u003c 0 && game.die !== 6) ? null : i+1).filter(Boolean);\n  }\n  function view(game) {\n    const next = game.phase === \"lobby\" ? \"join / start\" : game.phase === \"won\" ? \"结束\" : game.die ? \"move\" : \"roll\";\n    return {...game,available:options(game),next};\n  }\n  function save(game,caption) {\n    const team = game.teams[game.turn];\n    let summary = game.teams.length+\" 队已加入 · 等待起飞\";\n    if (!game.teams.length) summary = \"等待机队加入\";\n    if (game.phase === \"playing\") summary = \"第 \"+game.round+\" 轮 · 轮到\"+colors[game.turn]+\"队\";\n    if (game.phase === \"won\") summary = colors[game.turn]+\"队率先到站 · \"+team.name+\" 获胜\";\n    return {changes:[{path:[\"game\"],value:game},{path:[\"summary\"],value:summary}],result:view(game),caption};\n  }\n  const lobby = () => ({phase:\"lobby\",teams:[],turn:0,round:1,die:0});\n  function waiting(state) {\n    const game = state.game || lobby();\n    if (game.phase !== \"lobby\") throw Error(\"这一局已经开始\");\n    return game;\n  }\n  function mine(state,actor) {\n    const game = state.game;\n    if (!game || game.phase !== \"playing\") throw Error(\"现在没有进行中的对局\");\n    if (game.teams[game.turn].id !== actor.id) throw Error(\"轮到\"+game.teams[game.turn].name+\" 操作\");\n    return game;\n  }\n  function advance(game) {\n    if (game.die !== 6) {\n      game.turn = (game.turn + 1) % game.teams.length;\n      if (game.turn === 0) game.round++;\n    }\n    game.die = 0;\n  }\n  const none = {type:\"object\",properties:{}};\n  return {actions:{\n    status:{\n      description:\"查看当前局。teams[turn] 操作，available 是可移动的飞机编号。位置 -1 为机库，0 为起点，51–55 为进站，56 到站。\",\n      parameters:none,\n      run({state}) { return {changes:[],result:view(state.game || lobby())} }\n    },\n    join:{\n      description:\"以我的身份加入 2–4 人飞行棋，按加入顺序分队。\",\n      parameters:none,\n      run({state,actor}) {\n        const game = waiting(state);\n        if (game.teams.some(team => team.id === actor.id)) throw Error(\"你已经加入了\");\n        if (game.teams.length >= 4) throw Error(\"四支机队都已就位\");\n        game.teams.push(fresh(actor,actor.name));\n        return save(game,\"加入机队\");\n      }\n    },\n    leave:{\n      description:\"开局前退出大厅，让出机队。\",\n      parameters:none,\n      run({state,actor}) {\n        const game = waiting(state);\n        if (!game.teams.some(team => team.id === actor.id)) throw Error(\"你还没有加入\");\n        game.teams = game.teams.filter(team => team.id !== actor.id);\n        return save(game,\"退出机队\");\n      }\n    },\n    start:{\n      description:\"两至四人加入后，由任意参赛者开始对局。\",\n      parameters:none,\n      run({state,actor}) {\n        const game = waiting(state);\n        if (game.teams.length \u003c 2 || !game.teams.some(team => team.id === actor.id)) throw Error(\"请加入并等到至少两人\");\n        game.phase = \"playing\";\n        return save(game,\"开始对局\");\n      }\n    },\n    local:{\n      description:\"在空大厅开启双人同屏对弈，同一操作者代两个机队轮流行动。多人远程对局请用 join。\",\n      parameters:none,\n      run({state,actor}) {\n        const game = waiting(state);\n        if (game.teams.length) throw Error(\"已有机队加入，不能切换为同屏对弈\");\n        game.local = true;\n        game.teams = [fresh(actor,\"蓝队\"),fresh(actor,\"珊瑚队\")];\n        game.phase = \"playing\";\n        return save(game,\"开始同屏对弈\");\n      }\n    },\n    roll:{\n      description:\"轮到自己时掷骰。按返回的 available 选飞机，无可用飞机会自动换人。\",\n      parameters:none,\n      run({state,actor}) {\n        const game = mine(state,actor);\n        if (game.die) throw Error(\"已经掷过骰子，请选择飞机\");\n        game.die = Math.floor(Math.random()*6)+1;\n        if (!options(game).length) {\n          game.last = game.teams[game.turn].name+\" 掷出 \"+game.die+\"，暂时没有飞机能起飞。\";\n          advance(game);\n        }\n        return save(game,game.die ? \"掷出了 \"+game.die+\" 点\" : game.last);\n      }\n    },\n    move:{\n      description:\"按骰子点数移动本队 1–4 号飞机之一。掷出 6 可起飞并加掷，落在同色跳点前进 4 格，星标跨 12 格，终点超出则折返。\",\n      parameters:{type:\"object\",properties:{plane:{type:\"integer\",minimum:1,maximum:4}},required:[\"plane\"]},\n      run({state,actor,args}) {\n        const game = mine(state,actor);\n        const team = game.teams[game.turn], index = args.plane - 1;\n        if (!options(game).includes(args.plane)) throw Error(\"请在掷骰后选择可以移动的飞机\");\n        const old = team.planes[index];\n        let step = old === -1 ? 0 : old + game.die;\n        let event = old === -1 ? \"起飞\" : \"前进 \"+game.die+\" 格\";\n        if (step > 56) { step = 112 - step; event += \"后折返\" }\n        else if (step === 20) { step += 12; event += \"，飞跃 12 格\" }\n        else if (step > 0 && step \u003c= 46 && step % 4 === 0) { step += 4; event += \"，跳 4 格\" }\n        if (step === 56) event += \"，顺利到站\";\n        team.planes[index] = step;\n\n        // 各队的相对里程平移 13 格后落在同一条 52 格航线上，进站区和机库不相撞。\n        let hits = 0;\n        if (step \u003c= 50) game.teams.forEach((rival,i) => {\n          if (i === game.turn) return;\n          rival.planes = rival.planes.map(pos => {\n            if (pos \u003c 0 || pos > 50 || (pos+13*i)%52 !== (step+13*game.turn)%52) return pos;\n            hits++;\n            return -1;\n          });\n        });\n        if (hits) event += \"，送回 \"+hits+\" 架对手机\";\n        game.last = team.name+\" · \"+args.plane+\" 号机\"+event+\"。\";\n        if (seats(team) === 4) { game.phase = \"won\"; game.die = 0 }\n        else advance(game);\n        return save(game,game.last);\n      }\n    }\n  }};\n})()\n\u003c/script>\n\u003cscript>\nconst $ = id => document.getElementById(id);\nconst colors = [\n  [\"蓝\",\"#2378bf\",\"#ddecfd\"],[\"珊瑚\",\"#c94841\",\"#ffe4de\"],\n  [\"绿\",\"#108371\",\"#daf4ec\"],[\"金\",\"#ad6b06\",\"#ffedbf\"]\n];\n// 四段外环共享同一组坐标，旋转后一段接一段，顺时针共 52 格。\nconst quarter = [[1,6],[2,6],[3,6],[4,6],[5,6],[6,5],[6,4],[6,3],[6,2],[6,1],[6,0],[7,0],[8,0]];\nfunction rotate([x,y],turn) {\n  while (turn-- > 0) [x,y] = [14-y,x];\n  return [x*40+20,y*40+20];\n}\nconst track = colors.flatMap((_,i) => quarter.map(pos => rotate(pos,i)));\nconst hangar = [[1.4,1.4],[3.6,1.4],[1.4,3.6],[3.6,3.6]];\nconst jet = '\u003cpath d=\"M-3-5Q0-19 3-5L12 2V5L2 3 1 8 5 10V12L0 11-5 12V10L-1 8-2 3-12 5V2Z\" fill=\"white\"/>';\nlet actor, game, busy = false;\nfunction board(available) {\n  const parts = [];\n  for (const [i,[name,c,tint]] of colors.entries()) {\n    parts.push('\u003cg transform=\"rotate('+90*i+' 300 300)\">',\n      '\u003crect x=\"8\" y=\"8\" width=\"224\" height=\"224\" rx=\"32\" fill=\"'+tint+'\"/>',\n      '\u003cpath fill=\"'+c+'\" d=\"M240 240L300 300 240 360Z\"/>');\n    for (const [x,y] of hangar) {\n      parts.push('\u003ccircle cx=\"'+(x*40+20)+'\" cy=\"'+(y*40+20)+'\" r=\"33\" fill=\"white\"/>');\n    }\n    for (let j=1;j\u003c=5;j++) parts.push('\u003crect x=\"'+(40*j+2)+'\" y=\"282\" width=\"36\" height=\"36\" rx=\"9\" fill=\"'+c+'\" opacity=\"'+(.34+.12*j)+'\"/>');\n    parts.push('\u003c/g>');\n  }\n  track.forEach(([x,y],p) => {\n    const i = p%4, [,c,tint] = colors[i], n = (p+52-i*13)%52;\n    const mark = n === 20 ? \"★\" : n === 0 ? [\"→\",\"↓\",\"←\",\"↑\"][i] : n \u003c 48 ? \"•\" : \"\";\n    parts.push('\u003crect x=\"'+(x-18)+'\" y=\"'+(y-18)+'\" width=\"36\" height=\"36\" rx=\"9\" fill=\"'+(n ? tint : c)+'\"/>');\n    if (mark) parts.push('\u003ctext x=\"'+x+'\" y=\"'+(y+6)+'\" fill=\"'+(n ? c : 'white')+'\" style=\"font-size:19px\">'+mark+'\u003c/text>');\n  });\n  const places = new Map();\n  colors.forEach(([,c],i) => {\n    const team = game.teams[i], planes = team?.planes || [-1,-1,-1,-1];\n    planes.forEach((step,j) => {\n      let [x,y] = step \u003c 0 ? rotate(hangar[j],i) : step > 50 ? rotate([step-50,7],i) : track[(step+13*i)%52];\n      const place = x+\",\"+y, prior = places.get(place) || 0;\n      places.set(place,prior+1);\n      const active = i === game.turn && available.includes(j+1);\n      const angle = i*90 - 35;\n      parts.push('\u003cg transform=\"translate('+(x+prior*5)+' '+(y-prior*5)+')\" opacity=\"'+(team?1:.32)+'\"'+(active?' data-plane=\"'+(j+1)+'\"':'')+'>');\n      if (active) parts.push('\u003ccircle r=\"22\" fill=\"#182f4f\" stroke=\"white\" stroke-width=\"2\"/>');\n      parts.push('\u003ccircle r=\"'+(step \u003c 0?25:17)+'\" fill=\"'+c+'\" stroke=\"white\" stroke-width=\"2\"/>',\n        '\u003cg transform=\"rotate('+angle+')\">'+jet+'\u003c/g>');\n      if (team && step !== 56) parts.push('\u003ccircle cx=\"13\" cy=\"12\" r=\"9\" fill=\"#173756\"/>',\n        '\u003ctext x=\"13\" y=\"16.5\" fill=\"white\">'+(j+1)+'\u003c/text>');\n      parts.push('\u003c/g>');\n    });\n  });\n  $(\"board\").innerHTML = parts.join(\"\");\n}\nfunction button(name,text,args={},style=\"main\") {\n  const b = document.createElement(\"button\");\n  b.type = \"button\";\n  b.textContent = text;\n  b.className = style;\n  b.disabled = busy;\n  b.addEventListener(\"click\",() => send(name,args));\n  $(\"actions\").append(b);\n}\nfunction render(state) {\n  game = state.game || {phase:\"lobby\",teams:[],turn:0};\n  const lobby = game.phase === \"lobby\", won = game.phase === \"won\";\n  const team = game.teams[game.turn], mine = team?.id === actor.id;\n  const available = [];\n  $(\"actions\").replaceChildren();\n  $(\"teams\").replaceChildren();\n  colors.forEach(([name,c,tint],i) => {\n    const t = game.teams[i];\n    if (!lobby && !t) return;\n    const row = document.createElement(\"div\");\n    row.className = \"team\"+(t ? \"\" : \" empty\")+(!lobby && game.turn === i ? \" active\" : \"\");\n    row.style.setProperty(\"--color\",c);\n    row.style.setProperty(\"--pale\",tint);\n    row.innerHTML = \"\u003ci>\"+name[0]+\"\u003c/i>\u003cspan>\u003c/span>\u003csmall>\u003c/small>\";\n    row.querySelector(\"span\").textContent = t ? (t.id === actor.id && !game.local ? t.name+\"（我）\" : t.name) : \"等待加入\";\n    row.querySelector(\"small\").textContent = t && !lobby ? t.planes.filter(s=>s===56).length+\" / 4\" : \"\";\n    $(\"teams\").append(row);\n  });\n  $(\"die\").hidden = !game.die;\n  if (game.die) {\n    const pips = [\"\",\"5\",\"19\",\"159\",\"1379\",\"13579\",\"134679\"][game.die];\n    $(\"die\").innerHTML = [...\"123456789\"].map(i=>pips.includes(i) ? \"\u003cb>\u003c/b>\" : \"\u003ci>\u003c/i>\").join(\"\");\n  }\n  $(\"last\").textContent = game.last || \"\";\n  if (lobby) {\n    const count = game.teams.length, joined = game.teams.some(t=>t.id===actor.id);\n    $(\"who\").textContent = count ? count+\" 支机队已就位\" : \"准备登机\";\n    $(\"hint\").textContent = !count ? \"邀请聊天里的伙伴一起玩，或在同一台设备上轮流飞。\" :\n      joined ? (count >= 2 ? \"可以出发了，也可以再等一等。\" : \"还差一位伙伴，在聊天中邀请对方加入。\") :\n      (count \u003c 4 ? \"加入后就能一起飞。\" : \"机队已满，可在这里观战。\");\n    if (!joined && count \u003c 4) button(\"join\",\"加入机队\");\n    if (joined && count >= 2) button(\"start\",\"开始对局\");\n    if (joined) button(\"leave\",\"退出机队\",{},\"secondary\");\n    if (!count) button(\"local\",\"同屏对弈\",{},\"secondary\");\n  } else if (won) {\n    $(\"who\").textContent = team.name+\" 获胜！\";\n    $(\"hint\").textContent = \"四架飞机已全部到站，共 \"+game.round+\" 轮。\";\n  } else {\n    const name = game.local ? team.name : (mine ? \"你\" : team.name);\n    $(\"who\").textContent = \"轮到\"+name+(game.die ? \" · \"+game.die+\" 点\" : \"\");\n    $(\"hint\").textContent = \"第 \"+game.round+\" 轮 · \"+(mine ? (game.die ? \"选择一架飞机\" : \"掷出 6 可以起飞，还能再掷一次\") : \"等待对方操作\");\n    if (mine && !game.die) button(\"roll\",\"掷骰子\");\n    if (mine && game.die) team.planes.forEach((step,i) => {\n      if (step === 56 || (step \u003c 0 && game.die !== 6)) return;\n      available.push(i+1);\n      button(\"move\",(i+1)+\" 号\"+(step \u003c 0 ? \"起飞\" : \"前进\"),{plane:i+1},\"move\");\n    });\n  }\n  board(available);\n}\nasync function send(name,args) {\n  if (busy) return;\n  busy = true;\n  const errorBox = document.querySelector('[role=\"alert\"]');\n  errorBox.textContent = \"\";\n  $(\"actions\").querySelectorAll(\"button\").forEach(b=>b.disabled=true);\n  try { await dropby.invoke(name,args) }\n  catch (error) { errorBox.textContent = error.message }\n  finally {\n    busy = false;\n    $(\"actions\").querySelectorAll(\"button\").forEach(b=>b.disabled=false);\n  }\n}\n$(\"board\").addEventListener(\"click\",event => {\n  const plane = event.target.closest(\"[data-plane]\");\n  if (plane) send(\"move\",{plane:Number(plane.dataset.plane)});\n});\nconst rules = document.querySelector(\"dialog\");\n$(\"help\").onclick = () => rules.showModal();\nrules.querySelector(\"button\").onclick = () => rules.close();\n(async () => {\n  actor = await dropby.identity();\n  dropby.state.subscribe(\"\",render,error => { document.querySelector('[role=\"alert\"]').textContent = error.message });\n})().catch(error => { $(\"who\").textContent = error.message });\n\u003c/script>\n\u003c/html>\n", "\u003c!doctype html>\n\u003chtml lang=\"zh-CN\">\n\u003cmeta charset=\"utf-8\">\n\u003cmeta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\u003cmeta name=\"description\" content=\"和伙伴一起设计一张几何海报。在 72 格画布上选色、旋转图形，或恢复原来的拼贴。\">\n\u003cmeta name=\"dropby:summary\" content=\"summary\">\n\u003ctitle>拼贴工坊 · 一起做张海报\u003c/title>\n\u003cstyle>\n* { box-sizing:border-box }\nbody { margin:0; background:#f6f4ed; color:#202b2b; font:15px/1.5 -apple-system,\"PingFang SC\",sans-serif }\nmain { width:min(100%,940px); padding:clamp(12px,4vw,38px); margin:auto }\nheader, footer, #tools { display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center }\nh1 { font-size:clamp(23px,5vw,38px); margin:0; letter-spacing:.02em; line-height:1.3 }\nh1 span { display:block; font:600 11px/2 ui-monospace,monospace; letter-spacing:.18em; color:#5f6c66 }\n#info { color:#586b62; font-size:13px }\n#poster { padding:clamp(8px,2vw,18px); margin:20px 0 14px; background:#fff; box-shadow:0 2px 4px #303b3212,0 16px 26px -14px #37362026 }\n#art { position:relative; aspect-ratio:2; background:#f9f2dc }\nsvg { display:block; width:100%; height:auto }\n#cells { display:grid; grid-template-columns:repeat(12,1fr); grid-template-rows:repeat(6,1fr); position:absolute; inset:0 }\nbutton { font:inherit; cursor:pointer; border:0; padding:0; color:inherit; background:transparent; touch-action:manipulation }\n#cells button { display:block; min-width:0; min-height:0; position:relative }\n#cells button:hover,#cells button:focus-visible { z-index:1; outline:2px solid #202b2b; box-shadow:inset 0 0 0 2px white }\n#cells button:disabled { opacity:.6 }\nfooter { font-size:13px; color:#59635f; gap:8px; margin-bottom:18px }\n#cell { font:600 13px ui-monospace,monospace; color:#18343b; overflow-wrap:anywhere }\n#tools { border-block:1px solid #ccd0c5; padding:15px 0; gap:15px }\n.group { display:flex; flex-wrap:wrap; align-items:center; gap:10px; min-width:0 }\n.group button { display:grid; place-items:center; border-radius:5px; height:36px; min-width:36px; border:1px solid #193c3f1a; background:#fff; font-size:14px; font-weight:550 }\n.group button:hover { filter:brightness(.93) }\n.group button[aria-pressed=true] { outline:2px solid #202b2b; outline-offset:2px }\n#colors button { border-radius:50% }\n#shapes button { width:36px; padding:4px }\n#options button { padding:0 11px }\n#options button:disabled { cursor:default; color:#77807c }\n#options button[aria-pressed=true] { background:#202b2b; color:#fff }\n#status { margin:17px 0 0; color:#5f6c66; font-size:13px; overflow-wrap:anywhere }\n[role=alert] { color:#aa3629 }\n[role=alert]:empty { display:none }\n@media (max-width:435px) {\n  #tools { gap:18px }\n  .group { gap:8px }\n  .group button { min-width:32px; height:32px }\n  #shapes button { width:32px }\n  #poster { margin-top:14px }\n}\n\u003c/style>\n\u003cscript src=\"/assets/dropby.js\">\u003c/script>\n\u003cmain>\n\u003cheader>\n  \u003ch1>\u003cspan>POSTER CLUB\u003c/span>拼贴工坊\u003c/h1>\n  \u003cspan id=\"info\">12 × 6 格\u003c/span>\n\u003c/header>\n\u003cdiv id=\"poster\">\n\u003cdiv id=\"art\">\n\u003csvg data-dropby-cover xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 320\" aria-hidden=\"true\">\n  \u003cdefs>\n    \u003cpattern id=\"stripe\" width=\"20\" height=\"10\" patternUnits=\"userSpaceOnUse\">\n      \u003cpath d=\"M0 0h10v10H0\" fill=\"#f9f2dc\"/>\n    \u003c/pattern>\n    \u003cg id=\"bloom\">\n      \u003cpath fill=\"currentColor\" d=\"M0 0A80 80 0 0 1 80 80 80 80 0 0 1 0 0M160 0a80 80 0 0 0-80 80A80 80 0 0 0 160 0M0 160a80 80 0 0 0 80-80 80 80 0 0 0-80 80M160 160a80 80 0 0 0-80-80 80 80 0 0 0 80 80\"/>\n    \u003c/g>\n    \u003cpath id=\"arc\" d=\"M0 80A80 80 0 0 1 80 0v80z\"/>\n    \u003cg id=\"tower\">\n      \u003cpath fill=\"#f9f2dc\" d=\"M0 160V80a80 80 0 1 1 160 0v80z\"/>\n      \u003cpath fill=\"#233d6f\" d=\"M20 160V80a60 60 0 1 1 120 0v80z\"/>\n      \u003cpath fill=\"#f9f2dc\" d=\"M40 160V80a40 40 0 1 1 80 0v80z\"/>\n      \u003cpath fill=\"#233d6f\" d=\"M60 160V80a20 20 0 1 1 40 0v80z\"/>\n    \u003c/g>\n  \u003c/defs>\n  \u003cpath fill=\"#f9f2dc\" d=\"M0 0h640v320H0z\"/>\n  \u003cpath fill=\"#233d6f\" d=\"M0 0h160v160H0zM320 160h160v160H320z\"/>\n  \u003cpath fill=\"#eea51e\" d=\"M160 0h160v160H160zM480 160h160v160H480z\"/>\n  \u003cpath fill=\"#177c73\" d=\"M320 0h160v160H320zM160 160h160v160H160z\"/>\n  \u003cpath fill=\"#df533c\" d=\"M0 160h160v160H0z\"/>\n  \u003cuse href=\"#bloom\" color=\"#f9f2dc\"/>\n  \u003ccircle cx=\"80\" cy=\"80\" r=\"18\" fill=\"#eea51e\"/>\n  \u003ccircle cx=\"240\" cy=\"80\" r=\"80\" fill=\"#df533c\"/>\n  \u003cpath fill=\"url(#stripe)\" d=\"M160 80h160v80H160z\"/>\n  \u003cuse href=\"#tower\" transform=\"translate(320)\"/>\n  \u003cuse href=\"#arc\" x=\"480\" fill=\"#df533c\"/>\u003cuse href=\"#arc\" x=\"560\" fill=\"#eea51e\"/>\n  \u003cuse href=\"#arc\" x=\"480\" y=\"80\" fill=\"#233d6f\"/>\u003cuse href=\"#arc\" x=\"560\" y=\"80\" fill=\"#177c73\"/>\n  \u003cuse href=\"#tower\" transform=\"translate(160 320) rotate(180)\"/>\n  \u003ccircle cx=\"240\" cy=\"240\" r=\"80\" fill=\"#f9f2dc\"/>\n  \u003ccircle cx=\"240\" cy=\"240\" r=\"52\" fill=\"#eea51e\"/>\n  \u003ccircle cx=\"240\" cy=\"240\" r=\"25\" fill=\"#df533c\"/>\n  \u003cpath fill=\"#177c73\" d=\"M320 320l160-160v160z\"/>\n  \u003cpath fill=\"#f9f2dc\" d=\"M320 160l80 80h-80zM480 320l-80-80h80z\"/>\n  \u003cuse href=\"#bloom\" color=\"#df533c\" x=\"480\" y=\"160\"/>\n  \u003ccircle cx=\"560\" cy=\"240\" r=\"18\" fill=\"#233d6f\"/>\n\u003c/svg>\n\u003cdiv id=\"cells\" role=\"group\" aria-label=\"海报画布\">\u003c/div>\n\u003c/div>\n\u003c/div>\n\u003cfooter>\u003cspan>选颜色和形状，再点画布落笔。\u003c/span>\u003cspan id=\"cell\">A1 — L6\u003c/span>\u003c/footer>\n\u003cdiv id=\"tools\">\n  \u003cdiv class=\"group\" id=\"colors\" role=\"group\" aria-label=\"颜色\">\u003c/div>\n  \u003cdiv class=\"group\" id=\"shapes\" role=\"group\" aria-label=\"形状\">\u003c/div>\n  \u003cdiv class=\"group\" id=\"options\">\n    \u003cbutton id=\"rotate\">旋转 90°\u003c/button>\n    \u003cbutton id=\"erase\" aria-pressed=\"false\" title=\"点击画布恢复初始图案\">橡皮\u003c/button>\n  \u003c/div>\n\u003c/div>\n\u003cp role=\"alert\">\u003c/p>\n\u003cp id=\"status\" role=\"status\">正在连接画布…\u003c/p>\n\u003c/main>\n\u003cscript type=\"application/dropby+javascript\">\n(() => {\n  const shapes = {petal:\"花瓣\",arc:\"扇形\",half:\"对角\",disc:\"圆形\",stripe:\"条纹\",solid:\"实色\"};\n  const colors = {blue:\"靛蓝\",green:\"松绿\",red:\"朱红\",gold:\"藤黄\",pink:\"粉色\",paper:\"米白\"};\n  const coords = {\n    x:{type:\"integer\",minimum:1,maximum:12,description:\"从左到右的列号 1–12，对应 A–L\"},\n    y:{type:\"integer\",minimum:1,maximum:6,description:\"从上到下的行号 1–6\"}\n  };\n  function cell(args) {\n    const {x,y} = args;\n    if (!Number.isInteger(x) || x\u003c1 || x>12 || !Number.isInteger(y) || y\u003c1 || y>6) throw Error(\"画布范围是 A1 到 L6\");\n    return String.fromCharCode(64+x)+y;\n  }\n  function paint(state,key,value) {\n    const path = [\"tiles\",key];\n    const tiles = state.tiles || {};\n    if (value) tiles[key] = value;\n    else delete tiles[key];\n    const count = Object.keys(tiles).length;\n    const artists = new Set(Object.values(tiles).map(tile => tile.by.id));\n    const summary = count ? artists.size+\" 人共绘 · 已拼贴 \"+count+\" 格\" : \"底稿已复原\";\n    return {changes:[value ? {path,value} : {path,remove:true},{path:[\"summary\"],value:summary}],result:{key,value,count},\n      caption:value ? key+\" · \"+colors[value.color]+shapes[value.tile] : \"恢复了 \"+key+\" 的底稿\"};\n  }\n  return {actions:{\n    palette:{\n      description:\"查看可用形状和颜色、坐标约定和当前覆盖的格子。\",\n      parameters:{type:\"object\",properties:{}},\n      run({state}) { return {changes:[],result:{shapes,colors,coords,tiles:state.tiles || {}}} }\n    },\n    place:{\n      description:\"在指定格子拼贴一块图形。x 和 y 从 1 开始，rotation 是顺时针旋转 90 度的次数。可通过 palette 查看选项。\",\n      parameters:{type:\"object\",properties:{...coords,tile:{type:\"string\",enum:Object.keys(shapes)},color:{type:\"string\",enum:Object.keys(colors)},rotation:{type:\"integer\",minimum:0,maximum:3}},required:[\"x\",\"y\",\"tile\",\"color\"]},\n      run({state,actor,args}) {\n        const key = cell(args), {tile,color,rotation=0} = args;\n        if (!Object.keys(shapes).includes(tile) || !Object.keys(colors).includes(color)) throw Error(\"请从色板中选择形状和颜色\");\n        if (!Number.isInteger(rotation) || rotation \u003c 0 || rotation > 3) throw Error(\"旋转次数应为 0 到 3\");\n        return paint(state,key,{tile,color,rotation,by:actor,at:Date.now()});\n      }\n    },\n    erase:{\n      description:\"移除一格拼贴，露出初始图案。\",\n      parameters:{type:\"object\",properties:coords,required:[\"x\",\"y\"]},\n      run({state,args}) {\n        const key = cell(args);\n        if (!state.tiles || !state.tiles[key]) return {changes:[],result:{key,value:null}};\n        return paint(state,key,null);\n      }\n    }\n  }};\n})()\n\u003c/script>\n\u003cscript>\nconst $ = id => document.getElementById(id);\nconst colors = {\n  blue:[\"靛蓝\",\"#233d6f\"],green:[\"松绿\",\"#177c73\"],red:[\"朱红\",\"#df533c\"],\n  gold:[\"藤黄\",\"#eea51e\"],pink:[\"粉色\",\"#eb9a9d\"],paper:[\"米白\",\"#f9f2dc\"]\n};\nconst shapes = {\n  petal:[\"花瓣\",\"M0 0A48 48 0 0 1 48 48 48 48 0 0 1 0 0\"],\n  arc:[\"扇形\",\"M0 48A48 48 0 0 1 48 0v48z\"],\n  half:[\"对角\",\"M0 0l48 48H0z\"],\n  disc:[\"圆形\",\"M0 24a24 24 0 1 0 48 0 24 24 0 1 0-48 0\"],\n  stripe:[\"条纹\",\"M0 0h8v48H0zM16 0h8v48h-8zM32 0h8v48h-8z\"],\n  solid:[\"实色\",\"M0 0h48v48H0z\"]\n};\nlet tile = \"petal\", color = \"red\", rotation = 0, erasing = false;\nconst tiles = new Map();\nfunction drawing(key,ink,turn) {\n  if (!Object.hasOwn(shapes,key) || !Object.hasOwn(colors,ink) || ![0,1,2,3].includes(turn)) return \"\";\n  const paper = colors[ink === \"paper\" ? \"blue\" : \"paper\"][1];\n  return '\u003csvg viewBox=\"0 0 48 48\" aria-hidden=\"true\">\u003crect width=\"48\" height=\"48\" fill=\"'+paper+'\"/>\u003cpath fill=\"'+\n    colors[ink][1]+'\" transform=\"rotate('+turn*90+' 24 24)\" d=\"'+shapes[key][1]+'\"/>\u003c/svg>';\n}\nfunction brush() {\n  $(\"colors\").querySelectorAll(\"button\").forEach(b => b.setAttribute(\"aria-pressed\",!erasing && color === b.dataset.value));\n  $(\"shapes\").querySelectorAll(\"button\").forEach(b => {\n    b.setAttribute(\"aria-pressed\",!erasing && tile === b.dataset.value);\n    b.innerHTML = drawing(b.dataset.value,color,rotation);\n  });\n  $(\"erase\").setAttribute(\"aria-pressed\",erasing);\n  $(\"rotate\").disabled = erasing;\n  $(\"status\").textContent = erasing ? \"橡皮 · 点已拼贴的格子，露出原来图案。\" :\n    \"当前画笔 · \"+colors[color][0]+shapes[tile][0]+\" · \"+rotation*90+\"°\";\n}\nfor (const [id,options] of [[\"colors\",colors],[\"shapes\",shapes]]) {\n  for (const [key,[name,paint]] of Object.entries(options)) {\n    const b = document.createElement(\"button\");\n    b.dataset.value = key;\n    b.title = name;\n    b.setAttribute(\"aria-label\",name);\n    if (id === \"colors\") b.style.background = paint;\n    b.onclick = () => {\n      if (id === \"colors\") color = key;\n      else tile = key;\n      erasing = false;\n      brush();\n    };\n    $(id).append(b);\n  }\n}\n$(\"rotate\").onclick = () => { rotation = (rotation+1)%4; brush() };\n$(\"erase\").onclick = () => { erasing = !erasing; brush() };\nconst errorBox = document.querySelector('[role=\"alert\"]');\nfor (let y=1;y\u003c=6;y++) for (let x=1;x\u003c=12;x++) {\n  const key = String.fromCharCode(64+x)+y;\n  const b = document.createElement(\"button\");\n  b.onpointerenter = b.onfocus = () => { $(\"cell\").textContent = b.title };\n  b.onclick = async () => {\n    b.disabled = true;\n    errorBox.textContent = \"\";\n    try {\n      if (erasing) await dropby.invoke(\"erase\",{x,y});\n      else await dropby.invoke(\"place\",{x,y,tile,color,rotation});\n    } catch (error) { errorBox.textContent = error.message }\n    finally { b.disabled = false }\n  };\n  tiles.set(key,b);\n  $(\"cells\").append(b);\n}\nfunction render(state) {\n  $(\"info\").textContent = state.summary || \"12 × 6 格\";\n  for (const [key,b] of tiles) {\n    const ink = state.tiles?.[key];\n    // 设计底稿作为独立图层常驻。恢复格子只移除叠加的图形，初次打开无须写入。\n    const stamp = JSON.stringify(ink || null);\n    if (b.dataset.stamp === stamp) continue;\n    b.dataset.stamp = stamp;\n    b.innerHTML = ink ? drawing(ink.tile,ink.color,ink.rotation) : \"\";\n    b.title = key+\" · \"+(ink ? ink.by.name+\"的\"+colors[ink.color][0]+shapes[ink.tile][0] : \"底稿\");\n    b.setAttribute(\"aria-label\",b.title);\n    if (b.matches(\":hover,:focus\")) $(\"cell\").textContent = b.title;\n  }\n}\nbrush();\ndropby.state.subscribe(\"\",render,error => { errorBox.textContent = error.message });\n\u003c/script>\n\u003c/html>\n"]</script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const sources = JSON.parse($('examples').textContent)
+const examples = [
+  ['每个人都有自己的行囊','勾选帐篷，再换个身份勾选同一件。两个人会写入不同路径，摘要会统计两次。'],
+  ['轮到谁，由棋局决定','用「我」加入机队，再换林知微加入并开局。切回「我」掷骰，选择飞机。也可从空大厅直接开始同屏对弈。'],
+  ['一格就是一次修改','选一种图形，在画布上放下它。换人再画一格，看看摘要里的作者数，再擦除其中一格。']
+]
+const blank = () => ({state:{},history:[]})
+const saves = examples.map(blank)
+let current = 0, frame
+// 在隔离页内运行示例自带的动作。只模拟三个示例用到的接口，状态快照交回文档。
+function simulate(actor, initial) {
+  let value = initial, render
+  window.dropby = {
+    identity: async () => actor,
+    state:{subscribe(path, callback){render = callback; render(structuredClone(value))}},
+    async invoke(name,args = {}){
+      const result = window.rules.actions[name].run({state:structuredClone(value),actor,args})
+      if (result.changes.length) {
+        for (const change of result.changes) {
+          const keys = [...change.path], key = keys.pop()
+          let node = value
+          for (const k of keys) node = node[k] ??= {}
+          if (change.remove) delete node[key]
+          else node[key] = change.value
+        }
+        parent.postMessage({value,name,actor,changes:result.changes,caption:result.caption}, '*')
+        render(structuredClone(value))
+      }
+      return result.result
+    }
+  }
+  addEventListener('load', () => {
+    const main = document.querySelector('main')
+    new ResizeObserver(() => parent.postMessage({height:Math.ceil(main.getBoundingClientRect().bottom)+12}, '*')).observe(main)
+  })
+}
+function inspect(){
+  const {history,state} = saves[current]
+  const last = history.at(-1)
+  $('rev').textContent = 'rev '+history.length
+  $('json').textContent = JSON.stringify(state,null,2)
+  $('status').textContent = last ? last.actor.name+' · '+last.name+' · '+last.caption : '打开页面只读取，尚未写入。'
+  $('delta').textContent = last ? JSON.stringify(last.changes,null,2) : '{}'
+  $('log').replaceChildren(...history.map((entry,i)=>{
+    const li = document.createElement('li')
+    li.textContent = (i+1)+'　'+entry.actor.name+' · '+entry.caption
+    return li
+  }).reverse())
+}
+addEventListener('message', event=>{
+  if (!frame || event.source !== frame.contentWindow) return
+  if (event.data.height) {frame.style.height = event.data.height+'px';return}
+  const {value,...entry} = event.data
+  saves[current].state = value
+  saves[current].history.push(entry)
+  inspect()
+})
+function selectButton(group,index){
+  Array.from($(group).querySelectorAll('button')).forEach((b,i)=>b.setAttribute('aria-pressed',i===index))
+}
+function openExample(index){
+  current = index
+  selectButton('tabs',index)
+  $('lesson').textContent = examples[index][0]
+  $('hint').textContent = examples[index][1]
+  const actor = {name:$('who').value,id:['me','zhiwei','chuan'][$('who').selectedIndex]}
+  // 先转义用户填写的物品名，避免它成为 srcdoc 中的 HTML。
+  const params = JSON.stringify([actor,saves[index].state]).replaceAll('<','\\u003c')
+  frame = document.createElement('iframe')
+  frame.title = examples[index][0]
+  frame.setAttribute('sandbox','allow-scripts allow-forms')
+  // 由内容决定 iframe 高度时，棋盘按宽度缩放，避免视口高度反过来改变棋盘。
+  frame.srcdoc = sources[index].replace('max(51dvh,320px)','430px')
+    .replace('<script src="/assets/dropby.js"><\/script>',()=>'<script>('+simulate.toString()+')(...'+params+')<\/script>')
+    .replace('<script type="application/dropby+javascript">','<script>window.rules = ')
+  $('mount').replaceChildren(frame)
+  inspect()
+}
+Array.from($('tabs').children).forEach((b,i)=>b.onclick=()=>openExample(i))
+$('who').onchange = ()=>openExample(current)
+$('reset').onclick = ()=>{saves[current]=blank();openExample(current)}
+$('download').onclick = ()=>{
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(saves[current],null,2)],{type:'application/json'}))
+  link.download = ['checklist','flight','studio'][current]+'.json'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+$('full').hidden = !document.fullscreenEnabled
+$('full').onclick = ()=>document.fullscreenElement ? document.exitFullscreen() : $('stage').requestFullscreen()
+document.onfullscreenchange = ()=>$('full').textContent = document.fullscreenElement ? '退出全屏' : '全屏'
+openExample(0)
+
+$('inline').onchange = ()=>{
+  const data = {messages:['行李准备好就直接勾上吧。'],evidence:['tool_…']}
+  if ($('inline').checked) data.inline = true
+  $('send').textContent = JSON.stringify(data,null,2)
+  $('mode').textContent = data.inline ? '消息里直接运行这份 HTML。展开后，完整页面继续使用同一存档。' : '消息显示预览卡片，点击后在阅读器中操作。'
+}
+$('inline').onchange()
+
+// 复盘固定时序，分开展示用户看到的值和写入所用的版本。
+const scenarios = [
+  [
+    ['你打开旅行计划，时间和地点都是第 1 版。','10:00 · 北京','时间依据 1'],
+    ['林知微把集合时间改成 11:00，服务端进度变为 2。你的页面还没刷新。','10:00 · 北京','时间依据 1'],
+    ['你把地点改成上海。地点没有冲突，保存成功，进度变为 3。','10:00 · 上海','时间依据 3','10:00 · 上海','时间依据 1'],
+    ['你把原来的时间改成 10:30，准备保存。','10:30 · 草稿','带 base 3','10:30 · 草稿','带 base 1'],
+    ['服务端核对时间字段，它上一次修改发生在第 2 版。','10:30','200 · 覆盖了林知微的修改','11:00','409 · 保留原值，请核对草稿']
+  ],[
+    ['第一次请求读到了第 1 版，响应仍在路上。','等待中','读取 A'],
+    ['林知微把时间改为 11:00，你又发起一次读取。','等待中','读取 A、B'],
+    ['第二次请求先返回，页面已经显示新版。','11:00','依据 2'],
+    ['第一次请求的旧响应到达。修复后的 SDK 发现版本过低，重新读取。','10:00','仍用依据 2','11:00','重读后交付第 2 版'],
+    ['你按屏幕显示的时间推迟半小时。两次提交的依据都是 2。','10:30','200 · 实际提前半小时','11:30','200 · 正确推迟半小时']
+  ]
+]
+let scenario = 0
+function showStep(){
+  const i = Number($('step').value)
+  const [event,a,b,c=a,d=b] = scenarios[scenario][i]
+  $('event').textContent = (i+1)+' / 5　'+event
+  for (const [id,value,reason] of [['before',a,b],['after',c,d]]){
+    const strong = document.createElement('strong')
+    strong.className = 'number'
+    strong.textContent = value
+    $(id).replaceChildren(strong,reason)
+  }
+  $('back').disabled = i===0
+  $('next').textContent = i===4?'重新演示':'下一步'
+}
+$('race').querySelectorAll('[aria-pressed]').forEach((b,i)=>b.onclick=()=>{
+  scenario=i
+  $('race').querySelectorAll('[aria-pressed]').forEach(x=>x.setAttribute('aria-pressed',x===b))
+  $('step').value=0
+  showStep()
+})
+$('step').oninput = showStep
+$('back').onclick = ()=>{$('step').stepDown();showStep()}
+$('next').onclick = ()=>{$('step').value = (+$('step').value+1)%5;showStep()}
+showStep()
+
+function measure(){
+  const n = Number($('size').value), rows = n*(n-1)/2
+  $('count').textContent = n.toLocaleString('en-US')
+  $('scans').textContent = rows.toLocaleString('en-US')
+  $('one').style.width = 100/rows+'%'
+  $('measure').textContent = n===500 ? 'SQLite 实测 · 旧版查询 499 次，读 124,750 行。新版查询 1 次，读 1 行。' :
+    [100,1000].includes(n) ? '旧版由公式推算，新版实测为 1 次查询、1 行。' : '根据上述写入顺序推算，两项均非本次浏览器实测。'
+}
+$('size').oninput = measure
+for(const b of $('presets').children) b.onclick=()=>{$('size').value=b.textContent;measure()}
+measure()
+for(const file of ['web/assets/dropby.js','app_action.go','app_state.go','app_history.go','app_conflict.go','app_conflict_test.go','testdata/app-sdk-check.js','testdata/apps']){
+  const link = document.createElement('a')
+  link.href = 'https://github.com/iheCoder/drop_by/'+(file.endsWith('/apps')?'tree':'blob')+'/c9ebec8436d63ee2a6d3c088799a301774ac01a4/internal/dropby/'+file
+  link.textContent = file
+  $('sources').append(link,document.createElement('br'))
+}
+const sections = [...document.querySelectorAll('article>section')]
+function mark(){
+  const id = sections.filter(s=>s.getBoundingClientRect().top<=110).at(-1)?.id
+  for(const a of document.querySelectorAll('nav a')) a.classList.toggle('active',a.hash==='#'+id)
+}
+addEventListener('scroll',mark,{passive:true})
+mark()
+$('print').onclick = ()=>window.print()
+let closed
+addEventListener('beforeprint',()=>{
+  closed = [...document.querySelectorAll('details:not([open])')]
+  closed.forEach(d=>d.open=true)
+})
+addEventListener('afterprint',()=>closed?.forEach(d=>d.open=false))
+</script>
+</html>

@@ -96,6 +96,7 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		{memory.Recall(), inCurrentRoom((*toolUse).recall), "正在回顾", reread},
 		{memory.Remember(), inCurrentRoom((*toolUse).remember), "正在整理经历", noReplay},
 		{work.Read(), withArgs((*toolUse).readWork), "正在查看实际进展", reread},
+		{artifact.App(), withArgs((*toolUse).useApp), "正在使用网页作品", idempotent},
 		{artifact.Save(chatScene), withArgs((*toolUse).save), "正在保存成果", noReplay},
 		{work.Cancel(), withArgs((*toolUse).cancel), "正在取消已不需要的安排", noReplay},
 	}

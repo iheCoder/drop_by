@@ -1187,6 +1187,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 
 // Hub 不存聊天数据。重连时前端从 SQLite 重新读消息，所以丢失一次通知也不会丢消息。
 type Hub struct {
+	apps        map[chan string]struct{}
 	mu          sync.Mutex
 	subscribers map[chan string]struct{}
 	reactions   map[chan string]struct{}
@@ -1194,7 +1195,7 @@ type Hub struct {
 }
 
 func NewHub() *Hub {
-	return &Hub{subscribers: map[chan string]struct{}{}, reactions: map[chan string]struct{}{}, presence: map[chan string]struct{}{}}
+	return &Hub{apps: map[chan string]struct{}{}, subscribers: map[chan string]struct{}{}, reactions: map[chan string]struct{}{}, presence: map[chan string]struct{}{}}
 }
 func (h *Hub) Subscribe() (chan string, func()) {
 	return h.subscribe(h.subscribers)

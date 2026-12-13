@@ -23,7 +23,57 @@
 .artifact-excerpt { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--muted); font-size:13px; line-height:1.7; overflow-wrap:anywhere; }
 .artifact-card[data-needs-preview] .artifact-card-copy { min-height:5em; }
 .artifact-read { margin-top:3px; font-weight:550; }
-.artifact-card .artifact-cover { width:29%; height:100px; flex:none; object-fit:cover; border-radius:9px; }
+/* 卡片上半部是一张静态首屏，下半部保留标题、进度和进入作品的动作。
+   打开时回到紧凑的单行卡片，让聊天和阅读器转场继续共用同一标题。 */
+:root .message-artifacts .artifact-card:not(.current-page) {
+  padding:0; gap:0; min-height:0; align-items:stretch; flex-direction:column;
+  background:var(--paper); border-color:#d0e0e4;
+}
+:root .message-artifacts .artifact-card:not(.current-page):hover { border-color:#97bdc2; }
+:root .message-artifacts .artifact-card:not(.current-page) .artifact-card-copy {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  gap:5px 10px; padding:15px 18px 16px;
+}
+.message-artifacts .artifact-kind { grid-area:1 / 1; }
+:root .message-artifacts .artifact-card:not(.current-page) .artifact-read {
+  grid-area:1 / 2; margin:0; gap:3px; justify-self:end; white-space:nowrap;
+}
+:root .message-artifacts .artifact-card:not(.current-page) [data-shared-title] {
+  grid-column:1 / -1; font-size:20px; letter-spacing:.015em; line-height:1.45;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+}
+:root .message-artifacts .web-card:not(.current-page) [data-shared-title] {
+  font-family:inherit; font-size:18px; font-weight:600;
+}
+.message-artifacts .artifact-note { grid-column:1 / -1; min-width:0; }
+.message-artifacts .artifact-note:empty,.message-artifacts .artifact-summary:empty,
+.message-artifacts .artifact-note:has(.artifact-summary:not(:empty)) .artifact-excerpt,
+:root .message-artifacts .current-page :is(.artifact-note,.artifact-cover) { display:none; }
+.message-artifacts .artifact-summary {
+  display:block; font-size:13px; line-height:1.65; color:var(--pine);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+:root .message-artifacts .web-card .artifact-excerpt {
+  display:block; font-size:13px; line-height:1.65; white-space:nowrap; text-overflow:ellipsis;
+}
+.message-artifacts .artifact-card .artifact-cover {
+  display:block; width:100%; height:auto; aspect-ratio:2; object-fit:cover;
+  border-radius:0; border-bottom:1px solid var(--line-soft); background:#f5fafb;
+}
+:root .message-artifacts .paper-card:not(.current-page) {
+  background:linear-gradient(100deg,#fff 12%,#f8fcfd);
+}
+:root .message-artifacts .paper-card:not(.current-page) .artifact-card-copy { gap:9px; padding-block:17px 19px; }
+:root .message-artifacts .paper-card .artifact-excerpt {
+  border-top:1px solid var(--line-soft); padding-top:9px; -webkit-line-clamp:3;
+  line-height:1.8; font-size:14px; color:#49616b;
+}
+:root .message-artifacts .artifact-excerpt :is(strong,b) { font:inherit; font-weight:600; color:var(--deep); letter-spacing:inherit; }
+.message-artifacts .artifact-excerpt code { font-size:.92em; padding:1px 4px; border-radius:4px; background:#eaf3f4; }
+@media (max-width:760px) {
+  :root .message-artifacts .artifact-card:not(.current-page) .artifact-card-copy { padding:13px 15px; }
+  :root .message-artifacts .artifact-card:not(.current-page) [data-shared-title] { font-size:18px; }
+}
 .app.artifact-open { position:relative; }
 .app.artifact-open.artifact-expanded .inspector { position:absolute; inset:0; width:100%; height:100%; border-radius:inherit; }
 .app.artifact-open .inspector { display:flex; flex-direction:column; min-width:0; overflow:hidden; background:var(--artifact-paper); color:var(--artifact-ink); border-color:var(--artifact-line); }

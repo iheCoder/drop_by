@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"drop_by/internal/dropby/tools/artifact"
 )
 
 // 执行身份只来自已核对的成员和工作。参数解码由所选工具自己负责，
@@ -190,7 +192,7 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 	}
 	run.Status, run.Result = status, raw
 	finishTool(ctx, toolStep, status, run.contextResult())
-	if call.Function.Name != reactionTool {
+	if call.Function.Name != reactionTool && call.Function.Name != artifact.AppName {
 		t.Hub.Publish(c.ID)
 	}
 	// 即使失败也返回实际记录 ID，成员可以如实说明失败的具体来由。

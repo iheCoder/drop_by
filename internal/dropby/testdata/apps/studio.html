@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="和伙伴一起设计一张几何海报。在 72 格画布上选色、旋转图形，或恢复原来的拼贴。">
+<meta name="dropby:summary" content="summary">
+<title>拼贴工坊 · 一起做张海报</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f6f4ed; color:#202b2b; font:15px/1.5 -apple-system,"PingFang SC",sans-serif }
+main { width:min(100%,940px); padding:clamp(12px,4vw,38px); margin:auto }
+header, footer, #tools { display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center }
+h1 { font-size:clamp(23px,5vw,38px); margin:0; letter-spacing:.02em; line-height:1.3 }
+h1 span { display:block; font:600 11px/2 ui-monospace,monospace; letter-spacing:.18em; color:#5f6c66 }
+#info { color:#586b62; font-size:13px }
+#poster { padding:clamp(8px,2vw,18px); margin:20px 0 14px; background:#fff; box-shadow:0 2px 4px #303b3212,0 16px 26px -14px #37362026 }
+#art { position:relative; aspect-ratio:2; background:#f9f2dc }
+svg { display:block; width:100%; height:auto }
+#cells { display:grid; grid-template-columns:repeat(12,1fr); grid-template-rows:repeat(6,1fr); position:absolute; inset:0 }
+button { font:inherit; cursor:pointer; border:0; padding:0; color:inherit; background:transparent; touch-action:manipulation }
+#cells button { display:block; min-width:0; min-height:0; position:relative }
+#cells button:hover,#cells button:focus-visible { z-index:1; outline:2px solid #202b2b; box-shadow:inset 0 0 0 2px white }
+#cells button:disabled { opacity:.6 }
+footer { font-size:13px; color:#59635f; gap:8px; margin-bottom:18px }
+#cell { font:600 13px ui-monospace,monospace; color:#18343b; overflow-wrap:anywhere }
+#tools { border-block:1px solid #ccd0c5; padding:15px 0; gap:15px }
+.group { display:flex; flex-wrap:wrap; align-items:center; gap:10px; min-width:0 }
+.group button { display:grid; place-items:center; border-radius:5px; height:36px; min-width:36px; border:1px solid #193c3f1a; background:#fff; font-size:14px; font-weight:550 }
+.group button:hover { filter:brightness(.93) }
+.group button[aria-pressed=true] { outline:2px solid #202b2b; outline-offset:2px }
+#colors button { border-radius:50% }
+#shapes button { width:36px; padding:4px }
+#options button { padding:0 11px }
+#options button:disabled { cursor:default; color:#77807c }
+#options button[aria-pressed=true] { background:#202b2b; color:#fff }
+#status { margin:17px 0 0; color:#5f6c66; font-size:13px; overflow-wrap:anywhere }
+[role=alert] { color:#aa3629 }
+[role=alert]:empty { display:none }
+@media (max-width:435px) {
+  #tools { gap:18px }
+  .group { gap:8px }
+  .group button { min-width:32px; height:32px }
+  #shapes button { width:32px }
+  #poster { margin-top:14px }
+}
+</style>
+<script src="/assets/dropby.js"></script>
+<main>
+<header>
+  <h1><span>POSTER CLUB</span>拼贴工坊</h1>
+  <span id="info">12 × 6 格</span>
+</header>
+<div id="poster">
+<div id="art">
+<svg data-dropby-cover xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320" aria-hidden="true">
+  <defs>
+    <pattern id="stripe" width="20" height="10" patternUnits="userSpaceOnUse">
+      <path d="M0 0h10v10H0" fill="#f9f2dc"/>
+    </pattern>
+    <g id="bloom">
+      <path fill="currentColor" d="M0 0A80 80 0 0 1 80 80 80 80 0 0 1 0 0M160 0a80 80 0 0 0-80 80A80 80 0 0 0 160 0M0 160a80 80 0 0 0 80-80 80 80 0 0 0-80 80M160 160a80 80 0 0 0-80-80 80 80 0 0 0 80 80"/>
+    </g>
+    <path id="arc" d="M0 80A80 80 0 0 1 80 0v80z"/>
+    <g id="tower">
+      <path fill="#f9f2dc" d="M0 160V80a80 80 0 1 1 160 0v80z"/>
+      <path fill="#233d6f" d="M20 160V80a60 60 0 1 1 120 0v80z"/>
+      <path fill="#f9f2dc" d="M40 160V80a40 40 0 1 1 80 0v80z"/>
+      <path fill="#233d6f" d="M60 160V80a20 20 0 1 1 40 0v80z"/>
+    </g>
+  </defs>
+  <path fill="#f9f2dc" d="M0 0h640v320H0z"/>
+  <path fill="#233d6f" d="M0 0h160v160H0zM320 160h160v160H320z"/>
+  <path fill="#eea51e" d="M160 0h160v160H160zM480 160h160v160H480z"/>
+  <path fill="#177c73" d="M320 0h160v160H320zM160 160h160v160H160z"/>
+  <path fill="#df533c" d="M0 160h160v160H0z"/>
+  <use href="#bloom" color="#f9f2dc"/>
+  <circle cx="80" cy="80" r="18" fill="#eea51e"/>
+  <circle cx="240" cy="80" r="80" fill="#df533c"/>
+  <path fill="url(#stripe)" d="M160 80h160v80H160z"/>
+  <use href="#tower" transform="translate(320)"/>
+  <use href="#arc" x="480" fill="#df533c"/><use href="#arc" x="560" fill="#eea51e"/>
+  <use href="#arc" x="480" y="80" fill="#233d6f"/><use href="#arc" x="560" y="80" fill="#177c73"/>
+  <use href="#tower" transform="translate(160 320) rotate(180)"/>
+  <circle cx="240" cy="240" r="80" fill="#f9f2dc"/>
+  <circle cx="240" cy="240" r="52" fill="#eea51e"/>
+  <circle cx="240" cy="240" r="25" fill="#df533c"/>
+  <path fill="#177c73" d="M320 320l160-160v160z"/>
+  <path fill="#f9f2dc" d="M320 160l80 80h-80zM480 320l-80-80h80z"/>
+  <use href="#bloom" color="#df533c" x="480" y="160"/>
+  <circle cx="560" cy="240" r="18" fill="#233d6f"/>
+</svg>
+<div id="cells" role="group" aria-label="海报画布"></div>
+</div>
+</div>
+<footer><span>选颜色和形状，再点画布落笔。</span><span id="cell">A1 — L6</span></footer>
+<div id="tools">
+  <div class="group" id="colors" role="group" aria-label="颜色"></div>
+  <div class="group" id="shapes" role="group" aria-label="形状"></div>
+  <div class="group" id="options">
+    <button id="rotate">旋转 90°</button>
+    <button id="erase" aria-pressed="false" title="点击画布恢复初始图案">橡皮</button>
+  </div>
+</div>
+<p role="alert"></p>
+<p id="status" role="status">正在连接画布…</p>
+</main>
+<script type="application/dropby+javascript">
+(() => {
+  const shapes = {petal:"花瓣",arc:"扇形",half:"对角",disc:"圆形",stripe:"条纹",solid:"实色"};
+  const colors = {blue:"靛蓝",green:"松绿",red:"朱红",gold:"藤黄",pink:"粉色",paper:"米白"};
+  const coords = {
+    x:{type:"integer",minimum:1,maximum:12,description:"从左到右的列号 1–12，对应 A–L"},
+    y:{type:"integer",minimum:1,maximum:6,description:"从上到下的行号 1–6"}
+  };
+  function cell(args) {
+    const {x,y} = args;
+    if (!Number.isInteger(x) || x<1 || x>12 || !Number.isInteger(y) || y<1 || y>6) throw Error("画布范围是 A1 到 L6");
+    return String.fromCharCode(64+x)+y;
+  }
+  function paint(state,key,value) {
+    const path = ["tiles",key];
+    const tiles = state.tiles || {};
+    if (value) tiles[key] = value;
+    else delete tiles[key];
+    const count = Object.keys(tiles).length;
+    const artists = new Set(Object.values(tiles).map(tile => tile.by.id));
+    const summary = count ? artists.size+" 人共绘 · 已拼贴 "+count+" 格" : "底稿已复原";
+    return {changes:[value ? {path,value} : {path,remove:true},{path:["summary"],value:summary}],result:{key,value,count},
+      caption:value ? key+" · "+colors[value.color]+shapes[value.tile] : "恢复了 "+key+" 的底稿"};
+  }
+  return {actions:{
+    palette:{
+      description:"查看可用形状和颜色、坐标约定和当前覆盖的格子。",
+      parameters:{type:"object",properties:{}},
+      run({state}) { return {changes:[],result:{shapes,colors,coords,tiles:state.tiles || {}}} }
+    },
+    place:{
+      description:"在指定格子拼贴一块图形。x 和 y 从 1 开始，rotation 是顺时针旋转 90 度的次数。可通过 palette 查看选项。",
+      parameters:{type:"object",properties:{...coords,tile:{type:"string",enum:Object.keys(shapes)},color:{type:"string",enum:Object.keys(colors)},rotation:{type:"integer",minimum:0,maximum:3}},required:["x","y","tile","color"]},
+      run({state,actor,args}) {
+        const key = cell(args), {tile,color,rotation=0} = args;
+        if (!Object.keys(shapes).includes(tile) || !Object.keys(colors).includes(color)) throw Error("请从色板中选择形状和颜色");
+        if (!Number.isInteger(rotation) || rotation < 0 || rotation > 3) throw Error("旋转次数应为 0 到 3");
+        return paint(state,key,{tile,color,rotation,by:actor,at:Date.now()});
+      }
+    },
+    erase:{
+      description:"移除一格拼贴，露出初始图案。",
+      parameters:{type:"object",properties:coords,required:["x","y"]},
+      run({state,args}) {
+        const key = cell(args);
+        if (!state.tiles || !state.tiles[key]) return {changes:[],result:{key,value:null}};
+        return paint(state,key,null);
+      }
+    }
+  }};
+})()
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const colors = {
+  blue:["靛蓝","#233d6f"],green:["松绿","#177c73"],red:["朱红","#df533c"],
+  gold:["藤黄","#eea51e"],pink:["粉色","#eb9a9d"],paper:["米白","#f9f2dc"]
+};
+const shapes = {
+  petal:["花瓣","M0 0A48 48 0 0 1 48 48 48 48 0 0 1 0 0"],
+  arc:["扇形","M0 48A48 48 0 0 1 48 0v48z"],
+  half:["对角","M0 0l48 48H0z"],
+  disc:["圆形","M0 24a24 24 0 1 0 48 0 24 24 0 1 0-48 0"],
+  stripe:["条纹","M0 0h8v48H0zM16 0h8v48h-8zM32 0h8v48h-8z"],
+  solid:["实色","M0 0h48v48H0z"]
+};
+let tile = "petal", color = "red", rotation = 0, erasing = false;
+const tiles = new Map();
+function drawing(key,ink,turn) {
+  if (!Object.hasOwn(shapes,key) || !Object.hasOwn(colors,ink) || ![0,1,2,3].includes(turn)) return "";
+  const paper = colors[ink === "paper" ? "blue" : "paper"][1];
+  return '<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" fill="'+paper+'"/><path fill="'+
+    colors[ink][1]+'" transform="rotate('+turn*90+' 24 24)" d="'+shapes[key][1]+'"/></svg>';
+}
+function brush() {
+  $("colors").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed",!erasing && color === b.dataset.value));
+  $("shapes").querySelectorAll("button").forEach(b => {
+    b.setAttribute("aria-pressed",!erasing && tile === b.dataset.value);
+    b.innerHTML = drawing(b.dataset.value,color,rotation);
+  });
+  $("erase").setAttribute("aria-pressed",erasing);
+  $("rotate").disabled = erasing;
+  $("status").textContent = erasing ? "橡皮 · 点已拼贴的格子，露出原来图案。" :
+    "当前画笔 · "+colors[color][0]+shapes[tile][0]+" · "+rotation*90+"°";
+}
+for (const [id,options] of [["colors",colors],["shapes",shapes]]) {
+  for (const [key,[name,paint]] of Object.entries(options)) {
+    const b = document.createElement("button");
+    b.dataset.value = key;
+    b.title = name;
+    b.setAttribute("aria-label",name);
+    if (id === "colors") b.style.background = paint;
+    b.onclick = () => {
+      if (id === "colors") color = key;
+      else tile = key;
+      erasing = false;
+      brush();
+    };
+    $(id).append(b);
+  }
+}
+$("rotate").onclick = () => { rotation = (rotation+1)%4; brush() };
+$("erase").onclick = () => { erasing = !erasing; brush() };
+const errorBox = document.querySelector('[role="alert"]');
+for (let y=1;y<=6;y++) for (let x=1;x<=12;x++) {
+  const key = String.fromCharCode(64+x)+y;
+  const b = document.createElement("button");
+  b.onpointerenter = b.onfocus = () => { $("cell").textContent = b.title };
+  b.onclick = async () => {
+    b.disabled = true;
+    errorBox.textContent = "";
+    try {
+      if (erasing) await dropby.invoke("erase",{x,y});
+      else await dropby.invoke("place",{x,y,tile,color,rotation});
+    } catch (error) { errorBox.textContent = error.message }
+    finally { b.disabled = false }
+  };
+  tiles.set(key,b);
+  $("cells").append(b);
+}
+function render(state) {
+  $("info").textContent = state.summary || "12 × 6 格";
+  for (const [key,b] of tiles) {
+    const ink = state.tiles?.[key];
+    // 设计底稿作为独立图层常驻。恢复格子只移除叠加的图形，初次打开无须写入。
+    const stamp = JSON.stringify(ink || null);
+    if (b.dataset.stamp === stamp) continue;
+    b.dataset.stamp = stamp;
+    b.innerHTML = ink ? drawing(ink.tile,ink.color,ink.rotation) : "";
+    b.title = key+" · "+(ink ? ink.by.name+"的"+colors[ink.color][0]+shapes[ink.tile][0] : "底稿");
+    b.setAttribute("aria-label",b.title);
+    if (b.matches(":hover,:focus")) $("cell").textContent = b.title;
+  }
+}
+brush();
+dropby.state.subscribe("",render,error => { errorBox.textContent = error.message });
+</script>
+</html>

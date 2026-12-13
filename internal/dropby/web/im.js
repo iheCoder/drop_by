@@ -5,6 +5,8 @@
 let workspaceView = '', workspaceInvoker = null, panelInvoker = null;
 let groupSelection = [];
 function showWorkspace(title, description, body, view = '') {
+  // 新操作已经接管界面，先前的搜索不能再切换聊天并清空正在填写的表单。
+  readingRequest++;
   if (!$('workspace-page').hidden) {
     // 流程内的下一步沿用最初入口，取消后回到原聊天而不是已经移除的按钮。
   } else workspaceInvoker = $('person-popover').contains(document.activeElement) ? personAnchor : document.activeElement;

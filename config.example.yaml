@@ -49,6 +49,8 @@ budget:
 
 # 单次模型请求的等待上限，包括响应正文。
 model_request_timeout: 5m
+# 单次网页应用动作的独立进程时限
+app_action_timeout: 5s
 explore_interval: 30m
 
 # 以本次模型扣除输出预留后的输入容量为分母。

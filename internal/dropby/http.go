@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -44,6 +45,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("POST /api/skills", a.changeSkill)
 	mux.HandleFunc("PATCH /api/skills/{name}", a.changeSkill)
 	mux.HandleFunc("DELETE /api/skills/{name}", a.changeSkill)
+	mux.HandleFunc("GET /api/search", a.search)
 	mux.HandleFunc("POST /api/link-preview", previewLink)
 	mux.HandleFunc("GET /api/usage", a.usageDetails)
 	mux.HandleFunc("GET /api/usage/scope", a.usageScope)
@@ -80,6 +82,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
 	mux.HandleFunc("POST /api/conversations/{room}/artifacts/{id}", a.editArtifact)
+	mux.HandleFunc("POST /api/artifacts/{id}/app", a.artifactApp)
 	mux.HandleFunc("GET /api/artifacts/{id}/preview", a.artifactPreview)
 	mux.HandleFunc("GET /api/artifacts/{id}/download", a.artifactDownload)
 	mux.HandleFunc("GET /api/tool-runs/{id}", a.toolRun)
@@ -494,17 +497,71 @@ func (a *API) latestMessage(w http.ResponseWriter, r *http.Request) {
 type chatMessagePage struct {
 	Messages   []Message `json:"messages"`
 	HasEarlier bool      `json:"has_earlier"`
+	HasLater   bool      `json:"has_later,omitempty"`
 }
 
-func (a *API) readMessagePage(room string, before int64) (chatMessagePage, error) {
+// 预览与正式打开共用同一条定位路径。搜索结果给的是稳定消息 ID，进入聊天后
+// 才从它两侧的真实序号取相邻消息，避免别的群的消息或隐藏记录挤占页数。
+func (a *API) readMessagePage(w http.ResponseWriter, r *http.Request, room string) (chatMessagePage, bool) {
 	const pageSize = 60
-	messages, err := a.engine.Store.Messages(room, before, pageSize+1)
-	page := chatMessagePage{Messages: messages, HasEarlier: len(messages) > pageSize}
-	if page.HasEarlier {
-		page.Messages = messages[1:] // 查询按时间正序返回，多取的最早一条属于下一页。
+	store := a.engine.Store
+	query := r.URL.Query()
+	around := query.Get("around")
+	before, _ := strconv.ParseInt(query.Get("before"), 10, 64)
+	after, _ := strconv.ParseInt(query.Get("after"), 10, 64)
+	page := chatMessagePage{Messages: []Message{}}
+	var earlierLimit, laterLimit int
+	switch {
+	case around != "":
+		err := store.db.QueryRowContext(r.Context(), "SELECT seq FROM messages WHERE conversation_id=? AND id=?", room, around).Scan(&before)
+		if errors.Is(err, sql.ErrNoRows) {
+			respond(w, http.StatusNotFound, map[string]string{"error": "这条消息已无法找到。"})
+			return page, false
+		}
+		if err != nil {
+			a.fail(w, err)
+			return page, false
+		}
+		// 向前读严格早于目标的消息，向后读包含目标本身。每侧多取一条判断翻页。
+		after = before - 1
+		earlierLimit, laterLimit = pageSize/2, pageSize/2+1
+	case after > 0:
+		laterLimit = pageSize
+	default:
+		earlierLimit = pageSize
+	}
+
+	if earlierLimit > 0 {
+		earlier, err := store.Messages(room, before, earlierLimit+1)
+		if err != nil {
+			a.fail(w, err)
+			return page, false
+		}
+		page.HasEarlier = len(earlier) > earlierLimit
+		if page.HasEarlier {
+			earlier = earlier[1:] // 查询以正序返回，最早的一条属于下一页。
+		}
+		page.Messages = earlier
+	}
+	if laterLimit > 0 {
+		later, err := store.chatMessagePage(room, after, math.MaxInt64, laterLimit+1, true)
+		if err != nil {
+			a.fail(w, err)
+			return page, false
+		}
+		// 旧额度提示等不在聊天中显示的记录也不能成为跳转目标。
+		if around != "" && (len(later) == 0 || later[0].ID != around) {
+			respond(w, http.StatusNotFound, map[string]string{"error": "这条消息已无法找到。"})
+			return page, false
+		}
+		page.HasLater = len(later) > laterLimit
+		if page.HasLater {
+			later = later[:laterLimit]
+		}
+		page.Messages = append(page.Messages, later...)
 	}
 	restoreVotedCards(page.Messages, "user")
-	return page, err
+	return page, true
 }
 
 func (a *API) messageHistory(w http.ResponseWriter, r *http.Request) {
@@ -518,13 +575,9 @@ func (a *API) messageHistory(w http.ResponseWriter, r *http.Request) {
 		respond(w, 404, map[string]string{"error": "聊天不存在"})
 		return
 	}
-	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	page, err := a.readMessagePage(room, before)
-	if err != nil {
-		a.fail(w, err)
-		return
+	if page, ok := a.readMessagePage(w, r, room); ok {
+		respond(w, 200, page)
 	}
-	respond(w, 200, page)
 }
 
 func (a *API) conversation(w http.ResponseWriter, r *http.Request) {
@@ -533,10 +586,8 @@ func (a *API) conversation(w http.ResponseWriter, r *http.Request) {
 		respond(w, 404, map[string]string{"error": "聊天不存在"})
 		return
 	}
-	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	page, err := a.readMessagePage(c.ID, before)
-	if err != nil {
-		a.fail(w, err)
+	page, ok := a.readMessagePage(w, r, c.ID)
+	if !ok {
 		return
 	}
 	messages := page.Messages
@@ -616,14 +667,15 @@ func (a *API) conversation(w http.ResponseWriter, r *http.Request) {
 		rhythms[id] = rhythm.view(time.Now())
 	}
 	var replyNotice *activityEntry
-	if before == 0 && r.URL.Query().Get("activity") == "paged" {
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	if before == 0 && !page.HasLater && r.URL.Query().Get("activity") == "paged" {
 		replyNotice, err = a.replyFailureNotice(c, messages, jobs)
 		if err != nil {
 			a.fail(w, err)
 			return
 		}
 	}
-	data := map[string]any{"reply_notice": replyNotice, "conversation": c, "messages": messages, "work": jobs, "plans": plans, "artifacts": artifacts, "participation": decisions, "tool_runs": runs, "member_states": memberStates, "wake_rhythms": rhythms, "has_earlier": page.HasEarlier}
+	data := map[string]any{"reply_notice": replyNotice, "conversation": c, "messages": messages, "work": jobs, "plans": plans, "artifacts": artifacts, "participation": decisions, "tool_runs": runs, "member_states": memberStates, "wake_rhythms": rhythms, "has_earlier": page.HasEarlier, "has_later": page.HasLater}
 	if from, _ := strconv.ParseInt(r.URL.Query().Get("cards_from"), 10, 64); from > 0 && len(messages) > 0 && from < messages[0].Seq {
 		// 网页已上翻到旧卡。只补这些卡对真人可见的最新状态，不重传旧页正文。
 		cards, err := a.engine.Store.visibleCards(c.ID, from, messages[0].Seq)
@@ -763,6 +815,8 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	stream, closeStream := a.engine.Hub.Subscribe()
 	defer closeStream()
+	apps, closeApps := a.engine.Hub.subscribe(a.engine.Hub.apps)
+	defer closeApps()
 	reactions, closeReactions := a.engine.Hub.SubscribeReactions()
 	defer closeReactions()
 	// 活动更新不触发聊天重载或群聊调度。新连接和丢失中间通知的慢客户端都读取完整当前状态。
@@ -783,6 +837,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case <-presence:
 			writePresence()
+			flusher.Flush()
+		case key := <-apps:
+			fmt.Fprintf(w, "event: app-state\ndata: %s\n\n", key)
 			flusher.Flush()
 		case room := <-reactions:
 			fmt.Fprintf(w, "event: reactions\ndata: %s\n\n", asJSON(map[string]string{"conversation_id": room}))
