@@ -42,7 +42,7 @@ func TestHostedSkill(t *testing.T) {
 	old := http.DefaultClient
 	http.DefaultClient = &http.Client{Transport: files}
 	t.Cleanup(func() { http.DefaultClient = old })
-	result, err := market.Search(t.Context(), market.Query{Source: "skills.sh", Query: "sample"})
+	result, err := (market.Config{}).Search(t.Context(), market.Query{Source: "skills.sh", Query: "sample"})
 	if err != nil || len(result.Items) != 1 {
 		t.Fatal(result, err)
 	}

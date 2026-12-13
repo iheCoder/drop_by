@@ -6,6 +6,8 @@ server:
 
 # 自动加载 data_dir/skills/<目录>/SKILL.md，也可在个人中心导入其他位置。
 capabilities:
+  market:
+    timeout: 10s  # 每个在线查询独立计时，0 跟随上层取消，成员可在单次查询中覆盖。
   # 在 macOS 原生沙盒中运行命令，可联网安装依赖。已有配置省略时保持关闭。
   workspace:
     enabled: true

@@ -25,7 +25,7 @@ func (a *API) market(w http.ResponseWriter, r *http.Request) {
 			*v = n
 		}
 	}
-	result, err := market.Search(r.Context(), q)
+	result, err := a.engine.Tools.Config.Capabilities.Market.Search(r.Context(), q)
 	if err != nil {
 		respond(w, 502, map[string]string{"error": err.Error()})
 		return
@@ -43,7 +43,9 @@ func (a *API) marketDescription(w http.ResponseWriter, r *http.Request) {
 		respond(w, 400, map[string]string{"error": "缺少公开技能 ID"})
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), "GET", link, nil)
+	ctx, cancel := a.engine.Tools.Config.Capabilities.Market.WithTimeout(r.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", link, nil)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -59,6 +61,10 @@ func (a *API) marketDescription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	description := skillDescription(resp.Body)
+	if err := ctx.Err(); err != nil {
+		respond(w, 502, map[string]string{"error": err.Error()})
+		return
+	}
 	respond(w, 200, map[string]string{"description": description})
 }
 

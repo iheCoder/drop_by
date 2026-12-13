@@ -12,13 +12,12 @@ import (
 
 // 截图原件随整份工具结果持久化。工作窗口只存截图来源，断点续接和历史回读时仍取同一张图。
 func (run ToolRun) contextResult() string {
-	// 在线搜索的全部供应商原件可按记录号回读。默认只交付排好序的候选和各来源翻页位置。
+	// 在线搜索的全部供应商原件可按记录号回读。各来源的候选、错误和翻页位置直接交付。
 	if run.Name == "search_capabilities" && strings.Contains(run.Result, `"sources":`) {
 		var fields map[string]json.RawMessage
 		var pages []map[string]json.RawMessage
 		if json.Unmarshal([]byte(run.Result), &fields) == nil && json.Unmarshal(fields["sources"], &pages) == nil {
 			for _, page := range pages {
-				delete(page, "items")
 				delete(page, "headers")
 				delete(page, "raw")
 			}

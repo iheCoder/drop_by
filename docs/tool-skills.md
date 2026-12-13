@@ -54,7 +54,7 @@
 
 ### 从公开目录补充候选
 
-搜索时可在 `online` 数组中为每个来源分别给出公开检索词。只有这些查询会发往对应目录，本机的 `query` 和 `hints` 不会自动拼到网络请求中。例如下面把两个来源的候选和现有工具一起排序。
+搜索时可在 `online` 数组中为每个来源分别给出公开检索词。只有这些查询会发往对应目录，本机的 `query` 和 `hints` 不会自动拼到网络请求中。例如同时查本机能力、技能和 npm 软件包。
 
 ```json
 {
@@ -67,7 +67,11 @@
 }
 ```
 
-支持 `skills.sh`、`github`、`mcp`、`npm` 和 `pypi`。PyPI 按完整包名查找。需要只看网上的结果时可设 `online_only: true`。外层的 `offset`、`limit` 用于合并排序后的列表，各个来源自己的 `limit`、`offset` 或 `cursor` 用于请求该目录的下一页。额外的原生 URL 参数放入对应的 `params`。成员能看到来源错误和翻页位置，也可以用 `read_tool_result` 核对原始响应。单个目录失败时仍保留其他来源的候选。
+支持 `skills.sh`、`github`、`mcp`、`npm` 和 `pypi`。PyPI 按完整包名查找，额外原生 URL 参数放入对应的 `params`。
+
+- `items` 为本机候选，外层的 `kind`、`query`、`hints`、`offset` 和 `limit` 只用于本机。设 `online_only: true` 可跳过本机检索。
+- `sources` 按 `online` 的查询顺序排列，各自保留上游的候选顺序、错误和续页位置。需要继续查某个来源时，只发该条查询，使用该组的 `next_offset` 或 `next_cursor`。成员可单独指定每组的 `limit`、`offset` 或 `cursor`，也能用 `read_tool_result` 核对原始响应和响应头。
+- 各次查询并行执行。`capabilities.market.timeout` 默认为 10 秒，工具中心搜索和说明预览也使用此设置。每个 `online` 条目可用 `timeout_seconds` 覆盖，0 表示跟随上层取消。个别来源失败或超时不影响其余结果。
 
 ### 安装与复用
 
@@ -126,7 +130,7 @@ capabilities:
 
 本机服务的 `setup` 在安装包中执行。安装时用空的工作和个人目录试启动，调用时从当前成员的工作目录启动。自建服务可以在 `setup` 中把可执行入口写到 `bin/`，用程序名启动。这样脚本随安装包保留，仍能读取每次工作中不同的输入文件。
 
-`install_mcp` 可以指定 `name` 与 `url` 接入远程 Streamable HTTP 服务，或传入 `command`、`args` 和可选的 `env`、`setup` 在 macOS 沙盒中启动 stdio 服务。安装时会实际请求工具声明，登记后搜索直接使用保存的声明。目录里的 `registry:服务名@版本` 代表服务候选。连接完成后，使用 `call_mcp_tool` 提供完整的 `mcp:服务名:工具名` 和原生 `arguments`。每次调用单独建立连接或进程。需要跨调用维持进程状态、交互登录或等待人工输入的服务可能无法完成操作。
+`install_mcp` 可以指定 `name` 与 `url` 接入远程 Streamable HTTP 服务，或传入 `command`、`args` 和可选的 `env`、`setup` 在 macOS 沙盒中启动 stdio 服务。安装时会实际请求工具声明，登记后搜索直接使用保存的声明。在线 MCP 注册表返回的 `id` 和 `version` 标识待接入的服务。连接完成后，使用 `call_mcp_tool` 提供完整的 `mcp:服务名:工具名` 和原生 `arguments`。每次调用单独建立连接或进程。需要跨调用维持进程状态、交互登录或等待人工输入的服务可能无法完成操作。
 
 | 配置 | 作用 |
 | --- | --- |

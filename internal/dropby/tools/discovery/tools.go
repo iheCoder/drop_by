@@ -31,22 +31,23 @@ func Search(online bool) model.ToolDefinition {
 	def := tools.Define("search_capabilities", "查找当前能用的工具和技能。可描述想做的事或分开描述所需能力，也可留空浏览。候选可不选、再查或用 load_skill 读取。", map[string]any{
 		"query":      tools.Text("原话、用途、名称或 ID"),
 		"hints":      map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "可选。想象合适的能力会怎样描述自己，例如接受什么、产出什么。每条独立检索。"},
-		"kind":       map[string]any{"type": "string", "enum": []string{"tool", "skill"}, "description": "省略查全部"},
+		"kind":       map[string]any{"type": "string", "enum": []string{"tool", "skill"}, "description": "本机类别，省略查全部"},
 		"parameters": map[string]any{"type": "boolean", "description": "随结果提供工具完整参数声明"},
 		"semantic":   map[string]any{"type": "boolean", "description": "默认同时查关键词和本地语义，false 仅用关键词"},
-		"offset":     map[string]any{"type": "integer", "minimum": 0},
-		"limit":      map[string]any{"type": "integer", "minimum": 1, "description": "返回条数，省略为 8"},
+		"offset":     map[string]any{"type": "integer", "minimum": 0, "description": "本机 next_offset"},
+		"limit":      map[string]any{"type": "integer", "minimum": 1, "description": "本机返回条数，省略为 8"},
 	})
 	if online {
-		def.Function.Description += " 可通过 online 查找网上的技能、MCP、项目与软件包。"
+		def.Function.Description += " items 为本机结果。online 按查询分别返回 sources，每组独立翻页。GitHub 仓库需核对 SKILL.md，MCP 注册表提供待接入的服务。"
 		props := def.Function.Parameters.(map[string]any)["properties"].(map[string]any)
 		props["online_only"] = map[string]any{"type": "boolean", "description": "仅查指定的在线来源"}
-		props["online"] = map[string]any{"type": "array", "description": "每个公开查询分别发往指定目录。query 与本机检索词彼此独立。", "items": map[string]any{
+		props["online"] = map[string]any{"type": "array", "description": "仅这些公开查询发往对应目录。数量、游标和超时分别设置。", "items": map[string]any{
 			"type": "object", "additionalProperties": false, "required": []string{"source", "query"}, "properties": map[string]any{
-				"source": map[string]any{"type": "string", "enum": []string{"skills.sh", "mcp", "github", "npm", "pypi"}},
-				"query":  tools.Text("发送给目录的检索词，PyPI 需要完整包名"),
-				"params": map[string]any{"type": "object", "additionalProperties": map[string]string{"type": "string"}, "description": "额外原生 URL 参数"},
-				"limit":  tools.Limit(), "cursor": tools.Text("MCP next_cursor"),
+				"source":          map[string]any{"type": "string", "enum": []string{"skills.sh", "mcp", "github", "npm", "pypi"}},
+				"query":           tools.Text("发送给目录的检索词，PyPI 需要完整包名"),
+				"timeout_seconds": map[string]any{"type": "integer", "minimum": 0, "description": "本次查询的超时秒数，0 只跟随工作取消"},
+				"params":          map[string]any{"type": "object", "additionalProperties": map[string]string{"type": "string"}, "description": "额外原生 URL 参数"},
+				"limit":           tools.Limit(), "cursor": tools.Text("MCP next_cursor"),
 				"offset": map[string]any{"type": "integer", "minimum": 0, "description": "该来源的 next_offset"},
 			}}}
 	}

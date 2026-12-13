@@ -11,15 +11,33 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
+type Config struct {
+	Timeout *time.Duration `yaml:"timeout"`
+}
+
+// 每个目录请求独立计时，包含读取响应正文。显式 0 跟随工作或页面的取消。
+func (c Config) WithTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := 10 * time.Second
+	if c.Timeout != nil {
+		timeout = *c.Timeout
+	}
+	if timeout == 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 type Query struct {
-	Source string            `json:"source"`
-	Query  string            `json:"query"`
-	Limit  int               `json:"limit,omitempty"`
-	Offset int               `json:"offset,omitempty"`
-	Cursor string            `json:"cursor,omitempty"`
-	Params map[string]string `json:"params,omitempty"`
+	Timeout *int              `json:"timeout_seconds,omitempty"`
+	Source  string            `json:"source"`
+	Query   string            `json:"query"`
+	Limit   int               `json:"limit,omitempty"`
+	Offset  int               `json:"offset,omitempty"`
+	Cursor  string            `json:"cursor,omitempty"`
+	Params  map[string]string `json:"params,omitempty"`
 }
 
 type Item struct {
@@ -37,6 +55,7 @@ type Item struct {
 }
 
 type Result struct {
+	Error      string          `json:"error,omitempty"`
 	Source     string          `json:"source"`
 	Query      string          `json:"query"`
 	RequestURL string          `json:"request_url,omitempty"`
@@ -52,7 +71,15 @@ type Result struct {
 
 // Search 返回展示条目及未裁剪的响应。调用失败时也交付已收到的原件，
 // 让上层可以区分无匹配、限流、服务异常与工作取消。
-func Search(ctx context.Context, q Query) (Result, error) {
+func (c Config) Search(ctx context.Context, q Query) (Result, error) {
+	if q.Timeout != nil {
+		if *q.Timeout < 0 || int64(*q.Timeout) > math.MaxInt64/int64(time.Second) {
+			return Result{Source: q.Source, Query: q.Query}, fmt.Errorf("timeout_seconds 超出有效范围")
+		}
+		c.Timeout = new(time.Duration(*q.Timeout) * time.Second)
+	}
+	ctx, cancel := c.WithTimeout(ctx)
+	defer cancel()
 	return search(ctx, http.DefaultClient, q)
 }
 
