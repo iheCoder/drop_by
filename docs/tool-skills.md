@@ -78,6 +78,7 @@
 - `install_skill` 接受 `{"source":"skills.sh","id":"anthropics/skills/pptx"}` 或 `{"source":"github","id":"anthropics/skills","path":"skills/pptx"}`。GitHub 可传 `ref`，省略取 HEAD。仓库内有多个匹配时会返回可直接重试的目录。对于官网托管的 `域名/技能名`，按官网 `.well-known/skills/index.json` 中的文件清单获取整包。
 - 成员也可以在工作区创建包含 `SKILL.md` 的目录，用 `{"source":"workspace","path":"notes"}` 保存成技能。以后其他工作也能使用。
 - 技能、托管的 MCP 和运行环境供成员共享。技能可用 `update: true` 更新同一来源，MCP 和环境也可传 `update: true` 更新。更新保留用户的停用选择。移除登记会保留安装记录和版本目录，可从「安装记录」恢复。
+- 同一个 skills.sh ID 已有登记时，安装、更新或恢复的版本如果改了技能名称，操作会停止并告知两个名称。可以选用同名版本，或在工具中心移除原登记后再切换。直接从 GitHub 导入时，同一仓库里的多个技能仍可一起使用。
 
 ## 直接运行命令
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -93,6 +94,102 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 	requestChat(t, h, "POST", "/api/install", `{"source":"github","id":"org/repo","path":"other"}`, 200)
 	if got := s.requestedSkills("/other"); len(got) != 1 || got[0].Name != "other" {
 		t.Fatal(got)
+	}
+}
+
+// 市场 ID 和仓库目录保持不变，只有 v2 的 SKILL.md 改了正式名称。
+// 安装、更新和恢复都不能借新名称绕过用户的停用选择。
+func TestMarketSkillRename(t *testing.T) {
+	old := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = old })
+	http.DefaultClient = &http.Client{Transport: directoryTransport(func(r *http.Request) (*http.Response, error) {
+		version, name := filepath.Base(r.URL.Path), "slides"
+		if version == "v2" {
+			name = "slides-next"
+		}
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		f, err := z.Create("repo-main/skills/slides/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(f, "---\nname: "+name+"\ndescription: 幻灯片\n---\n"+version)
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(&b)}, nil
+	})}
+	for _, action := range []string{"install", "update", "restore"} {
+		t.Run(action, func(t *testing.T) {
+			s, c, m := fixture(t)
+			e := NewEngine(s, nil, testConfig())
+			h := NewHandler(e)
+			install := func(args any) installation {
+				t.Helper()
+				var result installation
+				if err := json.Unmarshal(requestChat(t, h, "POST", "/api/install", asJSON(args), 200).Body.Bytes(), &result); err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			args := map[string]any{"source": "skills.sh", "id": "org/repo/slides", "ref": "v1"}
+			first := install(args)
+			args["ref"] = "v2"
+			current := first
+			if action == "restore" {
+				// 主动移除后，历史版本不应阻挡安装新版。此时恢复 v1 也不能让两个版本并存。
+				requestChat(t, h, "DELETE", "/api/skills/slides", "", 200)
+				current = install(args)
+				args = map[string]any{"restore": first.ID}
+			}
+			requestChat(t, h, "PATCH", "/api/skills/"+current.Name, `{"enabled":false}`, 200)
+			history := func() string { return requestChat(t, h, "GET", "/api/installations", "", 200).Body.String() }
+			snapshots := func() []string {
+				t.Helper()
+				files, err := filepath.Glob(filepath.Join(s.skillsDir(), ".versions", "*", "SKILL.md"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return files
+			}
+			before, files := history(), snapshots()
+			var failure string
+			if action == "update" {
+				// 成员需要从实际工具回执看出冲突的来源和两个名称，以便自行选择其他版本。
+				args["update"] = true
+				w := addWork(t, s, c, m, "chat")
+				raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", args))
+				if err != nil || !strings.Contains(raw, `"status":"failed"`) {
+					t.Fatal(raw, err)
+				}
+				failure = raw
+			} else {
+				failure = requestChat(t, h, "POST", "/api/install", asJSON(args), 400).Body.String()
+			}
+			if !strings.Contains(failure, "org/repo/slides") || !strings.Contains(failure, "slides-next") || !strings.Contains(failure, "登记为 "+current.Name+"，") {
+				t.Fatal(failure)
+			}
+
+			// 失败不能留下新快照、切换目录或修改原登记与历史。旧版本随后仍可重新启用。
+			if !slices.Equal(files, snapshots()) || history() != before {
+				t.Fatal(files, snapshots(), before, history())
+			}
+			idx, err := s.skillIndex()
+			entry := idx.entries[current.Name]
+			if err != nil || len(idx.entries) != 1 || !entry.managed || entry.enabled || entry.issue != "" {
+				t.Fatal(idx, err)
+			}
+			if action == "update" {
+				args["ref"] = "v1-patch"
+				if updated := install(args); updated.Enabled || !updated.Active {
+					t.Fatal(updated)
+				}
+				requestChat(t, h, "PATCH", "/api/skills/slides", `{"enabled":true}`, 200)
+				if got := s.requestedSkills("/slides"); len(got) != 1 || !strings.HasSuffix(got[0].Content, "v1-patch") {
+					t.Fatal(got)
+				}
+			}
+		})
 	}
 }
 
@@ -298,6 +395,17 @@ func TestSkillSourceAndPreference(t *testing.T) {
 			if len(s.requestedSkills("/notes")) != 1 {
 				t.Fatal(slug)
 			}
+		}
+	})
+	t.Run("github-multiple-skills", func(t *testing.T) {
+		// 普通仓库地址只标识项目，同一仓库的不同技能可以同时安装。
+		s, _, _ := fixture(t)
+		h := NewHandler(NewEngine(s, nil, testConfig()))
+		for _, dir := range []string{"skills/pptx", "skills/pdf"} {
+			requestChat(t, h, "POST", "/api/install", asJSON(map[string]string{"source": "github", "id": "org/repo", "path": dir}), 200)
+		}
+		if got := s.requestedSkills("/pptx /pdf"); len(got) != 2 {
+			t.Fatal(got)
 		}
 	})
 	// 实际目录在时禁止覆盖；移走后，开关只说明用户的选择，不能阻碍安装。

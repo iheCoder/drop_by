@@ -146,6 +146,21 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 	}
 	var undo func()
 	err = s.Guard(u.room.ID, u.room.Revision, func(tx *sql.Tx) error {
+		// skills.sh 的完整 ID 标识单个技能。安装、更新和恢复都要核对当前登记，
+		// 包括用户已停用的版本。只保留在历史里的旧名称不占用这个 ID。
+		if i.Source == "skills.sh" {
+			var name string
+			err := tx.QueryRowContext(u.ctx, `SELECT i.name FROM capability_installs i
+				JOIN skill_settings s ON s.name=i.name AND s.directory=i.spec
+				WHERE i.kind='skill' AND i.source=? AND i.origin=? AND i.name<>?`, i.Source, i.Origin, i.Name).Scan(&name)
+			if err == nil {
+				return fmt.Errorf("skills.sh 技能 %s 当前登记为 %s，本次版本名为 %s。原登记和启停状态未变。可选择同名版本，或先在工具中心移除原登记", i.Origin, name, i.Name)
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+
 		var existing string
 		var enabled bool
 		err := tx.QueryRowContext(u.ctx, "SELECT directory,enabled FROM skill_settings WHERE name=?", i.Name).Scan(&existing, &enabled)
