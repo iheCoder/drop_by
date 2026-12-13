@@ -1,21 +1,29 @@
 <!doctype html>
 <meta charset="utf-8">
-<h1 id="panel-title" tabindex="-1"></h1>
+<aside id="inspector"><h1 id="panel-title" tabindex="-1"></h1>
 <button id="panel-back">返回</button>
-<div id="panel-content"></div>
+<div id="panel-content"></div></aside>
 <output id="result">等待行动详情</output>
 <script>
   // 提供详情面板所需的节点和一条失败记录，使用产品的打开详情与渲染函数。
   const $ = id => document.getElementById(id);
+  const icon = () => '';
+  const coverImage = () => '';
   const roomData = {conversation: {kind: 'group'}};
-  const dateLabel = () => '', timeLabel = () => '', escapeHTML = String;
+  const dateLabel = () => '', timeLabel = () => '';
+  const escapeHTML = text => {
+    const span = document.createElement('span');
+    span.textContent = text;
+    return span.innerHTML;
+  };
   let panelView = 'activity';
   const api = async () => ({title: '行动失败', failed: true, work: {id: 'work-example'}, failure_reason: '示例'});
 </script>
+<script src="../web/activity-detail.js"></script>
 <script src="../web/activity.js"></script>
 <script>
   async function checkDisclosure() {
-    activityFeed = {room: 'room-example', overview: {}, observer: {unobserve() {}}};
+    activityFeed = {recent: {scrollTop:0}, room: 'room-example', overview: {}, observer: {unobserve() {}}};
     await openActivityRecord('work-example', '');
     const panel = $('panel-content');
     const headings = [...panel.querySelectorAll('summary')].filter(s => s.textContent === '技术细节');
@@ -24,6 +32,29 @@
     const record = panel.querySelector('pre');
     if (!record?.checkVisibility() || JSON.parse(record.textContent).work.id !== 'work-example') {
       throw Error('展开一次后未显示原始任务记录');
+    }
+    // 着色后仍可按原值读取，包括字符串内的引号、标签、空容器和超出 JS 安全范围的数字。
+    const code = record.querySelector('code');
+    const raw = String.raw`{"name":"<strong>原文</strong>\"","count":9007199254740993,"items":[null,false,{},[]]}`;
+    code.textContent = raw;
+    highlightRecord(record.parentElement);
+    if (!code.querySelector('.json-key') || !code.querySelector('.json-string') || !code.querySelector('.json-value') ||
+        code.querySelector('strong') || !code.textContent.includes('9007199254740993') ||
+        JSON.stringify(JSON.parse(code.textContent)) !== JSON.stringify(JSON.parse(raw))) throw Error('JSON 着色改变了原文');
+
+    // 失败网页保留具体状态，展开后可以核对原始链接。
+    panel.innerHTML = requestSteps({tools:[{name:'read_page',status:'failed',
+      arguments:{url:'https://example.org/missing'}, result:'{"error":"HTTP 404"}'}]}, 'read_page');
+    if (!panel.querySelector('.journal-warning')?.textContent.includes('404')) throw Error('未显示网页错误');
+    panel.querySelector('summary').click();
+    if (!panel.querySelector('.journal-url a')?.checkVisibility()) throw Error('无法查看原网址');
+
+    // 一件作品只有第一版分享到聊天。两次保存都展示，只有能读的那一版可以点开。
+    const save = {id:'draft',title:'雨天',version:1,readable:true};
+    panel.innerHTML = savedPiece(save) + savedPiece({...save,version:2,readable:false});
+    const pieces = panel.querySelectorAll('.saved-piece');
+    if (pieces.length !== 1 || pieces[0].dataset.version !== '1' || !panel.textContent.includes('第 2 版')) {
+      throw Error('没有按版次展示阅读入口');
     }
     $('result').textContent = '通过';
   }

@@ -408,7 +408,7 @@ html {
 :root .chain-form > div { gap:9px; }
 :root .chain-form .quiet { font-size:13px; }
 
-:root :is(#show-activity,#show-artifacts,#room-details)[aria-expanded=true] {
+:root :is(#show-activity,#show-status,#show-artifacts,#room-details)[aria-expanded=true] {
   background:#e2edf0; color:#285c65;
 }
 /* 桌面详情接替会话列表的位置。外框、阅读宽度、输入和上下边线都沿用原来的岛。 */
@@ -430,23 +430,6 @@ html {
   padding:14px 16px 20px; min-height:0; min-width:0; overscroll-behavior:contain; scrollbar-width:thin;
 }
 :root .panel-content .section-label { color:#506773; font-size:12px; font-weight:600; margin:20px 0 5px; }
-:root #activity-overview > .section-label:first-child { margin-top:0; }
-:root .activity-entry { padding:11px 0; gap:4px; }
-:root .activity-entry .activity-entry-copy {
-  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 6px; align-items:center;
-}
-:root .activity-entry-copy > strong { font-size:11px; color:#526a75; font-weight:500; }
-:root .activity-entry .activity-byline { font-size:13px; color:var(--island-ink); }
-:root .activity-entry .activity-byline .avatar { width:24px; height:24px; flex-basis:24px; }
-:root .activity-fact.excerpt-fact { display:block; }
-:root .excerpt-fact small { display:block; margin-top:2px; }
-:root .activity-excerpt {
-  grid-column:1/-1; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
-  min-width:0; overflow:hidden; color:#3d5662; font-size:13px; line-height:1.55;
-}
-:root .activity-entry-copy > small,:root .activity-entry-copy > .activity-fact { grid-column:1/-1; }
-:root .activity-entry small { font-size:11px; }
-:root .activity-entry > .icon { width:13px; }
 :root .activity-quote { margin:7px 0; border-color:#dce6e9; background:#fff; border-radius:12px; }
 :root .detail-part > .activity-source,:root .activity-quote > .activity-source {
   color:var(--island-accent); padding:4px 0;
@@ -506,13 +489,6 @@ html {
 
 .composer-drafts { display:contents; }
 .mention-options { overflow-y:auto; overscroll-behavior:contain; }
-.activity-overview-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-:root .activity-overview-heading .section-label { margin:0; }
-.activity-overview-heading button { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; min-height:32px; padding:4px 0 4px 6px; font-size:12px; color:var(--island-secondary); }
-.activity-overview-heading .icon { width:13px; height:13px; }
-.activity-overview-heading [aria-expanded=true] .icon { transform:rotate(180deg); }
-#activity-context { padding-bottom:10px; border-bottom:1px solid var(--island-hairline); }
-
 /* 键盘缩短竖屏时仍给输入工具和聊天留出位置。多行草稿和附件可在各自区域滚动。 */
 @media(max-width:760px) {
   :root .app.panel-open:not(.artifact-open) #main { container:chat-island / size; }

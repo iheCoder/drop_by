@@ -346,3 +346,95 @@ func TestReplyFailureDetailUsesOriginalWorkAndProviderOutput(t *testing.T) {
 		t.Fatalf("已有实际回复后仍提示回复失败: %d %s", result.Code, result.Body)
 	}
 }
+
+// 列表只返回定位作品所需的回执。两篇同名稿和同稿的连续修订不能串版，
+// 失败、跨聊天的保存也不能多出可点击的阅读入口。
+func TestActivitySaveReceiptsAndCounts(t *testing.T) {
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "research")
+	record := func(name, args, status, result string) {
+		t.Helper()
+		err := s.RecordTool(ToolRun{ID: newID("tool"), WorkID: w.ID, ConversationID: c.ID,
+			MemberID: m.ID, Name: name, Arguments: json.RawMessage(args), Status: status, Result: result, CreatedAt: now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{"新月", "新月", "满月"} {
+		record("search", asJSON(map[string]string{"query": q}), "succeeded", "{}")
+	}
+	record("read_page", `{"url":"https://example.org/1"}`, "succeeded", "{}")
+	record("read_page", `{"url":"https://example.org/2"}`, "failed", `{"error":"HTTP 404"}`)
+	refs := []activitySave{{ID: "a", Version: 1, Title: "同名稿"}, {ID: "a", Version: 2, Title: "同名稿"}, {ID: "b", Version: 1, Title: "同名稿"}}
+	for _, ref := range refs {
+		record("save_artifact", `{"content":"仅在详细入参中出现的长文"}`, "succeeded",
+			asJSON(map[string]any{"artifact_id": ref.ID, "title": ref.Title, "version": ref.Version}))
+	}
+	record("save_artifact", `{}`, "failed", `{"title":"失败稿","artifact_id":"bad","version":1}`)
+	record("save_artifact", `{"conversation_id":"other"}`, "succeeded", `{"title":"跨聊天","artifact_id":"away","version":3}`)
+
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	path := "/api/conversations/" + c.ID + "/activity"
+	page := preferenceRequest(h, http.MethodGet, path, nil)
+	var p struct{ Entries []activityEntry }
+	if page.Code != 200 || json.Unmarshal(page.Body.Bytes(), &p) != nil || len(p.Entries) != 1 || strings.Contains(page.Body.String(), "长文") {
+		t.Fatalf("列表应只返回一条摘要: %s", page.Body)
+	}
+	entry := p.Entries[0]
+	if !slices.Equal(entry.Saves, refs) {
+		t.Fatalf("版本引用错误: %+v", entry.Saves)
+	}
+	for label, count := range map[string]int{"保存": 2, "搜索": 2, "阅读": 1} {
+		if !slices.ContainsFunc(entry.Facts, func(f activityFact) bool { return f.Label == label && f.Count == count }) {
+			t.Fatalf("%s 应有 %d 项实际结果: %+v", label, count, entry.Facts)
+		}
+	}
+	detail := preferenceRequest(h, http.MethodGet, path+"/"+w.ID+"?member="+m.ID, nil)
+	var d activityDetail
+	if detail.Code != 200 || json.Unmarshal(detail.Body.Bytes(), &d) != nil || !slices.Equal(d.Saves, entry.Saves) ||
+		!strings.Contains(detail.Body.String(), "长文") || strings.Contains(detail.Body.String(), "跨聊天") {
+		t.Fatalf("详情与列表归属或原文不符: %s", detail.Body)
+	}
+}
+
+func TestActivityReadingMatchesSharedVersion(t *testing.T) {
+	// 同一件个人作品有两个版本，聊天里只分享了第一版。动态里仍能看到
+	// 两次保存，但阅读入口必须逐版和实际阅读接口一致。
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "research")
+	var first string
+	for version := 1; version <= 2; version++ {
+		a := Artifact{ID: "draft", MemberID: m.ID, Version: version, Title: "雨天", Format: "markdown", Content: "正文", CreatedAt: now()}
+		if err := s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error { return insertArtifact(tx, a) }); err != nil {
+			t.Fatal(err)
+		}
+		run := ToolRun{ID: newID("tool"), WorkID: w.ID, MemberID: m.ID, Name: "save_artifact",
+			Arguments: json.RawMessage(`{}`), Status: "succeeded", CreatedAt: now(),
+			Result: asJSON(map[string]any{"artifact_id": a.ID, "version": version, "title": a.Title})}
+		if err := s.RecordTool(run); err != nil {
+			t.Fatal(err)
+		}
+		if version == 1 {
+			first = run.ID
+		}
+	}
+	shared := Message{ID: newID("msg"), ConversationID: c.ID, AuthorID: m.ID, Body: "第一版", Evidence: []string{first}, CreatedAt: now()}
+	if err := s.Publish(shared, c.Revision); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	detail := preferenceRequest(h, http.MethodGet, "/api/conversations/"+c.ID+"/activity/"+w.ID+"?member="+m.ID, nil)
+	var d activityDetail
+	if detail.Code != 200 || json.Unmarshal(detail.Body.Bytes(), &d) != nil || len(d.Saves) != 2 {
+		t.Fatalf("详情应保留两次保存: %s", detail.Body)
+	}
+	available, err := s.artifactHistory(c.ID, "draft")
+	if err != nil || len(available) != 1 || available[0].Version != 1 {
+		t.Fatalf("只有第一版分享到聊天: %+v %v", available, err)
+	}
+	for _, save := range d.Saves {
+		if save.Readable != (save.Version == available[0].Version) {
+			t.Fatalf("阅读入口与可读的版本不符: %+v", save)
+		}
+	}
+}

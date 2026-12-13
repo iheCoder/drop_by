@@ -93,8 +93,17 @@ function artifactPreview(a) {
   artifactPreviews.set(a.id, preview);
   return preview;
 }
-function coverImage(preview) {
-  return preview?.cover ? `<img data-shared-cover class="artifact-cover" loading="lazy" src="${escapeHTML(preview.cover)}" alt="">` : '';
+// 优先用作品自己的图片。没有配图时按作品编号稳定选一张装帧图，改名和修订都不会换封面。
+// 只查对应版次的预览，不借用同名作品或新版正文里的图片。
+const jacketArt = ['friend-shore.webp','journal/match.jpg','journal/sequel.jpg','journal/umbrella.jpg','daylight.webp'];
+function artifactCover(a, preview = artifactPreview(a)) {
+  if (preview?.cover) return preview.cover;
+  let seed = 0;
+  for (const char of a.id) seed = (seed * 31 + char.codePointAt(0)) >>> 0;
+  return '/assets/' + jacketArt[seed % jacketArt.length];
+}
+function coverImage(a, preview) {
+  return `<img loading="lazy" data-shared-cover class="artifact-cover" src="${escapeHTML(artifactCover(a,preview))}" alt="">`;
 }
 function cardNote(preview) {
   const summary = preview?.summary ? `<span class="artifact-summary" data-summary="${escapeHTML(preview.summary)}"></span>` : '';
@@ -110,7 +119,7 @@ function artifactCard(shared) {
   if (shared.inline && a.format === 'html') return inlineArtifact(a);
   const preview = artifactPreview(a), html = a.format === 'html';
   return `<button type="button" class="artifact-card ${html ? 'web-card' : 'paper-card'}" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}" ${preview ? '' : 'data-needs-preview'}>
-    ${coverImage(preview)}
+    ${coverImage(a,preview)}
     <span class="artifact-card-copy">
       <span class="artifact-kind">${cardKind(html,preview?.app)}</span>
       <strong data-shared-title>${escapeHTML(a.title)}</strong>
@@ -129,9 +138,10 @@ function refreshArtifactCard(button, a) {
   button.querySelector('.artifact-kind').innerHTML = cardKind(html,preview?.app);
   button.querySelector('.artifact-note').innerHTML = cardNote(preview);
   const cover = button.querySelector('[data-shared-cover]');
-  if (cover?.getAttribute('src') !== (preview?.cover || undefined)) {
-    cover?.remove();
-    if (preview?.cover) button.insertAdjacentHTML('afterbegin',coverImage(preview));
+  if (!cover) button.insertAdjacentHTML('afterbegin',coverImage(a,preview));
+  else {
+    const src = artifactCover(a,preview);
+    if (cover.getAttribute('src') !== src) cover.src = src;
   }
   if (preview?.summary) refreshAppSummary(button);
 }
