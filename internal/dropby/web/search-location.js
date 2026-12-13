@@ -161,7 +161,6 @@ async function openSearchHit(hit, trigger = $('chat-search')) {
   const targets = hit.targets || [];
   CSS.highlights?.delete('search-match');
   if (hit.type === 'friend') {
-    readingRequest++;
     fullProfile(hit.id, {top:0, domains:[], introOpen:targets.some(t => t.field === 'profile')});
     locateSearchTargets(targets, t => t.field === 'profile' ? $('friend-introduction') : pane.querySelector('.friend-name h3'));
     return;

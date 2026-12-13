@@ -80,6 +80,44 @@ window.addEventListener('DOMContentLoaded', async () => {
     await quote;
     const keptProfile = panelView === 'profile:' + friend;
 
+    // 搜索仍在等响应时，从头像进入资料、编辑朋友或开始建群。旧请求不能
+    // 清空表单，也不能在窗口背后换群。收集各入口结果，方便同时定位遗漏。
+    const lost = [];
+    for (const view of ['朋友资料','编辑朋友','个人资料','新群']) {
+      await openRoom(room);
+      const profile = view === '朋友资料';
+      const resume = delayNext(profile ? 'around=item1' : '/api/conversations/' + other + '?');
+      const opening = openSearchHit(profile ? {type:'message',room,id:'item1'} : {type:'chat',id:other});
+      let field;
+      if (profile) fullProfile(friend);
+      else if (view === '新群') {
+        startGroup();
+        $('member-options').querySelector('input').click();
+      } else {
+        if (view === '编辑朋友') editProfile(friend);
+        else editAccount();
+        field = document.querySelector('#profile-form textarea[name=profile], #account-form input[name=name]');
+        field.value = '尚未保存';
+      }
+      resume();
+      await opening;
+      const intact = profile ? panelView === 'profile:' + friend : $('workspace-page').open &&
+        (field ? field.isConnected && field.value === '尚未保存' : groupSelection.includes(friend));
+      if (!intact || !current()) lost.push(view);
+      closeWorkspace(); closePanel();
+    }
+    check(!lost.length, '旧跳转覆盖了' + lost.join('、'));
+
+    // 资料的后台重绘不代表用户改变主意，不应取消后来发起的搜索。
+    fullProfile(friend);
+    const resumeSearch = delayNext('around=item1');
+    const pending = openSearchHit({type:'message',room,id:'item1'});
+    delete $('panel-content').dataset.profileSignature;
+    await loadConversation(room,true);
+    resumeSearch();
+    await pending;
+    check($('message-item1') && !panelView, '后台资料更新取消了搜索');
+
     // 后来从侧栏选中相同目标群，也不能接着打开先前搜索的作品。
     const releaseRoom = delayNext('/api/conversations/' + other + '?');
     const work = openSearchHit({type:'product', room:other, id:'work', version:1});

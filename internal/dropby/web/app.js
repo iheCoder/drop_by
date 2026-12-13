@@ -376,7 +376,7 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   if (panelView.startsWith('profile:')) {
     const id = panelView.slice(8), current = member(id);
     const signature = JSON.stringify([current, roomData.member_states?.find(s => s.member_id === id),state.personal_focus?.[id]]);
-    if ($('panel-content').dataset.profileSignature !== signature) fullProfile(id);
+    if ($('panel-content').dataset.profileSignature !== signature) renderFriendProfile(id);
   }
   if (activePage) syncArtifact();
   return renderMessages(reset, {targetID});
