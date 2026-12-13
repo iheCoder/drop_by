@@ -7,14 +7,9 @@
 .usage-date [data-value="-1"] .icon { transform:rotate(180deg); }
 .usage-date .icon-button:disabled { opacity:.38; cursor:default; background:transparent; }
 
-.usage-entry {
-  width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px;
-  min-height:40px; margin-top:10px; padding:8px 0 0; border:0; border-top:1px solid var(--line);
-  color:var(--blue-hover); background:none; font-size:13px; font-weight:600;
-}
-.usage-entry:hover { color:var(--ink); }
-.usage-entry .icon { width:16px; height:16px; }
-.account-usage .usage-entry + .usage-entry { margin-top:0; }
+.usage-actions { display:flex; flex-wrap:wrap; margin:12px -10px -8px; }
+.usage-actions button { padding:9px 10px; background:none; border:0; border-radius:12px; color:var(--blue-hover); font-size:13px; font-weight:600; }
+.usage-actions button:hover { background:#eaf4f4; }
 
 .usage-analysis { color:var(--ink); font-variant-numeric:tabular-nums; }
 .usage-analysis h2,.usage-analysis h3,.usage-analysis p,.usage-analysis dl,.usage-analysis dd { margin:0; }

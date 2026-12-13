@@ -118,9 +118,10 @@ button { transition:background .15s,box-shadow .15s,color .15s; }
 .avatar-options .avatar-choice { border-radius:50%; padding:3px; }
 .avatar-options .avatar-choice .avatar { width:100%; border-radius:50%; }
 .avatar-options .color-picker { margin:12px 0; }
-.account-person { flex-wrap:wrap; padding-bottom:20px; }.account-person h2 { font-size:22px; }.account-person .secondary { margin:0; }
-.account-usage { background:rgb(255 255 255 / 50%); border-color:#dce8e9; border-radius:20px; }
-.account-setting { padding-bottom:24px; }
+.workspace-page[data-view="account"] .workspace-header { border:0; }
+.workspace-page[data-view="account"] .workspace-content { padding-top:4px; }
+.workspace-page[data-view="account"] .secondary { margin:0; background:#eaf2f4; border:0; }
+.workspace-page[data-view="account"] .secondary:hover { background:#deedee; }
 
 /* 选择反馈集中呈现，搜索只过滤候选列表，不修改选择。 */
 .picker-search { display:flex; gap:10px; align-items:center; padding:0 14px; min-height:42px; border-radius:22px; background:#eaf0f1; color:var(--muted); }
@@ -198,7 +199,7 @@ button { transition:background .15s,box-shadow .15s,color .15s; }
   .workspace-page { width:calc(100vw - 24px); max-height:calc(100dvh - 24px); border-radius:24px; }.workspace-header { min-height:66px; padding:12px 18px; }.workspace-content { padding:18px 20px 0; max-height:calc(100dvh - 100px); }.workspace-footer { bottom:0; padding-bottom:18px; }
   .field input,.field textarea,.picker-search input { font-size:16px; }
   .inspector,.app.panel-open .inspector,.app.artifact-open .inspector { top:10px; right:10px; bottom:10px; width:calc(100vw - 20px); border-radius:22px; }.app.panel-open .panel-content { padding:18px; }
-  .member-options { max-height:36dvh; }.member-choice { min-height:68px; }.account-person .secondary { margin:0; }.account-person > .avatar { flex-basis:60px; width:60px; height:60px; }
+  .member-options { max-height:36dvh; }.member-choice { min-height:68px; }
 }
 @media (max-height:580px) { body { padding:8px; }.app { height:calc(100dvh - 16px); }.rail-navigation { margin-top:20px; gap:10px; }.workspace-page { max-height:calc(100dvh - 16px); }.workspace-content { max-height:calc(100dvh - 100px); }.crop-stage { width:min(100%,42dvh); margin:auto; }.chat-header { min-height:65px; }.composer-wrap { padding-bottom:10px; } }
 @media (prefers-reduced-transparency:reduce) { .app,.workspace-page,.person-popover,.inspector,.start-popover { background:#f1f7f8; backdrop-filter:none; }.composer { background:#fff; } }

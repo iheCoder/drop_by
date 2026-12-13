@@ -42,18 +42,18 @@
 .avatar-edit-copy .quiet { padding:4px 0; font-size:12px; min-height:30px; }
 .avatar-upload { cursor:pointer; border-radius:7px; }
 .avatar-upload:focus-within { outline:3px solid #87adfb; outline-offset:4px; }
-.account-person { display:flex; align-items:center; gap:18px; padding:6px 0 34px; }
-.account-person > .avatar { flex:0 0 66px; width:66px; height:66px; border-radius:22px; }
-.account-person > div { flex:1; min-width:0; }
-.account-person h2 { font-size:22px; margin:0 0 7px; overflow-wrap:anywhere; }
-.account-person p { color:var(--muted); font-size:12px; margin:0; line-height:1.7; }
-.account-usage { background:#f8f9fc; border:1px solid var(--line); padding:24px; border-radius:18px; }
-.account-usage-heading { display:flex; align-items:center; justify-content:space-between; }
-.account-usage-heading h2 { font-size:14px; margin:0; }
-.account-usage-heading > span { color:var(--muted); font-size:12px; }
-.account-balance { display:flex; align-items:baseline; flex-wrap:wrap; gap:10px; margin:20px 0 16px; }
-.account-balance strong { font-size:34px; font-weight:600; letter-spacing:-1px; font-variant-numeric:tabular-nums; }
-.account-balance > span { font-size:13px; color:var(--muted); }
+.account-person,.account-setting,.account-usage-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.account-person { margin-bottom:24px; }
+.account-person > .avatar { flex:0 0 60px; width:60px; height:60px; border-radius:21px; }
+.account-person h2 { flex:1; min-width:0; margin:0; font-size:22px; overflow-wrap:anywhere; }
+.account-links { display:grid; grid-template-columns:1fr 1fr; gap:13px; margin-bottom:22px; }
+.account-links button { display:flex; align-items:center; justify-content:center; gap:10px; padding:18px 4px; background:white; color:var(--ink); border:none; border-radius:19px; font-size:15px; font-weight:550; box-shadow:0 4px 12px #26515a07; }
+.account-usage { padding:20px; border-radius:20px; background:white; }
+.account-usage-heading h2 { font-size:15px; margin:0; }
+.account-usage-heading span { font-size:12px; color:var(--muted); }
+.account-balance { display:flex; align-items:baseline; flex-wrap:wrap; gap:10px; margin:13px 0 9px; }
+.account-balance strong { font-size:30px; font-weight:600; letter-spacing:-1px; font-variant-numeric:tabular-nums; }
+.account-balance span { font-size:13px; color:var(--muted); }
 .account-usage progress { width:100%; height:6px; border:0; border-radius:6px; overflow:hidden; display:block; accent-color:var(--blue); }
 .account-usage progress::-webkit-progress-bar { background:#e3e7ef; }
 .account-usage progress::-webkit-progress-value { background:var(--blue); border-radius:6px; }
@@ -91,9 +91,16 @@
 @media (prefers-reduced-motion: reduce) {
   .budget-wheel-track, .budget-wheel-item { transition:none; }
 }
-.account-setting { margin-top:28px; padding-top:22px; border-top:1px solid var(--line); }
-.account-setting > span { display:flex; gap:10px; align-items:center; font-size:14px; }
-.account-setting p { color:var(--muted); font-size:13px; line-height:1.8; }
+.account-setting { margin:22px 0 24px; font-size:14px; }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .account-links button,.account-links svg { transition:transform .22s,box-shadow .22s; }
+  .account-links button:hover { transform:translateY(-3px); box-shadow:0 8px 18px #26515a16; }
+  .account-links button:hover svg { transform:rotate(-6deg) scale(1.09); }
+}
+@media (max-width:650px) {
+  .account-links button { flex-direction:column; gap:7px; font-size:14px; padding:14px 4px; }
+  .account-usage { padding:16px; }
+}
 .responsibility { padding:16px 0; border-bottom:1px solid var(--line); font-size:13px; line-height:1.8; }
 .responsibility > strong { display:flex; gap:8px; align-items:center; }
 .responsibility small { font-weight:400; color:var(--muted); }
@@ -140,9 +147,6 @@
   .workspace-header h1 { font-size:17px; }
   .workspace-content { padding:24px; }
   .workspace-footer { bottom:-24px; }
-  .account-person { flex-wrap:wrap; gap:14px; }.account-person > .secondary { margin-left:80px; }
-  .account-person p { font-size:12px; }.account-usage { padding:20px; }
-  .account-balance strong { font-size:30px; }
   .start-actions > button { padding:17px; gap:12px; }
   .workspace-content .avatar-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .workspace-content .avatar-choice .avatar { width:42px; height:42px; }
@@ -154,7 +158,6 @@
 }
 
 /* 理解和依据分别按需展开。长消息保留换行，并在手机上换行。 */
-[data-action="capabilities-open"] { margin-bottom:22px; }
 .user-memory { padding-bottom:16px; }
 .user-memory small,.memory-facts dt,.memory-back { color:var(--muted); font-size:12px; }
 .user-memory h2 { font-size:14px; margin:22px 0 8px; }

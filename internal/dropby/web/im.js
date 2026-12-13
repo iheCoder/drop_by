@@ -81,7 +81,12 @@ function accountUsage() {
   const usage=state.usage || {}, total=Number(state.weekly_budget_micros || 0), used=Number(usage.cost_micros || 0);
   const reserved=Number(usage.unsettled_micros || 0);
   const reset=budgetResetLabel();
-  return `<div class="account-usage-heading"><h2>本周额度</h2><span>${state.budget_blocked?'暂时不足':'可用'}</span></div><p class="account-balance"><strong>${usageMoney(Math.max(0,total-used),2)}</strong><span>剩余 / ${usageMoney(total,2)}</span></p><progress value="${Math.min(used,total)}" max="${total || 1}" aria-label="本周已占用额度"></progress><p class="account-usage-note">已花约 ${usageMoney(used-reserved)}${reserved ? ` · 暂占额度 ${usageMoney(reserved)}` : ''}${reset ? `<br>${escapeHTML(reset)} 重置` : ''}</p><button id="account-usage-entry" type="button" class="usage-entry" data-action="usage-open">额度分析 ${icon('chevron-right')}</button><button id="account-budget-entry" type="button" class="usage-entry" data-action="edit-budget">调整每周限额 ${icon('chevron-right')}</button>`;
+  return `<div class="account-usage-heading"><h2>本周额度</h2><span>${reset ? escapeHTML(reset)+' 重置' : ''}</span></div>
+    <p class="account-balance"><strong>${usageMoney(Math.max(0,total-used),2)}</strong><span>剩余 / ${usageMoney(total,2)}</span></p>
+    <progress value="${Math.min(used,total)}" max="${total || 1}" aria-label="本周已占用额度"></progress>
+    <p class="account-usage-note">${state.budget_blocked?'暂时不足 · ':''}已花约 ${usageMoney(used-reserved)}${reserved ? ` · 暂占额度 ${usageMoney(reserved)}` : ''}</p>
+    <div class="usage-actions"><button id="account-usage-entry" type="button" data-action="usage-open">额度分析</button>
+      <button id="account-budget-entry" type="button" data-action="edit-budget">调整每周限额</button></div>`;
 }
 function updateAccountUsage() {
   const section=$('account-usage'); if(!section) return;
@@ -93,8 +98,17 @@ function updateAccountUsage() {
 }
 function account() {
   const p=state.profile || {name:'你'};
-  showWorkspace('个人中心', '', `<div class="account-person">${avatar(p)}<div><h2>${escapeHTML(p.name)}</h2><p>以你喜欢的样子，出现在聊天里。</p></div><button class="secondary" data-action="edit-account">${icon('pencil')}编辑资料</button></div><button class="usage-entry" type="button" data-action="memory-open">关于我 ${icon('chevron-right')}</button>
-    <button class="usage-entry" type="button" data-action="capabilities-open">工具与技能 ${icon('chevron-right')}</button><section id="account-usage" class="account-usage">${accountUsage()}</section><div class="account-setting"><span>${icon('bell')}<strong>消息通知</strong></span><p>只提醒值得及时知道的消息，不打断每一次闲聊。</p><button class="secondary" data-action="notifications">${'Notification' in window && Notification.permission==='granted'?'通知已开启':'开启浏览器通知'}</button></div>`, 'account');
+  showWorkspace('个人中心', '', `
+    <div class="account-person">${avatar(p)}<h2>${escapeHTML(p.name)}</h2>
+      <button class="secondary" data-action="edit-account">编辑资料</button></div>
+    <div class="account-links">
+      <button type="button" data-action="memory-open">${skillCatalog.glyph('notebook',39)}关于我</button>
+      <button type="button" data-action="capabilities-open">${skillCatalog.glyph('toolbox',39)}工具与技能</button>
+    </div>
+    <section id="account-usage" class="account-usage">${accountUsage()}</section>
+    <div class="account-setting"><strong>消息通知</strong>
+      <button class="secondary" data-action="notifications">${'Notification' in window && Notification.permission==='granted'?'通知已开启':'开启浏览器通知'}</button>
+    </div>`, 'account');
 }
 function editAccount() {
   showWorkspace('编辑我的资料', '', `<form id="account-form">${avatarEditor(state.profile)}<label class="field"><span>名字</span><input name="name" required maxlength="24" value="${escapeHTML(state.profile?.name || '你')}" autocomplete="nickname"></label><div class="form-error" hidden role="alert"></div><div class="workspace-footer"><button class="secondary" type="button" data-action="account">取消</button><button class="primary" type="submit">保存资料</button></div></form>`, 'account-edit');
