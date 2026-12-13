@@ -45,6 +45,55 @@ const skillCatalog = (() => {
     install_mcp:'toolbox', build_environment:'code_block', workspace_file:'document_folder'
   };
 
+  // 只为内置工具补充面向用户的短说明，保留原文供搜索和展开查看。
+  const summaries = {
+    apply_instruction: '按你的明确要求暂停或继续工作，调整分工和人物设定。',
+    set_wakeup_rhythm: '让朋友自己决定多久醒来一次，安排自主活动。',
+    set_personal_focus: '记下最近感兴趣的事，以及想继续追问的地方。',
+    read_domain_profile: '查看朋友自己在某个领域的完整画像和版本。',
+    organize_context: '把眼下用得上的消息和笔记留在手边。',
+    send_message: '在聊天里发一条消息，或分几次把话说完。',
+    read_tool_result: '找回先前使用工具时得到的原始结果。',
+    recall: '从过去的对话、作品和经历里找线索。',
+    remember: '写下个人经历，记住或更正你特意交代的事。',
+    read_work: '看看当前聊天里还有哪些事没做完，查阅已有结果。',
+    artifact_app: '以朋友自己的身份打开和操作互动网页作品。',
+    save_artifact: '把文章、卡片或网页保存成可以再次打开的作品。',
+    cancel_work: '撤销自己之前安排的跟进或研究。',
+    group_chat: '了解在群聊里什么时候接话、如何补充新观点。',
+    schedule_followup: '约个时间再回来看看，事情有没有新进展。',
+    schedule_exploration: '把需要时间的研究或创作放到后台继续。',
+    close_responsibility: '事情办完后，结束自己在这件事里的临时职责。',
+    delegate_work: '按群里的分工，邀请另一位朋友完成具体任务。',
+    react_to_message: '在原消息下留下表情，也可以收回。',
+    chat_card: '发起投票、接龙，或分享点击后才揭晓的内容。',
+    ask_question: '给出几个选项，也留出自由回答的空间。',
+    send_private: '单独给你发一条消息。',
+    search: '查找公开网页，浏览标题、链接和摘要。',
+    read_page: '打开一个公开链接，读取网页正文。',
+    browser: '在本机浏览器里打开页面、查找内容和操作网页。',
+    read_conversation: '看看自己参与的聊天最近说到了哪里。',
+    search_capabilities: '根据要做的事，查找本机或在线目录里的工具和技能。',
+    load_skill: '阅读已启用技能的说明和随附资料。',
+    build_environment: '在 Mac 沙盒里为朋友们安装可共用的命令行工具。',
+    run_command: '在 Mac 沙盒里编写、运行和测试程序，项目可以留到下次继续。',
+    workspace_file: '在聊天和工作区之间传递附件与成果。',
+    install_skill: '把选中的技能装到本机，供朋友们以后使用。',
+    install_mcp: '连接远程服务，或在本机沙盒里安装并试连 MCP 服务。',
+    call_mcp_tool: '使用已连接的 MCP 服务提供的工具。',
+  };
+  const examples = {
+    apply_instruction: '先暂停整理这份报告，等我补齐资料再继续。',
+    run_command: '在临时目录里跑一遍测试，告诉我哪一步失败了。',
+    read_page: '读一下这篇文章，找出作者最重要的三个判断。'
+  };
+  function presentTool(tool) {
+    const {name, id} = tool;
+    if (id !== 'tool:'+name || !Object.hasOwn(summaries, name)) return tool;
+    return {...tool, title:tool.title || (name === 'artifact_app' ? '使用互动作品' : name),
+      summary:summaries[name], example:examples[name]};
+  }
+
   function glyph(key, size=16, cls='') {
     return `<svg class="${cls}" aria-hidden="true" width="${size}" height="${size}"><use href="/capability-icons.svg#c-${escapeHTML(key)}"/></svg>`;
   }
@@ -79,12 +128,12 @@ const skillCatalog = (() => {
     if (heading.includes(q)) return 60;
     // 手打斜杠只匹配名称、别名、用途。不能因为本机来源是 /tmp/... 就在输入 /tmp 时抢占回车。
     if (inComposer) return item.description?.toLowerCase().includes(q) ? 40 : 0;
-    const body = [item.id, item.description, item.more, item.source, item.origin,
+    const body = [item.id, item.summary, item.description, item.more, item.source, item.origin,
       item.category, ...(item.dependencies || [])].join(' ').toLowerCase();
     if (body.includes(q)) return 40;
     const terms = q.match(/[a-z0-9.+#]+|[\p{Script=Han}]+/gu) || [];
     return terms.filter(term => heading.includes(term) || body.includes(term)).length;
   }
 
-  return {categories, featured, glyph, mark, match};
+  return {categories, featured, glyph, mark, match, presentTool};
 })();

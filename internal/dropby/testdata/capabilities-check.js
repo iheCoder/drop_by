@@ -45,6 +45,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     openCapabilities();
     check(!tools.length, '打开技能页请求了完整工具目录');
     await waitFor(() => find('nav small').textContent === '1', '技能数量被安装记录阻塞');
+    check(!find('select,[data-do=how],[data-do=back],[data-sort]'), '目录仍有冗余操作');
     detail();
     check(!card().querySelector('[data-do=install]') && !find('dialog [data-do=install]') && !dialog().textContent.includes('未安装'), '读取期间误报未安装');
     releaseLog();
@@ -54,7 +55,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     tab('history');
     check(find('.record') && !tools.length, '技能操作或查看历史连接了 MCP');
 
-    // 工具响应挂起时可以直接返回技能页。再次进入工具并切换聊天范围时应重新查询。
+    // 工具响应挂起时可以直接返回技能页。再次进入工具时只查全局目录。
     tab('tools');
     check(tools.length === 1, '没有按需读取工具');
     tab('installed');
@@ -64,8 +65,41 @@ window.addEventListener('DOMContentLoaded', async () => {
     check(!find('[data-issues]').textContent && find('[role=switch]'), '离开工具页后旧请求改写了技能目录');
     tab('tools');
     await waitFor(() => find('.tile'), '工具没有加载');
-    find('[data-scope]').click();
-    check(tools.at(-1).includes('conversation_id=' + roomData.conversation.id), '没有按聊天范围加载工具');
+    check(!find('[data-scope]') && tools.length === 2 && tools.every(url => url === '/api/capabilities'), '工具页带入了当前聊天');
+    const tile = find('.tile');
+    check(tile.querySelectorAll('button').length === 1, '工具卡片重复提供详情入口');
+    tile.click();
+    check(dialog().open && find('dialog code') && find('dialog details p')?.textContent, '工具详情缺少原始说明');
+    find('dialog [data-do=dismiss]').click();
+    await waitFor(() => !dialog().open, '工具详情无法关闭');
+
+    // 切换来源不丢草稿。拦截真实表单发出的请求，避免写入其他安装记录。
+    tab('installed');
+    find('[data-do=import]').click();
+    const form = find('#skill-import'), requests = [];
+    const fetchPages = window.fetch;
+    window.fetch = async (path, options) => {
+      if (options?.method !== 'POST') return fetchPages(path, options);
+      requests.push([path, JSON.parse(options.body)]);
+      return Response.json({error:'模拟导入失败'}, {status:400});
+    };
+    form.elements.local.value = '/tmp/notes';
+    find('[data-source=github]').click();
+    form.elements.repo.value = 'org/repo';
+    form.elements.path.value = 'skills/slides';
+    form.elements.ref.value = 'v2';
+    find('[data-source=local]').click();
+    form.requestSubmit();
+    await waitFor(() => !form.inert, '本机导入失败后无法重试');
+    find('[data-source=github]').click();
+    form.requestSubmit();
+    await waitFor(() => !form.inert, '仓库导入失败后无法重试');
+    check(JSON.stringify(requests) === JSON.stringify([
+      ['/api/skills', {path:'/tmp/notes'}],
+      ['/api/install', {source:'github',id:'org/repo',path:'skills/slides',ref:'v2'}]
+    ]), '导入来源切换后参数串用或丢失');
+    window.fetch = fetchPages;
+    dialog().close();
     close();
 
     // 安装记录不可用不意味着没有安装。重试完成后，详情和列表应同时恢复真实状态。
@@ -88,7 +122,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     check(find('nav small').textContent !== '0', '读取失败被显示为空目录');
     tab('history');
     check(find('.record')?.textContent.includes('pptx'), '读取技能出错遮蔽了安装记录');
-    check(tools.length === 3, '重新读取技能时连接了 MCP');
+    check(tools.length === 2, '重新读取技能时连接了 MCP');
   } catch (e) {
     error = e.stack || String(e);
   }
