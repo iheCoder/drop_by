@@ -268,19 +268,8 @@ func (u *toolUse) installSkill(a discovery.InstallArgs) (any, error) {
 		return nil, fmt.Errorf("%q 不在当前可安装的技能中", a.Name)
 	}
 	receipt := map[string]any{"installed": a.Name}
-	err = u.box.Store.Guard(u.room.ID, u.room.Revision, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(u.ctx, `INSERT INTO skill_settings(name,directory,enabled) VALUES(?,?,1) ON CONFLICT DO NOTHING`, e.Name, e.Root)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return fmt.Errorf("技能 %q 已登记或已停用，请重新查找", e.Name)
-		}
-		_, err = tx.ExecContext(u.ctx, `UPDATE tool_runs SET result=?, status='succeeded' WHERE id=?`, asJSON(receipt), u.run.ID)
+	err = u.box.Store.registerSkill(u.room.ID, u.room.Revision, e.Name, e.Root, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(u.ctx, `UPDATE tool_runs SET result=?, status='succeeded' WHERE id=?`, asJSON(receipt), u.run.ID)
 		return err
 	})
 	u.receiptSaved = err == nil

@@ -1,6 +1,8 @@
 package dropby
 
 import (
+	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -35,8 +37,60 @@ func (index skillIndex) names() []string {
 	return names
 }
 
+// skills 是唯一对外入口。安装版本用相对链接，整份数据目录搬家后仍指向原版本。
+// 用户主动登记的本机目录保留原位编辑语义，只在 skills 下增加同名入口。
+func (s *Store) skillsDir() string {
+	return filepath.Join(filepath.Dir(s.path), "skills")
+}
+
+func (s *Store) skillSource(spec string) string {
+	if filepath.IsAbs(spec) {
+		return spec
+	}
+	return filepath.Join(s.skillsDir(), spec)
+}
+
+// 在登记事务的最后一步切换链接。只替换自己登记的目标，绝不覆盖后来
+// 手动放入的同名文件夹。若提交失败，调用方用返回的函数还原原入口。
+func (s *Store) switchSkill(name, previous, next string) (func(), error) {
+	base := s.skillsDir()
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return nil, err
+	}
+	link := filepath.Join(base, name)
+	old, err := os.Readlink(link)
+	if (err != nil && !os.IsNotExist(err)) || (old != "" && old != previous) {
+		return nil, fmt.Errorf("技能目录 %s 已被占用", link)
+	}
+	if old == next {
+		return nil, nil
+	}
+	set := func(from, to string) error {
+		if to == "" {
+			return os.Remove(link)
+		}
+		if from == "" {
+			return os.Symlink(to, link)
+		}
+		tmp := filepath.Join(base, ".link-"+rand.Text())
+		if err := os.Symlink(to, tmp); err != nil {
+			return err
+		}
+		defer os.Remove(tmp)
+		return os.Rename(tmp, link)
+	}
+	if err := set(old, next); err != nil {
+		return nil, err
+	}
+	return func() { _ = set(next, old) }, nil
+}
+
 func (s *Store) skillIndex() (skillIndex, error) {
 	idx := skillIndex{entries: map[string]skillEntry{}}
+	base, err := filepath.Abs(s.skillsDir())
+	if err != nil {
+		return idx, err
+	}
 	rows, err := s.db.Query("SELECT name,directory,enabled FROM skill_settings")
 	if err != nil {
 		return idx, err
@@ -51,6 +105,11 @@ func (s *Store) skillIndex() (skillIndex, error) {
 		}
 		enabled[name] = on
 		if dir != "" {
+			// 旧安装记录与本机登记使用绝对路径，仍可原地读取。
+			link := filepath.Join(base, name)
+			if target, _ := os.Readlink(link); target == dir || !filepath.IsAbs(dir) {
+				dir = link
+			}
 			idx.entries[name] = skillEntry{Skill: discovery.Skill{Name: name, Root: dir}, managed: true, enabled: on}
 		}
 	}
@@ -59,23 +118,15 @@ func (s *Store) skillIndex() (skillIndex, error) {
 	}
 	// 先释放唯一的数据库连接，再读用户指定的目录。一个包损坏不影响其他技能。
 	rows.Close()
+	idx.scan(base, false, enabled)
+	// 已登记的旧路径和缺失的目录也要保留，方便查看错误、移除登记。
 	for name, entry := range idx.entries {
-		skill, err := discovery.Inspect(entry.Root)
-		switch {
-		case err != nil:
-			entry.issue = err.Error()
-		case skill.Name != name:
-			entry.issue = "技能已经改名为 " + skill.Name + "，请移除旧登记后重新导入"
-		default:
-			entry.Skill = skill
+		if !entry.managed || entry.Description != "" || entry.issue != "" {
+			continue
 		}
+		entry.inspect()
 		idx.entries[name] = entry
 	}
-	base, err := filepath.Abs(filepath.Join(filepath.Dir(s.path), "skills"))
-	if err != nil {
-		return idx, err
-	}
-	idx.scan(base, false, enabled)
 	return idx, nil
 }
 
@@ -94,16 +145,40 @@ func (t *Toolbox) discoverSkills() (skillIndex, error) {
 	return idx, nil
 }
 
+func (e *skillEntry) inspect() {
+	skill, err := discovery.Inspect(e.Root)
+	switch {
+	case err != nil:
+		e.issue = err.Error()
+	case e.Name != "" && e.Name != skill.Name:
+		e.issue = "技能已经改名为 " + skill.Name + "，请移除旧登记后重新导入"
+	default:
+		e.Skill = skill
+	}
+}
+
 func (idx *skillIndex) scan(base string, library bool, enabled map[string]bool) {
 	dirs, err := os.ReadDir(base)
 	if err != nil && (library || !errors.Is(err, os.ErrNotExist)) {
 		idx.issues = append(idx.issues, err.Error())
 	}
 	for _, dir := range dirs {
+		// 手动放入、导入和下载的技能都从同一层读取，历史版本不参与扫描。
+		if !library && dir.Name() == ".versions" {
+			continue
+		}
+		path := filepath.Join(base, dir.Name())
+		if current, ok := idx.entries[dir.Name()]; ok && current.managed && current.Root == path {
+			if current.issue == "" {
+				current.inspect()
+			}
+			idx.entries[dir.Name()] = current
+			continue
+		}
 		if !dir.IsDir() {
 			continue
 		}
-		skill, err := discovery.Inspect(filepath.Join(base, dir.Name()))
+		skill, err := discovery.Inspect(path)
 		if err != nil {
 			idx.issues = append(idx.issues, dir.Name()+"："+err.Error())
 			continue
@@ -137,14 +212,31 @@ func (s *Store) importSkill(path string) error {
 	if existing, ok := idx.entries[skill.Name]; ok {
 		return fmt.Errorf("技能 %s 已存在于 %s", skill.Name, existing.Root)
 	}
-	res, err := s.db.Exec(`INSERT INTO skill_settings(name,directory,enabled) VALUES(?,?,1)
-		ON CONFLICT(name) DO UPDATE SET directory=excluded.directory,enabled=1 WHERE directory=''`, skill.Name, dir)
-	if err != nil {
+	return s.registerSkill("", 0, skill.Name, dir, nil)
+}
+
+// 本机导入和从配置库选择共用一条登记路径，成员安装时还需同事务写入回执。
+func (s *Store) registerSkill(room string, revision int64, name, dir string, receipt func(*sql.Tx) error) error {
+	var undo func()
+	err := s.Guard(room, revision, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO skill_settings(name,directory,enabled) VALUES(?,?,1)
+			ON CONFLICT(name) DO UPDATE SET directory=excluded.directory,enabled=1 WHERE directory=''`, name, dir)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("技能 %s 已经登记", name)
+		}
+		if receipt != nil {
+			if err := receipt(tx); err != nil {
+				return err
+			}
+		}
+		undo, err = s.switchSkill(name, "", dir)
 		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
-		return fmt.Errorf("技能 %s 已经登记", skill.Name)
+	})
+	if err != nil && undo != nil {
+		undo()
 	}
 	return err
 }
@@ -162,7 +254,22 @@ func (s *Store) changeSkill(name string, enabled *bool) error {
 		if !entry.managed {
 			return errors.New("自动发现的技能可以停用，原文件由本机目录管理")
 		}
-		_, err = s.db.Exec("DELETE FROM skill_settings WHERE name=? AND directory<>''", name)
+		var undo func()
+		err = s.Guard("", 0, func(tx *sql.Tx) error {
+			var previous string
+			if err := tx.QueryRow("DELETE FROM skill_settings WHERE name=? AND directory<>'' RETURNING directory", name).Scan(&previous); err != nil {
+				return err
+			}
+			if target, _ := os.Readlink(filepath.Join(s.skillsDir(), name)); target != previous {
+				return nil
+			}
+			var switchErr error
+			undo, switchErr = s.switchSkill(name, previous, "")
+			return switchErr
+		})
+		if err != nil && undo != nil {
+			undo()
+		}
 	} else {
 		_, err = s.db.Exec(`INSERT INTO skill_settings(name,enabled) VALUES(?,?)
 			ON CONFLICT(name) DO UPDATE SET enabled=excluded.enabled`, name, *enabled)

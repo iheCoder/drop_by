@@ -101,39 +101,39 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 			return u.activate(i, false, true, nil)
 		}
 	} else {
-		base, err := filepath.Abs(filepath.Join(filepath.Dir(s.path), "packages"))
-		if err != nil {
+		i.spec = filepath.Join(".versions", i.ID)
+		dest := s.skillSource(i.spec)
+		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 			return nil, err
 		}
-		if err = os.MkdirAll(base, 0700); err != nil {
-			return nil, err
-		}
-		i.spec = filepath.Join(base, i.ID)
 		defer func() {
 			if !i.Active {
-				_ = os.RemoveAll(i.spec)
+				_ = os.RemoveAll(dest)
 			}
 		}()
 		if a.Source == "workspace" {
 			if u.member.ID == "" || !u.box.Config.Capabilities.Workspace.Enabled {
 				return nil, errors.New("自建技能需要成员工作区")
 			}
-			if err := u.saveWorkspaceSkill(a.Path, i.spec); err != nil {
+			if err := u.saveWorkspaceSkill(a.Path, dest); err != nil {
 				return nil, err
 			}
 			i.Version = i.ID
 			i.Origin = u.member.ID
 		} else {
-			i.Version, err = a.Download(u.ctx, i.spec)
+			i.Version, err = a.Download(u.ctx, dest)
 			if err != nil {
 				return nil, err
 			}
 		}
 		i.CreatedAt = now()
 	}
-	skill, err := discovery.Inspect(i.spec)
+	skill, err := discovery.Inspect(s.skillSource(i.spec))
 	if err != nil {
 		return nil, err
+	}
+	if i.Name != "" && i.Name != skill.Name {
+		return nil, fmt.Errorf("历史技能 %s 已改名为 %s", i.Name, skill.Name)
 	}
 	i.Name = skill.Name
 	idx, err := s.skillIndex()
@@ -143,6 +143,7 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 	if old, exists := idx.entries[i.Name]; exists && !old.managed {
 		return nil, fmt.Errorf("本机目录已有同名技能 %s", i.Name)
 	}
+	var undo func()
 	err = s.Guard(u.room.ID, u.room.Revision, func(tx *sql.Tx) error {
 		var existing string
 		var enabled bool
@@ -171,9 +172,16 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 			return err
 		}
 		i.Enabled = enabled
-		return u.installReceipt(tx, i)
+		if err := u.installReceipt(tx, i); err != nil {
+			return err
+		}
+		undo, err = s.switchSkill(i.Name, existing, i.spec)
+		return err
 	})
 	if err != nil {
+		if undo != nil {
+			undo()
+		}
 		return nil, err
 	}
 	i.Active = true
