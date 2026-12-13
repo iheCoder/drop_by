@@ -292,11 +292,6 @@
 }
 
 /* 斜杠候选与已选技能沿用目录图标，列表和预览各自可滚动。 */
-#open-skills {
-  display:inline-flex; gap:5px; align-items:center; min-height:34px; padding:0 9px;
-  font-size:13px; color:#15777a; background:#edf6f5; border-radius:9px;
-}
-#open-skills:hover,#open-skills[aria-expanded=true] { background:#dff1ee; }
 #skill-chips { display:flex; grid-column:1/-1; align-items:center; flex-wrap:wrap; gap:8px; padding:4px 5px 9px; max-height:20dvh; overflow:auto; }
 #skill-chips button { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:#216c70; border-radius:9px; padding:6px 9px; background:#eff8f7; overflow-wrap:anywhere; text-align:left; }
 #skill-chips svg,#skill-options svg { flex:none; }
@@ -329,4 +324,3 @@
     aside button { margin-top:auto; padding:0; font-weight:550; }
   }
 }
-@media(max-width:650px) { #open-skills span { display:none; } }

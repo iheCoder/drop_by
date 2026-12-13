@@ -3,14 +3,13 @@
 // 手打的 /名称 随原文发送。点选的技能保存在当前会话草稿里，可以逐个撤销，提交时统一还原为 /名称。
 const skillPicker = (() => {
   const {glyph, mark, match} = skillCatalog;
-  const input = $('message-input'), panel = $('skill-options'), trigger = $('open-skills');
+  const input = $('message-input'), panel = $('skill-options');
   const list = $('skill-choices'), preview = panel.querySelector('aside'), chips = $('skill-chips');
   let current = null, chosen = [];
 
   function close() {
     current = null;
     panel.hidden = true;
-    trigger.setAttribute('aria-expanded','false');
     input.removeAttribute('aria-activedescendant');
     input.removeAttribute('aria-controls');
   }
@@ -84,7 +83,6 @@ const skillPicker = (() => {
       <span>${escapeHTML(s.description)}</span></div>${glyph('ArrowElbowDownLeft')}</button>`).join('');
     if (!matches.length) list.innerHTML = '<p>没有匹配的已启用技能，试试去「发现更多」找找。</p>';
     panel.hidden = false;
-    trigger.setAttribute('aria-expanded','true');
     input.setAttribute('aria-controls','skill-choices');
     sizeComposer();
     if (matches.length) highlight(0);
@@ -118,7 +116,7 @@ const skillPicker = (() => {
     input.focus({preventScroll:true});
     if (current) return close();
     $('mention-options').hidden = true;
-    // 保留原草稿和选区附近的文字；工具栏入口只在末尾补一个独立斜杠。
+    // 保留原草稿和选区附近的文字；从工具中心返回时只在末尾补一个独立斜杠。
     const value = input.value;
     input.setSelectionRange(value.length,value.length);
     if (!slashAtCaret()) {
@@ -165,7 +163,6 @@ const skillPicker = (() => {
   input.addEventListener('selectionchange', () => {
     if (current && (input.selectionStart !== current.end || input.selectionEnd !== current.end)) close();
   });
-  trigger.onclick = open;
   panel.onmousedown = event => event.preventDefault();
   list.onpointermove = event => {
     const row = event.target.closest('[data-index]');
@@ -182,7 +179,7 @@ const skillPicker = (() => {
     }
   };
   document.addEventListener('pointerdown', event => {
-    if (event.target !== input && !panel.contains(event.target) && !trigger.contains(event.target)) close();
+    if (event.target !== input && !panel.contains(event.target)) close();
   });
   return {close,open,add,keydown,restore,picks:() => chosen};
 })();
