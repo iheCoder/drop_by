@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"drop_by/internal/dropby/tools/mcptools"
 )
 
 func TestSkillDiscoveryOnWire(t *testing.T) {
@@ -41,12 +43,12 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 			}
 			call("search_capabilities", `{"query":"继续刚才的","hints":["再写一段","save_artifact"],"semantic":false,"limit":27}`)
 		case 2:
-			for _, want := range []string{"skill:story", "tool:save_artifact", "unavailable_dependencies", "missing_dependency"} {
+			for _, want := range []string{"skill:story", "tool:save_artifact", `dependencies`, "missing_dependency"} {
 				if !strings.Contains(input, want) {
 					t.Errorf("搜索回执缺少 %s", want)
 				}
 			}
-			if strings.Contains(input, "正文尽头") || strings.Contains(input, dir) {
+			if strings.Contains(input, "正文尽头") || strings.Contains(input, dir) || strings.Contains(input, "unavailable_dependencies") {
 				t.Error("候选不应包含技能路径和正文")
 			}
 			call("load_skill", `{"name":"story"}`)
@@ -150,4 +152,29 @@ func TestLocalSkillEncoder(t *testing.T) {
 		t.Fatal(raw, err)
 	}
 	t.Log(raw)
+}
+
+// 查技能只读取包声明。无关技能提到的外部工具不应启动，
+// 也不能把未登记在工具目录中的本机命令报告为缺失。
+func TestSkillMetadataWithoutProbes(t *testing.T) {
+	s, c, m := fixture(t)
+	var requests atomic.Int32
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(503) }))
+	defer service.Close()
+	cfg := testConfig()
+	cfg.Capabilities.MCP = map[string]mcptools.Config{"lab": {RemoteURL: service.URL}}
+	e := NewEngine(s, nil, cfg)
+	w := addWork(t, s, c, m, "chat")
+	writeSkill(t, filepath.Join(s.skillsDir(), "lab"), "---\nname: lab\ndescription: 测量\ndependencies: ['mcp:lab:measure']\n---\n")
+	writeSkill(t, filepath.Join(s.skillsDir(), "slides"), "---\nname: slides\ndescription: 演示文稿\ndependencies: python3\n---\n")
+	writeSkill(t, filepath.Join(s.skillsDir(), "notes"), "---\nname: notes\ndescription: 笔记\ndependencies: {node: '>=20'}\naliases: {zh: 便笺}\n---\n正文")
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("search_capabilities", map[string]any{"kind": "skill", "query": "python3", "semantic": false}))
+	if err != nil || !strings.Contains(raw, "skill:slides") || strings.Contains(raw, "unavailable_dependencies") || strings.Contains(raw, "issues") || requests.Load() != 0 {
+		t.Fatal(raw, err, requests.Load())
+	}
+	// 第三方扩展格式仍能在完整原文中找回。
+	raw, err = e.Tools.Execute(t.Context(), c, m, w, toolCall("load_skill", map[string]string{"name": "notes"}))
+	if err != nil || !strings.Contains(raw, "dependencies: {node:") || !strings.Contains(raw, "便笺") {
+		t.Fatal(raw, err)
+	}
 }

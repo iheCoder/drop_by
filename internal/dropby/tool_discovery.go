@@ -23,7 +23,6 @@ type capabilityCard struct {
 	Description  string          `json:"description"`
 	Aliases      []string        `json:"aliases,omitempty"`
 	Dependencies []string        `json:"dependencies,omitempty"`
-	Missing      []string        `json:"unavailable_dependencies,omitempty"`
 	Parameters   any             `json:"parameters,omitempty"`
 }
 
@@ -32,7 +31,6 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 		return nil, fmt.Errorf("kind 请选择 tool 或 skill")
 	}
 	// 和执行时取同一批工具。搜索中即便明确写出名称，也不扩展成员的权限。
-	defs := u.box.Definitions(u.member, u.room, u.work)
 	var cards []capabilityCard
 	var issues []string
 	if a.OnlineOnly && len(a.Online) == 0 {
@@ -41,12 +39,13 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 	if len(a.Online) > 0 && u.room.ResearchPaused {
 		return nil, fmt.Errorf("此聊天已暂停研究，仍可查本机目录")
 	}
-	available := map[string]bool{}
 	if !a.OnlineOnly {
-		for _, def := range defs {
-			f := def.Function
-			available[f.Name], available["tool:"+f.Name] = true, true
-			if a.Kind != "skill" {
+		var canRun, canCallMCP bool
+		if a.Kind != "skill" {
+			for _, def := range u.box.Definitions(u.member, u.room, u.work) {
+				f := def.Function
+				canRun = canRun || f.Name == "run_command"
+				canCallMCP = canCallMCP || f.Name == "call_mcp_tool"
 				cards = append(cards, capabilityCard{ID: "tool:" + f.Name, Kind: "tool", Name: f.Name, Description: f.Description, Parameters: f.Parameters})
 			}
 		}
@@ -67,41 +66,23 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 				if e.issue != "" || (!e.available() && !e.installable) {
 					continue
 				}
-				if e.available() {
-					available[name], available["skill:"+name] = true, true
-				}
 				cards = append(cards, capabilityCard{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Aliases: e.Aliases, Dependencies: e.Dependencies, Installable: e.installable})
 			}
 		}
 
-		if available["run_command"] {
+		// 这里只列出真实可调用的能力。技能声明的依赖用于检索和展示，
+		// 搜索技能无需检查软件环境或启动任何 MCP 服务。
+		if canRun {
 			envs, err := u.box.Store.environments(u.ctx)
 			if err != nil {
 				issues = append(issues, err.Error())
 			}
-			for _, item := range envs {
-				available[item.ID] = true
-				if a.Kind != "skill" {
-					cards = append(cards, item)
-				}
-			}
+			cards = append(cards, envs...)
 		}
-		// 查技能时只有显式依赖外部工具才需拉取 MCP 目录。
-		needExternal := a.Kind != "skill"
-		for _, c := range cards {
-			for _, dep := range c.Dependencies {
-				needExternal = needExternal || strings.HasPrefix(dep, "mcp:")
-			}
-		}
-		if available["call_mcp_tool"] && needExternal {
+		if canCallMCP {
 			external, warnings := u.box.externalTools(u.ctx)
 			issues = append(issues, warnings...)
-			for _, tool := range external {
-				available[tool.ID] = true
-				if a.Kind != "skill" {
-					cards = append(cards, tool)
-				}
-			}
+			cards = append(cards, external...)
 		}
 	}
 	// 允许一轮对多个来源分别给出公开查询。不把原话、提示词或聊天上下文发送到市场。
@@ -154,11 +135,6 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 			details = asJSON(c.Parameters)
 		}
 		docs[i] = discovery.Document{ID: c.ID, Name: c.Name, Description: c.Description, Aliases: c.Aliases, Details: details}
-		for _, dep := range c.Dependencies {
-			if !available[dep] {
-				cards[i].Missing = append(cards[i].Missing, dep)
-			}
-		}
 		if !a.Parameters || len(c.Declaration) > 0 {
 			cards[i].Parameters = nil
 		}

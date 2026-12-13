@@ -17,11 +17,31 @@ import (
 // 只索引提供者声明的检索信息。其他元数据连同原始换行保留在 SKILL.md 中，
 // 真正选中时才读正文。依赖说明不负责给成员授予工具权限。
 type Skill struct {
-	Name         string   `yaml:"name"`
-	Description  string   `yaml:"description"`
-	Aliases      []string `yaml:"aliases"`
-	Dependencies []string `yaml:"dependencies"`
-	Root         string   `yaml:"-"`
+	Name         string       `yaml:"name"`
+	Description  string       `yaml:"description"`
+	Aliases      searchLabels `yaml:"aliases"`
+	Dependencies searchLabels `yaml:"dependencies"`
+	Root         string       `yaml:"-"`
+}
+
+// 可选检索字段仅提取字符串或字符串列表。其他扩展格式随原文交付，
+// 不让第三方自定义的元数据阻止技能进入目录。
+type searchLabels []string
+
+func (labels *searchLabels) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if n.Tag == "!!str" {
+			*labels = []string{n.Value}
+		}
+	case yaml.SequenceNode:
+		for _, item := range n.Content {
+			if item.Tag == "!!str" {
+				*labels = append(*labels, item.Value)
+			}
+		}
+	}
+	return nil
 }
 
 func Inspect(dir string) (Skill, error) {

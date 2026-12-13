@@ -35,7 +35,7 @@
 
 技能包的整个目录及其子目录都可由成员读取，内容可能随模型请求发出。只导入专门准备的技能包，不要混放密钥和私有文件。登记和阅读技能不会执行包内脚本。启用工作区后，成员可以直接运行启用包中的程序。
 
-`SKILL.md` 的 YAML 头需要 `name` 和 `description`。可选数组 `aliases` 提供检索词，`dependencies` 可写工具名或完整 ID，例如 `tool:save_artifact`、`skill:reading-notes`、`mcp:notes:lookup`。依赖缺失会在搜索结果中标注，不会授予额外工具权限。其他元数据随原文交付。
+`SKILL.md` 的 YAML 头需要 `name` 和 `description`。可选的 `aliases` 和 `dependencies` 支持字符串或字符串列表，提供检索和展示信息。查技能时不探测依赖，成员可根据原文和实际运行结果判断需要准备什么。其他格式和元数据仍保留在技能原文中。
 
 ## 查找、排序与使用
 
