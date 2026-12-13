@@ -1,6 +1,7 @@
 package dropby
 
 import (
+	"fmt"
 	"slices"
 
 	"drop_by/internal/dropby/tools/artifact"
@@ -59,6 +60,20 @@ const (
 // 不修改声明，也不改变下一次调用的默认行为。
 func (tool *memberTool) prepare(run *ToolRun, args map[string]any) {
 	switch run.Name {
+	case "workspace":
+		// 执行命令中断后结果未知。文件操作沿用同一调用的快照，允许幂等恢复。
+		switch args["action"] {
+		case "import", "export":
+			tool.run, tool.replay, tool.label = withArgs((*toolUse).workspaceFile), idempotent, "正在传递文件"
+		case nil, "run":
+		default:
+			tool.run = func(*toolUse) (any, error) { return nil, fmt.Errorf("action 请选择 run、import 或 export") }
+		}
+	case "install_capability":
+		if args["kind"] == "skill" {
+			tool.replay = idempotent
+			tool.label = "正在安装技能"
+		}
 	case "remember":
 		if args["scope"] == "user" {
 			tool.run, tool.replay = (*toolUse).rememberUser, idempotent
@@ -145,14 +160,10 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		memberTool{discovery.Search(all || !c.ResearchPaused), withArgs((*toolUse).searchCapabilities), "正在查找工具与技能", reread},
 		memberTool{discovery.Load(), withArgs((*toolUse).loadSkill), "正在阅读技能", reread})
 	if all || (t.Config.Capabilities.Workspace.Enabled && !c.ResearchPaused) {
-		list = append(list, memberTool{workspace.Environment(), withArgs((*toolUse).buildEnvironment), "正在搭建运行环境", noReplay},
-			memberTool{workspace.Command(), withArgs((*toolUse).runCommand), "正在运行命令", noReplay}, memberTool{workspace.File(), withArgs((*toolUse).workspaceFile), "正在传递文件", idempotent})
+		list = append(list, memberTool{workspace.Definition(), withArgs((*toolUse).runCommand), "正在运行命令", noReplay})
 	}
 	if all || !c.ResearchPaused {
-		list = append(list, memberTool{discovery.Install(), withArgs((*toolUse).obtainSkill), "正在安装技能", idempotent})
-	}
-	if all || (t.Config.Capabilities.Workspace.Enabled && !c.ResearchPaused) {
-		list = append(list, memberTool{mcptools.Install(), withArgs((*toolUse).installMCP), "正在接入 MCP", noReplay})
+		list = append(list, memberTool{discovery.Install(all || t.Config.Capabilities.Workspace.Enabled), (*toolUse).installCapability, "正在安装扩展能力", noReplay})
 	}
 	if all || ((len(t.Config.Capabilities.MCP) > 0 || t.Config.Capabilities.Workspace.Enabled) && !c.ResearchPaused) {
 		list = append(list, memberTool{mcptools.Definition(), withArgs((*toolUse).callMCP), "正在调用外部工具", noReplay})
@@ -176,4 +187,22 @@ func (t *Toolbox) lookup(m Member, c Conversation, w Work, name string) (memberT
 		}
 	}
 	return memberTool{}, false
+}
+
+// 各种安装仍按自身参数解码。工作区关闭时，技能原有的网络安装和历史恢复仍可用。
+func (u *toolUse) installCapability() (any, error) {
+	switch u.params["kind"] {
+	case "skill":
+		return withArgs((*toolUse).obtainSkill)(u)
+	case "mcp", "environment":
+		if !u.box.Config.Capabilities.Workspace.Enabled {
+			return nil, fmt.Errorf("工作区未启用")
+		}
+		if u.params["kind"] == "mcp" {
+			return withArgs((*toolUse).installMCP)(u)
+		}
+		return withArgs((*toolUse).buildEnvironment)(u)
+	default:
+		return nil, fmt.Errorf("请选择可用的安装类型 kind")
+	}
 }

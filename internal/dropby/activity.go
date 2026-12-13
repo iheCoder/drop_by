@@ -118,7 +118,7 @@ func (s *Store) workSummary(w Work) (ActivitySummary, error) {
 }
 
 var actionTitles = map[string]string{
-	"build_environment": "搭建运行环境", "install_mcp": "接入 MCP", "run_command": "运行命令", "workspace_file": "传递文件",
+	"workspace": "工作区", "install_capability": "安装扩展能力", "build_environment": "搭建运行环境", "install_mcp": "接入 MCP", "run_command": "运行命令", "workspace_file": "传递文件",
 	"search_capabilities": "查找工具与技能", "load_skill": "阅读技能", "install_skill": "安装技能", "call_mcp_tool": "调用外部工具",
 	"browser":          "使用浏览器",
 	reactionTool:       "回应表情",
@@ -202,7 +202,7 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		d.Detail = "这次操作未完成，可查看技术详情。"
 	}
 	switch run.Name {
-	case "load_skill", "install_skill", "install_mcp", "build_environment":
+	case "install_capability", "load_skill", "install_skill", "install_mcp", "build_environment":
 		d.Detail = activityExcerpt(firstValue(args.Name, args.ID))
 	case "search_capabilities":
 		d.Detail = activityExcerpt(args.Query)

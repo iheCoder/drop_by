@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,7 +49,7 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 		}
 		return raw
 	}
-	first := toolCall("install_skill", map[string]any{"source": "skills.sh", "id": "org/repo/layout", "ref": "v1"})
+	first := toolCall("install_capability", map[string]any{"kind": "skill", "source": "skills.sh", "id": "org/repo/layout", "ref": "v1"})
 	raw := exec(first)
 	if exec(first) != raw || count != 1 {
 		t.Fatal("重复下载")
@@ -78,7 +79,7 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 	}
 	// 自建技能脱离工作区后仍存在。
 	writeSkill(t, filepath.Join(dir, "mine"), "---\nname: mine\ndescription: 新方法\n---\n记住这段脚本")
-	exec(toolCall("install_skill", map[string]string{"source": "workspace", "path": "mine"}))
+	exec(toolCall("install_capability", map[string]string{"kind": "skill", "source": "workspace", "path": "mine"}))
 	os.RemoveAll(dir)
 	if !strings.Contains(exec(toolCall("load_skill", map[string]string{"name": "mine"})), "记住这段脚本") {
 		t.Fatal("自建技能未保存")
@@ -157,8 +158,10 @@ func TestMarketSkillRename(t *testing.T) {
 			if action == "update" {
 				// 成员需要从实际工具回执看出冲突的来源和两个名称，以便自行选择其他版本。
 				args["update"] = true
+				toolArgs := maps.Clone(args)
+				toolArgs["kind"] = "skill"
 				w := addWork(t, s, c, m, "chat")
-				raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", args))
+				raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", toolArgs))
 				if err != nil || !strings.Contains(raw, `"status":"failed"`) {
 					t.Fatal(raw, err)
 				}
@@ -200,7 +203,7 @@ func TestLiveSkillPackage(t *testing.T) {
 	}
 	s, c, m := fixture(t)
 	e := NewEngine(s, nil, testConfig())
-	raw, err := e.Tools.Execute(t.Context(), c, m, addWork(t, s, c, m, "chat"), toolCall("install_skill", map[string]string{"source": "skills.sh", "id": "anthropics/skills/pptx"}))
+	raw, err := e.Tools.Execute(t.Context(), c, m, addWork(t, s, c, m, "chat"), toolCall("install_capability", map[string]string{"kind": "skill", "source": "skills.sh", "id": "anthropics/skills/pptx"}))
 	if err != nil || !strings.Contains(raw, `"name":"pptx"`) {
 		t.Fatal(raw, err)
 	}
@@ -234,7 +237,7 @@ func TestUnifiedSkillDirectory(t *testing.T) {
 	install := func(rev string, update bool) installation {
 		t.Helper()
 		writeSkill(t, filepath.Join(work, "created"), "---\nname: created\ndescription: 自建\n---\n"+rev)
-		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", map[string]any{"source": "workspace", "path": "created", "update": update}))
+		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", map[string]any{"kind": "skill", "source": "workspace", "path": "created", "update": update}))
 		var saved struct{ Result installation }
 		if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || !saved.Result.Active {
 			t.Fatal(raw, err)
@@ -312,8 +315,8 @@ func TestCommandSkillSelection(t *testing.T) {
 	}
 	install := func(version string) string {
 		t.Helper()
-		run("run_command", map[string]string{"command": `mkdir -p pkg && printf '%s\n' --- 'name: demo' 'description: 示例' --- ` + version + ` > pkg/SKILL.md`})
-		raw := run("install_skill", map[string]any{"source": "workspace", "path": "pkg", "update": version != "one"})
+		run("workspace", map[string]string{"command": `mkdir -p pkg && printf '%s\n' --- 'name: demo' 'description: 示例' --- ` + version + ` > pkg/SKILL.md`})
+		raw := run("install_capability", map[string]any{"kind": "skill", "source": "workspace", "path": "pkg", "update": version != "one"})
 		var saved struct{ Result installation }
 		if err := json.Unmarshal([]byte(raw), &saved); err != nil || saved.Result.ID == "" {
 			t.Fatal(raw, err)
@@ -322,7 +325,7 @@ func TestCommandSkillSelection(t *testing.T) {
 	}
 	first := install("one")
 	// 在现有命令沙盒里复制版本链接和手放的包，改副本不能改变原件。
-	run("run_command", map[string]string{"command": `set -e
+	run("workspace", map[string]string{"command": `set -e
 cp -RH "$SKILLS_DIR/demo" working
 cp -RH "$SKILLS_DIR/my notes" notes
 echo changed >> working/SKILL.md
@@ -330,7 +333,7 @@ grep -q '^changed' working/SKILL.md
 grep -q '^notes' notes/SKILL.md
 ! grep -q '^changed' "$SKILLS_DIR/demo/SKILL.md"`})
 	second := install("two")
-	run("run_command", map[string]string{"command": `grep -q '^two' "$SKILLS_DIR/demo/SKILL.md" && grep -q '^notes' "$SKILLS_DIR/my notes/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + first + `/SKILL.md"`})
+	run("workspace", map[string]string{"command": `grep -q '^two' "$SKILLS_DIR/demo/SKILL.md" && grep -q '^notes' "$SKILLS_DIR/my notes/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + first + `/SKILL.md"`})
 	// 当多数技能可用时，合并读取规则也应排除停用项和旧版本。
 	for _, name := range []string{"alpha", "beta", "gamma", "delta", "epsilon"} {
 		writeSkill(t, filepath.Join(s.skillsDir(), name), "---\nname: "+name+"\ndescription: 测试\n---\nactive")
@@ -340,13 +343,13 @@ grep -q '^notes' notes/SKILL.md
 			t.Fatal(err)
 		}
 	}
-	run("run_command", map[string]string{"command": `grep -q '^active' "$SKILLS_DIR/alpha/SKILL.md" && ! cat "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/my notes/SKILL.md"`})
+	run("workspace", map[string]string{"command": `grep -q '^active' "$SKILLS_DIR/alpha/SKILL.md" && ! cat "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/my notes/SKILL.md"`})
 	on := true
 	if err := s.changeSkill("demo", &on); err != nil {
 		t.Fatal(err)
 	}
-	run("install_skill", map[string]string{"restore": first})
-	run("run_command", map[string]string{"command": `grep -q '^one' "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + second + `/SKILL.md"`})
+	run("install_capability", map[string]string{"kind": "skill", "restore": first})
+	run("workspace", map[string]string{"command": `grep -q '^one' "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + second + `/SKILL.md"`})
 }
 
 // 模拟一个包含多个技能的仓库。技能安装仍走解包、登记和切换目录的真实流程。
@@ -398,8 +401,8 @@ func TestSkillSourceAndPreference(t *testing.T) {
 		s, c, m := fixture(t)
 		e := NewEngine(s, nil, testConfig())
 		w := addWork(t, s, c, m, "chat")
-		args := map[string]string{"source": "skills.sh", "id": "org/repo/pptx", "path": "skills/pdf"}
-		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", args))
+		args := map[string]string{"kind": "skill", "source": "skills.sh", "id": "org/repo/pptx", "path": "skills/pdf"}
+		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", args))
 		if err != nil || !strings.Contains(raw, `"status":"failed"`) || !strings.Contains(raw, "skills/pptx") || strings.Contains(raw, "skills/misc") {
 			t.Fatal(raw, err)
 		}
@@ -408,7 +411,7 @@ func TestSkillSourceAndPreference(t *testing.T) {
 			t.Fatal("错误的路径留下登记", count, err)
 		}
 		args["path"] = "skills/pptx"
-		if raw, err = e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", args)); err != nil || !strings.Contains(raw, `"name":"pptx"`) {
+		if raw, err = e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", args)); err != nil || !strings.Contains(raw, `"name":"pptx"`) {
 			t.Fatal(raw, err)
 		}
 		for _, slug := range []string{"notes", "misc"} {
@@ -459,7 +462,7 @@ func TestSkillSourceAndPreference(t *testing.T) {
 						t.Fatal(err)
 					}
 					writeSkill(t, filepath.Join(paths.Work, "new"), "---\nname: pptx\ndescription: 自建\n---\n")
-					raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", map[string]string{"source": "workspace", "path": "new"}))
+					raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", map[string]string{"kind": "skill", "source": "workspace", "path": "new"}))
 					if err != nil || !strings.Contains(raw, `"enabled":`+asJSON(on)) {
 						t.Fatal(raw, err)
 					}

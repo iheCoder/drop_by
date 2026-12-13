@@ -41,8 +41,7 @@ const skillCatalog = (() => {
     delegate_work:'agents', chat_card:'data_pie',
     search:'globe', read_page:'news',
     browser:'globe', read_conversation:'chat_multiple', search_capabilities:'search_sparkle',
-    load_skill:'book_open', install_skill:'toolbox', call_mcp_tool:'wrench', run_command:'code_block',
-    install_mcp:'toolbox', build_environment:'code_block', workspace_file:'document_folder'
+    load_skill:'book_open', install_capability:'toolbox', call_mcp_tool:'wrench', workspace:'code_block'
   };
 
   function glyph(key, size=16, cls='') {

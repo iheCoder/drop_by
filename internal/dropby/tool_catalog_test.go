@@ -28,7 +28,7 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 		"apply_instruction", "set_wakeup_rhythm", "set_personal_focus", "read_domain_profile", "organize_context",
 		"send_message", "read_tool_result", "recall", "remember", "read_work", "artifact_app", "save_artifact", "cancel_work",
 		"schedule_work", "close_responsibility", "delegate_work",
-		"chat_card", "search", "read_page", "browser", "read_conversation", "search_capabilities", "load_skill", "install_skill",
+		"chat_card", "search", "read_page", "browser", "read_conversation", "search_capabilities", "load_skill", "install_capability",
 	}
 	var got []string
 	for _, def := range box.Definitions(m, c, w) {

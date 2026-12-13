@@ -177,7 +177,7 @@ func (s *Store) workspaceExport(ctx context.Context, id, member string) (workspa
 	var item workspaceTransfer
 	var raw string
 	err := s.db.QueryRowContext(ctx, `SELECT t.result FROM tool_runs t
-		WHERE t.id=? AND t.name='workspace_file' AND t.status='succeeded' AND json_extract(t.arguments,'$.action')='export'
+		WHERE t.id=? AND t.name IN ('workspace_file','workspace') AND t.status='succeeded' AND json_extract(t.arguments,'$.action')='export'
 		AND (?2='' OR t.member_id=?2 OR EXISTS(
 			SELECT 1 FROM participants p WHERE p.member_id=?2 AND (p.conversation_id=t.conversation_id OR EXISTS(
 				SELECT 1 FROM messages m WHERE m.conversation_id=p.conversation_id AND m.author_id=t.member_id

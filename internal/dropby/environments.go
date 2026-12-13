@@ -45,7 +45,7 @@ func (s *Store) environments(ctx context.Context) ([]capabilityCard, error) {
 		if err := rows.Scan(&name, &description); err != nil {
 			return nil, err
 		}
-		cards = append(cards, capabilityCard{ID: "environment:" + name, Name: name, Kind: "tool", Description: description + "。用 run_command 的 environment 参数选择 " + name})
+		cards = append(cards, capabilityCard{ID: "environment:" + name, Name: name, Kind: "tool", Description: description + "。用 workspace 的 environment 参数选择 " + name})
 	}
 	return cards, rows.Err()
 }

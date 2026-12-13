@@ -30,7 +30,7 @@ func TestReusableEnvironment(t *testing.T) {
 		}
 		return raw
 	}
-	run("build_environment", map[string]string{"name": "slides", "description": "生成演示文稿", "setup": "npm install --no-audit --no-fund pptxgenjs", "verify": `node -p 'require.resolve("pptxgenjs")'`}, "succeeded")
+	run("install_capability", map[string]string{"kind": "environment", "name": "slides", "description": "生成演示文稿", "setup": "npm install --no-audit --no-fund pptxgenjs", "verify": `node -p 'require.resolve("pptxgenjs")'`}, "succeeded")
 	spec, err := s.managed(t.Context(), "environment", "slides")
 	if err != nil {
 		t.Fatal(err)
@@ -46,16 +46,16 @@ func TestReusableEnvironment(t *testing.T) {
 	if got := run("search_capabilities", map[string]any{"query": "演示文稿", "semantic": false}, "succeeded"); !strings.Contains(got, "environment:slides") {
 		t.Fatal(got)
 	}
-	run("build_environment", map[string]any{"name": "slides", "description": "更新", "setup": "true", "verify": "exit 13", "update": true}, "failed")
+	run("install_capability", map[string]any{"kind": "environment", "name": "slides", "description": "更新", "setup": "true", "verify": "exit 13", "update": true}, "failed")
 	if live, err := s.managed(t.Context(), "environment", "slides"); err != nil || live.Directory != spec.Directory {
 		t.Fatal(err, live)
 	}
 	cmd := `node -e 'const Pptx = require("pptxgenjs");const p=new Pptx();p.addSlide().addText("Solar system");p.writeFile({fileName:"planets.pptx"})'`
-	run("run_command", map[string]string{"environment": "slides", "command": cmd}, "succeeded")
-	run("run_command", map[string]string{"command": `python3 -c 'import zipfile; z=zipfile.ZipFile("planets.pptx");assert z.testzip() is None and b"Solar system" in z.read("ppt/slides/slide1.xml")'`}, "succeeded")
-	t.Log(run("workspace_file", map[string]string{"action": "export", "path": "planets.pptx"}, "succeeded"))
+	run("workspace", map[string]string{"environment": "slides", "command": cmd}, "succeeded")
+	run("workspace", map[string]string{"command": `python3 -c 'import zipfile; z=zipfile.ZipFile("planets.pptx");assert z.testzip() is None and b"Solar system" in z.read("ppt/slides/slide1.xml")'`}, "succeeded")
+	t.Log(run("workspace", map[string]string{"action": "export", "path": "planets.pptx"}, "succeeded"))
 	requestChat(t, NewHandler(e), "PATCH", "/api/managed-environments/slides", `{"enabled":false}`, 200)
-	run("run_command", map[string]string{"environment": "slides", "command": "echo disabled"}, "failed")
+	run("workspace", map[string]string{"environment": "slides", "command": "echo disabled"}, "failed")
 }
 
 // 删除旧安装目录，数据库中仍有历史记录。先验证旧版能正常回退，
@@ -72,7 +72,7 @@ func TestRestoreMissingEnvironment(t *testing.T) {
 	h := NewHandler(e)
 	build := func(version string, update bool) string {
 		t.Helper()
-		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("build_environment", map[string]any{
+		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_capability", map[string]any{"kind": "environment",
 			"name": "demo", "description": "版本回退", "setup": "echo " + version + " >revision", "update": update,
 		}))
 		var rec struct{ Result installation }

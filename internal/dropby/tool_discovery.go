@@ -81,7 +81,7 @@ func (u *toolUse) localCapabilities(a discovery.SearchArgs) (map[string]any, err
 	if a.Kind != "skill" {
 		for _, def := range u.box.Definitions(u.member, u.room, u.work) {
 			f := def.Function
-			canRun = canRun || f.Name == "run_command"
+			canRun = canRun || f.Name == "workspace"
 			canCallMCP = canCallMCP || f.Name == "call_mcp_tool"
 			cards = append(cards, capabilityCard{ID: "tool:" + f.Name, Kind: "tool", Name: f.Name, Description: f.Description, Parameters: f.Parameters})
 		}

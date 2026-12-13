@@ -19,15 +19,15 @@ import (
 func TestWorkspaceAvailability(t *testing.T) {
 	s, c, m := fixture(t)
 	box := newToolbox(s, nil, testConfig(), NewHub(), nil)
-	if _, ok := box.lookup(m, c, Work{}, "run_command"); ok {
+	if _, ok := box.lookup(m, c, Work{}, "workspace"); ok {
 		t.Fatal("未配置时提供了命令")
 	}
 	box.Config.Capabilities.Workspace.Enabled = true
-	if tool, ok := box.lookup(m, c, Work{}, "run_command"); !ok || tool.replay != noReplay {
+	if tool, ok := box.lookup(m, c, Work{}, "workspace"); !ok || tool.replay != noReplay {
 		t.Fatal("命令不能盲目重放")
 	}
 	c.ResearchPaused = true
-	if _, ok := box.lookup(m, c, Work{}, "run_command"); ok {
+	if _, ok := box.lookup(m, c, Work{}, "workspace"); ok {
 		t.Fatal("暂停后仍能执行")
 	}
 }
@@ -48,7 +48,7 @@ func TestWorkspaceMac(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	call := toolCall("run_command", map[string]any{"command": `cat >> file; printf %s "$TEST_VALUE" >"$HOME/installed"; python3 -c 'print("中文")'; echo $((13*4)); echo diagnostic >&2`, "env": map[string]string{"TEST_VALUE": "installed-value"}, "stdin": "once"})
+	call := toolCall("workspace", map[string]any{"command": `cat >> file; printf %s "$TEST_VALUE" >"$HOME/installed"; python3 -c 'print("中文")'; echo $((13*4)); echo diagnostic >&2`, "env": map[string]string{"TEST_VALUE": "installed-value"}, "stdin": "once"})
 	for range 2 {
 		raw, err := box.Execute(t.Context(), c, m, w, call)
 		if err != nil || !strings.Contains(raw, "中文") || !strings.Contains(raw, "diagnostic") || !strings.Contains(raw, "52") {
@@ -63,7 +63,7 @@ func TestWorkspaceMac(t *testing.T) {
 	requestChat(t, NewHandler(NewEngine(s, nil, cfg)), "POST", "/api/work/"+w.ID+"/resume", "{}", 200)
 	// 模拟上下文恢复。成员能读取前一次创建的文件并保留失败的完整输出。
 	box = newToolbox(s, nil, cfg, NewHub(), nil)
-	raw, err := box.Execute(t.Context(), c, m, w, toolCall("run_command", map[string]string{"cwd": "$HOME", "command": `cat installed "$WORK_DIR/file"; exit 7`}))
+	raw, err := box.Execute(t.Context(), c, m, w, toolCall("workspace", map[string]string{"cwd": "$HOME", "command": `cat installed "$WORK_DIR/file"; exit 7`}))
 	if err != nil || !strings.Contains(raw, "installed-valueonce") || strings.Contains(raw, "onceonce") || !strings.Contains(raw, `"exit_code":7`) {
 		t.Fatal(raw, err)
 	}
@@ -71,7 +71,7 @@ func TestWorkspaceMac(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := box.Execute(ctx, c, m, w, toolCall("run_command", map[string]string{"command": "touch started; sleep 30; touch late"}))
+		_, err := box.Execute(ctx, c, m, w, toolCall("workspace", map[string]string{"command": "touch started; sleep 30; touch late"}))
 		done <- err
 	}()
 	deadline := time.After(15 * time.Second)
@@ -89,7 +89,7 @@ func TestWorkspaceMac(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	raw, err = box.Execute(t.Context(), c, m, w, toolCall("run_command", map[string]string{"command": "test ! -f late && echo resumed"}))
+	raw, err = box.Execute(t.Context(), c, m, w, toolCall("workspace", map[string]string{"command": "test ! -f late && echo resumed"}))
 	if err != nil || !strings.Contains(raw, "resumed") {
 		t.Fatal(raw, err)
 	}
@@ -111,7 +111,7 @@ func TestWorkspaceOrphanRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := ToolRun{WorkID: w.ID, MemberID: m.ID, ConversationID: c.ID, Name: "run_command", Status: "running", Arguments: json.RawMessage("{}"), CreatedAt: now(), CallID: "abandoned"}
+	run := ToolRun{WorkID: w.ID, MemberID: m.ID, ConversationID: c.ID, Name: "workspace", Status: "running", Arguments: json.RawMessage("{}"), CreatedAt: now(), CallID: "abandoned"}
 	if _, err = s.beginToolRun(&run); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestWorkspaceOrphanRecovery(t *testing.T) {
 }
 
 // 模拟供应商只请求一次命令，不查找、不加载、不安装任何技能。核对直接声明、
-// 真实进程回执和下一次输入，避免只测工具表中有 run_command 这个名字。
+// 真实进程回执和下一次输入，避免只测工具表中有 workspace 这个名字。
 func TestStandaloneCommandOnWire(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("需要 macOS")
@@ -160,7 +160,7 @@ func TestStandaloneCommandOnWire(t *testing.T) {
 		case 1:
 			direct := false
 			for _, def := range req.Tools {
-				if def.Name == "run_command" && def.Type == "function" && !def.DeferLoading {
+				if def.Name == "workspace" && def.Type == "function" && !def.DeferLoading {
 					direct = true
 				}
 			}
@@ -168,7 +168,7 @@ func TestStandaloneCommandOnWire(t *testing.T) {
 				t.Error("首轮没有独立的命令工具")
 			}
 			args := asJSON(map[string]any{"command": `read n; printf '实算%s' "$((n * FACTOR))"`, "stdin": "21\n", "env": map[string]string{"FACTOR": "2"}, "cwd": "$PERSONAL_DIR"})
-			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"calc","name":"run_command","arguments":%q}],"usage":{"input_tokens":300,"output_tokens":50}}`, args)
+			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"calc","name":"workspace","arguments":%q}],"usage":{"input_tokens":300,"output_tokens":50}}`, args)
 		case 2:
 			if !strings.Contains(asJSON(req.Input), "实算42") {
 				t.Error("未回传真实命令结果")
@@ -188,7 +188,7 @@ func TestStandaloneCommandOnWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs, err := s.ToolRuns(c.ID, w.ID)
-	if err != nil || calls.Load() != 2 || len(runs) != 1 || runs[0].Name != "run_command" || !strings.Contains(runs[0].Result, "实算42") {
+	if err != nil || calls.Load() != 2 || len(runs) != 1 || runs[0].Name != "workspace" || !strings.Contains(runs[0].Result, "实算42") {
 		t.Fatal(err, calls.Load(), runs)
 	}
 }
@@ -213,7 +213,7 @@ func TestMemberWorkspaceBoundaries(t *testing.T) {
 	}
 	run := func(member Member, w Work, command string) string {
 		t.Helper()
-		raw, err := e.Tools.Execute(t.Context(), c, member, w, toolCall("run_command", map[string]string{"command": command}))
+		raw, err := e.Tools.Execute(t.Context(), c, member, w, toolCall("workspace", map[string]string{"command": command}))
 		if err != nil || !strings.Contains(raw, `"status":"succeeded"`) {
 			t.Fatal(raw, err)
 		}
@@ -235,7 +235,7 @@ func TestMemberWorkspaceBoundaries(t *testing.T) {
 	e.Tools.finishWork(w.ID)
 	w = addWork(t, s, c, m, "chat")
 	run(m, w, `test ! -e scratch && test "$(cat "$HOME/setting")" = done && test "$(cat "$PERSONAL_DIR/result")" = 42`)
-	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("workspace_file", map[string]string{"action": "export", "path": "$PERSONAL_DIR/result"}))
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("workspace", map[string]string{"action": "export", "path": "$PERSONAL_DIR/result"}))
 	var saved struct{ Result workspaceTransfer }
 	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Result.URL == "" {
 		t.Fatal(err, raw)
@@ -259,7 +259,7 @@ func TestCommandCatalog(t *testing.T) {
 		}
 		n := 0
 		for _, item := range list.Items {
-			if item.ID != "tool:run_command" {
+			if item.ID != "tool:workspace" {
 				continue
 			}
 			n++
