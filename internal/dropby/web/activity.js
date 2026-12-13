@@ -3,15 +3,6 @@
 function sourceLink(id) {
   return id ? `<button class="quiet activity-source" data-action="jump-message" data-id="${escapeHTML(id)}">${icon('message-circle')}在聊天中查看</button>` : '';
 }
-function technicalJSON(value) {
-  return `<pre tabindex="0">${escapeHTML(JSON.stringify(value,null,2))}</pre>`;
-}
-function technicalRecord(value) {
-  return `<details class="technical-record"><summary>技术细节</summary>${technicalJSON(value)}</details>`;
-}
-function activityPanelName() {
-  return roomData?.conversation.kind === 'group' ? '成员动态' : '朋友动态';
-}
 function activityMember(id) {
   if (roomData?.conversation.kind !== 'group') return '';
   return id ? `<span class="activity-byline">${avatar(member(id),true)}<span>${escapeHTML(authorName(id))}</span></span>`
@@ -24,13 +15,6 @@ const readReplyNotices = new Set();
 try {
   for (const id of JSON.parse(localStorage.getItem('dropby-read-reply-notices') || '[]')) readReplyNotices.add(id);
 } catch { /* The next notice can still be acknowledged in this page. */ }
-function renderActivity() {
-  renderMemberPresence();
-  $('work-count').textContent = roomData.plans?.length || '';
-  const title = activityPanelName();
-  $('show-activity').title = title;
-  $('show-activity').setAttribute('aria-label', '查看' + title);
-}
 function replyNoticeFor(message) {
   const notice = roomData?.reply_notice;
   if (!notice || notice.source_id !== message.id || readReplyNotices.has(notice.work_id)) return '';
@@ -47,10 +31,6 @@ function openReplyNotice() {
   openActivityRecord(notice.work_id, notice.member_id);
 }
 
-function activityQuote(message) {
-  if (!message) return '';
-  return `<figure class="activity-quote"><figcaption>${escapeHTML(authorName(message.author_id))} · ${escapeHTML(activityTime(message.at))}</figcaption><blockquote>${richText(message.body)}</blockquote>${message.question?.options?.length ? `<ul>${message.question.options.map(o=>`<li>${escapeHTML(o)}</li>`).join('')}</ul>` : ''}</figure>`;
-}
 function activityTime(at) { return `${dateLabel(at)} ${timeLabel(at)}`; }
 function activityPlanTitle(w) {
   const body = w.display?.detail || '';
@@ -85,39 +65,109 @@ function activityPeople() {
     return `<div class="activity-person">${avatar(member(id),true)}<div>${group ? `<strong>${escapeHTML(authorName(id))}</strong>` : ''}<p>${escapeHTML(focus?.body || '暂无近期关注')}</p>${written}</div></div>`;
   }).join('');
 }
+function activityIcon(name) {
+  return `<svg class="icon journal-icon icon-${name}" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`;
+}
+function activityPlainText(value) {
+  const el = document.createElement('div');
+  el.innerHTML = richText(value);
+  return el.textContent.trim();
+}
+function factIcon(label) {
+  switch (label) {
+    case '保存': return 'download';
+    case '搜索': case '复用搜索': return 'search';
+    case '查看缓存': case '阅读': return 'file-text';
+    case '网页': case '浏览': case '点击': return 'globe';
+    case '提问': case '回复': case '消息': return 'messages-square';
+    case '失败': case '未完成': case '结果未确认': return 'triangle-alert';
+    case '笔记': case '保存了笔记': return 'sticky-note';
+    case '安排后续': case '取消后续': case '调整自主活动': return 'calendar-clock';
+    default: return 'wrench';
+  }
+}
+function activityFactLine(f) {
+  let title = f.label, detail = f.text, more = f.more;
+  if (f.count) {
+    if (f.label === '搜索') title = `搜索了 ${f.count} 组关键词`;
+    if (f.label === '阅读') title = `阅读了 ${f.count} 个网页`;
+    if (f.label === '查看缓存') title = `查看了 ${f.count} 个缓存网页`;
+    if (f.label === '复用搜索') title = `复用了 ${f.count} 组搜索结果`;
+    more = '';
+  }
+  const note = [detail,more].filter(Boolean).join(' · ');
+  return `<span class="journal-fact">${activityIcon(factIcon(f.label))}<span><strong>${escapeHTML(title)}</strong>
+    ${note ? `<small title="${escapeHTML(note)}">${escapeHTML(note)}</small>` : ''}</span></span>`;
+}
+function activityExcerpt(f) {
+  if (!f) return '';
+  const text = activityPlainText(f.text);
+  return `<span class="journal-quote">${activityIcon('messages-square')}<span><span class="sr-only">${escapeHTML(f.label)}</span>
+    <span class="journal-words" title="${escapeHTML(text)}">“${escapeHTML(text)}”</span>${f.more ? `<small>${escapeHTML(f.more)}</small>` : ''}</span></span>`;
+}
+// 列表只用分页摘要，不为图标和封面逐行请求详情。失败发生得较晚时沿用自己的时间。
 function activityFacts(entry) {
-  return (entry.facts || []).map(f=>{
-    const more = f.at ? activityTime(f.at) : f.more;
-    let text = f.text;
-    if (f.message_excerpt) {
-      const excerpt = document.createElement('div');
-      excerpt.innerHTML = richText(text);
-      text = excerpt.textContent.trim();
-      return `<span class="activity-fact excerpt-fact"><span class="sr-only">${escapeHTML(f.label)}</span><span class="activity-excerpt" title="${escapeHTML(text)}">${escapeHTML(text)}</span>${more ? `<small>${escapeHTML(more)}</small>` : ''}</span>`;
-    }
-    return `<span class="activity-fact"><span>${escapeHTML(f.label)}</span><span title="${escapeHTML(text)}">${escapeHTML(text)}</span>${more ? `<small>${escapeHTML(more)}</small>` : ''}</span>`;
-  }).join('');
+  const facts = entry.facts || [];
+  const excerpt = facts.find(f => f.message_excerpt);
+  const save = entry.saves?.[0];
+  let html = '';
+  for (const f of facts) {
+    if (f.message_excerpt || f.label === '失败') continue;
+    if (f.label === '保存' && save) {
+      html += `<span class="journal-fact">${activityIcon('download')}<strong>保存${escapeHTML(f.text)}${f.more ? ' · '+escapeHTML(f.more) : ''}</strong></span>
+        <span class="journal-book">${coverImage(save)}${activityExcerpt(excerpt)}</span>`;
+    } else html += activityFactLine(f);
+  }
+  if (excerpt && !save) html += activityExcerpt(excerpt);
+  if (!html && !entry.failed) html = activityFactLine({label:entry.title});
+  if (entry.status === '保存了笔记') html += `<span class="journal-fact journal-note">${activityIcon('sticky-note')}<strong>保存了笔记</strong></span>`;
+  else if (entry.status && entry.status !== '已回复') html += `<small>${escapeHTML(entry.status)}</small>`;
+  const failure = facts.find(f => f.label === '失败');
+  if (failure || entry.failed) {
+    const at = failure?.at;
+    const time = at && chatTimestamp(at, new Date(entry.at), true);
+    html += `<span class="journal-fact journal-fault${html ? ' after-step' : ''}">${activityIcon('triangle-alert')}
+      <span>${time ? escapeHTML(time)+' · ' : ''}${escapeHTML(failure?.text || entry.title)}</span></span>`;
+  }
+  return html;
 }
 function activityEntryKey(entry) { return entry.work_id + ':' + entry.member_id; }
-function activityMeta(entry) {
-  return [entry.trigger, activityTime(entry.at), entry.status].filter(Boolean).map(escapeHTML).join(' · ');
-}
 function activityRow(entry) {
-  return `<button type="button" class="activity-entry" data-action="activity-record" data-id="${escapeHTML(entry.work_id)}" data-member="${escapeHTML(entry.member_id)}"><span class="activity-entry-copy">${activityMember(entry.member_id)}<strong${entry.failed ? ' class="activity-failure"' : ''}>${escapeHTML(entry.title)}</strong>${activityFacts(entry)}<small>${activityMeta(entry)}</small></span>${icon('chevron-right')}</button>`;
+  const day = chatDateLabel(new Date(entry.at), new Date());
+  const hint = [entry.trigger, entry.title].filter(Boolean).join(' · ');
+  return `<button type="button" class="activity-entry" data-action="activity-record" data-day="${escapeHTML(day)}"
+      data-id="${escapeHTML(entry.work_id)}" data-member="${escapeHTML(entry.member_id)}" title="${escapeHTML(hint)}">
+    <time datetime="${escapeHTML(entry.at)}">${escapeHTML(timeLabel(entry.at))}</time>
+    <span class="journal-copy">${activityMember(entry.member_id)}${activityFacts(entry)}</span></button>`;
+}
+function activityDay(row, previous) {
+  const day = row.dataset.day;
+  if (day !== previous) row.insertAdjacentHTML('beforebegin', `<h3 class="journal-date">${escapeHTML(day)}</h3>`);
+  return day;
 }
 
 let activityFeed = null;
 function disposeActivity() {
   activityFeed?.observer?.disconnect();
   activityFeed = null;
+  $('inspector').classList.remove('journal','drill');
 }
-function refreshActivityOverview() {
+// 状态有自己的面板，不创建行动列表，也不请求分页记录。
+function showStatus() {
+  if (!roomData) return;
+  showPanel('状态与安排', '', `<div id="activity-context">
+    <h3 class="section-label">当前状态</h3><div id="activity-people"></div>
+    <h3 class="section-label">后续安排</h3><div id="activity-plans"></div><div id="activity-wake"></div>
+  </div>`, 'status');
+  $('inspector').classList.add('journal');
+  refreshStatus();
+}
+function refreshStatus() {
   const parts = [['activity-people',activityPeople()], ['activity-plans',activityPlans()], ['activity-wake',wakeSection()]];
   for (const [id,html] of parts) {
-    const el = activityFeed?.overview.querySelector('#'+id);
+    const el = $(id);
     if (!el || el.dataset.rendered === html) continue;
-    // Only update sections whose values changed. Keep expanded plans and the
-    // already paginated action list in place during unrelated SSE updates.
+    // 消息刷新时保留已展开的安排。
     const expanded = new Set([...el.querySelectorAll('details[data-plan][open]')].map(d=>d.dataset.plan));
     el.innerHTML = html;
     el.dataset.rendered = html;
@@ -126,39 +176,35 @@ function refreshActivityOverview() {
 }
 function showActivity() {
   if (!roomData) return;
-  // 有几百条历史行动时，也要能从同一位置直接看到关注和后续安排。
-  showPanel(activityPanelName(), '', `<div class="activity-view" id="activity-overview">
-    <div class="activity-overview-heading"><h3 class="section-label">最近行动</h3><button type="button" class="quiet" id="activity-context-toggle" aria-expanded="false" aria-controls="activity-context">状态与安排 ${icon('chevron-down')}</button></div>
-    <div id="activity-context" hidden><h3 class="section-label">当前状态</h3><div id="activity-people"></div><h3 class="section-label">后续安排</h3><div id="activity-plans"></div><div id="activity-wake"></div></div>
-    <div id="activity-rows"></div><p id="activity-page-status" class="activity-empty" role="status"></p><div id="activity-end" aria-hidden="true"></div></div>`, 'activity');
-  const overview = $('activity-overview');
-  const toggle = $('activity-context-toggle'), context = $('activity-context');
-  toggle.onclick = () => {
-    context.hidden = !context.hidden;
-    toggle.setAttribute('aria-expanded', String(!context.hidden));
-  };
-  activityFeed = {room:selected, overview, rows:$('activity-rows'), status:$('activity-page-status'), end:$('activity-end'), next:'', loaded:false, loading:false, seen:new Set(), top:0};
-  const feed = activityFeed;
+  showPanel('最近行动', '', `<div class="activity-view" id="activity-overview">
+    <div id="activity-recent">
+      <div id="activity-rows"></div><p id="activity-page-status" class="activity-empty" role="status"></p><div id="activity-end" aria-hidden="true"></div>
+    </div></div>`, 'activity');
+  $('inspector').classList.add('journal');
+  const overview = $('activity-overview'), recent = $('activity-recent');
+  const feed = activityFeed = {room:selected, overview, recent, rows:$('activity-rows'), status:$('activity-page-status'),
+    end:$('activity-end'), next:'', loaded:false, loading:false, seen:new Set(), top:0};
   feed.observer = new IntersectionObserver(entries=>{
     if (entries.some(e=>e.isIntersecting)) void loadActivityPage(feed);
-  }, {root:$('panel-content'), rootMargin:'0px 0px 120px 0px'});
-  refreshActivityOverview();
-  $('panel-content').scrollTop = 0;
+  }, {root:recent, rootMargin:'0px 0px 120px 0px'});
+  recent.addEventListener('scroll',activityScrolled,{passive:true});
   void loadActivityPage(feed);
 }
 async function loadActivityPage(feed) {
-  if (feed !== activityFeed || panelView !== 'activity' || feed.room !== selected || feed.loading || feed.refreshing || (feed.loaded && !feed.next)) return;
+  if (feed !== activityFeed || panelView !== 'activity' || feed.room !== selected || feed.recent.hidden || feed.loading || feed.refreshing || (feed.loaded && !feed.next)) return;
   feed.loading = true;
   feed.observer.unobserve(feed.end);
   feed.status.textContent = '正在读取行动…';
   try {
     const page = await api(`/api/conversations/${encodeURIComponent(feed.room)}/activity${feed.next ? '?before='+encodeURIComponent(feed.next) : ''}`);
     if (feed !== activityFeed || feed.room !== selected) return;
+    let day = feed.rows.lastElementChild?.dataset.day;
     for (const entry of page.entries) {
       const key = activityEntryKey(entry);
       if (feed.seen.has(key)) continue;
       feed.seen.add(key);
       feed.rows.insertAdjacentHTML('beforeend', activityRow(entry));
+      day = activityDay(feed.rows.lastElementChild, day);
     }
     feed.loaded = true;
     feed.next = page.next;
@@ -189,10 +235,12 @@ async function refreshActivityHead() {
       incoming.push(...page.entries);
     }
     if (activityFeed !== feed || panelView !== 'activity') return;
-    const rows = new Map([...feed.rows.children].map(row=>[row.dataset.id+':'+row.dataset.member, row]));
-    const content = $('panel-content');
+    const rows = new Map([...feed.rows.querySelectorAll('.activity-entry')].map(row=>[row.dataset.id+':'+row.dataset.member, row]));
+    const content = feed.recent;
     const anchor = content.scrollTop > 0 && [...rows.values()].find(row=>row.getBoundingClientRect().bottom > content.getBoundingClientRect().top);
     const anchorTop = anchor?.getBoundingClientRect().top;
+    // 新行动可能跨午夜，先保留按钮和锚点，按合并后的实际顺序重新插入日期。
+    feed.rows.querySelectorAll('.journal-date').forEach(el => el.remove());
     let next = feed.rows.firstElementChild;
     const temp = document.createElement('template');
     for (const entry of incoming) {
@@ -205,9 +253,13 @@ async function refreshActivityHead() {
       } else if (row.innerHTML !== temp.content.firstElementChild.innerHTML) {
         row.innerHTML = temp.content.firstElementChild.innerHTML;
       }
+      row.dataset.day = temp.content.firstElementChild.dataset.day;
+      row.title = temp.content.firstElementChild.title;
       if (row === next) next = next.nextElementSibling;
       else feed.rows.insertBefore(row, next);
     }
+    let day;
+    for (const row of feed.rows.querySelectorAll('.activity-entry')) day = activityDay(row,day);
     if (anchor) content.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
     if (!rows.size && page.next) {
       feed.next = page.next;
@@ -221,8 +273,8 @@ async function refreshActivityHead() {
   }
 }
 function activityScrolled() {
-  const feed = activityFeed, content = $('panel-content');
-  if (panelView === 'activity' && feed && content.scrollHeight - content.scrollTop - content.clientHeight < 120) void loadActivityPage(feed);
+  const feed = activityFeed, content = feed?.recent;
+  if (panelView === 'activity' && feed && !content.hidden && content.scrollHeight - content.scrollTop - content.clientHeight < 120) void loadActivityPage(feed);
 }
 
 // Keep the list mounted behind its detail. A back action restores the same
@@ -230,7 +282,8 @@ function activityScrolled() {
 async function openActivityRecord(work, actor, invoker) {
   if (!activityFeed || panelView !== 'activity') return;
   const feed = activityFeed, content = $('panel-content');
-  feed.top = content.scrollTop;
+  feed.top = feed.recent.scrollTop;
+  $('inspector').classList.add('drill');
   feed.invoker = invoker;
   feed.overview.hidden = true;
   feed.observer.unobserve(feed.end);
@@ -246,17 +299,7 @@ async function openActivityRecord(work, actor, invoker) {
   try {
     const d = await api(`/api/conversations/${encodeURIComponent(feed.room)}/activity/${encodeURIComponent(work)}?member=${encodeURIComponent(actor || '')}`);
     if (activityFeed !== feed || panelView !== 'activity-detail' || !detail.isConnected) return;
-    const trace = (d.errors || []).map(e=>`<details class="technical-record"><summary>${escapeHTML(activityTime(e.at))} · 输入计数失败</summary><pre tabindex="0">${escapeHTML(e.output || '未保存服务商响应')}</pre></details>`).join('');
-    const tools = (d.tools || []).map(t=>{
-      const title = toolNamesForDetail[t.name] || t.name;
-      return `<details class="technical-record"><summary>${escapeHTML(activityTime(t.created_at))} · ${escapeHTML(title)}</summary><pre tabindex="0">${escapeHTML(JSON.stringify({status:t.status,arguments:t.arguments},null,2))}</pre><pre tabindex="0">${escapeHTML(t.result)}</pre></details>`;
-    }).join('');
-    detail.innerHTML = `${activityMember(d.member_id)}<p class="detail-meta">${activityMeta(d)}</p><h3 class="detail-title${d.failed ? ' activity-failure' : ''}">${escapeHTML(d.title)}</h3>${activityFacts(d)}
-      ${d.source ? `<section class="detail-part"><h4>${d.reply_reference ? '回复的消息' : '从这条消息开始'}</h4>${activityQuote(d.source)}${sourceLink(d.source.id)}</section>` : ''}
-      ${d.messages?.length ? `<section class="detail-part"><h4>发出的消息</h4>${d.messages.map(m => activityQuote(m) + sourceLink(m.id)).join('')}</section>` : ''}
-      ${activitySources(d.tools)}
-      ${browserTimeline(d.browser)}
-      ${d.work || trace || tools ? `<details class="technical-record activity-technical"><summary>技术细节</summary>${trace}${tools}${d.work ? technicalJSON({work:d.work,failure_reason:d.failure_reason}) : ''}</details>` : ''}`;
+    detail.innerHTML = activityDetailBody(d);
   } catch (error) {
     if (activityFeed === feed && detail.isConnected) detail.textContent = error.message || '无法读取行动详情。';
   }
@@ -267,30 +310,31 @@ function backToActivity() {
   const content = $('panel-content');
   content.querySelector('.activity-detail')?.remove();
   panelView = 'activity';
-  $('panel-title').textContent = activityPanelName();
+  $('panel-title').textContent = '最近行动';
+  $('inspector').classList.remove('drill');
+  panelRequest++;
   $('panel-back').hidden = true;
   feed.overview.hidden = false;
-  refreshActivityOverview();
-  content.scrollTop = feed.top;
+  feed.recent.scrollTop = feed.top;
   (feed.invoker?.isConnected ? feed.invoker : $('panel-title')).focus({preventScroll:true});
   if (!feed.loaded || feed.next) feed.observer.observe(feed.end);
 }
-function activitySources(tools) {
-  const items = [];
-  for (const tool of tools || []) {
-    if (tool.status !== 'succeeded') continue;
-    if (tool.name === 'search' && tool.arguments?.query) {
-      items.push(`<li>搜索 · ${escapeHTML(tool.arguments.query)}</li>`);
-    }
-    if (tool.name !== 'read_page' || !tool.arguments?.url) continue;
-    try {
-      const url = new URL(tool.arguments.url);
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
-      items.push(`<li>阅读 · <a href="${escapeHTML(url.href)}" target="_blank" rel="noopener noreferrer">${escapeHTML(url.href)}</a></li>`);
-    } catch { /* The original argument remains in the technical record. */ }
-  }
-  return items.length ? `<section class="detail-part"><h4>搜索和阅读</h4><ul class="activity-source-list">${[...new Set(items)].join('')}</ul></section>` : '';
+// 从行动进入阅读器时暂存两个已有页面，原生折叠项、加载过的历史和阅读位置都随之保留。
+// 正常关闭详情或切换会话仍由 showPanel / closePanel 丢弃这次浏览状态。
+function activityReaderOrigin(trigger) {
+  return {feed:activityFeed, detail:trigger.closest('.activity-detail'), trigger, top:$('panel-content').scrollTop};
 }
+function restoreActivity(origin) {
+  showPanel('行动详情','','','activity-detail');
+  activityFeed = origin.feed;
+  $('inspector').classList.add('journal','drill');
+  setPanelReturn('activity-back');
+  const content = $('panel-content');
+  content.append(activityFeed.overview,origin.detail);
+  content.scrollTop = origin.top;
+  origin.trigger.focus({preventScroll:true});
+}
+
 // 只为实际记录的网页地址提供跳转，页面标题和成员说明都按普通文本显示。
 function browserPageLink(raw, title) {
   const text = escapeHTML(title || raw || '');
@@ -323,8 +367,6 @@ function browserTimeline(steps) {
   }).join('');
   return `<section class="detail-part"><h4>浏览器操作</h4><ol class="browser-timeline">${rows}</ol></section>`;
 }
-const toolNamesForDetail = {browser:'使用浏览器',search:'搜索网页',read_page:'阅读网页',send_message:'发送消息',ask_question:'提问',remember:'保存笔记',save_artifact:'保存作品',schedule_exploration:'安排后续',schedule_followup:'安排后续',cancel_work:'取消后续'};
-
 async function showEvidence(id) {
   const room=selected;
   showPanel('行动详情','', '<p class="panel-description" role="status">正在读取…</p>',`evidence:${id}`);
@@ -355,6 +397,9 @@ async function refreshEvidence(summary) {
   $('panel-content').querySelector('.activity-outcome').textContent=d.status || '';
   let result=run.result;
   try { result=JSON.parse(result); } catch { /* 原文保留。 */ }
-  $('panel-content').querySelector('.technical-record pre').textContent=JSON.stringify({status:run.status,arguments:run.arguments,result},null,2);
+  const record=$('panel-content').querySelector('.technical-record');
+  const box=record.querySelector('.activity-code');
+  box.querySelector('code').textContent=JSON.stringify({status:run.status,arguments:run.arguments,result},null,2);
+  if (record.open) highlightRecord(box);
   $('panel-content').dataset.actionSignature=JSON.stringify(d);
 }

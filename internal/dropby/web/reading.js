@@ -39,7 +39,8 @@ function refreshBadges(){
     el.classList.toggle('unseen',unread);
     if(!unread)el.querySelector('.shelf-aside em')?.remove();
     const text=el.querySelector('.artifact-read');
-    const open=activePage?.id===a.id;
+    // 自动保存时新旧版回执可能交叉到达，保持“正在阅读”稳定。历史版不占用打开最新版的入口。
+    const open=activePage?.id===a.id&&currentArtifactIndex===0;
     el.classList.toggle('current-page',!!open);
     const action=open?(isAppPage(a)?'正在使用':'正在阅读'):resumeLabel(a);
     if(text&&text.textContent!==action)text.innerHTML=action+(open?'':icon('chevron-right'));
@@ -74,7 +75,7 @@ function chatCard(origin){
   return [...$('messages').querySelectorAll('.artifact-card')].find(el=>
     el.dataset.id===origin.id&&Number(el.dataset.version)===origin.version);
 }
-function glide(change,{card,expand=false}={}){
+function glide(change,{card,expand=false,instant=false}={}){
   if(move){
     move.skipTransition();
     shell.querySelectorAll('.column-stop').forEach(el=>el.remove());
@@ -88,7 +89,7 @@ function glide(change,{card,expand=false}={}){
     if(bottom)chat.scrollTop=chat.scrollHeight;
     else if(anchor?.isConnected)chat.scrollTop+=anchor.getBoundingClientRect().top-y;
   };
-  if(!document.startViewTransition||matchMedia('(prefers-reduced-motion:reduce)').matches){update();return}
+  if(instant||!document.startViewTransition||matchMedia('(prefers-reduced-motion:reduce)').matches){update();return}
 
   // 从聊天进入分栏、在阅读区域内翻页、切换全屏，三者的移动距离不同。
   const root=document.documentElement;
@@ -142,12 +143,12 @@ function listMarkup(){
     const preview=artifactPreview(a),subtitle=preview?.excerpt;
     const kind=preview?.app?'互动应用':a.format==='html'?'网页作品':'文稿';
     const state=unseen(a)?(a.version>1?'已更新':'未读'):'';
-    return `<button type="button" class="artifact-card shelf-row" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}">
-      ${preview?.cover ? coverImage(preview) : '<span class="shelf-symbol">'+icon(a.format==='html'?'external-link':'notebook')+'</span>'}
+    return `<button type="button" class="artifact-card shelf-row${a.format==='html'?' shelf-web':''}" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}">
+      ${coverImage(a,preview)}
       <span class="shelf-text"><strong data-shared-title>${escapeHTML(displayTitle(a.title))}</strong>
       ${preview?.summary?'<span class="artifact-summary" data-summary="'+escapeHTML(preview.summary)+'"></span>':''}
       ${subtitle?'<span class="shelf-excerpt">'+escapeHTML(subtitle)+'</span>':''}
-      <small>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)} · ${kind}</small></span>
+      <small>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)} · ${kind} · 第 ${a.version} 版</small></span>
       <span class="shelf-aside">${state?'<em>'+state+'</em>':''}<span class="artifact-read"></span></span>
     </button>`;
   }).join('')||'<div class="empty-note">这里还没有聊天成果。</div>';
@@ -178,15 +179,17 @@ async function openArtifact(id,version,trigger,quote){
   }
   const origin={
     room,id,version,quoted:!!quote,message:trigger.closest('.message')?.dataset.messageId,
-    list:!!trigger.closest('.shelf-row'),listTop:pane.scrollTop
+    list:!!trigger.closest('.shelf-row'),listTop:pane.scrollTop,
+    activity:trigger.closest('.saved-piece') ? activityReaderOrigin(trigger) : null
   };
   const current=()=>request===readingRequest&&panel===panelRequest&&room===selected;
   trigger.setAttribute('aria-busy','true');
   try{
     const versions=await readVersions(room,id);
     if(!current())return;
-    const index=quote&&version?versions.findIndex(a=>a.version===version):0;
-    if(!versions[index])throw new Error('这条消息分享的版本暂时无法读取。');
+    // 聊天卡与书目进入最新版。历史引用和行动回执只打开当时的版本。
+    const index=(quote||origin.activity)&&version?versions.findIndex(a=>a.version===version):0;
+    if(!versions[index])throw new Error('这个版本暂时无法读取。');
     glide(()=>{
       if(!current())return;
       readerOrigin=origin;currentVersions=versions;
@@ -203,12 +206,17 @@ async function openArtifact(id,version,trigger,quote){
 function leaveArtifact(toDraft,restoreFocus=true){
   const origin=readerOrigin;
   glide(()=>{
+    if(origin?.activity&&!toDraft&&origin.room===selected){
+      restoreActivity(origin.activity);
+      return;
+    }
     const list=origin?.list&&!toDraft;
     if(list)paintShelf(origin.listTop);
     else closePanel();
     const target=findOriginButton(origin,list);
     if(restoreFocus||toDraft)(toDraft?$('message-input'):target||$('show-artifacts')).focus({preventScroll:true});
-  },{card:chatCard(origin)});
+  // 行动详情和读者分处聊天两侧。直接恢复详情自己的入场动效，避免整列翻页时挡住下一次返回。
+  },{card:chatCard(origin),instant:!!origin?.activity});
 }
 function clearReadingUI(){
   if(!activePage&&!shell.classList.contains('shelf'))return;

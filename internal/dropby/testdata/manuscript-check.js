@@ -14,6 +14,21 @@ window.addEventListener('DOMContentLoaded', async () => {
   let error = '';
   try {
     await waitFor(card, '没有作品卡片');
+    // 从同一聊天检查三个入口与外部 SVG 真正加载后的尺寸，避免图标缺失或状态混入行动。
+    const actions = $('show-activity'), status = $('show-status'), works = $('show-artifacts');
+    const controls = [actions, status, works];
+    await waitFor(() => controls.every(el => el.querySelector('use').getBBox().width > 0), '顶栏图标未加载');
+    if (controls.some((el,i) => i && el.getBoundingClientRect().left < controls[i-1].getBoundingClientRect().right - 1))
+      throw Error('顶栏三个入口重叠或顺序错误');
+    actions.click();
+    await waitFor(() => document.querySelector('#activity-rows .icon-download use')?.getBBox().width > 0, '没有保存行动图标');
+    if ($('activity-context') || $('panel-title').textContent !== '最近行动') throw Error('行动和状态没有分开');
+    status.click();
+    if ($('activity-rows') || !$('activity-people') || !$('activity-plans') || actions.ariaExpanded !== 'false' ||
+        status.ariaExpanded !== 'true' || !status.contains($('work-count'))) throw Error('状态与安排入口不完整');
+    status.click();
+    if (!$('inspector').hidden) throw Error('再次点击状态应收起面板');
+
     card().click();
     await waitFor(() => document.querySelector('.markdown > p.editable-block'), '文稿未打开');
     const original = card(),

@@ -1,0 +1,196 @@
+'use strict';
+
+// 诊断回执可能包含整篇网页。先保留原文，只有展开对应记录时才给可见的 JSON 着色。
+function technicalCode(raw) {
+  return `<div class="activity-code"><button type="button" data-action="copy-record" aria-label="复制原文" title="复制原文">${icon('copy')}</button><pre tabindex="0"><code>${escapeHTML(raw)}</code></pre></div>`;
+}
+function technicalJSON(value) {
+  return technicalCode(JSON.stringify(value, null, 2));
+}
+function technicalRecord(value) {
+  return `<details class="technical-record"><summary>技术细节</summary>${technicalJSON(value)}</details>`;
+}
+function highlightRecord(box) {
+  const code = box.querySelector('code');
+  const raw = code.textContent;
+  try { JSON.parse(raw); } catch { return; }
+  // 在原始词法单元上缩进，长整数、重复字段和转义序列均不会被 JS 数值转换改写。
+  const tokens = raw.match(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|true|false|null|[{}[\],:]/g);
+  let depth = 0;
+  const indent = () => '\n' + '  '.repeat(depth);
+  code.innerHTML = tokens.map((part, i) => {
+    if (part === '{' || part === '[') {
+      depth++;
+      return part + (tokens[i+1] === '}' || tokens[i+1] === ']' ? '' : indent());
+    }
+    if (part === '}' || part === ']') {
+      depth--;
+      return (tokens[i-1] === '{' || tokens[i-1] === '[' ? '' : indent()) + part;
+    }
+    if (part === ',') return ',' + indent();
+    if (part === ':') return ': ';
+    const kind = part[0] !== '"' ? 'value' : tokens[i+1] === ':' ? 'key' : 'string';
+    return `<span class="json-${kind}">${escapeHTML(part)}</span>`;
+  }).join('');
+  const button = box.querySelector('button');
+  button.title = button.ariaLabel = '复制 JSON';
+}
+document.addEventListener('toggle', event => {
+  const record = event.target;
+  if (!record.matches('details.technical-record[open]')) return;
+  for (const box of record.querySelectorAll(':scope > .activity-code')) {
+    if (!box.querySelector('code span')) highlightRecord(box);
+  }
+}, true);
+async function copyTechnicalRecord(button) {
+  const name = button.title;
+  try {
+    await navigator.clipboard.writeText(button.parentElement.querySelector('code').textContent);
+    button.innerHTML = icon('check');
+    button.ariaLabel = '已复制';
+    setTimeout(() => { button.innerHTML = icon('copy'); button.ariaLabel = name; }, 1400);
+  } catch { toast('请选中内容后使用系统复制。'); }
+}
+
+const toolNamesForDetail = {
+  browser:'使用浏览器', search:'搜索网页', read_page:'阅读网页', send_message:'发送消息',
+  send_private:'发起私聊', ask_question:'提问', remember:'保存笔记', save_artifact:'保存作品',
+  schedule_exploration:'安排后续', schedule_followup:'安排后续', cancel_work:'取消后续',
+  apply_instruction:'更新约定', delegate_work:'安排协作', close_responsibility:'结束分工',
+  set_wakeup_rhythm:'调整自主活动', read_domain_profile:'查看领域画像', read_conversation:'查看聊天',
+  organize_context:'整理思路', read_work:'查看进展', recall:'回顾', read_tool_result:'核对材料'
+};
+function stepFailure(tool) {
+  if (tool.status !== 'failed') return '';
+  let message = tool.result;
+  try { message = JSON.parse(message)?.error; } catch { /* 旧回执可能是纯文本。 */ }
+  return String(message).match(/\bHTTP\s+(\d{3})\b/i)?.[0] || '未完成';
+}
+function activityDiagnostics(d) {
+  const errors = d.errors || [], tools = d.tools || [];
+  if (!d.work && !errors.length && !tools.length) return '';
+  const failed = tools.find(t => t.status === 'failed');
+  // 先让人看懂哪一步出错，完整入参和回执按时间保留在下面，不能只留下摘要。
+  const first = failed ? technicalJSON({
+    status:failed.status, error:stepFailure(failed), url:failed.arguments?.url, query:failed.arguments?.query, time:failed.created_at
+  }) : '';
+  const work = d.work ? technicalJSON({work:d.work, failure_reason:d.failure_reason}) : '';
+  const trace = errors.map(e => `<details class="technical-record"><summary>输入计数失败<small>${escapeHTML(activityTime(e.at))}</small></summary>${technicalCode(e.output || '未保存服务商响应')}</details>`).join('');
+  const steps = tools.map(t => {
+    const title = toolNamesForDetail[t.name] || t.name;
+    const context = t.arguments?.url || t.arguments?.query || t.arguments?.title;
+    return `<details class="technical-record"><summary><span>${escapeHTML(title)}<small>${escapeHTML(activityTime(t.created_at))}${context ? ' · '+escapeHTML(context) : ''}</small></span>
+      ${t.status === 'failed' ? `<em>${escapeHTML(stepFailure(t))}</em>` : ''}</summary>
+      ${technicalJSON({status:t.status,arguments:t.arguments})}${technicalCode(t.result)}</details>`;
+  }).join('');
+  return `<details class="technical-record activity-technical"><summary>技术细节</summary>${first}${trace}${steps}${work}</details>`;
+}
+
+function activityStep(glyph, title, content = '', preview = '') {
+  // 原生折叠项保留键盘、焦点和展开状态。短摘要紧贴标题，展开后由原文替代。
+  const body = content ? `<details><summary>${escapeHTML(title)}${icon('chevron-down')}</summary>${content}</details>` : `<h4>${escapeHTML(title)}</h4>`;
+  return `<section class="journal-step">${activityIcon(glyph)}<div>${body}${preview}</div></section>`;
+}
+function activityQuote(message) {
+  const options = message.question?.options || [];
+  return `<figure class="activity-quote"><figcaption>${escapeHTML(authorName(message.author_id))} · ${escapeHTML(activityTime(message.at))}</figcaption>
+    <blockquote>${richText(message.body || message.question?.text)}</blockquote>
+    ${options.length ? `<ul>${options.map(o => `<li>${escapeHTML(o)}</li>`).join('')}</ul>` : ''}
+    ${sourceLink(message.id)}</figure>`;
+}
+function stepPreview(text) {
+  return `<p class="step-preview">${escapeHTML(text)}</p>`;
+}
+function requestSteps(d, kind) {
+  const search = kind === 'search', field = search ? 'query' : 'url';
+  const runs = (d.tools || []).filter(t => t.name === kind && t.arguments?.[field]);
+  if (!runs.length) return '';
+  const failed = runs.filter(t => t.status === 'failed');
+  const done = runs.filter(t => t.status === 'succeeded');
+  const count = new Set(done.map(t => t.arguments[field])).size;
+  const summary = d.facts?.find(f => (search ? ['搜索','复用搜索'] : ['阅读','查看缓存']).includes(f.label));
+  const rows = runs.map(t => {
+    const value = t.arguments[field];
+    const outcome = t.status === 'succeeded' ? '' : stepFailure(t) || (t.status === 'running' ? '进行中' : '未完成');
+    return `<p class="journal-url">${search ? escapeHTML(value) : browserPageLink(value)}
+      ${outcome ? `<small>${escapeHTML(outcome)}</small>` : ''}</p>`;
+  }).join('');
+  const hint = (done[0] || runs[0]).arguments[field];
+  let title;
+  if (search) title = !count ? '尝试搜索' : summary?.label === '复用搜索' ? '复用搜索结果' : `搜索了 ${count} 组关键词`;
+  else title = !count ? '尝试阅读 ' + pageHost(hint) + (runs.length > 1 ? ' 等' : '') :
+    summary?.label === '查看缓存' ? '查看缓存' : `阅读了 ${count} 个网页`;
+  const preview = search || count ? stepPreview(search ? hint : summary?.text || pageHost(hint)) : '';
+  let warning = '';
+  if (failed.length) {
+    const codes = [...new Set(failed.map(stepFailure))];
+    const label = search ? '搜索未完成' : count ? '部分网页未打开' : '网页未打开';
+    const code = codes.length === 1 && codes[0].startsWith('HTTP') ? ' · ' + codes[0].slice(5) : '';
+    warning = `<span class="journal-warning">${activityIcon('triangle-alert')}${escapeHTML(label + code)}</span>`;
+  }
+  return activityStep(search ? 'search' : 'file-text', title, rows, preview + warning);
+}
+function pageHost(value) {
+  try { return new URL(value).hostname.replace(/^www\./,'') || value; }
+  catch { return value; }
+}
+
+function savedPiece(save) {
+  const title = escapeHTML(save.title);
+  // 老回执有时只有标题，个人草稿也不一定已分享到当前聊天。没有可读版本时保留保存事实。
+  if (!save.readable) return `<p>${title}${save.version ? `<small>第 ${save.version} 版 · 本聊天中不可阅读</small>` : ''}</p>`;
+  return `<button class="saved-piece" data-action="artifact" data-id="${escapeHTML(save.id)}" data-version="${save.version}">
+    ${coverImage(save)}<span>${title}<small>阅读第 ${save.version} 版 ${icon('chevron-right')}</small></span></button>`;
+}
+function activityDetailBody(d) {
+  const facts = d.facts || [], replies = d.messages || [];
+  const author = d.member_id ? authorName(d.member_id) : '群聊';
+  const group = roomData.conversation.kind === 'group';
+  const meta = [group && roomData.conversation.name, d.trigger, activityTime(d.at)].filter(Boolean).join(' · ');
+  const source = d.source;
+  // 短问题直接成为标题。长消息、投票和多段原文原样保留，避免把整页聊天排成大标题。
+  const concise = source?.body && !source.question && !source.body.includes('\n') && source.body.length <= 72 && activityPlainText(source.body) === source.body.trim();
+  const heading = concise ? source.body : d.title;
+  const intro = !source ? '' : concise ?
+    `<div class="journal-source"><span>${d.reply_reference ? '回复' : '来自'} ${escapeHTML(authorName(source.author_id))} · ${escapeHTML(activityTime(source.at))}</span>${sourceLink(source.id)}</div>` :
+    `<h4>${d.reply_reference ? '回复的消息' : '从这条消息开始'}</h4>${activityQuote(source)}`;
+
+  let steps = requestSteps(d,'search') + requestSteps(d,'read_page');
+  const note = facts.find(f => f.label === '笔记');
+  if (note || d.status === '保存了笔记' || d.tools?.some(t => t.name === 'remember' && t.status === 'succeeded')) {
+    steps += activityStep('sticky-note', '保存了笔记', '', note ? stepPreview(note.text) : '');
+  }
+  if (d.saves?.length) steps += activityStep('download','保存了作品','',d.saves.map(savedPiece).join(''));
+  for (const f of facts) {
+    if (f.message_excerpt || ['搜索','复用搜索','查看缓存','阅读','网页','笔记','失败','保存'].includes(f.label)) continue;
+    if (f.label === '未完成' && f.text === '阅读网页' && d.tools?.some(t=>t.name==='read_page' && t.status==='failed')) continue;
+    if (f.label === '提问' && replies.some(m => m.question)) continue;
+    steps += activityStep(factIcon(f.label), f.label, '', stepPreview([f.text,f.more].filter(Boolean).join(' · ')));
+  }
+  if (replies.length) {
+    const first = replies[0].body || replies[0].question?.text || '';
+    const title = (d.source_id ? '已回复 ' : '已发送 ') + replies.length + ' 条消息';
+    steps += activityStep('messages-square', title, replies.map(activityQuote).join(''), stepPreview('“'+activityPlainText(first)+'”'));
+  }
+  for (const f of facts.filter(f => f.label === '失败')) {
+    steps += activityStep('triangle-alert', f.text, '', f.at ? stepPreview(activityTime(f.at)) : '');
+  }
+  // 只根据本人的送达记录、工作状态给出结果。网页失败不抹掉已送达的回复，未结束也不标为完成。
+  const partial = d.tools?.some(t=>t.status === 'failed') || facts.some(f=>['未完成','结果未确认'].includes(f.label));
+  let status = d.status && !['已回复','保存了笔记'].includes(d.status) ? d.status : '';
+  if (!status && d.failed && !facts.some(f => f.label === '失败')) status = '未完成';
+  if (!status && !d.failed && !replies.length) {
+    status = {running:'进行中', waiting_budget:'等待额度恢复', paused:'已暂停', stopped:'已停止'}[d.work?.status] || '';
+  }
+  let success = '';
+  if (!d.failed && !status) {
+    if (replies.length && (partial || !d.work || d.work.status !== 'done')) success = d.source_id ? '回复已发出' : '消息已发出';
+    else if (!partial && d.work?.status === 'done') success = '行动已完成';
+  }
+  const result = success ? `<div class="journal-complete">${activityIcon('circle-check')}${success}</div>` :
+    status ? `<p class="journal-status">${escapeHTML(status)}</p>` : '';
+  return `<div class="activity-owner">${d.member_id ? avatar(member(d.member_id),true) : icon('users')}
+    <span><strong>${escapeHTML(author)}</strong><small>${escapeHTML(meta)}</small></span></div>
+    <h3 class="detail-title">${escapeHTML(heading)}</h3>${intro}
+    ${steps ? `<div class="journal-steps">${steps}</div>` : ''}${result}${browserTimeline(d.browser)}${activityDiagnostics(d)}`;
+}

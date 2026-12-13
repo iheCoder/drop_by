@@ -25,6 +25,7 @@
   <script src="/card-motion.js" defer></script>
   <script src="/artifact-reader.js" defer></script>
   <script src="/chat-components.js" defer></script>
+  <script src="/activity-detail.js" defer></script>
   <script src="/activity.js" defer></script>
   <script src="/im.js" defer></script>
   <script src="/usage.js" defer></script>
@@ -42,6 +43,7 @@
   <link rel="stylesheet" href="/inline-artifact.css">
   <script src="/inline-artifact.js" defer></script>
   <link rel="stylesheet" href="/artifact-edit.css">
+  <link rel="stylesheet" href="/activity.css">
   <script src="/vendor/markdown-runtime.min.js" defer></script>
   <script src="/vendor/diff.min.js" defer></script>
   <script src="/artifact-edit.js" defer></script>
@@ -70,8 +72,9 @@
         <button class="chat-title" id="room-details" aria-controls="inspector" aria-expanded="false" aria-label="查看聊天详情"><span id="header-avatar" class="header-avatar"></span><span class="chat-title-copy"><span id="room-title" role="heading" aria-level="1">有空，来坐坐</span><span id="room-subtitle">从认识一位朋友开始</span></span><svg class="icon title-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg></button>
         <div id="header-members" class="avatar-stack" role="group" aria-label="群成员"></div>
         <span id="presence-announcement" class="sr-only" role="status" aria-atomic="true"></span>
-        <button class="icon-button header-action" id="show-activity" aria-controls="inspector" aria-expanded="false" hidden aria-label="查看朋友动态" title="朋友动态"><svg class="icon material-icon"><use href="/island-material.svg#activity"/></svg><span id="work-count" class="header-count"></span></button>
-        <button class="icon-button header-action" id="show-artifacts" aria-controls="inspector" aria-expanded="false" hidden aria-label="查看聊天成果" title="聊天成果"><svg class="icon material-icon"><use href="/island-material.svg#notebook"/></svg><span id="artifact-count" class="header-count">0</span></button>
+        <button class="icon-button header-action" id="show-activity" aria-controls="inspector" aria-expanded="false" hidden aria-label="查看最近行动" title="最近行动"><svg class="icon" aria-hidden="true"><use href="/icons.svg#history"/></svg></button>
+        <button class="icon-button header-action" id="show-status" aria-controls="inspector" aria-expanded="false" hidden aria-label="查看状态与安排" title="状态与安排"><svg class="icon" aria-hidden="true"><use href="/icons.svg#user-round"/></svg><span id="work-count" class="header-count"></span></button>
+        <button class="icon-button header-action" id="show-artifacts" aria-controls="inspector" aria-expanded="false" hidden aria-label="查看聊天成果" title="聊天成果"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"/></svg><span id="artifact-count" class="header-count"></span></button>
       </header>
 
       <section id="welcome" class="welcome">
@@ -106,7 +109,7 @@
     </main>
     <dialog id="workspace-page" class="workspace-page" hidden aria-labelledby="workspace-title"><header class="workspace-header"><button class="icon-button" data-action="close-workspace" aria-label="关闭窗口"> <svg class="icon"><use href="/icons.svg#x"/></svg></button><h1 id="workspace-title" tabindex="-1"></h1><button id="usage-back" class="icon-button" type="button" data-action="usage-back" aria-label="返回个人中心" hidden><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button></header><div id="workspace-content" class="workspace-content"></div></dialog>
     <aside id="inspector" class="inspector" aria-labelledby="panel-title" hidden>
-      <div class="panel-heading"><div class="panel-title-group"><button id="panel-back" type="button" class="icon-button" data-action="activity-back" aria-label="返回动态" title="返回动态" hidden><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button><h2 id="panel-title" tabindex="-1"></h2></div><button class="icon-button" data-action="close-panel" aria-label="关闭详情"><svg class="icon"><use href="/icons.svg#x"/></svg></button></div>
+      <div class="panel-heading"><div class="panel-title-group"><button id="panel-back" type="button" class="icon-button" data-action="activity-back" aria-label="返回最近行动" title="返回最近行动" hidden><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button><h2 id="panel-title" tabindex="-1"></h2></div><button class="icon-button" data-action="close-panel" aria-label="关闭详情"><svg class="icon"><use href="/icons.svg#x"/></svg></button></div>
       <div id="panel-content" class="panel-content"></div>
       <footer id="artifact-reading-actions" hidden><span id="reading-selection" role="status"></span><div><button class="secondary" type="button" data-action="pick-artifact-quote" aria-pressed="false">选句聊聊</button><button class="primary" type="button" data-action="continue-artifact">聊这篇</button></div></footer>
     </aside>
