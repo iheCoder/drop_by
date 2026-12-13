@@ -98,3 +98,31 @@
 .manuscript .prose-link{color:#246779;text-decoration:underline}
 #artifact-quote-text .story-head .block-editor{height:1.55em;font:650 clamp(26px,2.25vw,34px)/1.48 var(--artifact-serif);margin-bottom:12px}
 #artifact-quote-text .empty-manuscript::before{content:'点击继续写作';color:#749098}
+
+/* 复用历史抽屉。选局、复制和恢复不占用应用画布的常驻空间。 */
+#edit-history.app-archive { color:var(--deep); padding-inline:21px; }
+#edit-history.app-archive header { z-index:1; gap:5px; }
+#edit-history header .versions { margin-left:auto; color:#166b6c; font-weight:500; }
+.app-archive .slot-line,.app-archive form:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.app-archive :is(select,form input:not([type])) {
+  min-width:0; border:1px solid #d6e5e7; background:white; color:#193c45;
+  font:inherit; font-size:14px; border-radius:12px; padding:10px;
+}
+.app-archive select { flex:1; cursor:pointer; }
+.app-archive .add-slot,.app-archive .upgrade,.app-archive form button {
+  font-size:14px; font-weight:550; color:#156463; background:#e6f2f0; border-radius:11px; padding:10px 15px;
+}
+.app-archive form:not([hidden]) { margin-top:14px; justify-content:space-between; }
+.app-archive form input:not([type]) { width:100%; }
+.app-archive form label { color:#415c64; font-size:13px; cursor:pointer; }
+.app-archive input[type="checkbox"] { accent-color:#166967; vertical-align:middle; }
+.app-archive form button { background:#196e6b; color:white; }
+.app-archive .upgrade { margin-top:14px; }
+#edit-history.app-archive [role="status"] { font-size:13px; color:#59737b; margin:24px 0 10px; }
+#edit-history.app-archive section { display:flex; align-items:center; gap:12px; padding:14px 0; }
+.app-log section div { flex:1; overflow-wrap:anywhere; min-width:0; }
+.app-log strong { font-weight:550; color:#1e414b; }
+.app-log span { font-size:12px; padding:3px 7px; background:#e6f2f0; color:#216965; border-radius:9px; }
+@media(max-width:420px) {
+  #version-trigger span { display:none; }
+}

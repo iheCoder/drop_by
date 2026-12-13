@@ -69,6 +69,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/reactions", a.conversationReactions)
 	mux.HandleFunc("GET /api/artifacts/{id}", a.artifact)
 	mux.HandleFunc("POST /api/conversations/{room}/artifacts/{id}", a.editArtifact)
+	mux.HandleFunc("POST /api/artifacts/{id}/app", a.artifactApp)
 	mux.HandleFunc("GET /api/artifacts/{id}/preview", a.artifactPreview)
 	mux.HandleFunc("GET /api/artifacts/{id}/download", a.artifactDownload)
 	mux.HandleFunc("GET /api/tool-runs/{id}", a.toolRun)
@@ -801,6 +802,8 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	stream, closeStream := a.engine.Hub.Subscribe()
 	defer closeStream()
+	apps, closeApps := a.engine.Hub.subscribe(a.engine.Hub.apps)
+	defer closeApps()
 	reactions, closeReactions := a.engine.Hub.SubscribeReactions()
 	defer closeReactions()
 	// 活动更新不触发聊天重载或群聊调度。新连接和丢失中间通知的慢客户端都读取完整当前状态。
@@ -821,6 +824,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case <-presence:
 			writePresence()
+			flusher.Flush()
+		case key := <-apps:
+			fmt.Fprintf(w, "event: app-state\ndata: %s\n\n", key)
 			flusher.Flush()
 		case room := <-reactions:
 			fmt.Fprintf(w, "event: reactions\ndata: %s\n\n", asJSON(map[string]string{"conversation_id": room}))

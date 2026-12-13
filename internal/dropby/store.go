@@ -20,6 +20,7 @@ import (
 type Store struct {
 	ids         shortid.Pool
 	inFlight    sync.Map   // 工具按工作、成员及调用号串行；资料问答按私聊串行，两者使用不同类型的键。
+	appPaths    sync.Map   // appKey → *appPathIndex。每份索引由对应的存档写锁保护。
 	activeTools sync.Map   // *activeTool → struct{}，只在工具执行期间登记，同一工作可能有多位成员。
 	usageMu     sync.Mutex // 预留入账和登记处理者之间，扫描不能抢先接手。
 	activeUsage map[int64]bool
@@ -114,6 +115,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.initArtifacts(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.initApps(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -458,7 +463,7 @@ func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	return m, nil
 }
 func insertMessage(tx *sql.Tx, m Message) error {
-	_, e := tx.Exec(`INSERT INTO messages(id,conversation_id,author_id,body,reply_to,mentions,evidence,notify,created_at,work_id) VALUES(?,?,?,?,?,?,?,?,?,?)`, m.ID, m.ConversationID, m.AuthorID, m.Body, m.ReplyTo, asJSON(m.Mentions), asJSON(m.Evidence), m.Notify, m.CreatedAt, m.workID)
+	_, e := tx.Exec(`INSERT INTO messages(id,conversation_id,author_id,body,reply_to,mentions,evidence,notify,created_at,work_id,inline_html) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.ConversationID, m.AuthorID, m.Body, m.ReplyTo, asJSON(m.Mentions), asJSON(m.Evidence), m.Notify, m.CreatedAt, m.workID, m.inlineHTML)
 	if e != nil {
 		return e
 	}

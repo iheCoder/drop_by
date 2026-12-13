@@ -35,8 +35,7 @@ func TestManuscriptBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runBrowserCheck(t, engine, "testdata/manuscript-check.js")
-
+	runReaderBrowser(t, engine, "testdata/manuscript-check.js")
 	// 标题和未编辑部分的 CRLF 仍须逐字一致。
 	list, err := s.Artifacts(c.ID)
 	if err != nil || len(list) != 1 || list[0].Content != strings.Replace(content, "首段\r\n\r\n第二段", "合并", 1) {
@@ -77,8 +76,7 @@ func TestManuscriptBrowser(t *testing.T) {
 	}
 }
 
-// 在隔离的 Chrome 配置和临时服务上检查实际打包的聊天界面。
-func runBrowserCheck(t *testing.T, engine *Engine, script string) {
+func runReaderBrowser(t *testing.T, engine *Engine, checkPath string) {
 	t.Helper()
 	var chrome string
 	for _, name := range []string{"chromium", "chromium-browser", "google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"} {
@@ -95,7 +93,7 @@ func runBrowserCheck(t *testing.T, engine *Engine, script string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check, err := os.ReadFile(script)
+	check, err := os.ReadFile(checkPath)
 	if err != nil {
 		t.Fatal(err)
 	}

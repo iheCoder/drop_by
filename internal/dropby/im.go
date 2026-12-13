@@ -28,7 +28,12 @@ func (s *Store) initIM() error {
 	if _, err = s.db.Exec(`CREATE TABLE IF NOT EXISTS user_settings(id INTEGER PRIMARY KEY CHECK(id=1), weekly_budget_micros INTEGER)`); err != nil {
 		return err
 	}
-	for _, column := range []struct{ table, name, definition string }{{"conversations", "avatar", "TEXT NOT NULL DEFAULT ''"}, {"work", "budget_required", "INTEGER NOT NULL DEFAULT 0"}, {"messages", "work_id", "TEXT NOT NULL DEFAULT ''"}} {
+	for _, column := range []struct{ table, name, definition string }{
+		{"conversations", "avatar", "TEXT NOT NULL DEFAULT ''"},
+		{"work", "budget_required", "INTEGER NOT NULL DEFAULT 0"},
+		{"messages", "work_id", "TEXT NOT NULL DEFAULT ''"},
+		{"messages", "inline_html", "INTEGER NOT NULL DEFAULT 0"},
+	} {
 		var exists int
 		if err = s.db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, column.table, column.name).Scan(&exists); err != nil {
 			return err

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="一起去海边过夜。每个人都有自己的勾选记录，也能给大家添一件行李。">
+<meta name="dropby:summary" content="summary">
+<title>海边露营 · 行前清单</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f3f8f7; color:#173e43; font:15px/1.6 -apple-system,"PingFang SC",sans-serif }
+main { width:min(100%,680px); margin:auto; padding:clamp(14px,4vw,32px) }
+header { position:relative; overflow:hidden; border-radius:20px; background:#d4eced }
+header svg { display:block; width:100% }
+h1 { position:absolute; top:8%; left:8%; margin:0; font-size:clamp(22px,6vw,38px); letter-spacing:.06em; line-height:1.35 }
+h1 small { display:block; font:600 .4em/2 ui-monospace,monospace; letter-spacing:.17em; color:#366467 }
+section { margin-top:20px; border-radius:18px; padding:20px clamp(16px,4vw,25px); background:#fff; border:1px solid #deeae7 }
+section div { display:flex; align-items:baseline; gap:.5em }
+h2 { margin:0; font-size:17px }
+#count { margin-left:auto; font:600 14px ui-monospace,monospace; color:#16716b }
+progress { appearance:none; display:block; width:100%; height:6px; border:0; margin:12px 0 8px; overflow:hidden; border-radius:10px; background:#e5f0ee; accent-color:#13847a }
+progress::-webkit-progress-bar { background:transparent }
+progress::-webkit-progress-value { border-radius:10px; background:#13847a; transition:width .22s ease }
+ul { list-style:none; padding:0; margin:0 }
+li, form { display:flex; gap:12px; align-items:center; min-height:58px; border-bottom:1px solid #edf2f0 }
+label { flex:1; display:flex; align-items:center; gap:12px; padding:14px 0; cursor:pointer; min-width:0; overflow-wrap:anywhere }
+input[type=checkbox] { flex:none; appearance:none; margin:0; width:21px; height:21px; border:1.5px solid #a4beb9; border-radius:7px; cursor:pointer }
+input:checked { background:#13847a; border-color:#13847a }
+input:checked::before { content:""; display:block; width:5px; height:10px; border:solid white; border-width:0 2px 2px 0; transform:translate(6px,2px) rotate(45deg) }
+input:checked + span { color:#637f7c; text-decoration:line-through }
+label:hover input:not(:checked) { border-color:#13847a }
+li small { max-width:40%; font-size:12px; color:#35736f; text-align:right; overflow-wrap:anywhere }
+form { padding-top:15px; border:0 }
+input[type=text] { min-width:0; flex:1; border:none; font:inherit; color:inherit; background:transparent; padding:8px 4px }
+button { padding:9px 16px; border:none; border-radius:10px; background:#e4f3ef; color:#106a62; font:inherit; font-size:14px; font-weight:600; cursor:pointer }
+button:hover { background:#c9ebe2 }
+button:disabled { opacity:.5 }
+p { margin:14px 0 0; color:#577976; font-size:13px; text-align:center }
+p:empty { margin:0 }
+[role=alert] { color:#b03f2d }
+:focus-visible { outline:2px solid #128079; outline-offset:3px }
+/* 窄屏把原插画收成横幅，进度条与标题并排，保留每个物品的点选空间。 */
+@media (max-width:500px) {
+  body { background:#fff }
+  main { padding:0 0 12px }
+  header { border-radius:0; background:linear-gradient(120deg,#e1f4f1,#c4e7e8) }
+  header svg { width:min(64%,204px); margin-left:auto; mask-image:linear-gradient(90deg,transparent,#000 33%) }
+  h1 { left:5%; top:50%; transform:translateY(-50%); font-size:clamp(19px,6.4vw,24px) }
+  h1 small { font-size:10px; letter-spacing:.13em }
+  section { display:grid; grid-template-columns:auto 1fr auto; align-items:center; column-gap:12px;
+    border:0; padding:0 5%; margin:14px 0 0 }
+  section div { display:contents }
+  h2 { font-size:15px }
+  #count { grid-column:3; font-size:13px }
+  progress { grid-area:1/2; height:5px; margin:0 }
+  ul, form { grid-column:1/-1 }
+  ul { margin-top:5px }
+  li, form { min-height:44px; gap:8px }
+  label { padding:10px 0; gap:10px }
+  form { padding-top:8px }
+  input[type=text] { font-size:16px; padding-left:0 }
+  input[type=text]::placeholder { font-size:14px }
+  button { min-height:44px }
+  p { padding:0 5%; margin-top:10px; font-size:12px }
+}
+@media (prefers-reduced-motion:reduce) { progress::-webkit-progress-value { transition:none } }
+</style>
+<script src="/assets/dropby.js"></script>
+<main>
+<header>
+<svg data-dropby-cover xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320" aria-hidden="true">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#b8e1e9"/><stop offset="1" stop-color="#fff1ce"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#79bdbd"/><stop offset="1" stop-color="#277378"/>
+    </linearGradient>
+    <path id="pine" d="M-3 0V-25h-22l14-23h-9l13-23h-7L0-108l14 37H7l13 23h-9l14 23H3V0Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h640v170H0z"/>
+  <circle fill="#fff4cf" cx="408" cy="103" r="44"/>
+  <path fill="#a0c8c3" d="M0 138l86 17 68-24 58 12 85-28 81 29 47-12 34 13 98-49 83 22v62H0z"/>
+  <path fill="#609e9c" d="M0 137l50 6 46 13 84-6 87 14 114-9 37 5 73-24 64 3 85-21v60H0z"/>
+  <path fill="url(#sea)" d="M0 165h640v155H0z"/>
+  <path stroke="#faeed0" fill="none" stroke-linecap="round" stroke-width="3" d="M362 171h89m-70 7h53m-30 8h26m-58 7h37m-17 9h32M68 200h60m-36 8h62m66-21h68m-40 6h12"/>
+  <path fill="none" stroke="#397377" stroke-width="2.8" stroke-linecap="round" d="M294 67q9-2 13 5 6-9 16-9m-7 21q6-1 9 4 3-6 10-6"/>
+  <path fill="#26686a" d="M0 123l56 25 61 12 51 18-65 1-18 8H0z"/>
+  <g fill="#245d5f">
+    <use href="#pine" transform="translate(20 178) scale(.8)"/><use href="#pine" transform="translate(47 181) scale(.46)"/>
+    <use href="#pine" transform="translate(80 181) scale(.3)"/><use href="#pine" transform="translate(583 224) scale(1.55)"/>
+    <use href="#pine" transform="translate(531 220) scale(1)"/>
+  </g>
+  <path fill="#154d4d" d="M0 250q123 35 275 5t365-61v126H0z"/>
+  <use fill="#154d4d" href="#pine" transform="translate(625 239) scale(2.45)"/>
+  <path fill="#337468" d="M138 301q105-75 311-69l191 23v65H206z"/>
+  <path fill="#133f45" d="M0 255q120-14 244 27t396-3v41H0z"/>
+  <path fill="#bf5e34" d="M276 272l68-105 104-12 73 106-137 17z"/>
+  <path fill="#f3a749" d="M344 167l104-12 73 106-137 17z"/>
+  <path fill="#ffda7d" d="M276 272l68-105 40 111z"/>
+  <path fill="#743f32" d="M304 273l38-84 24 88z"/>
+  <path stroke="#fff3c3" stroke-width="2" fill="none" d="M242 270l102-103 102-12 109 105"/>
+  <path stroke="#143b40" stroke-width="3" d="M345 159v9m103-20v9M241 266v10m316-19v10"/>
+  <g fill="#ffdf8e"><circle cx="259" cy="264" r="8"/><circle cx="543" cy="250" r="8"/></g>
+</svg>
+<h1><small>WEEKEND CAMP</small>海边露营</h1>
+</header>
+<section>
+  <div><h2>我的行囊</h2><span id="count"></span></div>
+  <progress value="0" aria-label="我的准备进度"></progress>
+  <ul aria-label="行李清单"></ul>
+  <form><input type="text" placeholder="还要带点什么？" aria-label="行李名称" required><button type="submit">添加</button></form>
+</section>
+<p role="alert"></p>
+<p id="status" role="status">正在打开清单…</p>
+</main>
+<script type="application/dropby+javascript">
+(() => {
+  // 角色用 list 看到与页面一致的默认物品。打开空存档时无需先创建记录。
+  const basics = {
+    tent:"帐篷和防潮垫", sleep:"睡袋与保暖外套", light:"头灯和备用电池",
+    water:"饮用水和早餐", bag:"垃圾袋"
+  };
+  // 完成状态按物品和实际操作人保存，取消勾选只移除自己的名字。
+  function rows(state) {
+    const items = Object.keys(basics).map(id => ({id,title:basics[id]}));
+    for (const [id,item] of Object.entries(state.items || {})) items.push({id,...item});
+    return items.map(item => ({...item, checks: (state.checks || {})[item.id] || {}}));
+  }
+  function changed(state,change,result,caption) {
+    const items = rows(state);
+    const count = items.reduce((sum,item) => sum + Object.keys(item.checks).length,0);
+    return {changes:[change,{path:["summary"],value:items.length+" 件行李 · "+count+" 次勾选"}],result,caption};
+  }
+  return {actions:{
+    list:{
+      description:"查看所有物品的 id、名称和每个人的勾选记录。",
+      parameters:{type:"object",properties:{}},
+      run({state}) { return {changes:[],result:rows(state)} }
+    },
+    add:{
+      description:"给所有人添加一件需要准备的物品。",
+      parameters:{type:"object",properties:{title:{type:"string"}},required:["title"]},
+      run({state,actor,args}) {
+        if (typeof args.title !== "string" || !args.title.trim()) throw Error("请写下物品名称");
+        const id = Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+        const value = {title:args.title.trim(),by:actor.name,at:Date.now()};
+        if (!state.items) state.items = {};
+        state.items[id] = value;
+        return changed(state,{path:["items",id],value},{id,...value},"添加了“"+value.title+"”");
+      }
+    },
+    check:{
+      description:"在我的行囊里勾选或取消一件物品。用 list 查 taskId，done 为 true 表示带好了。",
+      parameters:{type:"object",properties:{taskId:{type:"string"},done:{type:"boolean"}},required:["taskId","done"]},
+      run({state,actor,args}) {
+        const {taskId,done} = args;
+        const item = rows(state).find(row => row.id === taskId);
+        if (!item || typeof done !== "boolean") throw Error("请核对物品编号和完成状态");
+        const result = {taskId,done,name:actor.name};
+        if (Boolean(item.checks[actor.id]) === done) return {changes:[],result};
+        if (!state.checks) state.checks = {};
+        state.checks[taskId] = item.checks;
+        const path = ["checks",taskId,actor.id];
+        if (!done) {
+          delete item.checks[actor.id];
+          return changed(state,{path,remove:true},result,"取消勾选“"+item.title+"”");
+        }
+        const value = {name:actor.name,at:Date.now()};
+        item.checks[actor.id] = value;
+        return changed(state,{path,value},result,"勾选了“"+item.title+"”");
+      }
+    }
+  }};
+})()
+</script>
+<script>
+const list = document.querySelector("ul"), form = document.querySelector("form");
+const field = form.querySelector("input"), alertBox = document.querySelector('[role="alert"]');
+const basics = {tent:"帐篷和防潮垫",sleep:"睡袋与保暖外套",light:"头灯和备用电池",water:"饮用水和早餐",bag:"垃圾袋"};
+let me, current = {};
+function render(state) {
+  current = state;
+  const rows = Object.entries(basics).map(([id,title]) => ({id,title}));
+  const others = Object.entries(state.items || {}).map(([id,item]) => ({id,...item})).sort((a,b) => a.at - b.at);
+  rows.push(...others);
+  // 远端变化不替换正在操作的复选框，也不影响正在填写的新物品。
+  const previous = new Map([...list.children].map(row => [row.dataset.id,row]));
+  let done = 0;
+  rows.forEach(({id,title},index) => {
+    const row = previous.get(id) || document.createElement("li");
+    if (!previous.delete(id)) {
+      row.dataset.id = id;
+      row.innerHTML = '<label><input type="checkbox"><span></span></label><small></small>';
+    }
+    const checks = state.checks?.[id] || {};
+    row.querySelector("span").textContent = title;
+    row.querySelector("input").checked = !!checks[me.id];
+    if (checks[me.id]) done++;
+    row.querySelector("small").textContent = Object.entries(checks).filter(([uid]) => uid !== me.id)
+      .map(([,entry]) => entry.name).join("、");
+    if (list.children[index] !== row) list.insertBefore(row,list.children[index] || null);
+  });
+  previous.forEach(row => row.remove());
+  const progress = document.querySelector("progress");
+  progress.max = rows.length;
+  progress.value = done;
+  document.querySelector("#count").textContent = done+" / "+rows.length;
+  document.querySelector("#status").textContent = done === rows.length ? "行囊已备好，海边见！" : "勾选你带好的物品，右侧显示谁也带了。";
+}
+list.addEventListener("change",async event => {
+  const box = event.target, taskId = box.closest("li").dataset.id;
+  box.disabled = true;
+  alertBox.textContent = "";
+  try { await dropby.invoke("check",{taskId,done:box.checked}) }
+  catch (error) { render(current); alertBox.textContent = error.message }
+  finally { box.disabled = false }
+});
+form.addEventListener("submit",async event => {
+  event.preventDefault();
+  const title = field.value, button = form.querySelector("button");
+  button.disabled = true;
+  alertBox.textContent = "";
+  try {
+    await dropby.invoke("add",{title});
+    if (field.value === title) field.value = "";
+    field.focus();
+  } catch (error) { alertBox.textContent = error.message }
+  finally { button.disabled = false }
+});
+(async () => {
+  me = await dropby.identity();
+  dropby.state.subscribe("",render,error => { alertBox.textContent = error.message });
+})().catch(error => { document.querySelector("#status").textContent = error.message });
+</script>
+</html>

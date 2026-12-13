@@ -26,5 +26,5 @@ func TestGlobalSearchBrowser(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	runBrowserCheck(t, NewEngine(s, nil, testConfig()), "testdata/search-check.js")
+	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/search-check.js")
 }
