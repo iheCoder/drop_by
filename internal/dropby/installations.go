@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"drop_by/internal/dropby/tools/discovery"
 	"drop_by/internal/shortid"
@@ -198,16 +197,12 @@ func (u *toolUse) installReceipt(tx *sql.Tx, i installation) error {
 }
 
 func (u *toolUse) saveWorkspaceSkill(dir, dest string) error {
-	work, err := u.workspaceDir()
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(work)
+	root, path, err := u.workFile(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	pkg, err := root.OpenRoot(strings.TrimPrefix(dir, "/work/"))
+	pkg, err := root.OpenRoot(path)
 	if err != nil {
 		return err
 	}
@@ -216,7 +211,7 @@ func (u *toolUse) saveWorkspaceSkill(dir, dest string) error {
 }
 
 // 把已选技能复制成可修改的工作副本，依赖或脚本的本次改动不会覆盖原包。
-func (u *toolUse) copySkill(dest *os.Root, path, name string) (any, error) {
+func (u *toolUse) copySkill(dest *os.Root, path, name, display string) (any, error) {
 	idx, err := u.box.Store.skillIndex()
 	if err != nil {
 		return nil, err
@@ -268,5 +263,5 @@ func (u *toolUse) copySkill(dest *os.Root, path, name string) (any, error) {
 	if err = dest.Rename(tmp, path); err != nil {
 		return nil, fmt.Errorf("请指定新的技能目录 %w", err)
 	}
-	return map[string]any{"path": "/work/" + path, "name": name}, nil
+	return map[string]any{"path": display, "name": name}, nil
 }

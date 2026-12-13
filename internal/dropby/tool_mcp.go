@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"drop_by/internal/dropby/tools/mcptools"
+	"drop_by/internal/dropby/tools/workspace"
 )
 
 // 仅查目录时才启动已配置的服务。一个服务离线不遮蔽其他服务或本机工具。
@@ -20,7 +21,7 @@ func (t *Toolbox) externalTools(ctx context.Context) ([]capabilityCard, []string
 	servers := t.Config.Capabilities.MCP
 	catalog := map[string][]json.RawMessage{}
 	if t.Config.Capabilities.Workspace.Enabled {
-		rows, err := t.Store.db.QueryContext(ctx, `SELECT i.name,COALESCE(json_extract(i.spec,'$.tools'),'[]') FROM managed_capabilities m JOIN capability_installs i ON i.id=m.install_id WHERE m.enabled=1 AND m.kind='mcp'`)
+		rows, err := t.Store.db.QueryContext(ctx, `SELECT i.name,COALESCE(json_extract(i.spec,'$.tools'),'[]') FROM managed_capabilities m JOIN capability_installs i ON i.id=m.install_id WHERE m.enabled=1 AND m.kind='mcp' AND (i.source='http' OR json_extract(i.spec,'$.directory') IS NOT NULL)`)
 		if err != nil {
 			issues = append(issues, err.Error())
 		} else {
@@ -96,16 +97,19 @@ func (u *toolUse) callMCP(a mcptools.Args) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		var dir string
+		var sandbox *workspace.Sandbox
 		if spec.MCP.URL == "" {
-			dir, err = u.workspaceDir()
+			s, err := u.sandbox()
 			if err != nil {
 				return nil, err
 			}
+			s.Package, err = u.box.Store.packageDir(spec)
+			if err != nil {
+				return nil, err
+			}
+			sandbox = &s
 		}
-		var cleanup func()
-		cfg, cleanup = spec.MCP.Config(spec.Image, dir, u.box.Config.Capabilities.Workspace.Owner)
-		defer cleanup()
+		cfg = spec.MCP.Config(sandbox)
 	}
 	raw, err := mcptools.Call(u.ctx, cfg, name, a.Arguments)
 	if err != nil {

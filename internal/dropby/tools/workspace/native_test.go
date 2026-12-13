@@ -89,6 +89,7 @@ func TestNativeNetwork(t *testing.T) {
 	got, err := s.Run(t.Context(), Args{Command: `set -e
 python3 -c 'print(6*7)'
 node -p '6*7'
+git --version
 curl -fsSL https://registry.npmjs.org/-/ping
 npm --version`}, 0)
 	if err != nil || !strings.Contains(got["stdout"].(string), "42\n42\n") {

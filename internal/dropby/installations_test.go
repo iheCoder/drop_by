@@ -53,7 +53,8 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 	}
 	exec(toolCall("workspace_file", map[string]string{"action": "skill", "name": "layout", "path": "包"}))
 	u := toolUse{box: e.Tools, work: w, member: m}
-	dir, _ := u.workspaceDir()
+	paths, _ := u.workspacePaths()
+	dir := paths.Work
 	data, err := os.ReadFile(filepath.Join(dir, "包/scripts/run.py"))
 	if err != nil || string(data) != "print(42)" {
 		t.Fatal(err, string(data))
@@ -74,7 +75,7 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 	}
 	// 自建技能脱离工作区后仍存在。
 	writeSkill(t, filepath.Join(dir, "mine"), "---\nname: mine\ndescription: 新方法\n---\n记住这段脚本")
-	exec(toolCall("install_skill", map[string]string{"source": "workspace", "path": "/work/mine"}))
+	exec(toolCall("install_skill", map[string]string{"source": "workspace", "path": "mine"}))
 	os.RemoveAll(dir)
 	if !strings.Contains(exec(toolCall("load_skill", map[string]string{"name": "mine"})), "记住这段脚本") {
 		t.Fatal("自建技能未保存")
@@ -119,7 +120,8 @@ func TestUnifiedSkillDirectory(t *testing.T) {
 	e := NewEngine(s, nil, cfg)
 	w := addWork(t, s, c, m, "research")
 	u := toolUse{box: e.Tools, work: w, member: m}
-	work, err := u.workspaceDir()
+	paths, err := u.workspacePaths()
+	work := paths.Work
 	if err != nil {
 		t.Fatal(err)
 	}

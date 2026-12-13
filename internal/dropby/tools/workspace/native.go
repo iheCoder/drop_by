@@ -36,7 +36,7 @@ const macPolicy = `(version 1)
 (allow sysctl-read mach-lookup)
 (allow network-outbound network-inbound network-bind)
 (allow file-read-metadata)
-(allow file-read* (literal "/"))
+(allow file-read* (literal "/") (literal "/Library/Preferences/com.apple.dt.Xcode.plist"))
 (allow file-read* file-map-executable
   (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin")
   (subpath "/Applications/Xcode.app") (subpath "/Library/Developer")
@@ -66,7 +66,7 @@ func (s Sandbox) environment(extra map[string]string) []string {
 		path = append(path, root+"/bin", root+"/node_modules/.bin")
 		node = append(node, root+"/node_modules", root+"/lib/node_modules")
 	}
-	env["PATH"] = strings.Join(append(path, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"), ":")
+	env["PATH"] = strings.Join(append(path, "/opt/homebrew/bin", "/usr/local/bin", "/Library/Developer/CommandLineTools/usr/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"), ":")
 	env["NODE_PATH"] = strings.Join(node, ":")
 	maps.Copy(env, extra)
 	var list []string
@@ -76,11 +76,22 @@ func (s Sandbox) environment(extra map[string]string) []string {
 	return list
 }
 
+// 文件工具和 cwd 共用这些目录。命令正文由 Shell 自己解释。
+func (s Sandbox) Dirs() map[string]string {
+	return map[string]string{"$WORK_DIR": s.Work, "$PERSONAL_DIR": s.Personal, "$SHARED_DIR": s.Shared, "$HOME": s.Home}
+}
+
 // 命令、安装脚本和本地 MCP 使用同一条启动路径。系统沙盒缺失或策略
 // 编译失败时直接返回错误，不会退回无约束的宿主 Shell。
 func (s Sandbox) Process(ctx context.Context, cwd string, env map[string]string, program string, argv ...string) (*exec.Cmd, error) {
 	if runtime.GOOS != "darwin" {
 		return nil, errors.New("本机命令需要 macOS 的 sandbox-exec")
+	}
+	for key, dir := range s.Dirs() {
+		if cwd == key || strings.HasPrefix(cwd, key+"/") {
+			cwd = dir + strings.TrimPrefix(cwd, key)
+			break
+		}
 	}
 	if !filepath.IsAbs(cwd) {
 		cwd = filepath.Join(s.Work, cwd)
@@ -144,30 +155,19 @@ func (s Sandbox) Run(ctx context.Context, a Args, timeout time.Duration) (map[st
 	}
 	// Shell 退出时子进程可能还持有标准流。先结束同组进程，再读取完整结果。
 	// 用匿名临时文件承接标准流，避免 Wait 因后台进程未关管道而阻塞。
-	stream := func() (*os.File, error) {
-		f, err := os.CreateTemp(s.Temp, ".stream-")
-		if err != nil {
-			return nil, err
-		}
-		if err = os.Remove(f.Name()); err != nil {
-			f.Close()
-			return nil, err
-		}
-		return f, nil
-	}
-	stdout, err := stream()
+	stdout, err := s.Stream()
 	if err != nil {
 		return nil, err
 	}
 	defer stdout.Close()
-	stderr, err := stream()
+	stderr, err := s.Stream()
 	if err != nil {
 		return nil, err
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if a.Stdin != "" {
-		stdin, err := stream()
+		stdin, err := s.Stream()
 		if err != nil {
 			return nil, err
 		}
@@ -203,4 +203,17 @@ func (s Sandbox) Run(ctx context.Context, a Args, timeout time.Duration) (map[st
 		return result, fmt.Errorf("命令执行失败 %w", err)
 	}
 	return result, nil
+}
+
+// Stream 仅在进程持有描述符时存在，不在工作区留下输入、日志或中间输出。
+func (s Sandbox) Stream() (*os.File, error) {
+	f, err := os.CreateTemp(s.Temp, ".stream-")
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Remove(f.Name()); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }

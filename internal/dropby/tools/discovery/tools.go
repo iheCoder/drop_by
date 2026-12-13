@@ -64,11 +64,11 @@ type InstallArgs struct {
 }
 
 func Install() model.ToolDefinition {
-	return tools.Deferred(tools.Define("install_skill", "安装技能供成员复用。安装后可 load_skill 阅读，workspace_file 的 skill 动作可把整包复制到工作区。", map[string]any{
+	return tools.Deferred(tools.Define("install_skill", "安装技能供成员复用。安装后可 load_skill 阅读，可在 run_command 中用 $SKILLS_DIR/技能名 直接读取脚本。", map[string]any{
 		"name":    tools.Text("安装已配置的本机库条目时提供技能名"),
 		"source":  map[string]any{"type": "string", "enum": []string{"skills.sh", "github", "workspace"}, "description": "在线目录或工作区自建技能"},
 		"id":      tools.Text("skills.sh 的 owner/repo/slug 或 域名/技能名，或 github 的 owner/repo"),
-		"path":    tools.Text("仓库内技能目录，或 workspace 下自建的技能目录"),
+		"path":    tools.Text("仓库内技能目录，或自建技能目录，支持 $PERSONAL_DIR/ 和 $SHARED_DIR/ 前缀"),
 		"ref":     tools.Text("仅 Git 仓库可指定版本，默认 HEAD"),
 		"update":  map[string]any{"type": "boolean", "description": "更新同一来源的已安装版本"},
 		"restore": tools.Text("恢复某个已保存的安装记录 ID"),

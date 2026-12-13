@@ -6,22 +6,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
+
+	"drop_by/internal/dropby/tools/workspace"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type Config struct {
-	RemoteURL string            `yaml:"url"`
-	Headers   map[string]string `yaml:"headers"`
-	Timeout   *time.Duration    `yaml:"timeout"`
-	Command   string            `yaml:"command"`
-	Args      []string          `yaml:"args"`
-	Env       map[string]string `yaml:"env"`
+	Sandbox   *workspace.Sandbox `yaml:"-"`
+	RemoteURL string             `yaml:"url"`
+	Headers   map[string]string  `yaml:"headers"`
+	Timeout   *time.Duration     `yaml:"timeout"`
+	Command   string             `yaml:"command"`
+	Args      []string           `yaml:"args"`
+	Env       map[string]string  `yaml:"env"`
 }
 
 // 目录查询不应因一台服务无响应而永远等不到其他结果。用户可按服务指定等待时间，
@@ -40,13 +45,33 @@ func (c Config) withTimeout(ctx context.Context, fallback time.Duration) (contex
 // 成员选择的业务参数只通过 MCP 发送。取消时本机服务即使不再读写也能结束进程。
 func connect(ctx context.Context, c Config) (*mcp.ClientSession, *capture, error) {
 	wire := &capture{}
+	var startup *os.File
 	if c.RemoteURL != "" {
 		wire.base = c.remote(wire)
 	} else {
-		cmd := exec.CommandContext(ctx, c.Command, c.Args...)
-		cmd.Env = os.Environ()
-		for k, v := range c.Env {
-			cmd.Env = append(cmd.Env, k+"="+v)
+		var cmd *exec.Cmd
+		if c.Sandbox != nil {
+			var err error
+			// 启动脚本失败常只留下 EOF。把真正的错误交回给成员便于修正，
+			// 不把其他服务或命令的诊断信息混进来。
+			startup, err = c.Sandbox.Stream()
+			if err != nil {
+				return nil, wire, err
+			}
+			defer startup.Close()
+			cmd, err = c.Sandbox.Process(ctx, "", c.Env, c.Command, c.Args...)
+			if err != nil {
+				return nil, wire, err
+			}
+			cmd.Stderr = startup
+			wire.process = cmd
+		} else {
+			// 仅保留用户在 YAML 主动指定的原有本机启动方式。
+			cmd = exec.CommandContext(ctx, c.Command, c.Args...)
+			cmd.Env = os.Environ()
+			for k, v := range c.Env {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
 		}
 		// 完整保留长文本和媒体，取消 SDK 默认的单行大小限制。
 		wire.base = &mcp.CommandTransport{Command: cmd, MaxLineLength: -1}
@@ -56,6 +81,13 @@ func connect(ctx context.Context, c Config) (*mcp.ClientSession, *capture, error
 	if err != nil && ctx.Err() != nil {
 		return nil, wire, ctx.Err()
 	}
+	if err != nil && startup != nil {
+		if _, seekErr := startup.Seek(0, 0); seekErr == nil {
+			if data, _ := io.ReadAll(startup); len(data) > 0 {
+				err = fmt.Errorf("%w：%s", err, strings.TrimSpace(string(data)))
+			}
+		}
+	}
 	return session, wire, err
 }
 
@@ -63,7 +95,8 @@ func connect(ctx context.Context, c Config) (*mcp.ClientSession, *capture, error
 // 因此在解码前按请求 ID 留下原始 result。每个会话只按顺序处理一个调用或逐页读取。
 type capture struct {
 	mcp.Connection
-	base mcp.Transport
+	base    mcp.Transport
+	process *exec.Cmd
 
 	mu                    sync.Mutex
 	id                    jsonrpc.ID
@@ -78,6 +111,15 @@ func (s *capture) Connect(ctx context.Context) (mcp.Connection, error) {
 	}
 	s.Connection = conn
 	return s, nil
+}
+
+// SDK 等待服务正常退出后，清理同组中仍在运行的辅助进程。
+func (s *capture) Close() error {
+	err := s.Connection.Close()
+	if s.process != nil && s.process.Process != nil {
+		_ = s.process.Cancel()
+	}
+	return err
 }
 
 func (s *capture) Write(ctx context.Context, msg jsonrpc.Message) error {

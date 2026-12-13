@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,7 +21,7 @@ import (
 // 目录保留安装时实际返回的声明，查询目录不再重复下载安装或唤起进程。
 type managedSpec struct {
 	MCP         mcptools.InstallArgs `json:"mcp"`
-	Image       string               `json:"image,omitempty"`
+	Directory   string               `json:"directory,omitempty"`
 	Tools       []json.RawMessage    `json:"tools,omitempty"`
 	Description string               `json:"description,omitempty"`
 }
@@ -74,17 +76,14 @@ func (a *API) changeManaged(w http.ResponseWriter, r *http.Request) {
 
 // 验证成功后才切换版本。旧版本继续可恢复，且更新不能改变用户的开关。
 func (u *toolUse) activate(i installation, update, restore bool, details any) (any, error) {
-	// 用户在 Docker 中清理过本地镜像后，不能只切换登记就宣称恢复成功。
-	// 远程服务和直接使用基础镜像的命令没有独立的历史安装层。
-	if restore && i.Source == "docker" {
+	// 历史目录可能已被清理。不可用时不能切换当前版本或重跑安装脚本。
+	if restore && i.Source != "http" {
 		var spec managedSpec
 		if err := json.Unmarshal([]byte(i.spec), &spec); err != nil {
 			return nil, err
 		}
-		if spec.Image == "dropby-env:"+i.ID {
-			if err := workspace.CheckImage(u.ctx, spec.Image); err != nil {
-				return nil, fmt.Errorf("历史镜像 %s 不可用，已保留当前登记。%w", spec.Image, err)
-			}
+		if _, err := u.box.Store.packageDir(spec); err != nil {
+			return nil, err
 		}
 	}
 	if i.Kind == "mcp" {
@@ -129,7 +128,57 @@ func (u *toolUse) activate(i installation, update, restore bool, details any) (a
 	return result, err
 }
 
-// 运行依赖在没有任务文件的独立构建容器中安装。验证或登记失败不会换掉已用版本。
+// 只记录数据根目录下的相对位置。安装位置缺失时不把旧命令放到系统 PATH 上重试。
+func (s *Store) packageDir(spec managedSpec) (string, error) {
+	if spec.Directory == "" {
+		return "", errors.New("缺少本机安装目录，请重新安装此版本")
+	}
+	base, err := s.dataRoot()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, spec.Directory)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("本机安装目录不可用 %w", err)
+	}
+	if !info.IsDir() {
+		return "", errors.New("安装目录已被替换")
+	}
+	return dir, nil
+}
+
+// MCP 和可复用 CLI 使用相同的安装方式，各自保存版本。只有探测、验证、
+// 入库和回执全部成功后，安装目录才成为可在下一次工作中使用的版本。
+func (u *toolUse) preparePackage(i installation, spec *managedSpec, setup, verify string) (map[string]any, func(), error) {
+	base, err := u.box.Store.dataRoot()
+	if err != nil {
+		return nil, nil, err
+	}
+	kind := "tools"
+	if i.Kind == "mcp" {
+		kind = "mcp"
+	}
+	spec.Directory = filepath.Join(kind, i.ID)
+	s, err := workspace.InstallDir(filepath.Join(base, spec.Directory))
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() {
+		if !u.receiptSaved {
+			os.RemoveAll(s.Work)
+		}
+	}
+	result, err := s.Build(u.ctx, setup, verify, u.box.Config.Capabilities.Workspace.Timeout)
+	if err != nil {
+		cleanup()
+		u.evidence = json.RawMessage(asJSON(result))
+		return nil, nil, err
+	}
+	return result, cleanup, nil
+}
+
+// 先查询服务实际提供的声明，成功后才切换到新版本。
 func (u *toolUse) installMCP(a mcptools.InstallArgs) (any, error) {
 	if a.Name == "" || strings.Contains(a.Name, ":") || (a.URL == "") == (a.Command == "") {
 		return nil, errors.New("需要不含冒号的名称，并选择 command 或 url 其中之一")
@@ -140,11 +189,11 @@ func (u *toolUse) installMCP(a mcptools.InstallArgs) (any, error) {
 	if a.URL != "" && (a.Setup != "" || len(a.Args) > 0 || len(a.Env) > 0) {
 		return nil, errors.New("远程 MCP 使用 url，本地安装和启动参数仅用于 command")
 	}
-	i := installation{ID: shortid.Random("pkg"), Name: a.Name, Kind: "mcp", Source: "docker", Origin: a.Origin, MemberID: u.member.ID, Version: a.Version}
+	i := installation{ID: shortid.Random("pkg"), Name: a.Name, Kind: "mcp", Source: "local", Origin: a.Origin, MemberID: u.member.ID, Version: a.Version}
 	if i.Version == "" {
 		i.Version = i.ID
 	}
-	cfg := u.box.Config.Capabilities.Workspace
+	var sandbox *workspace.Sandbox
 	spec := managedSpec{MCP: a}
 	details := map[string]any{}
 	if a.URL != "" {
@@ -156,24 +205,23 @@ func (u *toolUse) installMCP(a mcptools.InstallArgs) (any, error) {
 		if i.Origin == "" {
 			i.Origin = a.Command
 		}
-		spec.Image = cfg.Base()
-		if a.Setup != "" {
-			spec.Image = "dropby-env:" + i.ID
-			built, err := cfg.Build(u.ctx, spec.Image, a.Setup, "")
-			details["build"] = built
-			if err != nil {
-				u.evidence = json.RawMessage(asJSON(details))
-				return nil, err
-			}
-			defer func() {
-				if !u.receiptSaved {
-					workspace.DiscardImage(spec.Image)
-				}
-			}()
+		built, cleanup, err := u.preparePackage(i, &spec, a.Setup, "")
+		if err != nil {
+			return nil, err
 		}
+		defer cleanup()
+		details["build"] = built
+		s, err := u.sandbox()
+		if err != nil {
+			return nil, err
+		}
+		s.Package, err = u.box.Store.packageDir(spec)
+		if err != nil {
+			return nil, err
+		}
+		sandbox = &s
 	}
-	probe, cleanup := a.Config(spec.Image, "", cfg.Owner)
-	defer cleanup()
+	probe := a.Config(sandbox)
 	declarations, err := mcptools.List(u.ctx, probe)
 	if err != nil {
 		u.evidence = json.RawMessage(asJSON(details))

@@ -28,26 +28,18 @@ type workspaceTransfer struct {
 }
 
 func (u *toolUse) workspaceFile(a workspace.FileArgs) (any, error) {
-	path := strings.TrimPrefix(a.Path, "/work/")
-	if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
-		return nil, errors.New("请指定 /work 下的文件路径")
-	}
-	dir, err := u.workspaceDir()
-	if err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(dir)
+	root, path, err := u.workFile(a.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	switch a.Action {
 	case "skill":
-		return u.copySkill(root, path, a.Name)
+		return u.copySkill(root, path, a.Name, a.Path)
 	case "import":
-		return u.importWorkspaceFile(root, path, a.URL)
+		return u.importWorkspaceFile(root, path, a.URL, a.Path)
 	case "export":
-		return u.exportWorkspaceFile(root, path)
+		return u.exportWorkspaceFile(root, path, a.Path)
 	default:
 		return nil, errors.New("action 请选择 skill、import 或 export")
 	}
@@ -55,7 +47,7 @@ func (u *toolUse) workspaceFile(a workspace.FileArgs) (any, error) {
 
 // 先写临时文件，确保断线、取消或原件缺块不会覆盖工作区里已有的文件。
 // 同一调用重试时从原件重新复制，正常完成后复用已有回执。
-func (u *toolUse) importWorkspaceFile(root *os.Root, path, source string) (any, error) {
+func (u *toolUse) importWorkspaceFile(root *os.Root, path, source, display string) (any, error) {
 	reader, item, err := u.attachmentReader(source)
 	if err != nil {
 		return nil, err
@@ -83,7 +75,7 @@ func (u *toolUse) importWorkspaceFile(root *os.Root, path, source string) (any, 
 	if err = root.Rename(tmp, path); err != nil {
 		return nil, err
 	}
-	item.Path = "/work/" + path
+	item.Path = display
 	return item, nil
 }
 
@@ -149,7 +141,7 @@ func (u *toolUse) attachmentReader(source string) (io.Reader, workspaceTransfer,
 }
 
 // 快照与成功回执一起提交。即使随后工作区被清空，同一调用的下载地址仍对应原字节。
-func (u *toolUse) exportWorkspaceFile(root *os.Root, path string) (any, error) {
+func (u *toolUse) exportWorkspaceFile(root *os.Root, path, display string) (any, error) {
 	info, err := root.Stat(path)
 	if err != nil {
 		return nil, err
@@ -166,7 +158,7 @@ func (u *toolUse) exportWorkspaceFile(root *os.Root, path string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	item := workspaceTransfer{Path: "/work/" + path, Name: filepath.Base(path), Size: info.Size(), URL: "/api/workspace-files/" + u.run.ID}
+	item := workspaceTransfer{Path: display, Name: filepath.Base(path), Size: info.Size(), URL: "/api/workspace-files/" + u.run.ID}
 	err = u.box.Store.Guard(u.room.ID, u.room.Revision, func(tx *sql.Tx) error {
 		err := writeFileBlocks(f, item.Size, func(offset int64, data []byte) error {
 			_, err := tx.ExecContext(u.ctx, `INSERT INTO workspace_file_blocks(run_id,offset,data) VALUES(?,?,?)`, u.run.ID, offset, data)

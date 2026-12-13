@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -113,10 +114,10 @@ func TestWorkspaceFileRoundTrip(t *testing.T) {
 			if !strings.Contains(asJSON(req.Tools), "workspace_file") || !strings.Contains(input, msg.Media[0].URL) {
 				t.Error("模型看不到工具或附件地址")
 			}
-			call("get", "workspace_file", map[string]string{"action": "import", "url": msg.Media[0].URL, "path": "/work/输入/开支.csv"})
+			call("get", "workspace_file", map[string]string{"action": "import", "url": msg.Media[0].URL, "path": "输入/开支.csv"})
 		case 2:
 			raw, err := os.ReadFile(filepath.Join(dir, "输入", "开支.csv"))
-			if err != nil || !bytes.Equal(raw, data) || !strings.Contains(input, "/work/输入/开支.csv") {
+			if err != nil || !bytes.Equal(raw, data) || !strings.Contains(input, "输入/开支.csv") {
 				t.Error("导入文件有误", err)
 			}
 			if err = os.WriteFile(filepath.Join(dir, "汇总 结果.csv"), outData, 0600); err != nil {
@@ -150,7 +151,8 @@ func TestWorkspaceFileRoundTrip(t *testing.T) {
 	work := latestChatWork(t, s, c.ID)
 	u := &toolUse{ctx: t.Context(), box: e.Tools, work: work, room: c, member: m}
 	var err error
-	dir, err = u.workspaceDir()
+	paths, err := u.workspacePaths()
+	dir = paths.Work
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,10 +229,10 @@ func TestWorkspaceFileAccessAndReplay(t *testing.T) {
 	}
 }
 
-// 从真实的聊天上传开始，经 Linux 处理到下载。工作目录删除后仍能逐字节读取成果。
-func TestWorkspaceDockerTransfer(t *testing.T) {
-	if os.Getenv("DROPBY_TEST_DOCKER") == "" {
-		t.Skip("需要本机 Docker")
+// 从真实的聊天上传开始，经 macOS 处理到下载。工作目录删除后仍能逐字节读取成果。
+func TestWorkspaceNativeTransfer(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("需要 macOS")
 	}
 	s, c, m := fixture(t)
 	cfg := testConfig()
@@ -240,12 +242,6 @@ func TestWorkspaceDockerTransfer(t *testing.T) {
 	msg := uploadWorkspaceFiles(t, h, c, []byte("1,2,3\n"))
 	c, _ = s.Conversation(c.ID)
 	work := addWork(t, s, c, m, "research")
-	u := toolUse{box: e.Tools, work: work, member: m}
-	container, err := u.container()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer container.Remove(context.Background())
 	exec := func(name string, args any) json.RawMessage {
 		raw, err := e.Tools.Execute(t.Context(), c, m, work, toolCall(name, args))
 		var receipt toolReceipt
@@ -260,7 +256,7 @@ func TestWorkspaceDockerTransfer(t *testing.T) {
 	if err := json.Unmarshal(exec("workspace_file", map[string]string{"action": "export", "path": "结果.txt"}), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("UPDATE work SET status='done' WHERE id=?", work.ID); err != nil {
+	if _, err := s.db.Exec("UPDATE work SET status='done' WHERE id=?", work.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.Tools.finishWork(work.ID)

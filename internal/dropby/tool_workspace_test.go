@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"drop_by/internal/dropby/tools/workspace"
 )
 
 func TestWorkspaceAvailability(t *testing.T) {
@@ -30,10 +32,10 @@ func TestWorkspaceAvailability(t *testing.T) {
 	}
 }
 
-// 显式启用时，在真实 Docker 验证持久层、调用身份、标准流和进程终止。
-func TestWorkspaceDocker(t *testing.T) {
-	if os.Getenv("DROPBY_TEST_DOCKER") == "" {
-		t.Skip("需要本机 Docker")
+// 真实运行命令，验证持久化文件、调用身份、标准流和进程终止。
+func TestWorkspaceMac(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("需要 macOS")
 	}
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "research")
@@ -41,27 +43,27 @@ func TestWorkspaceDocker(t *testing.T) {
 	cfg.Capabilities.Workspace.Enabled = true
 	box := newToolbox(s, nil, cfg, NewHub(), nil)
 	u := toolUse{box: box, work: w, member: m}
-	env, err := u.container()
+	env, err := u.workspacePaths()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer env.Remove(context.Background())
-	call := toolCall("run_command", map[string]any{"command": `cat >> file; printf %s "$TEST_VALUE" >/tmp/installed; python3 -c 'print("中文")'; node -p '13*4'; echo diagnostic >&2`, "env": map[string]string{"TEST_VALUE": "installed-value"}, "stdin": "once"})
+
+	call := toolCall("run_command", map[string]any{"command": `cat >> file; printf %s "$TEST_VALUE" >"$HOME/installed"; python3 -c 'print("中文")'; echo $((13*4)); echo diagnostic >&2`, "env": map[string]string{"TEST_VALUE": "installed-value"}, "stdin": "once"})
 	for range 2 {
 		raw, err := box.Execute(t.Context(), c, m, w, call)
 		if err != nil || !strings.Contains(raw, "中文") || !strings.Contains(raw, "diagnostic") || !strings.Contains(raw, "52") {
 			t.Fatal(raw, err)
 		}
 	}
-	// 模型中断后工作标记为 failed，用户恢复同一项工作仍可读到文件和安装层。
+	// 模型中断后工作标记为 failed，用户恢复同一项工作仍可读到文件和个人目录。
 	if _, err := s.db.Exec("UPDATE work SET status='failed' WHERE id=?", w.ID); err != nil {
 		t.Fatal(err)
 	}
 	box.finishWork(w.ID)
 	requestChat(t, NewHandler(NewEngine(s, nil, cfg)), "POST", "/api/work/"+w.ID+"/resume", "{}", 200)
-	// 模拟上下文恢复。容器能读取前一次创建的文件并保留失败的完整输出。
+	// 模拟上下文恢复。成员能读取前一次创建的文件并保留失败的完整输出。
 	box = newToolbox(s, nil, cfg, NewHub(), nil)
-	raw, err := box.Execute(t.Context(), c, m, w, toolCall("run_command", map[string]string{"cwd": "/tmp", "command": "cat installed /work/file; exit 7"}))
+	raw, err := box.Execute(t.Context(), c, m, w, toolCall("run_command", map[string]string{"cwd": "$HOME", "command": `cat installed "$WORK_DIR/file"; exit 7`}))
 	if err != nil || !strings.Contains(raw, "installed-valueonce") || strings.Contains(raw, "onceonce") || !strings.Contains(raw, `"exit_code":7`) {
 		t.Fatal(raw, err)
 	}
@@ -74,7 +76,7 @@ func TestWorkspaceDocker(t *testing.T) {
 	}()
 	deadline := time.After(15 * time.Second)
 	for {
-		if _, err := os.Stat(filepath.Join(env.Dir, "started")); err == nil {
+		if _, err := os.Stat(filepath.Join(env.Work, "started")); err == nil {
 			break
 		}
 		select {
@@ -95,31 +97,18 @@ func TestWorkspaceDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	box.finishWork(w.ID)
-	if _, err = os.Stat(env.Dir); !os.IsNotExist(err) {
+	if _, err = os.Stat(env.Work); !os.IsNotExist(err) {
 		t.Fatal("工作已结束但目录仍存在", err)
 	}
 }
 
-// 留下真实运行的容器，模拟应用被强制退出、没有机会执行 defer。
-// 恢复时保留文件及安装层，但不能让上次的进程继续占用工作区。
+// 服务在未拿到回执时意外退出。重启时保留现场，不能重新执行写操作。
 func TestWorkspaceOrphanRecovery(t *testing.T) {
-	if os.Getenv("DROPBY_TEST_DOCKER") == "" {
-		t.Skip("需要本机 Docker")
-	}
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "research")
-	cfg := testConfig()
-	cfg.Capabilities.Workspace.Enabled = true
-	u := toolUse{box: newToolbox(s, nil, cfg, NewHub(), nil), work: w, member: m}
-	container, err := u.container()
+	u := toolUse{box: newToolbox(s, nil, testConfig(), NewHub(), nil), work: w, member: m}
+	env, err := u.workspacePaths()
 	if err != nil {
-		t.Fatal(err)
-	}
-	defer container.Remove(context.Background())
-	if _, err = container.Run(t.Context(), workspace.Args{Command: "echo ready >/tmp/before"}, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err = exec.Command("docker", "start", container.Name).Run(); err != nil {
 		t.Fatal(err)
 	}
 	run := ToolRun{WorkID: w.ID, MemberID: m.ID, ConversationID: c.ID, Name: "run_command", Status: "running", Arguments: json.RawMessage("{}"), CreatedAt: now(), CallID: "abandoned"}
@@ -129,18 +118,10 @@ func TestWorkspaceOrphanRecovery(t *testing.T) {
 	if err = s.recoverWorkspace(); err != nil {
 		t.Fatal(err)
 	}
-	data, err := exec.Command("docker", "inspect", "--format", "{{.State.Running}}", container.Name).Output()
-	if err != nil || strings.TrimSpace(string(data)) != "false" {
-		t.Fatal(string(data), err)
-	}
 	if err = s.recordedToolRun(&run); err != nil || run.Status != "unconfirmed" {
 		t.Fatal(run.Status, err)
 	}
-	out, err := container.Run(t.Context(), workspace.Args{Command: "cat /tmp/before"}, 0)
-	if err != nil || out["stdout"] != "ready\n" {
-		t.Fatal(out, err)
-	}
-	// 暂停中的工作没有在跑的协程，停止后由下次启动补收曾使用的容器。
+	// 暂停后再停止的工作由下一次启动补收。只清理临时目录。
 	for _, state := range []string{"paused", "stopped"} {
 		if _, err := s.db.Exec("UPDATE work SET status=? WHERE id=?", state, w.ID); err != nil {
 			t.Fatal(err)
@@ -148,11 +129,118 @@ func TestWorkspaceOrphanRecovery(t *testing.T) {
 		if err := s.recoverWorkspace(); err != nil {
 			t.Fatal(err)
 		}
-		_, statErr := os.Stat(container.Dir)
-		inspectErr := exec.Command("docker", "container", "inspect", container.Name).Run()
-		if state == "paused" && (statErr != nil || inspectErr != nil) ||
-			state == "stopped" && (!os.IsNotExist(statErr) || inspectErr == nil) {
-			t.Fatal(state, statErr, inspectErr)
+		_, statErr := os.Stat(env.Work)
+		_, personalErr := os.Stat(env.Personal)
+		if state == "paused" && (statErr != nil || personalErr != nil) ||
+			state == "stopped" && (!os.IsNotExist(statErr) || personalErr != nil) {
+			t.Fatal(state, statErr, personalErr)
 		}
 	}
+}
+
+// 模拟供应商只请求一次命令，不查找、不加载、不安装任何技能。核对直接声明、
+// 真实进程回执和下一次输入，避免只测工具表中有 run_command 这个名字。
+func TestStandaloneCommandOnWire(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("需要 macOS")
+	}
+	s, c, m := fixture(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/input_tokens") {
+			fmt.Fprint(w, `{"input_tokens":1000}`)
+			return
+		}
+		var req discoveryRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		switch calls.Add(1) {
+		case 1:
+			direct := false
+			for _, def := range req.Tools {
+				if def.Name == "run_command" && def.Type == "function" && !def.DeferLoading {
+					direct = true
+				}
+			}
+			if !direct {
+				t.Error("首轮没有独立的命令工具")
+			}
+			args := asJSON(map[string]any{"command": `read n; printf '实算%s' "$((n * FACTOR))"`, "stdin": "21\n", "env": map[string]string{"FACTOR": "2"}, "cwd": "$PERSONAL_DIR"})
+			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"calc","name":"run_command","arguments":%q}],"usage":{"input_tokens":300,"output_tokens":50}}`, args)
+		case 2:
+			if !strings.Contains(asJSON(req.Input), "实算42") {
+				t.Error("未回传真实命令结果")
+			}
+			fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"outcome\":\"验证完成\"}"}]}],"usage":{"input_tokens":200,"output_tokens":10}}`)
+		default:
+			t.Error("额外模型调用")
+		}
+	}))
+	defer server.Close()
+	cfg := testConfig()
+	cfg.Capabilities.Workspace.Enabled = true
+	cfg.setModelEndpoint(server.URL)
+	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg)
+	w := addWork(t, s, c, m, "followup")
+	if _, err := e.memberAction(t.Context(), c, m, w); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.ToolRuns(c.ID, w.ID)
+	if err != nil || calls.Load() != 2 || len(runs) != 1 || runs[0].Name != "run_command" || !strings.Contains(runs[0].Result, "实算42") {
+		t.Fatal(err, calls.Load(), runs)
+	}
+}
+
+// 临时工作结束后同一成员能接着写项目，另一成员能读到明确共享的副本。
+// 读取现成技能脚本无需复制整包，命令也不能直接打开数据库。
+func TestMemberWorkspaceBoundaries(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("需要 macOS")
+	}
+	s, _, m := fixture(t)
+	cfg := testConfig()
+	cfg.Capabilities.Workspace.Enabled = true
+	e := NewEngine(s, nil, cfg)
+	other := Member{ID: "second", Name: "另一成员", CreatedAt: now()}
+	if err := s.AddMember(other); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateConversation("协作", "group", []string{m.ID, other.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(member Member, w Work, command string) string {
+		t.Helper()
+		raw, err := e.Tools.Execute(t.Context(), c, member, w, toolCall("run_command", map[string]string{"command": command}))
+		if err != nil || !strings.Contains(raw, `"status":"succeeded"`) {
+			t.Fatal(raw, err)
+		}
+		return raw
+	}
+	w := addWork(t, s, c, m, "chat")
+	src := t.TempDir()
+	writeSkill(t, src, "---\nname: example\ndescription: 测试\n---\n")
+	if err := os.WriteFile(filepath.Join(src, "calc.sh"), []byte("echo 42"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.importSkill(src); err != nil {
+		t.Fatal(err)
+	}
+	run(m, w, `set -e; touch scratch; sh "$SKILLS_DIR/example/calc.sh" > "$PERSONAL_DIR/result"; cp "$PERSONAL_DIR/result" "$SHARED_DIR/copy"; echo done > "$HOME/setting"`)
+	if _, err := s.db.Exec("UPDATE work SET status='done' WHERE id=?", w.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.Tools.finishWork(w.ID)
+	w = addWork(t, s, c, m, "chat")
+	run(m, w, `test ! -e scratch && test "$(cat "$HOME/setting")" = done && test "$(cat "$PERSONAL_DIR/result")" = 42`)
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("workspace_file", map[string]string{"action": "export", "path": "$PERSONAL_DIR/result"}))
+	var saved struct{ Result workspaceTransfer }
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Result.URL == "" {
+		t.Fatal(err, raw)
+	}
+	checkWorkspaceDownload(t, NewHandler(e), saved.Result.URL, "result", []byte("42\n"))
+	w = addWork(t, s, c, other, "chat")
+	run(other, w, `test "$(cat "$SHARED_DIR/copy")" = 42 && test ! -e "$HOME/setting" && ! cat "$SHARED_DIR/../members/member_wei/workspace/result" && ! head -c 1 "$SHARED_DIR/../dropby.sqlite"`)
 }
