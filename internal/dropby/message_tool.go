@@ -11,10 +11,11 @@ import (
 
 // 单条沿用原回执。多条保留首条预览供现有动态使用，同时按发送顺序返回全部 ID。
 type sendReceipt struct {
-	ConversationID string   `json:"conversation_id"`
-	MessageID      string   `json:"message_id"`
-	Message        string   `json:"message"`
-	MessageIDs     []string `json:"message_ids,omitempty"`
+	ConversationID string            `json:"conversation_id"`
+	MessageID      string            `json:"message_id"`
+	Message        string            `json:"message"`
+	CitedMessages  map[string]string `json:"cited_messages,omitempty"`
+	MessageIDs     []string          `json:"message_ids,omitempty"`
 }
 
 func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w Work, base string, args chat.SendArgs) (any, error) {
@@ -65,6 +66,7 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 				return ErrStale
 			}
 		}
+		var links citationLinks
 		for i, body := range bodies {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -80,6 +82,18 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 			case nil:
 				body, reused[i] = savedBody, true
 			case sql.ErrNoRows:
+				// 搜索可能发生在另一聊天或个人活动里，按来源工作查找。保留模型的原始
+				// send_message 参数，落库前才渲染；回执告诉发送者各个气泡实际交付的文本。
+				if citationMarker.MatchString(body) {
+					if links == nil {
+						var raw string
+						if err := tx.QueryRowContext(ctx, citationResults+"work_id=? AND member_id=?", w.ID, m.ID).Scan(&raw); err != nil {
+							return err
+						}
+						links = linksFromResults(raw)
+					}
+					body = links.render(body)
+				}
 				// 多个气泡仍各自保留证据，只在最后一条运行网页，避免同批重复加载。
 				msg := Message{
 					workID: w.ID, ID: id, ConversationID: destination.ID, AuthorID: m.ID, Body: body,
@@ -97,6 +111,12 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 				}
 			default:
 				return err
+			}
+			if i > 0 && body != bodies[i] && citationMarker.MatchString(bodies[i]) {
+				if receipt.CitedMessages == nil {
+					receipt.CitedMessages = map[string]string{}
+				}
+				receipt.CitedMessages[id] = body
 			}
 			if i == 0 {
 				receipt.Message = body

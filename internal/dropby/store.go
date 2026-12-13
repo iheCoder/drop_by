@@ -431,14 +431,17 @@ func (s *Store) attachChatMessageDetails(result []Message) error {
 const artifactQuoteColumn = `(SELECT quote FROM message_artifact_quotes WHERE message_id=m.id)`
 const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)),
  (SELECT json_group_array(json_object('position',position,'name',name,'mime',mime,'size',size)) FROM (SELECT position,name,mime,size FROM message_media WHERE message_id=m.id ORDER BY position)),
- COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn
+ COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn + `,` + historicalCitations
 
 func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	var m Message
-	var mentions, evidence, question, images, media, card string
+	var mentions, evidence, question, images, media, card, sources string
 	var quote []byte
-	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote); e != nil {
+	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote, &sources); e != nil {
 		return m, e
+	}
+	if sources != "" && sources != "[]" {
+		m.Body = linksFromResults(sources).render(m.Body)
 	}
 	if len(quote) > 0 {
 		if err := json.Unmarshal(quote, &m.ArtifactQuote); err != nil {

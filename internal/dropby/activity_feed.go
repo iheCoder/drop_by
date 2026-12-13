@@ -318,7 +318,7 @@ ORDER BY rowid`
 // this room, and prefer its actual text over the requested text.
 func (s *Store) activityMessages(room, member, idsJSON string) ([]activityMessage, error) {
 	rows, err := s.db.Query(`
-SELECT m.id,m.author_id,m.body,m.created_at,m.reply_to,coalesce(q.question,'')
+SELECT m.id,m.author_id,m.body,m.created_at,m.reply_to,coalesce(q.question,''),`+historicalCitations+`
 FROM messages m LEFT JOIN message_questions q ON q.message_id=m.id
 WHERE m.conversation_id=? AND (?='' OR m.author_id=?)
  AND m.id IN (SELECT value FROM json_each(?))
@@ -330,9 +330,12 @@ ORDER BY m.seq`, room, member, member, idsJSON)
 	var messages []activityMessage
 	for rows.Next() {
 		var m activityMessage
-		var question string
-		if err := rows.Scan(&m.ID, &m.AuthorID, &m.Body, &m.At, &m.ReplyTo, &question); err != nil {
+		var question, sources string
+		if err := rows.Scan(&m.ID, &m.AuthorID, &m.Body, &m.At, &m.ReplyTo, &question, &sources); err != nil {
 			return nil, err
+		}
+		if sources != "" && sources != "[]" {
+			m.Body = linksFromResults(sources).render(m.Body)
 		}
 		if question != "" {
 			decode(question, &m.Question)
