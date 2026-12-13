@@ -22,10 +22,20 @@
 
 ## 从哪里加载
 
-- `<数据目录>/skills/<子目录>/SKILL.md` 会被自动发现。目录变更在下次读取时生效。
-- 个人中心也可以手动登记一个目录或其中的 `SKILL.md`。只保存登记路径和开关，使用时读取当前文件。所有成员共享已启用的技能。移除登记不会删除源文件。重名冲突会在目录中标明。
-- 技能包的整个目录及其子目录都可由成员读取，内容可能随模型请求发出。只导入专门准备的技能包，不要混放密钥和私有文件。登记和阅读技能不会执行包内脚本。启用工作区后，成员可以复制整包并运行其中的程序。
-- `SKILL.md` 的 YAML 头需要 `name` 和 `description`。可选数组 `aliases` 提供检索词，`dependencies` 可写工具名或完整 ID，例如 `tool:save_artifact`、`skill:reading-notes`、`mcp:notes:lookup`。依赖缺失会在搜索结果中标注，不会授予额外工具权限。其他元数据随原文交付。
+项目代码实现的工具是内置工具。放进文件夹、从本机导入、从网上安装和成员自己编写的技能都属于外部技能，使用同一套搜索、点名、读取和启停逻辑。数据根目录由 `server.data_dir` 决定，默认的 `data/` 已在 Git 忽略列表中。
+
+| 数据目录下的位置 | 用途 |
+| --- | --- |
+| `skills/<目录>/SKILL.md` | 技能入口。直接放入一整个技能文件夹，下次读取时即能发现。点名用文件里的 `name`。 |
+| `skills/.versions/<安装 ID>/` | 下载或成员创建的技能快照。当前入口通过相对链接指向选中的版本，历史版本不重复出现在目录里。 |
+| `tools/<安装 ID>/` | 用 `build_environment` 安装的共享命令行工具或程序库。 |
+| `mcp/<安装 ID>/` | 成员安装的本机 MCP 服务。远程服务只需保存连接配置及工具声明。 |
+
+在个人中心导入现有目录或其中的 `SKILL.md` 时，系统在 `skills/` 下建立指向原件的链接。编辑原件立即生效，移除登记只移除入口。直接放进 `skills/` 的文件夹可停用，移走文件夹即可移除。重名冲突会在目录中标明。已登记的旧绝对路径仍可读取，升级时保留原有文件。
+
+技能包的整个目录及其子目录都可由成员读取，内容可能随模型请求发出。只导入专门准备的技能包，不要混放密钥和私有文件。登记和阅读技能不会执行包内脚本。启用工作区后，成员可以直接运行启用包中的程序。
+
+`SKILL.md` 的 YAML 头需要 `name` 和 `description`。可选数组 `aliases` 提供检索词，`dependencies` 可写工具名或完整 ID，例如 `tool:save_artifact`、`skill:reading-notes`、`mcp:notes:lookup`。依赖缺失会在搜索结果中标注，不会授予额外工具权限。其他元数据随原文交付。
 
 ## 查找、排序与使用
 
@@ -62,35 +72,59 @@
 ### 安装与复用
 
 - `install_skill` 接受 `{"source":"skills.sh","id":"anthropics/skills/pptx"}` 或 `{"source":"github","id":"anthropics/skills","path":"skills/pptx"}`。GitHub 可传 `ref`，省略取 HEAD。仓库内有多个匹配时会返回可直接重试的目录。对于官网托管的 `域名/技能名`，按官网 `.well-known/skills/index.json` 中的文件清单获取整包。
-- 成员也可以在工作区创建包含 `SKILL.md` 的目录，用 `{"source":"workspace","path":"/work/notes"}` 保存成技能。以后其他工作也能使用。配置了本机库时，可仅传 `name` 登记其中的包。
-- 技能、托管的 MCP 和运行环境供成员共享。技能可用 `update: true` 更新同一来源，MCP 和环境也可传 `update: true` 更新。更新保留用户的停用选择。移除登记保留安装记录、包目录和已构建的镜像，可从「安装记录」恢复原版本。已从 Docker 删除的历史安装层需要重新构建。
+- 成员也可以在工作区创建包含 `SKILL.md` 的目录，用 `{"source":"workspace","path":"notes"}` 保存成技能。以后其他工作也能使用。配置了本机库时，可仅传 `name` 登记其中的包。
+- 技能、托管的 MCP 和运行环境供成员共享。技能可用 `update: true` 更新同一来源，MCP 和环境也可传 `update: true` 更新。更新保留用户的停用选择。移除登记会保留安装记录和版本目录，可从「安装记录」恢复。
 
-## 独立工作区与交付
+## 直接运行命令
 
-见 [配置示例](../config.example.yaml)。原配置未写 `workspace.enabled` 时仍能查找、安装和阅读网络技能。要执行脚本、传递文件、安装 MCP 或搭建运行环境，请让运行 Drop By 的进程可以执行 `docker`，启动本机 Docker，在已有 `capabilities` 下合入以下配置并重启 Drop By。
+在 Mac 的「个人中心 → 工具与技能 → 工具」中搜索「运行命令」可以查看状态。已有配置省略 `capabilities.workspace.enabled` 时保持关闭，仍可查找、安装和阅读网络技能。要启用命令、文件传递、环境安装和动态 MCP，请在已有的配置中合入以下内容并重启 Drop By。完整配置见 [config.example.yaml](../config.example.yaml)。
 
 ```yaml
 capabilities:
   workspace:
     enabled: true
-    image: node:22-bookworm
     timeout: 0s
 ```
 
-第一次使用时可能需要拉取基础镜像。命令跟随工作取消，配置的默认超时可以用单次 `timeout_seconds` 覆盖。0 表示跟随上层取消。工作区使用独立 Linux 容器，同一工作中不同成员各有自己的文件和安装层。在聊天中暂停研究时，成员仍可查本机目录和阅读技能，暂停联网检索、命令和外部调用。
+从之前的容器试验版升级时，删除旧的 `capabilities.workspace.image` 字段。保留已有的技能包和安装记录。依赖旧镜像的 CLI 环境和本机 MCP 需在 Mac 上重新安装，可指定同名并传入 `update: true`。服务不会自动重跑旧安装脚本。
 
-例如，一位成员要把聊天里的文件整理成演示文稿时，可以这样操作。
+启用后，`run_command` 是成员正式行动第一轮就可以选择的独立工具。无需先搜索、安装或加载技能。例如可直接验证一段计算。
 
-1. 以 `workspace_file` 的 `import` 动作传入附件的 `url` 和目标 `path`，把输入复制到 `/work`。需要使用技能内的脚本时，以 `skill` 动作传入 `name` 和新的目录路径，复制整包。
-2. 用 `run_command` 执行 `command`，可以指定 `cwd`、`stdin`、`env` 和 `timeout_seconds`。默认从 `/work` 执行。工具返回退出码、标准输出和错误输出，非文本字节用 Base64 保存。命令结束后停止后台进程，文件和已安装程序可供后续调用使用。
-3. 经常要用的库或 CLI，可用 `build_environment` 提供 `name`、`description`、`setup` 和可选的 `verify`。构建从基础镜像开始，在 `/opt/dropby` 执行，期间不挂载当前工作文件。验证失败保留旧环境。后续工作可以搜索 `environment:名称`，用 `run_command` 的 `environment` 选择。不同环境共享当前成员本次工作的 `/work`。
-4. 以 `workspace_file` 的 `export` 动作保存成品文件快照。成员可以把返回的下载地址写入 `send_message`，聊天中的链接在工作目录释放后仍能下载。
+```json
+{"command":"read n && echo $((n * 2))","stdin":"21\n"}
+```
 
-完成、停止或被替代的工作释放临时目录和容器。等待预算、暂停和失败仍可恢复。没有在运行的工作被取消时，服务下次启动会补收残留目录。中断时结果无法确认的外部操作不会自动重复执行。
+这条命令在本机 `/bin/sh` 中运行，标准输出为 `42`。还可以指定 `cwd`、`env` 和 `timeout_seconds`。单次超时覆盖默认值，0 表示跟随工作取消。回执保存退出码、标准输出和错误输出，非文本字节用 Base64 保存。聊天暂停研究时仍可查本机目录和阅读技能，暂停联网检索、命令和外部调用。
+
+### 文件归谁，能保留多久
+
+| 命令使用的路径 | 数据目录下的位置 | 生命周期 |
+| --- | --- | --- |
+| `$WORK_DIR` | `tmp/<工作标识>/<成员 ID>/` | 当前成员本次工作的默认目录。完成、停止或被替代时清理。 |
+| `$HOME` | `members/<成员 ID>/home/` | 同一成员长期使用的配置、缓存和个人依赖。 |
+| `$PERSONAL_DIR` | `members/<成员 ID>/workspace/` | 同一成员跨工作继续编辑的项目。 |
+| `$SHARED_DIR` | `shared/` | 所有成员都能读写的长期共享文件。 |
+| `$SKILLS_DIR` | `skills/` | 当前启用的技能包只读，`load_skill` 的 `directory` 给出实际入口。 |
+| `$PACKAGE_DIR` | 当前选择的 CLI 环境或本机 MCP 版本目录 | 安装时可写，使用时只读。 |
+
+成员要把聊天里的表格做成演示文稿时，可以这样安排。
+
+1. 用 `workspace_file` 的 `import` 动作传入附件的 `url` 和目标 `path`。相对路径指向本次工作，传入 `$PERSONAL_DIR/项目/输入.csv` 可以留到下一次工作。
+2. 用 `run_command` 执行脚本。需要修改技能里的文件时，用 `workspace_file` 的 `skill` 动作指定技能名和新目录，制作可写副本。
+3. 如果要复用程序库或 CLI，可用 `build_environment` 提供 `name`、`description`、`setup` 和可选的 `verify`。安装和验证在新版本目录下执行，失败保留旧版本。后续工作可搜索 `environment:名称` 并在 `run_command` 的 `environment` 参数中选择。安装目录的 `bin` 和 `node_modules/.bin` 自动加入 PATH。
+4. 用 `workspace_file` 的 `export` 动作保存文件快照，把返回的下载地址发给对方。即使临时目录已经释放，聊天中的链接仍能下载。
+
+等待预算、暂停和失败的工作保留临时目录供恢复使用。没有执行者的工作被停止或替代时，服务下次启动会补清理残留目录。中断时结果无法确认的外部操作不会自动重复执行。
+
+### 执行范围
+
+命令、安装脚本和成员接入的本机 MCP 通过 macOS 的 `/usr/bin/sandbox-exec` 运行，使用这台 Mac 上可用的程序。沙盒无法启动时会返回错误。命令可以联网，写入范围包括本次工作的文件和临时目录、该成员的个人目录和共享目录。安装脚本只能写入本次安装的包目录。命令使用独立的 HOME 和环境变量，不继承 Drop By 进程的登录环境。正常结束或取消时，服务清理命令所在进程组。
+
+共享目录里的文件可能被其他成员修改。停用技能会影响后续读取，已经交付到聊天、工作副本或回执中的内容不会消失。联网程序和外部服务仍然可能传出可读数据或产生实际操作。
 
 ## MCP 与其他配置
 
-`install_mcp` 可以指定 `name` 与 `url` 接入远程 Streamable HTTP 服务，或传入 `command`、`args` 和可选的 `env`、`setup` 在 Docker 内启动 stdio 服务。安装时会实际请求工具声明，登记后搜索直接使用保存的声明。目录里的 `registry:服务名@版本` 代表服务候选。连接完成后，使用 `call_mcp_tool` 提供完整的 `mcp:服务名:工具名` 和原生 `arguments`。每次调用单独建立连接或进程。需要跨调用维持进程状态、交互登录或等待人工输入的服务可能无法完成操作。
+`install_mcp` 可以指定 `name` 与 `url` 接入远程 Streamable HTTP 服务，或传入 `command`、`args` 和可选的 `env`、`setup` 在 macOS 沙盒中启动 stdio 服务。安装时会实际请求工具声明，登记后搜索直接使用保存的声明。目录里的 `registry:服务名@版本` 代表服务候选。连接完成后，使用 `call_mcp_tool` 提供完整的 `mcp:服务名:工具名` 和原生 `arguments`。每次调用单独建立连接或进程。需要跨调用维持进程状态、交互登录或等待人工输入的服务可能无法完成操作。
 
 | 配置 | 作用 |
 | --- | --- |
@@ -102,11 +136,10 @@ capabilities:
 
 ## 验证入口
 
-普通测试运行 `go test ./...`。以下附加验证可独立启用，使用临时库，不需要付费对话模型。
+普通测试运行 `go test ./...`。在 macOS 上会实际验证命令执行、文件范围、取消、跨工作复用和本机 Python MCP。以下附加验证可独立启用，使用临时库，不需要付费对话模型。
 
 | 环境变量 | 实际验证 |
 | --- | --- |
 | `DROPBY_TEST_SKILL_ENCODER=1` | 本机语义编码器参与排序 |
-| `DROPBY_TEST_DOCKER=1` | 容器文件、执行结果、取消、恢复、旧镜像缺失和工作清理 |
-| `DROPBY_TEST_DOCKER_NPM=1` | 通过 npm 安装文件服务与幻灯片库，验证 MCP 调用、环境复用和生成的文件 |
+| `DROPBY_TEST_NATIVE_NPM=1` | 在 Mac 沙盒中联网，通过 npm 安装文件服务与幻灯片库，验证 MCP 调用、环境复用和生成的文件 |
 | `DROPBY_TEST_LIVE_SKILL=1` | 从 GitHub 和飞书官网获取真实技能并读回原文，不执行其脚本 |
