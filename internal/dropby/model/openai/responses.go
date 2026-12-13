@@ -31,6 +31,9 @@ type Client struct {
 // 高推理工具链需携带供应商返回的推理项目，不能只把工具结果拼成聊天文本。
 // store=false + 加密推理项目让服务不依赖供应商保存会话；原始推理不显示给用户。
 func (m *Client) Build(messages []model.ChatMessage, cacheEnd int, defs []model.ToolDefinition, jsonOutput bool, schema *model.OutputSchema) ([]byte, error) {
+	if !m.ToolDiscovery {
+		defs = model.LocalTools(messages, defs)
+	}
 	messages = m.responsesHistory(messages, &cacheEnd)
 	tools := m.layoutTools(messages, defs)
 	input := []any{}

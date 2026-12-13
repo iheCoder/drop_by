@@ -21,7 +21,7 @@ type ChatMessage struct {
 	Images          []InputImage      `json:"-"`
 	ResponseItems   []json.RawMessage `json:"response_items,omitempty"` // 原生项目仅由相容的模型接入复用。
 	ToolChange      *ToolChange       `json:"tool_change,omitempty"`    // 本地记录声明发生的位置，不作为聊天正文发送。
-	LoadedTools     []string          `json:"loaded_tools,omitempty"`   // 原生发现结果的索引；重建窗口时只恢复实际展开过的能力。
+	LoadedTools     []string          `json:"loaded_tools,omitempty"`   // 已发现工具的索引；重建窗口时只恢复实际展开过的能力。
 	NativeSource    string            `json:"native_source,omitempty"`
 	OutputTokens    int               `json:"output_tokens,omitempty"` // 服务商报告的输出量；加密推理不能按 Base64 字节当作输入 token。
 	Role            string            `json:"role"`
@@ -67,7 +67,7 @@ func ValidateToolCallIDs(calls []ToolCall) error {
 type ToolDefinition struct {
 	Type     string       `json:"type"`
 	Function ToolFunction `json:"function"`
-	// 支持原生发现的接入点只先展示分组简介，其他接入点仍可直接声明完整函数。
+	// 支持原生发现的接入点只先展示分组简介，其他接入点用本地目录按需展开。
 	Discovery *ToolGroup `json:"-"`
 }
 type ToolGroup struct{ Name, Description string }

@@ -102,9 +102,11 @@ func TestWebBatchAndMemberAccess(t *testing.T) {
 		t.Fatal(err, requests, raw)
 	}
 	// 活动摘要只认领成功的页面，失败项与缓存命中各自保留状态。
- rows,err:=s.actionTools(c,activityKey{WorkID:w.ID,Member:m.ID},false)
- if err!=nil||len(rows)!=3||rows[1].Status!="failed"||!strings.Contains(rows[2].Result,"true"){t.Fatal(rows,err)}
- // 原件可回读，空页免费，重复地址命中缓存，不产生第三笔请求。
+	rows, err := s.actionTools(c, activityKey{WorkID: w.ID, Member: m.ID}, false)
+	if err != nil || len(rows) != 3 || rows[1].Status != "failed" || !strings.Contains(rows[2].Result, "true") {
+		t.Fatal(rows, err)
+	}
+	// 原件可回读，空页免费，重复地址命中缓存，不产生第三笔请求。
 	saved, err := box.perform(t.Context(), c, m, w, toolCall("read_tool_result", map[string]string{"id": receipt.ID}))
 	if err != nil || !strings.Contains(asJSON(saved), "原件") {
 		t.Fatal(saved, err)

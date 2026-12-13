@@ -1018,7 +1018,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				// 参数等问题可能没有执行记录，只标明这一次收到报错的时刻。
 				result = asJSON(map[string]string{"error": err.Error(), "status": "failed", "reported_at": now()})
 			}
-			messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
+			messages = append(messages, toolResponseMessage(call, result))
 			if call.Function.Name == "apply_instruction" && err == nil {
 				if c.ID != "" {
 					c, err = e.Store.Conversation(c.ID)

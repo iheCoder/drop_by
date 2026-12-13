@@ -102,7 +102,7 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 		} else {
 			result = asJSON(run.receipt())
 		}
-		messages = append(messages, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true})
+		messages = append(messages, toolResponseMessage(call, result))
 	}
 	presentRecallBatch(last.ToolCalls, messages[start:])
 	return messages, nil

@@ -9,7 +9,7 @@ function match(work, step) {
   if (ui.filter === "unknown") return !!step.reserve;
   if (ui.filter === "sol") return step.model === "gpt-6.1-sol";
   if (ui.filter === "terra") return step.model === "gpt-6.1-terra";
-  if (ui.filter === "search") return step.tool === "search" || step.tool === "read_page";
+  if (ui.filter === "search") return step.tool === "web" || step.tool === "search" || step.tool === "read_page";
   return true;
 }
 

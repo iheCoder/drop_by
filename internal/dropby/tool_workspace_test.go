@@ -138,7 +138,7 @@ func TestWorkspaceOrphanRecovery(t *testing.T) {
 	}
 }
 
-// 模拟供应商只请求一次命令，不查找、不加载、不安装任何技能。核对直接声明、
+// 模拟供应商只请求一次命令，不查找、不加载、不安装任何技能。核对延迟声明、
 // 真实进程回执和下一次输入，避免只测工具表中有 workspace 这个名字。
 func TestStandaloneCommandOnWire(t *testing.T) {
 	if runtime.GOOS != "darwin" {
@@ -158,17 +158,22 @@ func TestStandaloneCommandOnWire(t *testing.T) {
 		}
 		switch calls.Add(1) {
 		case 1:
-			direct := false
+			deferred := false
 			for _, def := range req.Tools {
-				if def.Name == "workspace" && def.Type == "function" && !def.DeferLoading {
-					direct = true
+				if def.Name == "workspace" {
+					t.Error("命令不应直接提供")
+				}
+				for _, child := range def.Tools {
+					if child.Name == "workspace" && child.DeferLoading && strings.Contains(string(child.Parameters), "stdin") {
+						deferred = true
+					}
 				}
 			}
-			if !direct {
-				t.Error("首轮没有独立的命令工具")
+			if !deferred {
+				t.Error("无法按需发现工作区")
 			}
 			args := asJSON(map[string]any{"command": `read n; printf '实算%s' "$((n * FACTOR))"`, "stdin": "21\n", "env": map[string]string{"FACTOR": "2"}, "cwd": "$PERSONAL_DIR"})
-			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":"calc","name":"workspace","arguments":%q}],"usage":{"input_tokens":300,"output_tokens":50}}`, args)
+			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server","arguments":{"paths":["local_workspace"]}},{"type":"tool_search_output","execution":"server","id":"workspace-loaded","tools":[{"type":"namespace","name":"local_workspace","tools":[{"type":"function","name":"workspace"}]}]},{"type":"function_call","namespace":"local_workspace","call_id":"calc","name":"workspace","arguments":%q}],"usage":{"input_tokens":300,"output_tokens":50}}`, args)
 		case 2:
 			if !strings.Contains(asJSON(req.Input), "实算42") {
 				t.Error("未回传真实命令结果")

@@ -16,6 +16,7 @@ import (
 )
 
 type SearchArgs struct {
+	Load       []string       `json:"load"`
 	Online     []market.Query `json:"online"`
 	OnlineOnly bool           `json:"online_only"`
 	Query      string         `json:"query"`
@@ -51,7 +52,11 @@ func Search(online bool) model.ToolDefinition {
 				"offset": map[string]any{"type": "integer", "minimum": 0, "description": "该来源的 next_offset"},
 			}}}
 	}
-	return def
+	hint := "查找本机技能与工具，查看声明"
+	if online {
+		hint += "，搜索在线技能、MCP 和软件包"
+	}
+	return tools.Deferred(def, "capabilities", hint)
 }
 
 type InstallArgs struct {
@@ -108,12 +113,12 @@ type LoadArgs struct {
 }
 
 func Load() model.ToolDefinition {
-	return tools.Define("load_skill", "按名称读取已启用技能的 SKILL.md 原文或包内参考文件。读目录可查看文件名。返回的 directory 是 workspace 可用的只读目录。", map[string]any{
+	return tools.Deferred(tools.Define("load_skill", "按名称读取已启用技能的 SKILL.md 原文或包内参考文件。读目录可查看文件名。返回的 directory 是 workspace 可用的只读目录。", map[string]any{
 		"name":   tools.Text("技能名称"),
 		"file":   tools.Text("相对路径，默认 SKILL.md，传 . 看目录"),
 		"offset": map[string]any{"type": "integer", "minimum": 0, "description": "字符位置，从 0 起"},
 		"limit":  map[string]any{"type": "integer", "minimum": 1, "description": "字符数，省略读取剩余全文"},
-	}, "name")
+	}, "name"), "skill_files", "按名称读取技能说明或包内文件")
 }
 
 func Page(offset int, limit *int, total int) (int, error) {

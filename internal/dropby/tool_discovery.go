@@ -51,7 +51,9 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 
 	result := map[string]any{}
 	var err error
-	if !a.OnlineOnly {
+	// 单独点选声明时只读本地工具目录，不启动 MCP。展开完整检索后，
+	// 若同一次还传了查询条件，按原条件把检索结果和展开结果一起交付。
+	if !a.OnlineOnly && !(a.Load != nil && len(u.params) == 1) {
 		result, err = u.localCapabilities(a)
 	}
 	wg.Wait()
@@ -67,6 +69,21 @@ func (u *toolUse) searchCapabilities(a discovery.SearchArgs) (any, error) {
 	}
 	if len(sources) > 0 {
 		result["sources"] = sources
+	}
+	if a.Load != nil {
+		available := map[string]bool{}
+		for _, d := range u.box.Definitions(u.member, u.room, u.work) {
+			available[d.Function.Name] = true
+		}
+		var loaded, missing []string
+		for _, name := range a.Load {
+			if available[name] {
+				loaded = append(loaded, name)
+			} else {
+				missing = append(missing, name)
+			}
+		}
+		result["loaded"], result["unavailable"] = loaded, missing
 	}
 	return result, nil
 }
@@ -200,4 +217,19 @@ func (u *toolUse) loadSkill(a discovery.LoadArgs) (any, error) {
 		result["directory"] = "$SKILLS_DIR/" + e.directory
 	}
 	return result, nil
+}
+
+// 正常执行与中断补交都从成功回执恢复加载状态，不能把未执行的调用当成已展开。
+func toolResponseMessage(call ToolCall, result string) ChatMessage {
+	msg := ChatMessage{Role: "tool", ToolCallID: call.ID, Content: result, PendingDelivery: true}
+	if call.Function.Name == "search_capabilities" {
+		var r struct {
+			Status string
+			Result struct{ Loaded []string }
+		}
+		if json.Unmarshal([]byte(result), &r) == nil && r.Status == "succeeded" {
+			msg.LoadedTools = r.Result.Loaded
+		}
+	}
+	return msg
 }

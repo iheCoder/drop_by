@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"drop_by/internal/dropby/model"
 	"drop_by/internal/dropby/model/gemini"
 	"drop_by/internal/dropby/model/openai"
 
@@ -170,8 +172,8 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 				}
 			}
 			slices.Sort(deferred)
-			if !search || len(direct) != 12 || !slices.Contains(direct, "search_capabilities") || !slices.Contains(direct, "load_skill") || !slices.Contains(direct, "send_message") || !slices.Contains(direct, personalFocusTool) ||
-				!slices.Equal(deferred, []string{"apply_instruction", "artifact_app", "cancel_work", "chat_card", "install_capability", "save_artifact", "schedule_work", "set_wakeup_rhythm"}) {
+			if !search || len(direct) != 10 || !slices.Contains(direct, "web") || !slices.Contains(direct, "send_message") || !slices.Contains(direct, personalFocusTool) ||
+				!slices.Equal(deferred, []string{"apply_instruction", "artifact_app", "cancel_work", "chat_card", "install_capability", "load_skill", "save_artifact", "schedule_work", "search_capabilities", "set_wakeup_rhythm"}) {
 				t.Error("首个群聊请求的直接工具与目录不符", direct, deferred)
 			}
 			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server","arguments":{"paths":["chat_extras"]}},{"type":"tool_search_output","execution":"server","id":"search1","provider_extra":"recover-me","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","namespace":"chat_extras","call_id":"card-once","name":"chat_card","arguments":%q}],"usage":{"input_tokens":200,"output_tokens":30}}`, asJSON(map[string]string{"kind": "reveal", "text": "猜一猜", "reveal": "原始答案"}))
@@ -349,7 +351,7 @@ func TestDiscoverySceneDefaultsAndCompatibleProviders(t *testing.T) {
 			added = append(added, f.Name)
 		}
 	}
-	if !slices.Equal(added, []string{"web", "search_capabilities"}) {
+	if !slices.Equal(added, []string{"web"}) {
 		t.Fatal("恢复研究后的实际追加不符", added)
 	}
 }
@@ -417,5 +419,149 @@ func TestStandaloneCompactionRestoresDiscoveredTools(t *testing.T) {
 	}
 	if compactions.Load() != 1 || generations.Load() != 2 {
 		t.Fatal("恢复后重复压缩或生成次数错误", compactions.Load(), generations.Load())
+	}
+}
+
+// 不支持原生工具发现时，驱动两种实际请求编码。首轮只看精简目录，点选后
+// 读取临时技能，整理后继续使用。每轮都必须能直接使用 web。
+func TestLocalDiscoveryRoundTrip(t *testing.T) {
+	for _, google := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gemini=%v", google), func(t *testing.T) {
+			s, c, m := fixture(t)
+			writeSkill(t, filepath.Join(filepath.Dir(s.path), "skills", "example"), "---\nname: example\ndescription: 测试\n---\n完整技能尾部")
+			w := addWork(t, s, c, m, "chat")
+			var turns atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "input_tokens") {
+					io.WriteString(w, `{"input_tokens":1000}`)
+					return
+				}
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var req struct{ Tools json.RawMessage }
+				if err := json.Unmarshal(raw, &req); err != nil {
+					t.Error(err)
+					return
+				}
+				defs := string(req.Tools)
+				n := turns.Add(1)
+				if !strings.Contains(defs, `"name":"web"`) || !strings.Contains(defs, `"need_content"`) || strings.Contains(defs, `"name":"call_mcp_tool"`) || strings.Contains(defs, `"name":"install_capability"`) {
+					t.Error("基础工具或未选能力有误", n)
+				}
+				call := func(name, args string) {
+					if google {
+						fmt.Fprintf(w, `{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"name":%q,"args":%s},"thoughtSignature":"c2ln"}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"totalTokenCount":120}}`, name, args)
+					} else {
+						fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","call_id":%q,"name":%q,"arguments":%q}],"usage":{"input_tokens":100,"output_tokens":10}}`, name, name, args)
+					}
+				}
+				if n > 1 {
+					for _, want := range []string{`"name":"workspace"`, `"stdin"`, `"name":"load_skill"`, `"online_only"`} {
+						if !strings.Contains(defs, want) {
+							t.Error("缺少点选的完整参数", n, want)
+						}
+					}
+				}
+				t.Logf("第 %d 轮工具声明 %d 字节", n, len(req.Tools))
+				switch n {
+				case 1:
+					for _, s := range []string{"load_skill", "workspace", "call_mcp_tool", "install_capability", `"load"`} {
+						if !strings.Contains(defs, s) {
+							t.Error("无法发现", s)
+						}
+					}
+					for _, s := range []string{`"name":"workspace"`, `"name":"load_skill"`, `"stdin"`, `"online_only"`, "$PACKAGE_DIR"} {
+						if strings.Contains(defs, s) {
+							t.Error("提前展开", s)
+						}
+					}
+					call("search_capabilities", `{"load":["workspace","load_skill","search_capabilities"]}`)
+				case 2:
+					call("load_skill", `{"name":"example"}`)
+				case 3:
+					if !bytes.Contains(raw, []byte("完整技能尾部")) {
+						t.Error("技能未实际交付")
+					}
+					call("organize_context", `{"note":"读过这份技能"}`)
+				case 4:
+					if !bytes.Contains(raw, []byte("读过这份技能")) {
+						t.Error("整理未生效")
+					}
+					if google {
+						io.WriteString(w, `{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{}"}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":5,"totalTokenCount":105}}`)
+					} else {
+						io.WriteString(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{}"}]}],"usage":{"input_tokens":100,"output_tokens":5}}`)
+					}
+				default:
+					t.Error("意外轮次", n)
+					w.WriteHeader(400)
+				}
+			}))
+			defer server.Close()
+			cfg := testConfig()
+			cfg.setModelEndpoint(server.URL)
+			cfg.Capabilities.Workspace.Enabled = true
+			cfg.editProviders(func(p *modelProvider) { p.ToolDiscovery = new(false) })
+			if google {
+				cfg.Models.Providers["native"] = modelProvider{Protocol: gemini.Protocol, BaseURL: server.URL, apiKey: "test", TokenCounting: "local"}
+				cfg.Models.Scenes[sceneChat] = modelSettings{Provider: "native", Model: gemini.Hydrogen, ContextTokenBudget: 160000, maxOutputTokens: 1024}
+			}
+			e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg)
+			defer e.Tools.Close()
+			if _, err := e.memberAction(t.Context(), c, m, w); err != nil || turns.Load() != 4 {
+				t.Fatal(turns.Load(), err)
+			}
+		})
+	}
+}
+
+// 中断时模型请求已入库而整批回执还没有写回窗口。补齐回执后切换供应商，
+// 只恢复成员实际点选的能力；暂停研究后，旧窗口也不能把工作区重新声明出来。
+func TestLocalDiscoveryResumeAndProviderSwitch(t *testing.T) {
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "chat")
+	cfg := testConfig()
+	cfg.Capabilities.Workspace.Enabled = true
+	e := NewEngine(s, nil, cfg)
+	defer e.Tools.Close()
+	defs := e.Tools.Definitions(m, c, w)
+	call := toolCall("search_capabilities", map[string]any{"load": []string{"workspace", "not_a_tool"}})
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, call)
+	if err != nil || !strings.Contains(raw, `"unavailable":["not_a_tool"]`) {
+		t.Fatal(raw, err)
+	}
+	pending := []ChatMessage{{Role: "assistant", ToolCalls: []ToolCall{call}}}
+	history, err := e.resumeReceipts(pending, w, m)
+	if err != nil || !slices.Equal(history[len(history)-1].LoadedTools, []string{"workspace"}) {
+		t.Fatal(history, err)
+	}
+	native := &openai.Client{ToolDiscovery: true}
+	history, err = native.PrepareToolHistory(history, defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := native.Build(history, -1, defs, false, nil)
+	var req discoveryRequest
+	if err != nil || json.Unmarshal(out, &req) != nil {
+		t.Fatal(err)
+	}
+	checkRestoredDiscovery(t, req.Input, "workspace")
+	// 第一次恢复后不重复追加。
+	next, err := native.PrepareToolHistory(history, defs)
+	if err != nil || len(next) != len(history) {
+		t.Fatal(err, len(history), len(next))
+	}
+	c.ResearchPaused = true
+	paused := e.Tools.Definitions(m, c, w)
+	for _, client := range []interface {
+		Build([]ChatMessage, int, []ToolDefinition, bool, *model.OutputSchema) ([]byte, error)
+	}{&gemini.Client{}, &openai.Client{}} {
+		out, err = client.Build(history, -1, paused, false, nil)
+		if err != nil || bytes.Contains(out, []byte(`"stdin"`)) {
+			t.Fatal("暂停后仍可执行命令", err)
+		}
 	}
 }

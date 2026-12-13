@@ -387,7 +387,7 @@ func completedHistory(history []ChatMessage) []ChatMessage {
 }
 
 // 新窗口没有供应商的搜索记录。按原接入点归集实际发现，跳过现有窗口仍携带
-// 的项目和已经撤回的能力。Gemini 继续使用自己的完整声明，不消费这些开发者记录。
+// 的项目和已经撤回的能力。本地发现也按同一索引恢复，声明以当前目录为准。
 func restoreDiscoveredTools(history, retained []ChatMessage, defs []ToolDefinition) []ChatMessage {
 	available := map[string]bool{}
 	for _, def := range defs {
