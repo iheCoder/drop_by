@@ -33,6 +33,7 @@ function readerToolbar(a) {
     wide = shell.classList.contains('artifact-expanded');
   const control = (id, label, icon, extra = '', text = '') =>
     `<button id="${id}" aria-label="${label}" title="${label}" ${extra}>${readerIcon(icon)}${text}</button>`;
+  const interactive = html && isAppPage(a);
   const back = readerOrigin?.list ? '返回全部成果' : '返回聊天';
   topBar.insertAdjacentHTML(
     'afterbegin',
@@ -42,12 +43,12 @@ function readerToolbar(a) {
     'beforeend',
     `<div class="reader-controls">
     ${html ? control('mark-web', '标注网页', 'scribble-loop', '', '标注') + control('read-web', '阅读正文', 'notebook') : ''}
-    ${control('version-trigger', '编辑历史', 'clock-counter-clockwise')}
+    ${control('version-trigger', interactive ? '存档与历史' : '编辑历史', 'clock-counter-clockwise', '', interactive ? '<span>存档</span>' : '')}
     <a id="save-copy" href="/api/artifacts/${encodeURIComponent(a.id)}/download?version=${a.version}" download aria-label="下载作品" title="下载作品">${readerIcon('download-simple')}</a>
     ${control('wide-reader', wide ? '返回分栏' : html ? '全屏预览' : '全屏阅读', wide ? 'arrows-in-simple' : 'arrows-out-simple', `class="artifact-expand" data-action="expand-artifact" aria-pressed="${wide}"`)}
     </div><div class="reader-progress"></div>`
   );
-  $('version-trigger').onclick = showEditHistory;
+  $('version-trigger').onclick = interactive ? showAppHistory : showEditHistory;
   $('save-copy').onclick = async (e) => {
     const s = editSession;
     if (!s?.dirty && !s?.saving) return;
@@ -174,6 +175,12 @@ async function showEditHistory() {
       drawer.remove();
       syncArtifact();
     };
+    if (isAppPage(s.base)) {
+      const progress = document.createElement('button');
+      progress.textContent = '应用存档';
+      progress.onclick = () => { drawer.remove(); showAppHistory(); };
+      drawer.querySelector('header button').before(progress);
+    }
     inspector.append(drawer);
     for (const [i, v] of versions.entries()) {
       const row = document.createElement('section'),

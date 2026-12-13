@@ -55,6 +55,7 @@ type Conversation struct {
 
 type Message struct {
 	workID         string   // Only set at delivery; never exposed as part of a chat message.
+	inlineHTML     bool     // 随消息写入，读取时映射到该条消息分享的 HTML 上。
 	Seq            int64    `json:"seq"`
 	ID             string   `json:"id"`
 	ConversationID string   `json:"conversation_id"`
@@ -154,6 +155,8 @@ type Participation struct {
 }
 
 type Artifact struct {
+	// 同一版作品可以在不同消息中分别内嵌或显示卡片。原稿和成果列表不带此字段。
+	Inline bool `json:"inline,omitempty"`
 	// 每个版本保存自己的格式，避免修改 HTML 时悄悄变成 Markdown。
 	Format         string `json:"format"`
 	ID             string `json:"id"`
@@ -169,6 +172,8 @@ type Artifact struct {
 // 引用和用户自己写的话分别保存。Start 是该版渲染正文中的 DOM 文本偏移（UTF-16），
 // 用于区分同一版本里重复出现的原句；只引用整篇作品时 Text 为空。
 type ArtifactQuote struct {
+	// 同一程序可开多局。空字符串明确指默认局，旧版引用和普通文稿没有这个字段。
+	Instance *string `json:"instance,omitempty"`
 	// 带编号的画面走同一条消息的图片附件，引用里只放可随正文回读的定位线索。
 	Annotation *ArtifactAnnotation  `json:"annotation,omitempty"`
 	ArtifactID string               `json:"artifact_id"`

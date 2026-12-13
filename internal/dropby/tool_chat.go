@@ -19,7 +19,7 @@ func (u *toolUse) react() (any, error) {
 }
 
 func (u *toolUse) send(a chat.SendArgs) (any, error) {
-	return u.box.sendMessage(u.ctx, u.room, u.member, u.work, messageIDForRun(u.run.ID), a.ConversationID, a.Messages, a.ReplyTo, a.Evidence, a.Notify)
+	return u.box.sendMessage(u.ctx, u.room, u.member, u.work, messageIDForRun(u.run.ID), a)
 }
 
 func (u *toolUse) card(a chat.CardArgs) (any, error) {

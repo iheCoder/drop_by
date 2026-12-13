@@ -43,6 +43,7 @@ type Config struct {
 	Address, DataDir       string
 	SearchURL, SearchKey   string
 	ModelRequestTimeout    time.Duration
+	AppActionTimeout       time.Duration
 	ExploreInterval        time.Duration
 	GroupAutoReplyLimit    int
 	GroupReplyWaitPercent  int
@@ -98,6 +99,7 @@ type configFile struct {
 		ExplorationWindow      *string  `yaml:"exploration_window"`
 		ExplorationWindowShare *float64 `yaml:"exploration_window_share"`
 	} `yaml:"budget"`
+	AppActionTimeout    *string `yaml:"app_action_timeout"`
 	ModelRequestTimeout *string `yaml:"model_request_timeout"`
 	ExploreInterval     *string `yaml:"explore_interval"`
 }
@@ -211,6 +213,10 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("临时预算需要有效金额与带时区的截止时间")
 		}
 		c.TemporaryBudgetMicros, c.TemporaryBudgetUntil = amount, until
+	}
+	c.AppActionTimeout, err = time.ParseDuration(fileValue(raw.AppActionTimeout, getenv("DROPBY_APP_ACTION_TIMEOUT"), defaultAppTimeout.String()))
+	if err != nil || c.AppActionTimeout <= 0 {
+		return c, fmt.Errorf("app_action_timeout / DROPBY_APP_ACTION_TIMEOUT 须为正时长")
 	}
 	c.ModelRequestTimeout, err = time.ParseDuration(fileValue(raw.ModelRequestTimeout, getenv("DROPBY_MODEL_REQUEST_TIMEOUT"), "5m"))
 	if err != nil || c.ModelRequestTimeout <= 0 {

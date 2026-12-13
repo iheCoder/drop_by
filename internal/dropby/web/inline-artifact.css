@@ -1,0 +1,28 @@
+/* 一份网页沿用消息宽度，内容和配色交给作品。展开按钮不占用网页的排版空间。 */
+:root .message-content:has(> .message-artifacts .inline-artifact) { width:400px; min-width:0; }
+:root .message-artifacts:has(.inline-artifact) { width:100%; grid-template-columns:minmax(0,1fr); }
+.inline-artifact {
+  position:relative; isolation:isolate;
+  width:100%; height:var(--inline-height,160px); max-height:max(85dvh,540px);
+  background:white; border-radius:18px;
+  box-shadow:0 0 0 1px #254e591a,0 4px 14px #2849570b;
+}
+.inline-artifact iframe { position:absolute; inset:0; display:block; border:0; width:100%; height:100%; border-radius:inherit; background:white; }
+.inline-title { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); font-size:14px; }
+.inline-open {
+  position:absolute; top:0; right:calc(100% + 9px); z-index:1;
+  display:grid; place-items:center; width:32px; height:32px; padding:0;
+  border-radius:50%; border:1px solid #23454b15; color:#30545c;
+  box-shadow:0 2px 8px #19353e14; background:#ffffffeb;
+  transition:opacity .15s, background .15s;
+}
+/* 从网页下方斜向移动到按钮时，整条头像留白都能接续悬停。 */
+.inline-artifact::before { content:''; position:absolute; inset:0 100% 0 -42px; }
+.inline-open svg { width:18px; height:18px; }
+.inline-open:hover { color:var(--pine); background:white; }
+@media (hover:hover) and (pointer:fine) {
+  .inline-ready:not(:hover,.inline-hover) .inline-open:not(:focus-visible) { opacity:0; pointer-events:none }
+}
+@media (max-width:760px) {
+  :root .message-content:has(> .message-artifacts .inline-artifact) { max-width:calc(100% - 44px); }
+}

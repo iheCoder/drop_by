@@ -301,6 +301,7 @@ async function captureMarks(doc, page, notes) {
     title: page.title,
     annotation: { width, height, marks },
   };
+  if (isAppPage(page)) quote.instance = chosenSlot(selected,page.id);
   // 画面通过现有附件通道保存。临时笔迹留在本地，方便发送前继续画。
   const url = await new Promise((resolve, reject) => {
     const reader = new FileReader();

@@ -30,6 +30,7 @@ function refreshBadges(){
   $('artifact-count').textContent=count||'';
   // 保存回执与会话更新可能先后到达。卡片追随作品，版次只用于下载、历史和未读。
   const latest=new Map(roomData.artifacts.map(a=>[a.id,a]));
+  refreshInlineApps(latest);
   for(const el of document.querySelectorAll('.artifact-card')){
     const a=latest.get(el.dataset.id);
     if(!a)continue;
@@ -40,7 +41,7 @@ function refreshBadges(){
     const text=el.querySelector('.artifact-read');
     const open=activePage?.id===a.id;
     el.classList.toggle('current-page',!!open);
-    const action=open?'正在阅读':resumeLabel(a);
+    const action=open?(isAppPage(a)?'正在使用':'正在阅读'):resumeLabel(a);
     if(text&&text.textContent!==action)text.innerHTML=action+(open?'':icon('chevron-right'));
     const title=el.querySelector('[data-shared-title]');
     if(title&&title.textContent!==displayTitle(a.title))title.textContent=displayTitle(a.title);
@@ -138,12 +139,13 @@ function glide(change,{card,expand=false}={}){
 }
 function listMarkup(){
   return roomData.artifacts.map(a=>{
-    const subtitle=artifactPreview(a)?.excerpt;
-    const kind=a.format==='html'?'网页作品':'文稿';
+    const preview=artifactPreview(a),subtitle=preview?.excerpt;
+    const kind=preview?.app?'互动应用':a.format==='html'?'网页作品':'文稿';
     const state=unseen(a)?(a.version>1?'已更新':'未读'):'';
     return `<button type="button" class="artifact-card shelf-row" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}">
-      <span class="shelf-symbol">${icon(a.format==='html'?'external-link':'notebook')}</span>
+      ${preview?.cover ? coverImage(preview) : '<span class="shelf-symbol">'+icon(a.format==='html'?'external-link':'notebook')+'</span>'}
       <span class="shelf-text"><strong data-shared-title>${escapeHTML(displayTitle(a.title))}</strong>
+      ${preview?.summary?'<span class="artifact-summary" data-summary="'+escapeHTML(preview.summary)+'"></span>':''}
       ${subtitle?'<span class="shelf-excerpt">'+escapeHTML(subtitle)+'</span>':''}
       <small>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)} · ${kind}</small></span>
       <span class="shelf-aside">${state?'<em>'+state+'</em>':''}<span class="artifact-read"></span></span>
@@ -156,6 +158,7 @@ function paintShelf(offset=0){
   closeReader.title='返回聊天';closeReader.setAttribute('aria-label','返回聊天');
   pane.dataset.artifactListSignature=JSON.stringify(roomData.artifacts.map(a=>[a.id,a.version,a.title]));
   pane.scrollTop=offset;refreshBadges();
+  pane.querySelectorAll('.shelf-row').forEach(refreshAppSummary);
 }
 function showArtifacts(){
   if(!roomData)return;

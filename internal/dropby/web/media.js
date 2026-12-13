@@ -256,11 +256,25 @@ const media = (() => {
       existing = [...room.children];
     let pending = document.createDocumentFragment();
     for (const next of [...template.content.children]) {
-      const old = next.id && $(next.id);
-      if (next.querySelector('.markdown :is(img,a[href])')) {
+      const old = next.id ? $(next.id) : null;
+      if (next.querySelector('.markdown :is(img,a[href]),.inline-artifact')) {
         const key = next.innerHTML;
-        if (old && old.parentElement === room && originals.get(old) === key && old.querySelector('.media-ui')) {
+        if (old && old.parentElement === room && originals.get(old) === key && old.querySelector('.media-ui,.inline-artifact')) {
           old.className = next.className;
+          keep.add(old);
+          old.before(pending);
+          continue;
+        }
+        // 头像、引用、时间标签等有变化时，更新周围的消息内容。iframe 必须一直
+        // 挂在文档里，移走再放回也会丢失输入中的草稿和焦点。
+        const live = old?.querySelector('.message-artifacts:has(.inline-artifact)');
+        const fresh = next.querySelector('.message-artifacts:has(.inline-artifact)');
+        if (live && fresh && old.parentElement === room) {
+          old.className = next.className;
+          old.firstElementChild.replaceWith(next.firstElementChild);
+          while (live.previousSibling) live.previousSibling.remove();
+          while (fresh.parentElement.firstChild !== fresh) live.before(fresh.parentElement.firstChild);
+          originals.set(old, key);
           keep.add(old);
           old.before(pending);
           continue;

@@ -102,6 +102,7 @@ func TestMessageMediaInOngoingConversation(t *testing.T) {
 		if def.Function.Name == "send_message" {
 			props := def.Function.Parameters.(map[string]any)["properties"].(map[string]any)
 			props["messages"].(map[string]any)["description"] = "按发送顺序排列的消息"
+			delete(props, "inline")
 		}
 	}
 	history, err := client.PrepareToolHistory(nil, old)
@@ -126,10 +127,19 @@ func TestMessageMediaInOngoingConversation(t *testing.T) {
 		update.Type != "additional_tools" || len(update.Tools) != 1 || update.Tools[0].Name != "send_message" {
 		t.Fatal("续聊请求缺少更新后的发送工具", string(raw))
 	}
-	for _, hint := range []string{"![说明]", "YouTube", "音频", "视频", "单独放一行", "悬停", "images", "media", "url"} {
+	for _, hint := range []string{"![说明]", "YouTube", "音频", "视频", "单独放一行", "悬停", "images", "media", "url", "HTML", "evidence", "tool_run_id"} {
 		if !strings.Contains(string(update.Tools[0].Parameters), hint) {
 			t.Error("发送工具未说明", hint)
 		}
+	}
+
+	// 旧聊天里的成员也能选择内嵌，同时仍可按原样省略参数。
+	var params struct {
+		Properties map[string]struct{ Type string }
+		Required   []string
+	}
+	if err := json.Unmarshal(update.Tools[0].Parameters, &params); err != nil || params.Properties["inline"].Type != "boolean" || slices.Contains(params.Required, "inline") {
+		t.Fatal("发送消息工具缺少可选的 inline 布尔字段", string(update.Tools[0].Parameters), err)
 	}
 
 	// 单个气泡里混排多种媒体。回读必须保留说明、换行和带时间参数的原始链接。
@@ -140,5 +150,56 @@ func TestMessageMediaInOngoingConversation(t *testing.T) {
 	rows, err := s.Messages(room.ID, 0, -1)
 	if err != nil || len(rows) != 1 || rows[0].Body != body {
 		t.Fatal("混排消息回读与原文不一致", rows, err)
+	}
+}
+
+// 展示方式随这一条消息落库。旧消息、同一版作品再次分享、重放工具和成员回读都走正式路径。
+func TestSendMessageInlineArtifact(t *testing.T) {
+	s, room, member := fixture(t)
+	box := NewEngine(s, nil, testConfig()).Tools
+	work := addWork(t, s, room, member, "research")
+	run := func(call ToolCall) toolReceipt {
+		t.Helper()
+		raw, err := box.Execute(t.Context(), room, member, work, call)
+		var r toolReceipt
+		if err != nil || json.Unmarshal([]byte(raw), &r) != nil || r.Status != "succeeded" {
+			t.Fatal(raw, err)
+		}
+		return r
+	}
+	html := run(toolCall("save_artifact", map[string]any{"format": "html", "title": "留个记号", "content": "<input type=checkbox>"}))
+	note := run(toolCall("save_artifact", map[string]any{"format": "markdown", "title": "说明", "content": "点击勾选"}))
+	evidence := []string{html.ID, note.ID}
+	run(toolCall("send_message", map[string]any{"messages": []string{"先收好。"}, "evidence": evidence}))
+
+	// 以缺少展示字段的旧库模拟升级，已有 HTML 不会因升级而自动运行。
+	if _, err := s.db.Exec("ALTER TABLE messages DROP COLUMN inline_html"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.initIM(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 多气泡保留每条消息的成果引用，最后一条才内嵌 HTML，Markdown 一直显示普通卡片。
+	share := toolCall("send_message", map[string]any{"messages": []string{"又找到了。", "这里可以直接勾。"}, "evidence": evidence, "inline": true})
+	first := run(share)
+	if again := run(share); again.ID != first.ID {
+		t.Fatal("重放生成了不同回执", first, again)
+	}
+	run(toolCall("send_message", map[string]any{"messages": []string{"这是普通卡片。"}, "evidence": evidence, "inline": false}))
+	read := run(toolCall("read_conversation", map[string]any{"conversation_id": room.ID}))
+	var result struct{ Messages []Message }
+	if err := json.Unmarshal(read.Result, &result); err != nil || len(result.Messages) != 4 {
+		t.Fatal(string(read.Result), err)
+	}
+	for i, msg := range result.Messages {
+		if len(msg.Artifacts) != 2 || !slices.Equal(msg.Evidence, evidence) {
+			t.Fatal("分享的作品或出处发生变化", msg)
+		}
+		for _, a := range msg.Artifacts {
+			if want := i == 2 && a.Format == "html"; a.Inline != want || a.Version != 1 || strings.Contains(asJSON(a), `"inline":`) != want {
+				t.Fatal("消息、格式或版本的展示设置错误", i, a)
+			}
+		}
 	}
 }
