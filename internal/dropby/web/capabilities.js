@@ -459,12 +459,20 @@ function showDirectory(slash, fromAccount) {
   function importer() {
     modal('导入技能', `<form id="skill-import">
       <div class="sources" role="group" aria-label="来源">
-        <button type="button" data-source="local" aria-pressed="true">本机目录</button>
+        <button type="button" data-source="local" aria-pressed="true">本机文件夹</button>
         <button type="button" data-source="github" aria-pressed="false">GitHub 仓库</button>
       </div>
       <section data-local>
-        <label>技能路径<input name="local" spellcheck="false" autocomplete="off" placeholder="~/skills/reading-notes"></label>
-        <p>粘贴文件夹或 SKILL.md 的路径。朋友可以读取整个文件夹，移除登记会保留原文件。</p>
+        <input type="file" name="folder" webkitdirectory multiple hidden>
+        <button class="folder-pick" type="button" data-pick>
+          ${glyph('document_folder',54)}
+          <strong>将技能文件夹拖到这里</strong>
+          <span>选择文件夹</span>
+        </button>
+        <div class="folder-preview" hidden>
+          <div data-summary aria-live="polite"></div>
+          <button type="button" class="link" data-pick>重新选择</button>
+        </div>
       </section>
       <section data-git hidden>
         <label>仓库<input name="repo" spellcheck="false" autocomplete="off" placeholder="owner/repo"></label>
@@ -475,28 +483,73 @@ function showDirectory(slash, fromAccount) {
     </form>`);
     const form = $('skill-import'), fields = form.elements;
     const sources = form.querySelectorAll('[data-source]');
-    let local = true;
+    const submit = form.querySelector('[type=submit]');
+    const summary = find('[data-summary]'), alert = dialog.querySelector('[role=alert]');
+    let local = true, selection, pending;
+
     function update() {
-      form.querySelector('[type=submit]').disabled = !(local ? fields.local : fields.repo).value.trim();
-      dialog.querySelector('[role=alert]').textContent = '';
+      find('[data-local]').hidden = !local;
+      find('[data-git]').hidden = local;
+      submit.parentElement.hidden = local && !selection;
+      submit.disabled = local ? !selection : !fields.repo.value.trim();
+      submit.textContent = local ? '导入技能' : '导入';
+      alert.textContent = '';
     }
-    // 两组输入都保留在表单中，切换来源不清空草稿。提交时只取当前来源的字段。
-    form.oninput = update;
+
+    // 选择和拖放都先读取声明。重新选择时，让旧请求失效，避免慢响应覆盖新预览。
+    async function previewFolder(files) {
+      const current = pending = files;
+      selection = null;
+      update();
+      find('.folder-pick').hidden = true;
+      find('.folder-preview').hidden = false;
+      summary.textContent = '正在读取文件夹…';
+      try {
+        const items = await files;
+        const entry = items.find(item => item.path.split('/').length === 2 && item.path.endsWith('/SKILL.md'));
+        if (!entry) throw new Error('这个文件夹中没有找到 SKILL.md。请选择直接包含它的文件夹。');
+        const body = new FormData();
+        body.append('metadata', entry.file);
+        const skill = await api('/api/skills/upload?preview=1', {method:'POST', body, signal});
+        if (current !== pending || !form.isConnected) return;
+        selection = {skill, items};
+        summary.innerHTML = `<div class="identity">${mark(skill,44)}<div><h2>${esc(skill.name)}</h2>
+          <p>${esc(entry.path.split('/')[0])} · ${items.length} 个文件</p></div></div>
+          <p>${esc(skill.description)}</p>`;
+      } catch (error) {
+        if (current !== pending || !form.isConnected) return;
+        summary.textContent = error.message;
+      }
+      if (local) update();
+    }
+
+    // 清空原生控件，支持修正文件后再次选中同一个目录。取消选择保留之前的预览。
+    for (const button of form.querySelectorAll('[data-pick]')) button.onclick = () => fields.folder.click();
+    fields.folder.onchange = () => {
+      const items = Array.from(fields.folder.files, file => ({path:file.webkitRelativePath, file}));
+      fields.folder.value = '';
+      if (items.length) previewFolder(items);
+    };
+    fields.repo.oninput = update;
     for (const button of sources) button.onclick = () => {
       local = button.dataset.source === 'local';
       for (const el of sources) el.setAttribute('aria-pressed', el === button);
-      find('[data-local]').hidden = !local;
-      find('[data-git]').hidden = local;
       update();
     };
     form.onsubmit = event => {
       event.preventDefault();
-      const request = local
-        ? () => post('/api/skills', {path:fields.local.value})
-        : () => post('/api/install', {source:'github', id:fields.repo.value, path:fields.path.value, ref:fields.ref.value});
-      save(request, '技能已导入。');
+      if (submit.disabled) return;
+      if (!local) {
+        const args = {source:'github', id:fields.repo.value, path:fields.path.value, ref:fields.ref.value};
+        return save(() => post('/api/install', args), '技能已导入。');
+      }
+      // 字段名携带相对路径，文件本身直接交给浏览器传输，不转换成 Base64。
+      const body = new FormData();
+      for (const {path,file} of selection.items) body.append(encodeURIComponent(path), file);
+      save(() => api('/api/skills/upload', {method:'POST', body}), '已导入「'+selection.skill.name+'」。');
     };
-    fields.local.focus();
+    update();
+    find('.folder-pick').focus({preventScroll:true});
   }
 
   // 每页独立返回，能先看到的技能或记录不必等另一份数据。离开工具页时丢弃旧响应。
@@ -529,7 +582,11 @@ function showDirectory(slash, fromAccount) {
     if (installButton) installButton.textContent = '安装中…';
     const form = dialog.querySelector('form'), errorBox = dialog.querySelector('[role=alert]');
     notice.textContent = '正在处理…';
-    if (dialog.open) errorBox.textContent = '正在处理…';
+    const submit = form?.querySelector('[type=submit]'), label = submit?.textContent;
+    if (submit) {
+      errorBox.textContent = '';
+      submit.textContent = '正在导入…';
+    } else if (dialog.open) errorBox.textContent = '正在处理…';
     if (form) form.inert = true;
     for (const button of buttons()) button.disabled = true;
     try {
@@ -549,6 +606,7 @@ function showDirectory(slash, fromAccount) {
       }
     } finally {
       if (installButton?.isConnected) installButton.innerHTML = original;
+      if (submit) submit.textContent = label;
       if (form) form.inert = false;
       if (!signal.aborted) {
         saving = false;

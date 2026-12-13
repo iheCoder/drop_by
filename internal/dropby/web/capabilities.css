@@ -170,6 +170,25 @@
   .sources button { flex:1; border-radius:10px; color:#4e666d; font-size:14px; min-height:37px; transition:background .18s,color .18s; }
   .sources button:hover { color:#08756f; background:#ffffff66; }
   .sources button[aria-pressed=true] { background:white; box-shadow:0 2px 5px #203b4310; color:#126e6c; font-weight:600; }
+  #skill-import .folder-pick,.folder-preview {
+    width:100%; min-height:190px; padding:24px; background:#f1f8f8; border-radius:18px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+  }
+  #skill-import .folder-pick { transition:background .2s; }
+  .folder-pick svg { transition:transform .22s; }
+  .folder-pick strong { font-weight:570; font-size:15px; }
+  .folder-pick span { color:var(--accent); font-size:14px; font-weight:550; }
+  .folder-preview { align-items:flex-start; gap:14px; }
+  .folder-preview .identity { margin:0 0 14px; gap:12px; }
+  .folder-preview .identity h2 { font-size:18px; }
+  #skill-import .folder-preview p { margin:0; font-size:14px; color:var(--sub); }
+  #skill-import .folder-preview .identity p { margin-top:3px; font-size:12px; color:var(--muted); }
+  .folder-preview [data-summary] { max-width:100%; line-height:1.7; overflow-wrap:anywhere; }
+  .folder-preview button { align-self:flex-end; }
+  @media(hover:hover) {
+    #skill-import .folder-pick:hover { background:#e7f5f2; }
+    .folder-pick:hover svg { transform:translateY(-3px) rotate(-5deg); }
+  }
   #skill-import label { display:block; margin-top:18px; font-size:14px; font-weight:550; }
   #skill-import input { display:block; width:100%; font-weight:400; background:#f1f6f7; height:46px; margin:8px 0; color:#21414b; border-radius:12px; padding:0 14px; }
   #skill-import input:focus { outline:2px solid #8fcac3; outline-offset:0; }

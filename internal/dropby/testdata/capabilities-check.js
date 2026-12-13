@@ -80,10 +80,21 @@ window.addEventListener('DOMContentLoaded', async () => {
     const fetchPages = window.fetch;
     window.fetch = async (path, options) => {
       if (options?.method !== 'POST') return fetchPages(path, options);
-      requests.push([path, JSON.parse(options.body)]);
+      if (path.endsWith('?preview=1')) return fetchPages(path, options);
+      if (options.body instanceof FormData) {
+        requests.push([path, [...options.body.keys()].map(decodeURIComponent)]);
+      } else requests.push([path, JSON.parse(options.body)]);
       return Response.json({error:'模拟导入失败'}, {status:400});
     };
-    form.elements.local.value = '/tmp/notes';
+    // 用浏览器的 FileList 模拟选择器，真实请求服务端解析 YAML，确认前不安装。
+    const selection = new DataTransfer();
+    const entry = new File(['---\nname: notes\ndescription: 读书笔记\n---\n正文'], 'SKILL.md');
+    Object.defineProperty(entry, 'webkitRelativePath', {value:'读书笔记/SKILL.md'});
+    selection.items.add(entry);
+    form.elements.folder.files = selection.files;
+    form.elements.folder.dispatchEvent(new Event('change'));
+    await waitFor(() => find('[data-summary]').textContent.includes('notes'), '没有显示技能预览');
+    check(!requests.length && !form.querySelector('[name=local]'), '预览时安装或仍然要求填写路径');
     find('[data-source=github]').click();
     form.elements.repo.value = 'org/repo';
     form.elements.path.value = 'skills/slides';
@@ -95,7 +106,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     form.requestSubmit();
     await waitFor(() => !form.inert, '仓库导入失败后无法重试');
     check(JSON.stringify(requests) === JSON.stringify([
-      ['/api/skills', {path:'/tmp/notes'}],
+      ['/api/skills/upload', ['读书笔记/SKILL.md']],
       ['/api/install', {source:'github',id:'org/repo',path:'skills/slides',ref:'v2'}]
     ]), '导入来源切换后参数串用或丢失');
     window.fetch = fetchPages;
