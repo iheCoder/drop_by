@@ -241,6 +241,11 @@ func TestPrivateTargetFromGroup(t *testing.T) {
 	if group, err := s.Messages(c.ID, 0, -1); err != nil || len(group) != 0 {
 		t.Fatal(group, err)
 	}
+	// 原来的发起私聊只投递，不像向其他群发言那样额外建立回访。
+	var pending int
+	if err := s.db.QueryRow("SELECT count(*) FROM work WHERE conversation_id=? AND kind='followup'", direct.ID).Scan(&pending); err != nil || pending != 0 {
+		t.Fatal("私聊意外新增回访", pending, err)
+	}
 	if _, err := s.db.Exec("UPDATE conversations SET discussion_paused=1 WHERE id=?", direct.ID); err != nil {
 		t.Fatal(err)
 	}

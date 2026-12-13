@@ -89,7 +89,8 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 				if err := publishMessage(tx, msg); err != nil {
 					return err
 				}
-				if destination.ID != c.ID || directedWork(w) {
+				// 主动发给真人私聊只负责投递。普通跨聊天发送和指定工作仍唤醒目标会话。
+				if args.Target != "private" && (destination.ID != c.ID || directedWork(w)) {
 					if err := t.Store.wakeConversation(tx, msg, w); err != nil {
 						return err
 					}
