@@ -3,9 +3,6 @@
 function sourceLink(id) {
   return id ? `<button class="quiet activity-source" data-action="jump-message" data-id="${escapeHTML(id)}">${icon('message-circle')}在聊天中查看</button>` : '';
 }
-function activityPanelName() {
-  return roomData?.conversation.kind === 'group' ? '成员动态' : '朋友动态';
-}
 function activityMember(id) {
   if (roomData?.conversation.kind !== 'group') return '';
   return id ? `<span class="activity-byline">${avatar(member(id),true)}<span>${escapeHTML(authorName(id))}</span></span>`
@@ -18,13 +15,6 @@ const readReplyNotices = new Set();
 try {
   for (const id of JSON.parse(localStorage.getItem('dropby-read-reply-notices') || '[]')) readReplyNotices.add(id);
 } catch { /* The next notice can still be acknowledged in this page. */ }
-function renderActivity() {
-  renderMemberPresence();
-  $('work-count').textContent = roomData.plans?.length || '';
-  const title = activityPanelName();
-  $('show-activity').title = title;
-  $('show-activity').setAttribute('aria-label', '查看' + title);
-}
 function replyNoticeFor(message) {
   const notice = roomData?.reply_notice;
   if (!notice || notice.source_id !== message.id || readReplyNotices.has(notice.work_id)) return '';
@@ -76,7 +66,7 @@ function activityPeople() {
   }).join('');
 }
 function activityIcon(name) {
-  return `<img class="journal-icon icon-${name}" src="/assets/journal/${name}.png" alt="">`;
+  return `<svg class="icon journal-icon icon-${name}" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`;
 }
 function activityPlainText(value) {
   const el = document.createElement('div');
@@ -85,13 +75,15 @@ function activityPlainText(value) {
 }
 function factIcon(label) {
   switch (label) {
-    case '保存': return 'book';
+    case '保存': return 'download';
     case '搜索': case '复用搜索': return 'search';
-    case '查看缓存': case '阅读': return 'read';
-    case '网页': case '浏览': case '点击': return 'link';
-    case '提问': case '回复': case '消息': return 'arrow';
-    case '失败': case '未完成': case '结果未确认': return 'warning';
-    default: return 'note';
+    case '查看缓存': case '阅读': return 'file-text';
+    case '网页': case '浏览': case '点击': return 'globe';
+    case '提问': case '回复': case '消息': return 'messages-square';
+    case '失败': case '未完成': case '结果未确认': return 'triangle-alert';
+    case '笔记': case '保存了笔记': return 'sticky-note';
+    case '安排后续': case '取消后续': case '调整自主活动': return 'calendar-clock';
+    default: return 'wrench';
   }
 }
 function activityFactLine(f) {
@@ -110,7 +102,7 @@ function activityFactLine(f) {
 function activityExcerpt(f) {
   if (!f) return '';
   const text = activityPlainText(f.text);
-  return `<span class="journal-quote">${activityIcon('arrow')}<span><span class="sr-only">${escapeHTML(f.label)}</span>
+  return `<span class="journal-quote">${activityIcon('messages-square')}<span><span class="sr-only">${escapeHTML(f.label)}</span>
     <span class="journal-words" title="${escapeHTML(text)}">“${escapeHTML(text)}”</span>${f.more ? `<small>${escapeHTML(f.more)}</small>` : ''}</span></span>`;
 }
 // 列表只用分页摘要，不为图标和封面逐行请求详情。失败发生得较晚时沿用自己的时间。
@@ -122,19 +114,19 @@ function activityFacts(entry) {
   for (const f of facts) {
     if (f.message_excerpt || f.label === '失败') continue;
     if (f.label === '保存' && save) {
-      html += `<span class="journal-fact">${activityIcon('book')}<strong>保存${escapeHTML(f.text)}${f.more ? ' · '+escapeHTML(f.more) : ''}</strong></span>
+      html += `<span class="journal-fact">${activityIcon('download')}<strong>保存${escapeHTML(f.text)}${f.more ? ' · '+escapeHTML(f.more) : ''}</strong></span>
         <span class="journal-book">${coverImage(save)}${activityExcerpt(excerpt)}</span>`;
     } else html += activityFactLine(f);
   }
   if (excerpt && !save) html += activityExcerpt(excerpt);
   if (!html && !entry.failed) html = activityFactLine({label:entry.title});
-  if (entry.status === '保存了笔记') html += `<span class="journal-fact journal-note">${activityIcon('note')}<strong>保存了笔记</strong></span>`;
+  if (entry.status === '保存了笔记') html += `<span class="journal-fact journal-note">${activityIcon('sticky-note')}<strong>保存了笔记</strong></span>`;
   else if (entry.status && entry.status !== '已回复') html += `<small>${escapeHTML(entry.status)}</small>`;
   const failure = facts.find(f => f.label === '失败');
   if (failure || entry.failed) {
     const at = failure?.at;
     const time = at && chatTimestamp(at, new Date(entry.at), true);
-    html += `<span class="journal-fact journal-fault${html ? ' after-step' : ''}">${activityIcon('warning')}
+    html += `<span class="journal-fact journal-fault${html ? ' after-step' : ''}">${activityIcon('triangle-alert')}
       <span>${time ? escapeHTML(time)+' · ' : ''}${escapeHTML(failure?.text || entry.title)}</span></span>`;
   }
   return html;
@@ -160,13 +152,22 @@ function disposeActivity() {
   activityFeed = null;
   $('inspector').classList.remove('journal','drill');
 }
-function refreshActivityOverview() {
+// 状态有自己的面板，不创建行动列表，也不请求分页记录。
+function showStatus() {
+  if (!roomData) return;
+  showPanel('状态与安排', '', `<div id="activity-context">
+    <h3 class="section-label">当前状态</h3><div id="activity-people"></div>
+    <h3 class="section-label">后续安排</h3><div id="activity-plans"></div><div id="activity-wake"></div>
+  </div>`, 'status');
+  $('inspector').classList.add('journal');
+  refreshStatus();
+}
+function refreshStatus() {
   const parts = [['activity-people',activityPeople()], ['activity-plans',activityPlans()], ['activity-wake',wakeSection()]];
   for (const [id,html] of parts) {
-    const el = activityFeed?.overview.querySelector('#'+id);
+    const el = $(id);
     if (!el || el.dataset.rendered === html) continue;
-    // Only update sections whose values changed. Keep expanded plans and the
-    // already paginated action list in place during unrelated SSE updates.
+    // 消息刷新时保留已展开的安排。
     const expanded = new Set([...el.querySelectorAll('details[data-plan][open]')].map(d=>d.dataset.plan));
     el.innerHTML = html;
     el.dataset.rendered = html;
@@ -175,45 +176,18 @@ function refreshActivityOverview() {
 }
 function showActivity() {
   if (!roomData) return;
-  showPanel(activityPanelName(), '', `<div class="activity-view" id="activity-overview">
-    <div class="journal-tabs" role="tablist" aria-label="动态视图">
-      <button role="tab" id="activity-latest" aria-controls="activity-recent" aria-selected="true">最近行动</button>
-      <button role="tab" id="activity-context-toggle" aria-controls="activity-context" aria-selected="false" tabindex="-1">状态与安排</button>
-    </div>
-    <div id="activity-recent" role="tabpanel" aria-labelledby="activity-latest">
+  showPanel('最近行动', '', `<div class="activity-view" id="activity-overview">
+    <div id="activity-recent">
       <div id="activity-rows"></div><p id="activity-page-status" class="activity-empty" role="status"></p><div id="activity-end" aria-hidden="true"></div>
-    </div>
-    <div id="activity-context" role="tabpanel" aria-labelledby="activity-context-toggle" hidden>
-      <h3 class="section-label">当前状态</h3><div id="activity-people"></div>
-      <h3 class="section-label">后续安排</h3><div id="activity-plans"></div><div id="activity-wake"></div>
     </div></div>`, 'activity');
   $('inspector').classList.add('journal');
   const overview = $('activity-overview'), recent = $('activity-recent');
   const feed = activityFeed = {room:selected, overview, recent, rows:$('activity-rows'), status:$('activity-page-status'),
     end:$('activity-end'), next:'', loaded:false, loading:false, seen:new Set(), top:0};
-  // 两页有独立的滚动容器。切到状态页不销毁已读到的历史页，也不触发隐藏列表的加载。
-  const tabs = [...overview.querySelectorAll('[role=tab]')];
-  for (const tab of tabs) {
-    tab.onclick = () => {
-      for (const item of tabs) {
-        item.ariaSelected = String(item === tab);
-        item.tabIndex = item === tab ? 0 : -1;
-        $(item.getAttribute('aria-controls')).hidden = item !== tab;
-      }
-    };
-    tab.onkeydown = event => {
-      if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
-      event.preventDefault();
-      const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[1] : tabs.find(t => t !== tab);
-      next.click();
-      next.focus({preventScroll:true});
-    };
-  }
   feed.observer = new IntersectionObserver(entries=>{
     if (entries.some(e=>e.isIntersecting)) void loadActivityPage(feed);
   }, {root:recent, rootMargin:'0px 0px 120px 0px'});
   recent.addEventListener('scroll',activityScrolled,{passive:true});
-  refreshActivityOverview();
   void loadActivityPage(feed);
 }
 async function loadActivityPage(feed) {
@@ -336,12 +310,11 @@ function backToActivity() {
   const content = $('panel-content');
   content.querySelector('.activity-detail')?.remove();
   panelView = 'activity';
-  $('panel-title').textContent = activityPanelName();
+  $('panel-title').textContent = '最近行动';
   $('inspector').classList.remove('drill');
   panelRequest++;
   $('panel-back').hidden = true;
   feed.overview.hidden = false;
-  refreshActivityOverview();
   feed.recent.scrollTop = feed.top;
   (feed.invoker?.isConnected ? feed.invoker : $('panel-title')).focus({preventScroll:true});
   if (!feed.loaded || feed.next) feed.observer.observe(feed.end);

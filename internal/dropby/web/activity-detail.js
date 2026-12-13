@@ -126,9 +126,9 @@ function requestSteps(d, kind) {
     const codes = [...new Set(failed.map(stepFailure))];
     const label = search ? '搜索未完成' : count ? '部分网页未打开' : '网页未打开';
     const code = codes.length === 1 && codes[0].startsWith('HTTP') ? ' · ' + codes[0].slice(5) : '';
-    warning = `<span class="journal-warning">${activityIcon('warning')}${escapeHTML(label + code)}</span>`;
+    warning = `<span class="journal-warning">${activityIcon('triangle-alert')}${escapeHTML(label + code)}</span>`;
   }
-  return activityStep(search ? 'search' : 'link', title, rows, preview + warning);
+  return activityStep(search ? 'search' : 'file-text', title, rows, preview + warning);
 }
 function pageHost(value) {
   try { return new URL(value).hostname.replace(/^www\./,'') || value; }
@@ -158,9 +158,9 @@ function activityDetailBody(d) {
   let steps = requestSteps(d,'search') + requestSteps(d,'read_page');
   const note = facts.find(f => f.label === '笔记');
   if (note || d.status === '保存了笔记' || d.tools?.some(t => t.name === 'remember' && t.status === 'succeeded')) {
-    steps += activityStep('note', '保存了笔记', '', note ? stepPreview(note.text) : '');
+    steps += activityStep('sticky-note', '保存了笔记', '', note ? stepPreview(note.text) : '');
   }
-  if (d.saves?.length) steps += activityStep('book','保存了作品','',d.saves.map(savedPiece).join(''));
+  if (d.saves?.length) steps += activityStep('download','保存了作品','',d.saves.map(savedPiece).join(''));
   for (const f of facts) {
     if (f.message_excerpt || ['搜索','复用搜索','查看缓存','阅读','网页','笔记','失败','保存'].includes(f.label)) continue;
     if (f.label === '未完成' && f.text === '阅读网页' && d.tools?.some(t=>t.name==='read_page' && t.status==='failed')) continue;
@@ -170,10 +170,10 @@ function activityDetailBody(d) {
   if (replies.length) {
     const first = replies[0].body || replies[0].question?.text || '';
     const title = (d.source_id ? '已回复 ' : '已发送 ') + replies.length + ' 条消息';
-    steps += activityStep('reply', title, replies.map(activityQuote).join(''), stepPreview('“'+activityPlainText(first)+'”'));
+    steps += activityStep('messages-square', title, replies.map(activityQuote).join(''), stepPreview('“'+activityPlainText(first)+'”'));
   }
   for (const f of facts.filter(f => f.label === '失败')) {
-    steps += activityStep('warning', f.text, '', f.at ? stepPreview(activityTime(f.at)) : '');
+    steps += activityStep('triangle-alert', f.text, '', f.at ? stepPreview(activityTime(f.at)) : '');
   }
   // 只根据本人的送达记录、工作状态给出结果。网页失败不抹掉已送达的回复，未结束也不标为完成。
   const partial = d.tools?.some(t=>t.status === 'failed') || facts.some(f=>['未完成','结果未确认'].includes(f.label));
@@ -187,7 +187,7 @@ function activityDetailBody(d) {
     if (replies.length && (partial || !d.work || d.work.status !== 'done')) success = d.source_id ? '回复已发出' : '消息已发出';
     else if (!partial && d.work?.status === 'done') success = '行动已完成';
   }
-  const result = success ? `<div class="journal-complete">${activityIcon('done')}${success}</div>` :
+  const result = success ? `<div class="journal-complete">${activityIcon('circle-check')}${success}</div>` :
     status ? `<p class="journal-status">${escapeHTML(status)}</p>` : '';
   return `<div class="activity-owner">${d.member_id ? avatar(member(d.member_id),true) : icon('users')}
     <span><strong>${escapeHTML(author)}</strong><small>${escapeHTML(meta)}</small></span></div>

@@ -251,7 +251,7 @@ body:has(#crop-dialog[open]) #workspace-page::backdrop { background:transparent;
 .chat-header[data-kind=direct] #header-members { display:none; }
 #header-members { order:0; margin-left:0; margin-right:8px; }
 #room-details { order:1; }
-#show-activity,#show-artifacts { order:2; }
+#show-activity,#show-status,#show-artifacts { order:2; }
 #show-activity { margin-left:auto; }
 #mobile-nav { order:-1; }
 @media (min-width:961px) { .avatar-stack .avatar { width:36px; height:36px; flex-basis:36px; } }
@@ -276,8 +276,6 @@ body:has(#crop-dialog[open]) #workspace-page::backdrop { background:transparent;
 
 /* 动态沿用浮光详情面：人物近况在前，行动用轻量行展示；技术记录按需展开。
    不添加常驻侧栏、进度条或高饱和的状态标签。 */
-.activity-view .section-label { margin:24px 0 10px; }
-.activity-view > .section-label:first-child { margin-top:0; }
 .activity-person { display:flex; align-items:flex-start; gap:12px; padding:12px 0; }
 .activity-person > .avatar,.activity-owner > .avatar { width:36px; height:36px; flex:0 0 36px; }
 .activity-person > div { min-width:0; flex:1; }
@@ -349,7 +347,6 @@ body:has(#crop-dialog[open]) #workspace-page::backdrop { background:transparent;
 .panel-title-group .icon-button { margin-left:-8px; }
 .activity-byline { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:12px; font-weight:600; }
 .activity-byline .avatar.small { width:22px; height:22px; flex-basis:22px; }
-.activity-view #activity-wake .section-label { margin-top:0; }
 .activity-failure { color:var(--danger); }
 .activity-empty:empty { display:none; }
 #activity-end { height:1px; }

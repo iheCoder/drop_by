@@ -77,6 +77,8 @@ function renderMemberPresence() {
   const conversation = roomData?.conversation;
   if (!conversation || conversation.id !== selected) return;
   const shown = visibleMemberActions(conversation);
+  // 和头像共用此会话可见的行动，不把其他聊天中的活动当成在线状态。
+  $('show-status').classList.toggle('has-activity', shown.size > 0);
   if (conversation.kind === 'direct') {
     const id = conversation.member_ids[0], description = presenceDescription(id, shown.get(id));
     paintPortrait($('header-avatar'), shown.get(id));

@@ -212,6 +212,7 @@
   [data-dock-chat] .app #chat-body{view-transition-name:messages}
   [data-dock-chat] .app #room-details{view-transition-name:person}
   [data-dock-chat] .app #show-activity{view-transition-name:activity}
+  [data-dock-chat] .app #show-status{view-transition-name:status}
   [data-dock-chat] .app #show-artifacts{view-transition-name:works}
   [data-dock-chat] .app #composer{view-transition-name:entry}
   [data-dock-chat] .app #message-input{view-transition-name:draft}

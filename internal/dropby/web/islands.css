@@ -408,7 +408,7 @@ html {
 :root .chain-form > div { gap:9px; }
 :root .chain-form .quiet { font-size:13px; }
 
-:root :is(#show-activity,#show-artifacts,#room-details)[aria-expanded=true] {
+:root :is(#show-activity,#show-status,#show-artifacts,#room-details)[aria-expanded=true] {
   background:#e2edf0; color:#285c65;
 }
 /* 桌面详情接替会话列表的位置。外框、阅读宽度、输入和上下边线都沿用原来的岛。 */

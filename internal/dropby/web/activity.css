@@ -6,14 +6,18 @@
   --journal-rule:rgb(89 130 151 / 14%);
   --journal-face:"Songti SC","STSong","Noto Serif CJK SC",serif;
 }
-:root #chat-header .header-action { width:52px; height:46px; padding:2px; isolation:isolate }
-:root #chat-header #show-activity { width:65px }
-.journal-door,.journal-icon { display:block; object-fit:contain; flex:none; mix-blend-mode:multiply; filter:saturate(1.26) contrast(1.04) }
-.journal-door { width:100%; height:100%; transition:transform .24s var(--curve) }
-.panel-nav .journal-door { width:36px; height:31px }
-#show-activity:hover img { transform:translate(2px,-2px) rotate(-5deg) }
-#show-artifacts:hover img { transform:translateY(-2px) rotate(4deg) }
-:root #chat-header .header-action[aria-expanded=true] { background:rgb(221 236 243 / 60%) }
+/* 顶栏和聊天共用线性图标，选中项轻着色。状态点只跟随可见活动。 */
+:root #chat-header .header-action { width:42px; height:40px; padding:0; color:#4b6274 }
+#chat-header .header-action .icon { width:23px; height:23px; stroke-width:1.9; transition:transform .2s var(--curve) }
+#show-status .icon { fill:currentColor }
+#show-status::after { content:""; position:absolute; width:8px; height:8px; border-radius:50%; background:#97a9b7; box-shadow:0 0 0 2px #f8fbfd; transform:translate(8px,7px) }
+#show-status.has-activity::after { background:#28b778 }
+#show-artifacts .icon { fill:#eff5ff; filter:drop-shadow(3px -3px 0 #9bb8f6) }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  #show-activity:hover .icon { transform:rotate(-14deg) }
+  #show-artifacts:hover .icon { transform:translateY(-2px) }
+}
+:root #chat-header .header-action[aria-expanded=true] { background:#def1f3; color:#07828b }
 :root #chat-header[data-kind=direct] #room-title { font:700 21px/1.25 var(--journal-face); color:var(--journal-ink) }
 :root #chat-header[data-kind=direct] #header-avatar .avatar { width:46px; height:46px; flex-basis:46px }
 :root .app.panel-open #inspector.journal,
@@ -40,17 +44,12 @@
   :root .app.panel-open #inspector.journal.drill { width:clamp(348px,30vw,440px); flex-basis:clamp(348px,30vw,440px) }
 }
 
-/* 页签在滚动范围外，两页各自保留位置。时间列对齐每一组的第一行。 */
+/* 行动列表独立滚动，进入详情时保留已读到的位置。 */
 .activity-view { display:flex; flex-direction:column; height:100%; line-height:1.55 }
-.journal-tabs { display:flex; flex:none; align-items:end; height:clamp(48px,6.35vh,68px); gap:clamp(25px,3vw,46px); padding-inline:22px; box-shadow:0 1px var(--journal-rule) }
-.journal-tabs button { position:relative; min-height:44px; padding:7px 1px 11px; font-weight:500; font-size:clamp(17px,1.43vw,21px); line-height:1.35; color:#637483 }
-.journal-tabs button:is([aria-selected=true],:hover) { color:var(--journal-active) }
-.journal-tabs button[aria-selected=true] { font-weight:650 }
-.journal-tabs button[aria-selected=true]:after { content:""; position:absolute; bottom:2px; left:0; right:0; height:3px; border-radius:4px; background:currentColor }
-.activity-view [role=tabpanel] { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#829eb248 transparent; overflow-anchor:none }
+.activity-view #activity-recent { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#829eb248 transparent; overflow-anchor:none }
 #activity-recent { padding:1px 10px 36px }
 #activity-page-status { text-align:center }
-#activity-context { padding:0 22px 26px }
+#activity-context { padding:1px 22px 26px; line-height:1.55 }
 #activity-context .section-label { font:650 19px/1.55 var(--journal-face); color:var(--journal-ink); margin-top:21px }
 #activity-context .activity-person p { font-size:15px; color:#364e5f; line-height:1.85 }
 #activity-context .activity-work { border:0 }
@@ -71,10 +70,17 @@
 .journal-copy strong { font-weight:600 }
 .journal-copy small,.journal-steps small { display:block; font-size:.88em; line-height:1.55; color:var(--journal-sub); font-weight:400 }
 .journal-fact,.journal-quote,.journal-book { display:flex; align-items:flex-start; gap:7px }
-.journal-icon { width:var(--mark,22px); height:var(--mark,22px); border-radius:18% }
+.journal-icon { width:var(--mark,22px); height:var(--mark,22px); color:#617889; stroke-width:2 }
+.journal-icon.icon-download { color:#dc7905 }
+.journal-icon.icon-messages-square,.journal-icon.icon-circle-check { color:#16965e }
+.journal-icon.icon-search,.journal-icon.icon-globe { color:#267dde }
+.journal-icon.icon-file-text { color:#7366db }
+.journal-icon.icon-sticky-note { color:#ba8109 }
+.journal-icon.icon-calendar-clock { color:#5065c3 }
+.journal-icon.icon-triangle-alert { color:#d35b13 }
 .journal-fact small,.journal-words { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin-top:2px }
 .journal-quote { color:#304456; line-height:1.62; gap:5px }
-.journal-quote .icon-arrow { width:1.1em; height:1.1em; margin-top:5px }
+.journal-quote .icon-messages-square { margin-top:2px }
 .journal-book { gap:11px }
 .journal-book .journal-quote { padding-top:10px }
 .journal-book .journal-words { -webkit-line-clamp:3; text-wrap:pretty }
@@ -87,7 +93,7 @@
 .journal-fact + .journal-note:before { position:absolute; bottom:100%; left:calc(var(--mark) / 2); height:14px; border-left:1px solid #b0c1cc; content:"" }
 .journal-fault { overflow-wrap:anywhere }
 .journal-fault.after-step { --mark:17px; color:#a54414; font-size:13px }
-.journal-fault.after-step img { margin-top:2px }
+.journal-fault.after-step .journal-icon { margin-top:2px }
 
 /* 详情的连线只连接同次行动中的步骤。局部失败与消息是否送达分别着色。 */
 .journal .activity-detail { --step-size:40px; padding:clamp(15px,2vh,22px) 20px 36px; font-size:15px; line-height:1.6; overflow-wrap:anywhere }
@@ -102,8 +108,7 @@
 .journal-step { --mark:var(--step-size); display:grid; grid-template-columns:var(--mark) minmax(0,1fr); gap:14px; align-items:start; position:relative }
 .journal-step + .journal-step { margin-top:clamp(16px,2.2vh,24px) }
 .journal-step:not(:last-child):before { position:absolute; top:calc(var(--mark) + 5px); bottom:-12px; left:calc(var(--mark) / 2 - 1px); content:""; border-left:2px dotted #bfcedc }
-.journal-step > .journal-icon:is(.icon-link,.icon-search,.icon-reply) { border-radius:50% }
-.journal-step > .journal-icon:not(.icon-link,.icon-search,.icon-reply) { padding:5px }
+.journal-step > .journal-icon { padding:calc(var(--mark) * .2); background:color-mix(in srgb,currentColor 9%,transparent); border-radius:50% }
 .journal .journal-step h4,.journal-step summary { margin:2px 0 4px; font-size:1.08em; line-height:1.6; font-weight:620 }
 .journal-step summary { display:flex; align-items:center; gap:7px; cursor:pointer; list-style:none }
 .journal-step summary::-webkit-details-marker { display:none }
@@ -149,8 +154,6 @@
 
 
 @media(min-width:1100px) and (min-height:800px) {
-  :root #chat-header #show-activity { width:72px }
-  :root #chat-header #show-artifacts { width:60px }
   .journal .activity-detail { --step-size:48px; font-size:16px }
   .journal .activity-detail .detail-title { font-size:24px }
   .journal .activity-owner strong { font-size:20px }
@@ -169,7 +172,6 @@
 }
 @container(max-width:340px) {
   .activity-entry { --time:12px; --cover:50px; grid-template-columns:39px minmax(0,1fr); gap:14px; padding-inline:6px; font-size:14px }
-  .journal-tabs { gap:25px }
   .journal-step { gap:10px }
   .journal .activity-detail { padding-inline:16px }
 }
@@ -181,12 +183,12 @@
 }
 @media(max-width:1040px) {
   :root .app #chat-header .header-action { width:41px; min-width:39px }
-  :root .app #chat-header #show-activity { width:48px }
   :root #chat-header[data-kind=direct] #header-avatar .avatar { height:38px; flex-basis:38px; width:38px }
 }
 @media(max-width:760px) {
   :root .app #chat-header .header-action { height:40px; width:39px }
-  :root .app #chat-header #show-activity { width:44px }
+  #chat-header .header-action .icon { width:21px; height:21px }
+  :root #chat-header[data-kind=group] #header-members { max-width:24cqi }
   :root #chat-header[data-kind=group] #header-members { margin-right:5px }
   :root #chat-header[data-kind=group] { --portrait-gap:3px }
   :root #chat-header[data-kind=direct] #room-title { font-size:18px }
@@ -194,8 +196,6 @@
   :root .app.panel-open.shelf #inspector .panel-heading { padding:5px 9px 5px 17px; min-height:49px }
   :root .app.panel-open #inspector.journal #panel-title,
   :root .app.panel-open.shelf #inspector #panel-title { font-size:21px }
-  .journal-tabs { height:45px; padding-inline:18px }
-  .journal-tabs button { font-size:16px }
   .journal-date { margin:14px 9px 2px }
   .activity-entry { padding-block:10px }
 }
@@ -206,6 +206,10 @@
   :root .app.panel-open #inspector.journal,:root .app.panel-open.shelf #inspector { background:#f8fbfd; backdrop-filter:none }
 }
 @media(prefers-reduced-motion:no-preference) {
-  .journal .activity-detail,.activity-view [role=tabpanel] { animation:journal-enter .2s var(--curve) }
+  .journal .activity-detail,.activity-view #activity-recent { animation:journal-enter .2s var(--curve) }
   @keyframes journal-enter { from { opacity:.35; transform:translateX(6px) } }
+}
+
+@container (max-width:400px) {
+  :root #chat-header[data-kind=group] #header-members { max-width:20cqi }
 }
