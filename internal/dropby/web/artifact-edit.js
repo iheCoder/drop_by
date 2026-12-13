@@ -1,8 +1,8 @@
 'use strict';
 
 // 阅读器只载入当前聊天能看到的记录。正文始终指向一篇作品，引用另外固定版次。
-const readVersions = (room, id) =>
-  api('/api/artifacts/' + encodeURIComponent(id) + '?room=' + encodeURIComponent(room)).then((d) => d.versions);
+const readVersions = (room, id, signal) =>
+  api('/api/artifacts/' + encodeURIComponent(id) + '?room=' + encodeURIComponent(room),{signal}).then((d) => d.versions);
 const editURL = (room, id) =>
   '/api/conversations/' + encodeURIComponent(room) + '/artifacts/' + encodeURIComponent(id);
 const readerIcon = (name) =>

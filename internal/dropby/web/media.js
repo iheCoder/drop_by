@@ -442,8 +442,8 @@ const media = (() => {
     const origin = player;
     if (!origin) return;
     if (panelView) closePanel();
-    if (selected !== origin.room) await openRoom(origin.room);
-    if (origin.room !== selected) return;
+    // 等待来源群时可能已经从搜索跳到别处。只有这次切换成功才继续定位。
+    if (selected !== origin.room && !await openRoom(origin.room)) return;
     if (origin.message) await jumpToMessage(origin.message);
     else {
       await openArtifact(origin.artifact.id, origin.artifact.version, $('show-artifacts'));

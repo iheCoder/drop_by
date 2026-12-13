@@ -90,6 +90,12 @@ function fitFriendIntro() {
 window.addEventListener('resize', fitFriendIntro);
 
 function fullProfile(id, position) {
+  // 从头像、搜索或记忆页主动进入资料时，取消等待中的跳转。
+  // 实时同步只重绘已有资料，不能替用户取消刚刚发起的搜索。
+  readingRequest++;
+  renderFriendProfile(id, position);
+}
+function renderFriendProfile(id, position) {
   const m = member(id);
   if (!m) return;
   if (!position && panelView === 'profile:'+id) position = friendReadingPosition();

@@ -193,7 +193,8 @@ async function openArtifact(id,version,trigger,quote){
     glide(()=>{
       if(!current())return;
       readerOrigin=origin;currentVersions=versions;
-      artifactMode=quote?.text?'reading':'preview';
+      // 搜索与选句一样固定版本。网页正文命中时直接进入可定位的阅读页。
+      artifactMode=quote?.text || quote?.searchTargets?.length ? 'reading' : 'preview';
       renderArtifact(index,quote);
       $('panel-title').focus({preventScroll:true});
     },{card:origin?.list?chatCard(origin):trigger});

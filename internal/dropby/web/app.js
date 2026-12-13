@@ -5,7 +5,8 @@ const $ = id => document.getElementById(id);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state = { members: [], conversations: [], active_rooms: [] };
 let selected = localStorage.getItem('dropby-room') || '';
-let roomData = null, messages = [], replyTo = null, artifactQuoteDraft = null, loadSequence = 0, hasEarlier = false;
+let roomData = null, messages = [], replyTo = null, artifactQuoteDraft = null, loadSequence = 0;
+let roomNavigation = 0, hasEarlier = false, hasLater = false;
 let refreshTimer, toastTimer, budgetRefreshTimer, currentVersions = [];
 let syncingMessages = false, refreshQueued = false, waitingForMessageCheck = false;
 const messageCheckInterval = 15_000;
@@ -193,7 +194,9 @@ async function syncMessages(checkOnly = false) {
           const room = selected;
           const {last_seq} = await api(`/api/conversations/${room}/latest`, {signal});
           if (selected !== room) return;
-          needsRefresh = roomData?.conversation.id !== room || last_seq > (messages.at(-1)?.seq || 0);
+          // 浏览历史片段时，末行本来就不是会话末尾。用侧栏已同步的序号检测新消息。
+          const known = hasLater ? state.conversations.find(c => c.id === room)?.last_seq : messages.at(-1)?.seq;
+          needsRefresh = roomData?.conversation.id !== room || last_seq > (known || 0);
         }
         if (needsRefresh) await refresh(signal);
         waitingForMessageCheck = false;
@@ -216,9 +219,7 @@ async function syncMessages(checkOnly = false) {
 
 function renderSidebar() {
   const today = new Date();
-  const query = $('chat-search').value.trim().toLocaleLowerCase();
-  const conversations = state.conversations.filter(c => `${c.name} ${c.last_message}`.toLocaleLowerCase().includes(query));
-  const people = state.members.filter(m => `${m.name} ${m.profile}`.toLocaleLowerCase().includes(query));
+  const {conversations, members:people} = state;
   $('conversation-list').innerHTML = conversations.length ? conversations.map(c => {
     const m = c.kind === 'direct' ? member(c.member_ids[0]) : null;
     const unread = c.last_seq > (seen[c.id] || 0) && c.id !== selected;
@@ -226,8 +227,8 @@ function renderSidebar() {
     const previewNode=document.createElement('div'); previewNode.innerHTML=richText(c.last_message);
     const preview=previewNode.textContent.replace(/\s+/g,' ').trim();
     return `<button class="room-button ${c.id === selected ? 'selected' : ''}" data-action="open-room" data-id="${c.id}" ${c.id === selected ? 'aria-current="page"' : ''}>${m ? avatar(m) : groupAvatar(c)}<span class="room-copy"><span class="room-heading"><span class="room-name">${escapeHTML(c.name)}</span><time class="room-time">${c.updated_at ? chatTimestamp(c.updated_at, today) : ''}</time></span><span class="room-preview">${escapeHTML(preview || '从一句随口的话开始')}</span></span>${unread ? '<span class="unread" aria-label="有新消息"></span>' : ''}</button>`;
-  }).join('') : `<p class="side-empty">${query ? '没有找到，换个词试试。' : '还没有聊天。<br>先认识一位新朋友吧。'}</p>`;
-  $('member-list').innerHTML = people.length ? people.map(m => `<button class="person-button" data-action="profile" data-id="${m.id}">${avatar(m)}<span class="person-copy"><span class="person-name">${escapeHTML(m.name)}</span><span class="person-note">${escapeHTML(memberIntroduction(m))}</span></span>${icon('chevron-right')}</button>`).join('') : `<p class="side-empty">${query ? '没有找到这位朋友。' : '一个名字，一个头像。<br>其余的，边聊边认识。'}</p>`;
+  }).join('') : `<p class="side-empty">还没有聊天。<br>先认识一位新朋友吧。</p>`;
+  $('member-list').innerHTML = people.length ? people.map(m => `<button class="person-button" data-action="profile" data-id="${m.id}">${avatar(m)}<span class="person-copy"><span class="person-name">${escapeHTML(m.name)}</span><span class="person-note">${escapeHTML(memberIntroduction(m))}</span></span>${icon('chevron-right')}</button>`).join('') : `<p class="side-empty">一个名字，一个头像。<br>其余的，边聊边认识。</p>`;
   $('conversation-list').hidden = sideTab !== 'chats';
   $('member-list').hidden = sideTab !== 'people';
   for (const name of ['chats','people']) {
@@ -261,32 +262,69 @@ function sizeComposer() {
   }
   $('send').disabled = sending || (!input.value.trim() && !imageDraft.length && !artifactQuoteDraft);
 }
-async function openRoom(id) {
+function selectRoom(id) {
   showCardPicker(false);
   closeTransient();
   closeWorkspace(false);
   if (id !== selected) {
-    rememberDraft(); closePanel(); selected = id; messages = []; renderedMessages = '';
+    rememberDraft(); closePanel(); selected = id; messages = []; renderedMessages = ''; hasLater = false;
     const draft = drafts.get(id); replyTo = draft?.reply || null; artifactQuoteDraft = draft?.artifact || null;
     $('message-input').value = draft?.body || ''; setImageDraft(draft?.images || []); renderReply(); sizeComposer();
   }
   localStorage.setItem('dropby-room', id); $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); renderSidebar();
-  await loadConversation(id, false);
 }
+
+// 打开聊天、作品所在的群和历史消息都先读目标会话。请求还在等待或失败时，
+// 画面、草稿、本地记录和发送地址必须一起留在原群。只有最后一次跳转能切换它们。
+async function openRoom(id, {around = '', closeDetails = false} = {}) {
+  // 读者可能改去看作品或朋友，聊天窗口仍是同一个。这些操作也要取消旧跳转，
+  // 但无需让该窗口内的正常翻页失效，所以分别检查会话与阅读请求。
+  const navigation = ++roomNavigation, request = ++readingRequest, sequence = loadSequence;
+  const current = () => navigation === roomNavigation && request === readingRequest;
+  const query = new URLSearchParams({activity:'paged'});
+  if (around) query.set('around', around);
+  const data = await api(`/api/conversations/${id}?${query}`);
+  if (!current()) return null;
+
+  // 等待期间若发生了实时更新，按即将显示的新窗口再同步一次。
+  if (sequence !== loadSequence) scheduleRefresh();
+  if (selected === id && panelView && (around || closeDetails)) closePanel();
+  selectRoom(id);
+  const target = await displayConversation(data, ++loadSequence, true, around);
+  if (!current()) return null;
+  return around ? target : true;
+}
+
 async function loadConversation(id, preserve, signal) {
-  const sequence = ++loadSequence;
-  const oldestCard = preserve && roomData?.conversation.id === id && messages.find(m => m.card);
-  const data = await api(`/api/conversations/${id}?activity=paged${oldestCard ? '&cards_from=' + oldestCard.seq : ''}`, {signal});
-  if (sequence !== loadSequence || selected !== id) return;
-  const changedRoom = roomData?.conversation.id !== id;
-  if (changedRoom || !preserve) { messages = data.messages; hasEarlier = data.has_earlier; }
-  else {
+  // 从历史发送后回最新也属于原发送流程，不能把刷新算作一次新的用户跳转。
+  const stillHere = captureReadingPosition();
+  let sequence = ++loadSequence;
+  const reset = !preserve || roomData?.conversation.id !== id;
+  const query = new URLSearchParams({activity:'paged'});
+  const oldestCard = !reset && messages.find(m => m.card);
+  if (oldestCard) query.set('cards_from', oldestCard.seq);
+  // 仍在历史中时，刷新窗口以当前最后一条为界。旧投票、接龙照常更新，
+  // 新消息留在最新页，避免一次实时事件拉回几千条中间记录或带走阅读位置。
+  const through = !reset && hasLater && messages.at(-1).seq;
+  if (through) query.set('before', through + 1);
+  const data = await api(`/api/conversations/${id}?${query}`, {signal});
+  // 原地查看引用也会使旧跳转失效，但不应丢掉同一窗口正在同步的投票和接龙。
+  // 真正换了会话或历史窗口时，selected 或 loadSequence 会拦住旧刷新。
+  if (selected !== id || (!preserve && !stillHere())) return;
+  if (sequence !== loadSequence) {
+    if (preserve) return;
+    // 点“回到最新”时可能恰有旧片段的刷新在等待。先完成明确的跳转，
+    // 再以新窗口补一次刷新，防止旧响应盖住最新页。
+    sequence = ++loadSequence;
+    scheduleRefresh();
+  }
+  if (!reset) {
     // 离线期间若新增超过一整页，最新页和已加载历史可能没有交集。沿原序号
     // 向前读到衔接处，避免在界面中间留下一段点“更早”也找不回来的空白。
     const newest = messages.at(-1)?.seq;
     let page = data;
     const incoming = [...page.messages];
-    while (newest && page.has_earlier && page.messages[0]?.seq > newest) {
+    while (!through && newest && page.has_earlier && page.messages[0]?.seq > newest) {
       page = await fetchMessagePage(id, page.messages[0].seq, signal);
       if (sequence !== loadSequence || selected !== id) return;
       incoming.push(...page.messages);
@@ -295,11 +333,24 @@ async function loadConversation(id, preserve, signal) {
     for (const [id, card] of Object.entries(data.historical_cards || {})) {
       if (combined.has(id)) combined.get(id).card = card;
     }
-    for (const m of incoming) combined.set(m.id, m);
+    // 命中靠近末尾时，前后文可能不足整页。刷新不能偷偷在顶部补入更早的消息，
+    // 否则同一个 scrollTop 会落到另一条消息上。只有点“查看更早”才往前翻。
+    const first = messages[0]?.seq || 0;
+    for (const m of incoming) if (m.seq >= first) combined.set(m.id, m);
     messages = [...combined.values()].filter(m => !m.id.startsWith('budget_')).sort((a, b) => a.seq - b.seq);
   }
+  await displayConversation(data, sequence, reset);
+  return sequence === loadSequence && selected === id;
+}
+
+async function displayConversation(data, sequence, reset, targetID = '') {
+  if (reset) {
+    messages = data.messages;
+    hasEarlier = data.has_earlier;
+    hasLater = !!data.has_later;
+  }
   roomData = data;
-  const c = data.conversation;
+  const c = data.conversation, id = c.id;
   $('chat-header').dataset.kind=c.kind;
   $('welcome').hidden = true; $('chat-body').hidden = false; $('composer-wrap').hidden = false;
   $('room-title').textContent = c.name; $('room-details').disabled = false;
@@ -310,6 +361,7 @@ async function loadConversation(id, preserve, signal) {
   $('show-artifacts').hidden = false; refreshBadges();
   $('message-input').placeholder = data.messages.some(m => m.question && m.question_status === 'open') ? '写下你的回答，或者聊点别的…' : '说点什么…';
   $('earlier').hidden = !hasEarlier;
+  $('later').hidden = !hasLater;
   $('show-activity').hidden = false;
   $('show-status').hidden = false;
   $('work-count').textContent = roomData.plans?.length || '';
@@ -329,21 +381,19 @@ async function loadConversation(id, preserve, signal) {
   if (panelView.startsWith('profile:')) {
     const id = panelView.slice(8), current = member(id);
     const signature = JSON.stringify([current, roomData.member_states?.find(s => s.member_id === id),state.personal_focus?.[id]]);
-    if ($('panel-content').dataset.profileSignature !== signature) fullProfile(id);
+    if ($('panel-content').dataset.profileSignature !== signature) renderFriendProfile(id);
   }
   if (activePage) syncArtifact();
-  renderMessages(!preserve || changedRoom);
-  const last = messages.at(-1)?.seq || 0;
-  if (!document.hidden && $('chat-body').getClientRects().length && $('chat-body').scrollHeight - $('chat-body').scrollTop - $('chat-body').clientHeight < 110) { seen[id] = last; localStorage.setItem('dropby-seen', JSON.stringify(seen)); }
+  return renderMessages(reset, {targetID});
 }
 
-function renderMessages(scrollToBottom) {
+function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
   const body = $('chat-body'), previousTop = body.scrollTop;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 110;
   const today = new Date();
   const signature = JSON.stringify([today.toDateString(), messages.map(({reactions, ...message}) => message), state.profile, state.members.map(m => [m.id,m.name,m.avatar,m.avatar_icon,m.color]), roomData.reply_notice, readReplyNotices.has(roomData.reply_notice?.work_id)]);
   // SSE 也会报告后台活动。聊天内容没变时保留 DOM 和键盘焦点，避免打断正在点选的问题。
-  if (signature === renderedMessages && !scrollToBottom) { syncLoadedReactions(); return; }
+  if (signature === renderedMessages && !scrollToBottom) { syncLoadedReactions(); updateLatestButton(); return; }
   // 输入法选词靠浏览器持有原编辑行；等这一段上屏再刷新，才能保住候选词。
   if (!scrollToBottom && $('messages').querySelector('.relay-write textarea[data-composing]')) return;
   renderedMessages = signature;
@@ -373,8 +423,8 @@ function renderMessages(scrollToBottom) {
     lastDate = date;
     if (m.author_id === 'system') {
       previous=null;
-      if (m.body.startsWith('这次运行暂未完成')) return `${divider}<details class="system-message"><summary>${chatTimestamp(m.created_at, today, true)} 的一次行动中断了 · 查看当时记录</summary><p>${escapeHTML(m.body)}</p><button class="quiet" data-action="activity">查看动态</button></details>`;
-      return `${divider}<div class="system-message" role="status">${escapeHTML(m.body)}</div>`;
+      if (m.body.startsWith('这次运行暂未完成')) return `${divider}<details class="system-message" id="message-${escapeHTML(m.id)}"><summary>${chatTimestamp(m.created_at, today, true)} 的一次行动中断了 · 查看当时记录</summary><p>${escapeHTML(m.body)}</p><button class="quiet" data-action="activity">查看动态</button></details>`;
+      return `${divider}<div class="system-message" id="message-${escapeHTML(m.id)}" role="status">${escapeHTML(m.body)}</div>`;
     }
     const isUser = m.author_id === 'user', person = isUser ? state.profile : member(m.author_id);
     const quoted = messages.find(q => q.id === m.reply_to);
@@ -394,44 +444,47 @@ function renderMessages(scrollToBottom) {
   refreshBadges();
   observeArtifactCards();
   syncLoadedReactions();
-  if (scrollToBottom || (nearBottom && !relayPosition.selection)) body.scrollTop = body.scrollHeight; else body.scrollTop = previousTop;
   restoreRelayPosition(relayPosition);
+  // 先把实际命中行放到视口内再判断已读，避免先滚到底部造成闪动和错误回执。
+  const target = targetID && $(`message-${targetID}`);
+  if (target) {
+    if (target.matches('details')) target.open = true;
+    target.scrollIntoView({block:'center', behavior:'instant'});
+  } else {
+    const follow = nearBottom && !hasLater && !keepTop && !relayPosition.selection;
+    body.scrollTop = scrollToBottom || follow ? body.scrollHeight : previousTop;
+  }
   updateLatestButton();
+  return target;
 }
 function updateLatestButton() {
-  const body = $('chat-body'), away = body.scrollHeight - body.scrollTop - body.clientHeight >= 110;
+  const body = $('chat-body'), away = hasLater || body.scrollHeight - body.scrollTop - body.clientHeight >= 110;
   $('latest-messages').hidden = !away || !messages.length;
-  if (!away && selected && !document.hidden && body.getClientRects().length) { seen[selected] = messages.at(-1)?.seq || 0; localStorage.setItem('dropby-seen', JSON.stringify(seen)); }
+  const last = messages.at(-1)?.seq || 0;
+  if (!away && selected && last > (seen[selected] || 0) && !document.hidden && body.getClientRects().length) {
+    seen[selected] = last;
+    localStorage.setItem('dropby-seen', JSON.stringify(seen));
+  }
 }
 function fetchMessagePage(room, before, signal) {
   return api(`/api/conversations/${room}/messages?before=${before}`, {signal});
 }
 
-async function loadEarlierMessages(room) {
-  const before = messages[0]?.seq, sequence = loadSequence;
-  if (!before || !hasEarlier) return false;
-  const page = await fetchMessagePage(room, before);
-  if (room !== selected) return false;
-  // 上翻和跳引用可以同时请求同一页。只有仍处在该页边界的响应能推进游标。
-  if (messages[0]?.seq !== before) return true;
-  messages = [...page.messages, ...messages];
-  hasEarlier = page.has_earlier;
-  if (sequence !== loadSequence && page.messages.some(m => m.card)) scheduleRefresh();
-  return page.messages.length > 0;
-}
-
 async function jumpToMessage(id) {
-  const room = selected;
-  // 引用可能在当前页之外；沿已有历史分页找到原消息，才能准确回到当时的交流。
-  while (!messages.some(m => m.id === id) && hasEarlier) {
-    if (!await loadEarlierMessages(room)) break;
+  // 引用也可能来自当前历史片段之后。已有行直接定位，未加载的行按 ID 读取上下文。
+  // 加载中的作品也不能盖住这次跳转。页面内定位不会经过 openRoom，
+  // 因此在这里让先前的会话请求失效，不必重新请求已有的消息。
+  let target = $(`message-${id}`);
+  if (target) {
+    roomNavigation++;
+    readingRequest++;
+    if (panelView.startsWith('artifact:')) closePanel();
+    if (target.matches('details')) target.open = true;
+    target.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  } else {
+    target = await openRoom(selected, {around:id});
+    if (!target) return;
   }
-  if (room !== selected) return;
-  if (panelView.startsWith('artifact:')) closePanel();
-  renderMessages(false); $('earlier').hidden = !hasEarlier;
-  const target = $(`message-${id}`);
-  if (!target) { toast('这条引用暂时无法找到。'); return; }
-  target.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   target.classList.add('highlight'); setTimeout(() => target.classList.remove('highlight'),1800);
 }
 
@@ -804,10 +857,17 @@ document.addEventListener('keydown', event => {
   }
 });
 
+// 发送回执、刷新和滚动之间都可能发生新的跳转。同群内换了阅读位置也要停止跟随，
+// 但普通的实时数据刷新不代表用户主动离开。
+function captureReadingPosition() {
+  const room = selected, navigation = roomNavigation, request = readingRequest;
+  return () => selected === room && navigation === roomNavigation && request === readingRequest;
+}
+
 async function sendMessage(body, quotedID = '', clearDraft = true) {
   const files = clearDraft ? imageDraft : [], quote = clearDraft ? artifactQuoteDraft : null, reply = replyTo;
   if (!selected || (!body.trim() && !files.length && !quote) || sending) return;
-  const id = selected, original = $('message-input').value;
+  const id = selected, original = $('message-input').value, stillHere = captureReadingPosition();
   const mentions = roomData.conversation.member_ids.filter(memberID => {
     const name = authorName(memberID).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(^|\\s)[@＠]${name}(?=$|\\s|[，。！？：:,!?])`).test(body);
@@ -825,14 +885,21 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
     } else await post(path,data);
     if (id === selected) {
       if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && replyTo === reply && imageDraft === files) { $('message-input').value = ''; setImageDraft([]); drafts.delete(id); replyTo = null; artifactQuoteDraft = null; renderReply(); }
-      $('mention-options').hidden = true;
-      await loadConversation(id,true); $('chat-body').scrollTop = $('chat-body').scrollHeight; updateLatestButton();
+      // 回执只清理刚发出的草稿。用户已跳走时，交给下方的常规同步更新数据。
+      if (stillHere()) {
+        $('mention-options').hidden = true;
+        const applied = await loadConversation(id,!hasLater);
+        if (applied && stillHere()) {
+          $('chat-body').scrollTop = $('chat-body').scrollHeight;
+          updateLatestButton();
+        }
+      }
     } else {
       const draft = drafts.get(id);
       if (clearDraft && draft?.body === original && draft.artifact === quote && draft.reply === reply && draft.images === files) drafts.delete(id);
     }
     scheduleRefresh();
-  } finally { sending = false; sizeComposer(); if (id === selected) $('message-input').focus(); }
+  } finally { sending = false; sizeComposer(); if (stillHere() && !$('global-search').open) $('message-input').focus(); }
 }
 $('composer').addEventListener('submit', async event => {
   event.preventDefault();
@@ -854,23 +921,53 @@ $('room-details').onclick = () => panelView === 'room' ? dismissPanel() : roomDe
 $('close-sidebar').onclick = () => { $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); };
 $('chats-tab').onclick = () => { sideTab = 'chats'; renderSidebar(); };
 $('people-tab').onclick = () => { sideTab = 'people'; renderSidebar(); };
-$('chat-search').addEventListener('input',renderSidebar);
 const sidebarTabs = [$('chats-tab'),$('people-tab')];
 for (const tab of sidebarTabs) tab.addEventListener('keydown', event => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   event.preventDefault(); const next = sidebarTabs[1 - sidebarTabs.indexOf(tab)]; next.click(); next.focus();
 });
 $('mobile-nav').onclick = () => { if (panelView) closePanel(); const open = $('sidebar').classList.toggle('open'); $('mobile-nav').setAttribute('aria-expanded',String(open)); };
-$('latest-messages').onclick = () => { $('chat-body').scrollTop = $('chat-body').scrollHeight; updateLatestButton(); };
-$('chat-body').addEventListener('scroll',updateLatestButton,{passive:true});
-$('earlier').onclick = async () => {
-  const button = $('earlier'); button.disabled = true;
-  try {
-    const room = selected, height = $('chat-body').scrollHeight, top = $('chat-body').scrollTop;
-    await loadEarlierMessages(room); if (room !== selected) return;
-    renderMessages(false); $('chat-body').scrollTop = top + $('chat-body').scrollHeight - height; button.hidden = !hasEarlier;
-  } catch (error) { toast(error.message); } finally { button.disabled = false; }
+$('latest-messages').onclick = async () => {
+  // 已经加载了最新一页时，直接滚到底部同样代表一次新的定位。
+  if (hasLater) {
+    try { await openRoom(selected); } catch (error) { toast(error.message); }
+    return;
+  }
+  roomNavigation++;
+  readingRequest++;
+  $('chat-body').scrollTop = $('chat-body').scrollHeight;
+  updateLatestButton();
 };
+$('chat-body').addEventListener('scroll',updateLatestButton,{passive:true});
+// 按实际页边界分别向前、向后续读。若请求期间又定位到同一聊天的另一条
+// 消息，旧页不得拼进新窗口，也不能再用原窗口的高度调整滚动位置。
+async function extendHistory(forward) {
+  const room = selected, navigation = roomNavigation, sequence = loadSequence;
+  const edge = () => (forward ? messages.at(-1) : messages[0])?.seq;
+  const cursor = edge(), button = $(forward ? 'later' : 'earlier');
+  if (!cursor || button.hidden) return;
+  button.disabled = true;
+  try {
+    const page = forward ? await api(`/api/conversations/${room}/messages?after=${cursor}`) : await fetchMessagePage(room, cursor);
+    if (room !== selected || navigation !== roomNavigation || edge() !== cursor) return;
+    const body = $('chat-body'), top = body.scrollTop, height = body.scrollHeight;
+    if (forward) {
+      messages.push(...page.messages);
+      hasLater = !!page.has_later;
+      button.hidden = !hasLater;
+    } else {
+      messages = [...page.messages, ...messages];
+      hasEarlier = page.has_earlier;
+      button.hidden = !hasEarlier;
+    }
+    renderMessages(false, {keepTop:true});
+    if (!forward) body.scrollTop = top + body.scrollHeight - height;
+    // 接到最新页后同步最新动态。翻页和实时事件并发时也要补齐刚载入的卡片状态。
+    if ((forward && !hasLater) || (sequence !== loadSequence && page.messages.some(m => m.card))) scheduleRefresh();
+  } catch (error) { toast(error.message); } finally { button.disabled = false; }
+}
+$('earlier').onclick = () => extendHistory(false);
+$('later').onclick = () => extendHistory(true);
 async function requestNotifications() {
   if (!('Notification' in window)) return toast('这个浏览器不支持系统通知，聊天中的新消息仍会保留。');
   const result = await Notification.requestPermission(); toast(result === 'granted' ? '已开启通知。值得及时提醒的新消息会通知你。' : '继续在聊天里查看新消息就好。');

@@ -213,7 +213,9 @@ function renderArtifact(index = 0, quote) {
     selectArtifactTab(!readable && artifactMode === 'reading' ? 'preview' : artifactMode);
   }
   updateReadingActions();
-  if (quote?.text) highlightPassage(quote);
+  // 先完成正文排版和标签切换，再定位到搜索片段，避免旧阅读进度把视口拉走。
+  if (quote?.searchTargets?.length) locateArtifactMatch(quote.searchTargets);
+  else if (quote?.text) highlightPassage(quote);
   else resumeReading();
   updateProgress();
 }
