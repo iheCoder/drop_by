@@ -6,18 +6,27 @@
   --journal-rule:rgb(89 130 151 / 14%);
   --journal-face:"Songti SC","STSong","Noto Serif CJK SC",serif;
 }
-/* 顶栏和聊天共用线性图标，选中项轻着色。状态点只跟随可见活动。 */
-:root #chat-header .header-action { width:42px; height:40px; padding:0; color:#4b6274 }
-#chat-header .header-action .icon { width:23px; height:23px; stroke-width:1.9; transition:transform .2s var(--curve) }
-#show-status .icon { fill:currentColor }
-#show-status::after { content:""; position:absolute; width:8px; height:8px; border-radius:50%; background:#97a9b7; box-shadow:0 0 0 2px #f8fbfd; transform:translate(8px,7px) }
-#show-status.has-activity::after { background:#28b778 }
-#show-artifacts .icon { fill:#eff5ff; filter:drop-shadow(3px -3px 0 #9bb8f6) }
-@media (hover:hover) and (prefers-reduced-motion:no-preference) {
-  #show-activity:hover .icon { transform:rotate(-14deg) }
-  #show-artifacts:hover .icon { transform:translateY(-2px) }
+:root #chat-header .header-action{position:relative;overflow:visible;width:42px;height:40px;padding:0;color:var(--ink)}
+#show-activity{--ink:#4279b5;--wash:#d8eaff;--paper:#ebf5ff}
+#show-status{--ink:#248679;--wash:#c5eee2;--paper:#e7faf4}
+#show-artifacts{--ink:#7867b5;--wash:#e3ddfc;--paper:#f3f0ff}
+:root #chat-header .header-action:is(:hover,:focus-visible,[aria-expanded=true]){background:var(--paper);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 12%,transparent)}
+.glyph{width:23px;height:23px;color:var(--ink);overflow:visible;transition:transform .32s cubic-bezier(.2,.9,.3,1.45)}
+.glyph .part{transform-origin:12px 12px;transition:transform .32s cubic-bezier(.2,.9,.3,1.35)}
+.glyph .tint{fill:var(--wash);stroke:none}.glyph .line{stroke:currentColor}.glyph .face{fill:var(--paper)}
+#show-status::after{content:"";position:absolute;border-radius:50%;width:6px;height:6px;transform:translate(8px,8px);background:#8798aa;box-shadow:0 0 0 1.7px white}
+#chat-header .header-action:before{content:attr(data-tip);position:absolute;top:calc(100% + 4px);background:#24394bea;color:white;padding:4px 9px;border-radius:7px;font:12px system-ui;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s;z-index:9}
+#chat-header .header-action:is(:hover,:focus-visible):before{opacity:1;transition-delay:.26s}
+@media(prefers-reduced-motion:no-preference){
+#show-activity:is(:hover,:focus-visible) .glyph{transform:rotate(-18deg)}
+#show-activity:is(:hover,:focus-visible) .part{transform:rotate(60deg)}
+#show-status:is(:hover,:focus-visible) .glyph{transform:translateY(-2px) scale(1.08)}
+#show-status:is(:hover,:focus-visible):after{animation:ripple .62s ease-out}
+#show-artifacts:is(:hover,:focus-visible) .glyph{transform:translateY(-2px)}
+#show-artifacts:is(:hover,:focus-visible) .part{transform:translate(0,2px) skewX(-12deg) scaleY(.82)}
 }
-:root #chat-header .header-action[aria-expanded=true] { background:#def1f3; color:#07828b }
+@keyframes ripple{35%{transform:translate(8px,8px) scale(1.4);box-shadow:0 0 0 1px white,0 0 0 2px #7695a975}100%{box-shadow:0 0 0 2px white,0 0 0 9px transparent}}
+#show-status.has-activity::after { background:#28b778 }
 :root #chat-header[data-kind=direct] #room-title { font:700 21px/1.25 var(--journal-face); color:var(--journal-ink) }
 :root #chat-header[data-kind=direct] #header-avatar .avatar { width:46px; height:46px; flex-basis:46px }
 :root .app.panel-open #inspector.journal,
@@ -49,10 +58,6 @@
 .activity-view #activity-recent { min-height:0; flex:1; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#829eb248 transparent; overflow-anchor:none }
 #activity-recent { padding:1px 10px 36px }
 #activity-page-status { text-align:center }
-#activity-context { padding:1px 22px 26px; line-height:1.55 }
-#activity-context .section-label { font:650 19px/1.55 var(--journal-face); color:var(--journal-ink); margin-top:21px }
-#activity-context .activity-person p { font-size:15px; color:#364e5f; line-height:1.85 }
-#activity-context .activity-work { border:0 }
 .journal-date { font-size:clamp(18px,2vh,21px); line-height:26px; margin:clamp(16px,3vh,32px) 12px 11px }
 .activity-entry {
   --mark:22px; --cover:57px; --time:14px;
@@ -212,4 +217,53 @@
 
 @container (max-width:400px) {
   :root #chat-header[data-kind=group] #header-members { max-width:20cqi }
+}
+#activity-context .near{overflow-wrap:anywhere;--mute:#617784;--face:var(--journal-face);padding:20px 22px 28px;color:#1b3443;font:15px/1.7 system-ui}
+#activity-context .near header{display:flex;align-items:center;gap:12px}
+#activity-context .near header .avatar{width:46px;height:46px;border-radius:50%;box-shadow:0 0 0 3px #fffc}
+#activity-context .near b{display:block;font-size:17px;line-height:1.5}
+#activity-context .near small{display:block;font:12px/1.6 system-ui;color:var(--mute)}
+#inspector.journal:has(.near){background:#f6f9fbf2!important}
+#activity-context .near article{padding:20px;background:#ffffffbd;border-radius:21px;border:1px solid white;box-shadow:0 6px 24px -7px #4369881c,0 2px 4px #35567008,inset 0 0 0 1px #e4edf367;position:relative;overflow:hidden}
+#activity-context .near header .avatar{flex:0 0 46px;object-fit:cover}
+#activity-context .near header>div{min-width:0}
+#activity-context .near article p{font:500 16px/1.9 var(--face);margin:16px 0 0}
+#activity-context .live{margin-left:auto;max-width:42%;font:12px system-ui;color:#25786b;flex-shrink:0;display:flex;align-items:center;gap:6px}
+#activity-context .live:not(:empty)::before{content:"";flex:none;width:6px;height:6px;border-radius:100%;background:#3bb191;box-shadow:0 0 0 4px #31a58910}
+#activity-context .near section{margin-top:27px;padding-inline:3px}
+#activity-context .near h3{font:700 19px/1.4 var(--face);margin:0}
+.agenda h3{margin-bottom:9px}
+#activity-context .near .plan>summary{display:flex;align-items:center;list-style:none;cursor:pointer}
+#activity-context .near .plan>summary::-webkit-details-marker{display:none}
+.plan>summary{padding:11px 0;gap:14px;border-radius:13px;transition:background .2s}
+.plan>summary:hover{background:#7497ad0d}
+.plan i{width:30px;display:grid;place-items:center;color:#c07936;flex:none;transition:transform .2s}
+.plan i svg{width:24px;height:24px;fill:#ffe5bd}
+.plan>summary:hover i{transform:translateY(-2px)}
+.plan strong{font:550 15px/1.6 system-ui;display:block}
+.plan time,.quiet-plan{font:13px/1.7 system-ui;color:var(--mute)}
+.plan p{font-size:14px;color:var(--mute);margin:0 14px 8px 44px}
+#activity-context .near .plan>summary>.icon{margin-left:auto;color:#698091;width:15px;transition:transform .2s}
+#activity-context .near .plan[open]>summary>.icon{transform:rotate(180deg)}
+
+#activity-context article p,.plan>p { white-space:pre-wrap }
+#activity-context .near+.near { margin-top:8px }
+.plan.research i { color:#417ca7 }
+.plan.research i svg { fill:#dceefe }
+.plan>summary>span { min-width:0 }
+.plan>summary>i,.plan>summary>.icon { flex:none }
+#activity-context .live:empty { display:none }
+wake-wave { display:block; position:relative; height:130px; margin-top:6px; touch-action:pan-y }
+wake-wave canvas { display:block; width:100%; height:108px }
+wake-wave span { position:absolute; top:94px; transform:translateX(-50%); color:#477680; font:12px system-ui; letter-spacing:.06em; opacity:0; pointer-events:none; white-space:nowrap }
+wake-wave span.visible { opacity:1 }
+@media(prefers-reduced-motion:no-preference) {
+  wake-wave span { transition:opacity .22s,transform .22s }
+  wake-wave span:not(.visible) { transform:translate(-50%,4px) }
+}
+@media(max-height:750px) {
+  #activity-context .near section { margin-top:16px }
+  .plan>summary { padding:7px 0 }
+  #activity-context .near article { padding:15px }
+  #activity-context .near article p { margin-top:10px }
 }

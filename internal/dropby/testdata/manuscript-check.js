@@ -14,18 +14,40 @@ window.addEventListener('DOMContentLoaded', async () => {
   let error = '';
   try {
     await waitFor(card, '没有作品卡片');
-    // 从同一聊天检查三个入口与外部 SVG 真正加载后的尺寸，避免图标缺失或状态混入行动。
+    // 从同一聊天检查三个入口与内联 SVG 真正加载后的尺寸，避免图标缺失或状态混入行动。
     const actions = $('show-activity'), status = $('show-status'), works = $('show-artifacts');
     const controls = [actions, status, works];
-    await waitFor(() => controls.every(el => el.querySelector('use').getBBox().width > 0), '顶栏图标未加载');
+    await waitFor(() => controls.every(el => el.querySelector('.glyph').getBBox().width > 0), '顶栏图标未加载');
     if (controls.some((el,i) => i && el.getBoundingClientRect().left < controls[i-1].getBoundingClientRect().right - 1))
       throw Error('顶栏三个入口重叠或顺序错误');
     actions.click();
     await waitFor(() => document.querySelector('#activity-rows .icon-download use')?.getBBox().width > 0, '没有保存行动图标');
-    if ($('activity-context') || $('panel-title').textContent !== '最近行动') throw Error('行动和状态没有分开');
+    if ($('activity-context') || $('panel-title').textContent !== '行动') throw Error('行动和状态没有分开');
     status.click();
-    if ($('activity-rows') || !$('activity-people') || !$('activity-plans') || actions.ariaExpanded !== 'false' ||
-        status.ariaExpanded !== 'true' || !status.contains($('work-count'))) throw Error('状态与安排入口不完整');
+    if ($('activity-rows') || !document.querySelector('#activity-context article') || !document.querySelector('.agenda') || actions.ariaExpanded !== 'false' ||
+        status.ariaExpanded !== 'true' || !status.contains($('work-count'))) throw Error('近况入口不完整');
+    // 正式聊天数据应生成声纹。悬停才展示时段，移开恢复无刻度的状态。
+    const wave = document.querySelector('wake-wave');
+    if (!wave || $('panel-title').textContent !== '近况') throw Error('近况缺少声纹');
+    const hint = wave.querySelector('span');
+    const rect = wave.getBoundingClientRect();
+    wave.dispatchEvent(new PointerEvent('pointermove',{clientX:rect.left+rect.width*.6}));
+    if (!hint.classList.contains('visible') || hint.textContent !== '午后') throw Error('悬停时段错误');
+    wave.dispatchEvent(new PointerEvent('pointerleave'));
+    if (hint.classList.contains('visible')) throw Error('离开后仍显示时段');
+
+    // 上海周一凌晨承接周日晚间的跨夜规则。周一的禁用窗口优先于每日默认。
+    const config = {timezone:'Asia/Shanghai',windows:[
+      {start:'00:00',end:'24:00',mean_minutes:360},
+      {start:'22:00',end:'02:00',weekdays:[7],mean_minutes:30},
+      {start:'06:00',end:'12:00',weekdays:[1],mean_minutes:0}
+    ]};
+    const monday = wakeDay(config,new Date('2026-12-13T16:15:00Z'));
+    if (monday.date!=='2026-12-14' || monday.levels[0]<=monday.levels[60] ||
+        monday.levels[20]!==0 || !monday.levels[60]) throw Error('跨夜或星期优先级错误');
+    const bars = wakeBars('member',monday);
+    if (bars[20].height!==0 || bars[0].height<=bars[60].height ||
+        JSON.stringify(bars)!==JSON.stringify(wakeBars('member',monday))) throw Error('声纹强度或稳定性错误');
     status.click();
     if (!$('inspector').hidden) throw Error('再次点击状态应收起面板');
 

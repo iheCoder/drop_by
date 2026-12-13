@@ -24,8 +24,8 @@ function refreshBadges(){
   if(!roomData)return;
   // 角标按篇数，作品入口跟随当前版本，消息中的原文引用仍按版次定位。
   const count=roomData.artifacts.filter(unseen).length;
-  const label=count?'聊天成果，'+count+' 篇未读':'聊天成果';
-  $('show-artifacts').title=label;
+  const label=count?'成果，'+count+' 篇未读':'成果';
+  $('show-artifacts').dataset.tip=label;
   $('show-artifacts').setAttribute('aria-label',label);
   $('artifact-count').textContent=count||'';
   // 保存回执与会话更新可能先后到达。卡片追随作品，版次只用于下载、历史和未读。
@@ -154,7 +154,7 @@ function listMarkup(){
   }).join('')||'<div class="empty-note">这里还没有聊天成果。</div>';
 }
 function paintShelf(offset=0){
-  showPanel('一起留下的东西','',listMarkup(),'artifacts');
+  showPanel('成果','',listMarkup(),'artifacts');
   shell.classList.add('shelf');syncReaderBackground();
   closeReader.title='返回聊天';closeReader.setAttribute('aria-label','返回聊天');
   pane.dataset.artifactListSignature=JSON.stringify(roomData.artifacts.map(a=>[a.id,a.version,a.title]));

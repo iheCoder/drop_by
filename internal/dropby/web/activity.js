@@ -37,33 +37,40 @@ function activityPlanTitle(w) {
   const first = body.split(/[。！!\n；;]/, 1)[0].trim();
   return first || w.display?.title || '后续安排';
 }
-function activityPlans() {
-  const plans = roomData.plans || [];
+function activityPlans(plans) {
   return plans.length ? plans.map(w=>{
     const d = w.display || {};
     const title = activityPlanTitle(w);
-    return `<details class="activity-work" data-plan="${escapeHTML(w.id)}"><summary><span>${activityMember(w.member_id)}<strong>${escapeHTML(title)}</strong><small>${escapeHTML(d.status || '')}${w.status === 'pending' && w.due_at ? ' · '+escapeHTML(activityTime(w.due_at)) : ''}</small></span>${icon('chevron-down')}</summary><p>${escapeHTML(d.detail || title)}</p>${technicalRecord({kind:w.kind,status:w.status,instruction:w.instruction,result:w.result})}</details>`;
-  }).join('') : '<p class="activity-empty">暂时没有安排。</p>';
+    const when = [d.status, w.status === 'pending' && w.due_at && activityTime(w.due_at)].filter(Boolean).join(' · ');
+    const research = w.kind === 'research';
+    return `<details class="plan ${research ? 'research' : ''}" data-plan="${escapeHTML(w.id)}">
+      <summary><i>${icon(research ? 'search' : 'calendar-clock')}</i><span><strong>${escapeHTML(title)}</strong>
+      <time>${escapeHTML(when)}</time></span>${icon('chevron-down')}</summary>
+      <p>${escapeHTML(d.detail || title)}</p>${technicalRecord({kind:w.kind,status:w.status,instruction:w.instruction,result:w.result})}</details>`;
+  }).join('') : '<p class="quiet-plan">暂时没有安排。</p>';
 }
-function wakeSection() {
-  const rhythms = roomData.wake_rhythms || {};
-  const blocks = roomData.conversation.member_ids.map(id=>{
-    const r = rhythms[id];
-    if (!r) return '';
-    const lines = (r.summary || []).map(escapeHTML).join('<br>');
-    const next = r.next_label ? `<br>下一次大约在 ${escapeHTML(r.next_label)}。` : '';
-    const note = r.enabled ? '<br>实际时间会前后浮动，醒来也不一定发消息。' : '';
-    return `<div class="activity-person">${avatar(member(id),true)}<div>${roomData.conversation.kind === 'group' ? `<strong>${escapeHTML(authorName(id))}</strong>` : ''}<div class="wake-lines">${lines}${next}${note}</div></div></div>`;
-  }).join('');
-  return blocks ? `<h3 class="section-label">自主活动</h3>${blocks}` : '';
+function wakeSection(id) {
+  const rhythm = roomData.wake_rhythms?.[id];
+  if (!rhythm) return '';
+  const wave = rhythm.enabled
+    ? `<wake-wave data-member="${escapeHTML(id)}"><canvas role="img" aria-label="${escapeHTML((rhythm.summary || []).join('，') || '自主唤醒节律')}"></canvas><span></span></wake-wave>`
+    : '<p class="quiet-plan">自主唤醒已关闭</p>';
+  return `<section><h3>活动节律</h3>${wave}</section>`;
 }
-function activityPeople() {
-  const group = roomData.conversation.kind === 'group';
-  return roomData.conversation.member_ids.map(id=>{
-    const focus = state.personal_focus?.[id];
-    const written = focus?.updated_at ? `<small>上次写于 ${escapeHTML(activityTime(focus.updated_at))}</small>` : '';
-    return `<div class="activity-person">${avatar(member(id),true)}<div>${group ? `<strong>${escapeHTML(authorName(id))}</strong>` : ''}<p>${escapeHTML(focus?.body || '暂无近期关注')}</p>${written}</div></div>`;
-  }).join('');
+function statusCard(id, plans) {
+  const focus = state.personal_focus?.[id];
+  const written = focus?.updated_at ? `<small>${escapeHTML(activityTime(focus.updated_at))} 更新</small>` : '';
+  return `<div class="near"><article><header>${avatar(member(id),true)}
+    <div><b>${escapeHTML(authorName(id))}</b>${written}</div>
+    <span class="live" data-member="${escapeHTML(id)}"></span></header>
+    <p>${escapeHTML(focus?.body || '暂无近期关注')}</p></article>
+    <section class="agenda"><h3>接下来</h3>${activityPlans(plans)}</section>${wakeSection(id)}</div>`;
+}
+function updateStatusLabels(shown) {
+  for (const el of document.querySelectorAll('#activity-context .live')) {
+    const label = shown.get(el.dataset.member)?.label || '';
+    if (el.textContent !== label) el.textContent = label;
+  }
 }
 function activityIcon(name) {
   return `<svg class="icon journal-icon icon-${name}" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`;
@@ -155,28 +162,38 @@ function disposeActivity() {
 // 状态有自己的面板，不创建行动列表，也不请求分页记录。
 function showStatus() {
   if (!roomData) return;
-  showPanel('状态与安排', '', `<div id="activity-context">
-    <h3 class="section-label">当前状态</h3><div id="activity-people"></div>
-    <h3 class="section-label">后续安排</h3><div id="activity-plans"></div><div id="activity-wake"></div>
-  </div>`, 'status');
+  showPanel('近况', '', '<div id="activity-context"></div>', 'status');
   $('inspector').classList.add('journal');
   refreshStatus();
 }
+function refreshWakeDay() {
+  const now = new Date();
+  for (const wave of document.querySelectorAll('#activity-context wake-wave')) {
+    const rhythm = roomData.wake_rhythms[wave.dataset.member];
+    if (wave.dataset.day !== wakeDate(rhythm, now)) wave.replaceWith(wave.cloneNode(true));
+  }
+}
 function refreshStatus() {
-  const parts = [['activity-people',activityPeople()], ['activity-plans',activityPlans()], ['activity-wake',wakeSection()]];
-  for (const [id,html] of parts) {
-    const el = $(id);
-    if (!el || el.dataset.rendered === html) continue;
-    // 消息刷新时保留已展开的安排。
+  const el = $('activity-context');
+  if (!el) return;
+  const ids = roomData.conversation.member_ids;
+  const plans = roomData.plans || [];
+  // 群聊按成员放在各自的近况下。未归属当前成员的会话安排也要保留。
+  const other = plans.filter(w=>!ids.includes(w.member_id));
+  const signature = JSON.stringify([ids.map(id=>[id,authorName(id),avatar(member(id),true),state.personal_focus?.[id],
+    roomData.wake_rhythms?.[id]?.enabled,roomData.wake_rhythms?.[id]?.timezone,roomData.wake_rhythms?.[id]?.windows]),plans]);
+  if (el.statusSignature !== signature) {
     const expanded = new Set([...el.querySelectorAll('details[data-plan][open]')].map(d=>d.dataset.plan));
-    el.innerHTML = html;
-    el.dataset.rendered = html;
+    el.innerHTML = ids.map(id=>statusCard(id,plans.filter(w=>w.member_id === id))).join('') +
+      (other.length ? `<div class="near"><h3>会话安排</h3>${activityPlans(other)}</div>` : '');
+    el.statusSignature = signature;
     for (const d of el.querySelectorAll('details[data-plan]')) d.open = expanded.has(d.dataset.plan);
   }
+  updateStatusLabels(visibleMemberActions(roomData.conversation));
 }
 function showActivity() {
   if (!roomData) return;
-  showPanel('最近行动', '', `<div class="activity-view" id="activity-overview">
+  showPanel('行动', '', `<div class="activity-view" id="activity-overview">
     <div id="activity-recent">
       <div id="activity-rows"></div><p id="activity-page-status" class="activity-empty" role="status"></p><div id="activity-end" aria-hidden="true"></div>
     </div></div>`, 'activity');
@@ -310,7 +327,7 @@ function backToActivity() {
   const content = $('panel-content');
   content.querySelector('.activity-detail')?.remove();
   panelView = 'activity';
-  $('panel-title').textContent = '最近行动';
+  $('panel-title').textContent = '行动';
   $('inspector').classList.remove('drill');
   panelRequest++;
   $('panel-back').hidden = true;
