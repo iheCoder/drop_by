@@ -42,6 +42,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("PATCH /api/managed-mcp/{name}", a.changeManaged)
 	mux.HandleFunc("DELETE /api/managed-mcp/{name}", a.changeManaged)
 	mux.HandleFunc("GET /api/capabilities", a.capabilities)
+	mux.HandleFunc("POST /api/skills/upload", a.uploadSkill)
 	mux.HandleFunc("POST /api/skills", a.changeSkill)
 	mux.HandleFunc("PATCH /api/skills/{name}", a.changeSkill)
 	mux.HandleFunc("DELETE /api/skills/{name}", a.changeSkill)
@@ -117,8 +118,9 @@ func localOnly(next http.Handler) http.Handler {
 		contentType := r.Header.Get("Content-Type")
 		roomPath, isRoom := strings.CutPrefix(r.URL.Path, "/api/conversations/")
 		parts := strings.Split(roomPath, "/")
-		imageUpload := r.Method == "POST" && isRoom && len(parts) == 2 && parts[0] != "" && parts[1] == "messages" && strings.HasPrefix(contentType, "multipart/form-data;")
-		if r.Method != "GET" && r.Method != "HEAD" && !strings.HasPrefix(contentType, "application/json") && !imageUpload {
+		message := isRoom && len(parts) == 2 && parts[0] != "" && parts[1] == "messages"
+		upload := r.Method == "POST" && (message || r.URL.Path == "/api/skills/upload") && strings.HasPrefix(contentType, "multipart/form-data;")
+		if r.Method != "GET" && r.Method != "HEAD" && !strings.HasPrefix(contentType, "application/json") && !upload {
 			http.Error(w, "需要 JSON 请求", http.StatusUnsupportedMediaType)
 			return
 		}

@@ -62,12 +62,13 @@ func Inspect(dir string) (Skill, error) {
 		return Skill{}, err
 	}
 	defer file.Close()
-	s, err := metadata(file)
+	s, err := ReadMetadata(file)
 	s.Root = dir
 	return s, err
 }
 
-func metadata(file io.Reader) (Skill, error) {
+// ReadMetadata 供导入预览和实际安装共用，避免两套 YAML 解析规则。
+func ReadMetadata(file io.Reader) (Skill, error) {
 	in := bufio.NewReader(file)
 	first, err := in.ReadString('\n')
 	if err != nil || strings.TrimSpace(strings.TrimPrefix(first, "\uFEFF")) != "---" {

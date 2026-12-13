@@ -102,7 +102,7 @@ func (a InstallArgs) Download(ctx context.Context, dest string) (string, error) 
 			if err != nil {
 				return "", err
 			}
-			info, parseErr := metadata(r)
+			info, parseErr := ReadMetadata(r)
 			r.Close()
 			if parseErr != nil || info.Name != slug {
 				continue

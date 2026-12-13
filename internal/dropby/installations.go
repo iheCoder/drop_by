@@ -129,6 +129,13 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 		}
 		i.CreatedAt = now()
 	}
+	return u.registerSkill(&i, a.Update, a.Restore != "")
+}
+
+// 只有完整的版本目录才能进入登记事务。上传、下载、自建和恢复共用冲突检查、
+// 启停状态与入口切换，成功后调用者通过 Active 判断是否保留新目录。
+func (u *toolUse) registerSkill(i *installation, update, restore bool) (any, error) {
+	s := u.box.Store
 	skill, err := discovery.Inspect(s.skillSource(i.spec))
 	if err != nil {
 		return nil, err
@@ -172,7 +179,7 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 		case existing != "":
 			// 只有目录指向实际登记时才检查更新来源。手放的包移走后，
 			// 空目录记录只保留用户开关，仍在磁盘上的同名包已在上面检查。
-			if !a.Update && a.Restore == "" {
+			if !update && !restore {
 				return fmt.Errorf("技能 %s 已登记，更新同一来源可用 update", i.Name)
 			}
 			var source, origin string
@@ -180,7 +187,7 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 				return fmt.Errorf("另一个来源已登记 %s", i.Name)
 			}
 		}
-		if a.Restore == "" {
+		if !restore {
 			if err := i.save(u.ctx, tx); err != nil {
 				return err
 			}
@@ -190,7 +197,7 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 			return err
 		}
 		i.Enabled = enabled
-		if err := u.installReceipt(tx, i); err != nil {
+		if err := u.installReceipt(tx, *i); err != nil {
 			return err
 		}
 		undo, err = s.switchSkill(i.Name, existing, i.spec)
@@ -204,7 +211,7 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 	}
 	i.Active = true
 	u.receiptSaved = u.run.ID != ""
-	return i, nil
+	return *i, nil
 }
 func (u *toolUse) installReceipt(tx *sql.Tx, i installation) error {
 	if u.run.ID == "" {
