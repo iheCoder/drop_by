@@ -1,56 +1,61 @@
 package dropby
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestLocalInstallUsesConfiguredLibrary(t *testing.T) {
+// 旧配置可继续启动。只有真正导入过的包能被发现，升级不会擅自启用
+// 原候选目录里的其他技能。历史绝对路径的开关与移除登记也应继续生效。
+func TestSkillLibraryUpgrade(t *testing.T) {
 	s, c, m := fixture(t)
-	cfg := testConfig()
-	e := NewEngine(s, nil, cfg)
-	work := addWork(t, s, c, m, "chat")
-	if _, ok := e.Tools.lookup(m, c, work, "install_skill"); !ok {
-		t.Fatal("没有本机库也能从公开目录安装")
-	}
 	lib := t.TempDir()
 	dir := filepath.Join(lib, "pkg")
 	writeSkill(t, dir, "---\nname: edit\ndescription: 校对错别字\n---\n正文标记")
-	cfg.Capabilities.SkillLibrary = lib
-	e = NewEngine(s, nil, cfg)
-	run := func(call ToolCall, status string) string {
+	cfg, err := decodeConfig(strings.NewReader("capabilities:\n  skill_library: "+asJSON(lib)+"\n  suggestions: 3\n"), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(s, nil, cfg)
+	w := addWork(t, s, c, m, "chat")
+	h := NewHandler(e)
+	search := func() string {
 		t.Helper()
-		raw, err := e.Tools.Execute(t.Context(), c, m, work, call)
-		var r toolReceipt
-		if err != nil || json.Unmarshal([]byte(raw), &r) != nil || r.Status != status {
+		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("search_capabilities", map[string]string{"kind": "skill"}))
+		if err != nil || !strings.Contains(raw, `"status":"succeeded"`) {
 			t.Fatal(raw, err)
 		}
 		return raw
 	}
-	// 发现不等于安装。任意路径和未安装内容均不可读取。
-	raw := run(toolCall("search_capabilities", map[string]any{"query": "校对", "semantic": false}), "succeeded")
-	if !strings.Contains(raw, `"installable":true`) || strings.Contains(raw, "正文标记") {
-		t.Fatal(raw)
+	if strings.Contains(search(), "skill:edit") || strings.Contains(requestChat(t, h, "GET", "/api/capabilities", "", 200).Body.String(), "skill:edit") {
+		t.Fatal("旧库被当成候选或自动启用")
 	}
-	run(toolCall("install_skill", map[string]any{"name": dir}), "failed")
-	run(toolCall("load_skill", map[string]any{"name": "edit"}), "failed")
-	call := toolCall("install_skill", map[string]string{"name": "edit"})
-	saved := run(call, "succeeded")
-	if !strings.Contains(run(toolCall("load_skill", map[string]string{"name": "edit"}), "succeeded"), "正文标记") {
-		t.Fatal("安装后仍不可读")
+	if tool, ok := e.Tools.lookup(m, c, w, "install_skill"); !ok || strings.Contains(asJSON(tool.definition.Function.Parameters), `"name":`) {
+		t.Fatal("安装仍依赖本机库或不能从网络安装")
 	}
-	// 开关优先于任何后续的发现、重复安装和旧回执。
-	if err := s.changeSkill("edit", new(bool)); err != nil {
+	if raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", map[string]string{"name": "edit"})); err != nil || !strings.Contains(raw, `"status":"failed"`) {
+		t.Fatal(raw, err)
+	}
+	if _, err := s.db.Exec("INSERT INTO skill_settings(name,directory,enabled) VALUES('edit',?,1)", dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := run(call, "succeeded"); got != saved {
+	if !strings.Contains(search(), "skill:edit") {
+		t.Fatal("历史登记不可见")
+	}
+	if got := s.requestedSkills("/edit"); len(got) != 1 || !strings.Contains(got[0].Content, "正文标记") {
 		t.Fatal(got)
 	}
-	run(toolCall("install_skill", map[string]string{"name": "edit"}), "failed")
-	run(toolCall("load_skill", map[string]string{"name": "edit"}), "failed")
-	if got := run(toolCall("search_capabilities", map[string]string{"kind": "skill"}), "succeeded"); strings.Contains(got, "skill:edit") {
-		t.Fatal(got)
+	requestChat(t, h, "PATCH", "/api/skills/edit", `{"enabled":false}`, 200)
+	if strings.Contains(search(), "skill:edit") {
+		t.Fatal("停用后仍可见")
+	}
+	requestChat(t, h, "DELETE", "/api/skills/edit", "", 200)
+	if strings.Contains(search(), "skill:edit") {
+		t.Fatal("移除后重新出现")
+	}
+	requestChat(t, h, "POST", "/api/skills", asJSON(map[string]string{"path": dir}), 200)
+	if !strings.Contains(search(), "skill:edit") {
+		t.Fatal("原位导入失效")
 	}
 }

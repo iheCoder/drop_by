@@ -41,10 +41,9 @@ func (cfg Config) windowPolicy() windowPolicy {
 }
 
 type capabilityConfig struct {
-	Market       market.Config              `yaml:"market"`
-	Workspace    workspace.Config           `yaml:"workspace"`
-	MCP          map[string]mcptools.Config `yaml:"mcp_servers"`
-	SkillLibrary string                     `yaml:"skill_library"`
+	Market    market.Config              `yaml:"market"`
+	Workspace workspace.Config           `yaml:"workspace"`
+	MCP       map[string]mcptools.Config `yaml:"mcp_servers"`
 }
 
 type Config struct {
@@ -73,8 +72,9 @@ type Config struct {
 type configFile struct {
 	// 试用版旧字段只在读入 YAML 时识别，避免升级后无法启动。
 	Capabilities struct {
-		Options           capabilityConfig `yaml:",inline"`
-		LegacySuggestions *int             `yaml:"suggestions"`
+		Options            capabilityConfig `yaml:",inline"`
+		LegacySkillLibrary string           `yaml:"skill_library"`
+		LegacySuggestions  *int             `yaml:"suggestions"`
 	} `yaml:"capabilities"`
 	Browser struct {
 		Enabled       bool    `yaml:"enabled"`
@@ -186,6 +186,9 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		if strings.TrimSpace(name) == "" || strings.Contains(name, ":") || (strings.TrimSpace(server.Command) == "") == (strings.TrimSpace(server.RemoteURL) == "") {
 			return c, errors.New("capabilities.mcp_servers 需要不含冒号的服务名，在 command 和 url 中选一种")
 		}
+	}
+	if raw.Capabilities.LegacySkillLibrary != "" {
+		slog.Warn("capabilities.skill_library 已停用，已登记的技能继续保留，其他包请在个人中心导入或放入数据目录的 skills 文件夹")
 	}
 	if n := raw.Capabilities.LegacySuggestions; n != nil && *n > 0 {
 		slog.Warn("capabilities.suggestions 已停用，成员可主动查找技能，聊天仍支持 / 点名")

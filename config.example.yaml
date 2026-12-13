@@ -12,8 +12,6 @@ capabilities:
   workspace:
     enabled: true
     timeout: 0s  # 命令默认跟随工作取消，成员可以为每次调用指定超时。
-  # 可选。这个目录中的技能允许成员按需安装，所有成员共享。填写受信任的本机目录。
-  # skill_library: /path/to/skill-library
   # 可选。预先接入远程 Streamable HTTP 或受信任的本机 stdio 服务。
   # command 在宿主机运行。成员自行安装的命令型 MCP 在 macOS 沙盒中运行。
   # mcp_servers:

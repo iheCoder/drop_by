@@ -39,7 +39,7 @@ function openCapabilities(slash) {
   const find = selector => page.querySelector(selector);
   const scroller = find('.scroller'), preview = find('.peek'), dialog = find('dialog');
   const list = find('[data-list]'), controls = find('[data-controls]'), notice = find('[data-notice]');
-  const installed = () => items.filter(item => item.kind === 'skill' && !item.installable);
+  const installed = () => items.filter(item => item.kind === 'skill');
   const buttons = () => page.querySelectorAll('[data-do="install"],[data-do="toggle"],[data-do="import"],[data-do="restore"],[data-do="remove"]');
   function exit() {
     dialog.close();
@@ -73,7 +73,7 @@ function openCapabilities(slash) {
     if (s.sourceID) return s.sourceID.split('/').slice(0,-1).join('/');
     if (s.record) return s.record.origin;
     if (s.kind === 'tool') return s.source;
-    return s.installable ? '本机技能库' : '本机目录';
+    return '本机目录';
   }
   function source(s) {
     if (!s.sourceID) return esc(publisher(s));
@@ -209,9 +209,8 @@ function openCapabilities(slash) {
     }
     const q = query.trim(), discover = tab === 'discover', manage = tab === 'installed';
     if (discover && !q) {
-      const cats = items.some(s => s.installable) ? [...categories,'本机技能库'] : categories;
       controls.innerHTML = `<div class="subnav">
-        <div class="cats">${cats.map((categoryName,i) => `<button aria-pressed="${category === (i ? categoryName : '')}" data-category="${i ? categoryName : ''}">${categoryName}</button>`).join('')}</div>
+        <div class="cats">${categories.map((categoryName,i) => `<button aria-pressed="${category === (i ? categoryName : '')}" data-category="${i ? categoryName : ''}">${categoryName}</button>`).join('')}</div>
         <label class="sort">${glyph('SortAscending',17)}<span>${sort}</span>${glyph('CaretDown',12)}
           <select aria-label="排序"><option>推荐排序</option><option>名称排序</option></select></label>
       </div>`;
@@ -227,8 +226,7 @@ function openCapabilities(slash) {
     if (remote) {
       shown = remote.items.map(decorate);
     } else if (discover) {
-      const local = items.filter(s => s.installable).map(s => ({...s,category:'本机技能库'}));
-      shown = [...featured,...local].filter(item => !category || item.category === category).map(decorate);
+      shown = featured.filter(item => !category || item.category === category).map(decorate);
     } else {
       shown = manage ? installed().map(decorate) : items.filter(s => s.kind === 'tool');
     }
@@ -540,9 +538,7 @@ function openCapabilities(slash) {
         if (item) skillPicker.add(item,slash);
         else skillPicker.open();
         return;
-      case 'install': return save(() => item.source === 'skills.sh' ?
-        post('/api/install', {source:item.source,id:item.id}) :
-        post('/api/skills', {path:item.source}), '已安装「'+item.name+'」。',target);
+      case 'install': return save(() => post('/api/install', {source:item.source,id:item.id}), '已安装「'+item.name+'」。',target);
       case 'restore': return save(() => post('/api/install', {restore:item.id}), '已恢复「'+item.name+'」。');
       case 'remove':
       case 'toggle': {

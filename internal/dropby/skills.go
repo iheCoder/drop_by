@@ -17,8 +17,8 @@ import (
 // 外部目录保留登记时的名字，防止文件改名后 /旧名 悄悄指向另一项能力。
 type skillEntry struct {
 	discovery.Skill
-	enabled, managed, installable bool
-	issue                         string
+	enabled, managed bool
+	issue            string
 	// 数据目录中的实际子目录名可能与 SKILL.md 声明的技能名不同。
 	directory string
 }
@@ -125,7 +125,7 @@ func (s *Store) skillIndex() (skillIndex, error) {
 	}
 	// 先释放唯一的数据库连接，再读用户指定的目录。一个包损坏不影响其他技能。
 	rows.Close()
-	idx.scan(base, false, enabled)
+	idx.scan(base, enabled)
 	// 已登记的旧路径和缺失的目录也要保留，方便查看错误、移除登记。
 	for name, entry := range idx.entries {
 		if !entry.managed || entry.Description != "" || entry.issue != "" {
@@ -134,21 +134,6 @@ func (s *Store) skillIndex() (skillIndex, error) {
 		entry.inspect()
 		idx.entries[name] = entry
 	}
-	return idx, nil
-}
-
-// 技能库是用户指定的可安装来源。已登记（含已停用）的名字不允许由库覆盖。
-// 查找和安装前都重新扫描，成员不能传入任意主机路径。
-func (t *Toolbox) discoverSkills() (skillIndex, error) {
-	idx, err := t.Store.skillIndex()
-	if err != nil || t.Config.Capabilities.SkillLibrary == "" {
-		return idx, err
-	}
-	base, err := discovery.Directory(t.Config.Capabilities.SkillLibrary)
-	if err != nil {
-		return idx, err
-	}
-	idx.scan(base, true, nil)
 	return idx, nil
 }
 
@@ -164,18 +149,18 @@ func (e *skillEntry) inspect() {
 	}
 }
 
-func (idx *skillIndex) scan(base string, library bool, enabled map[string]bool) {
+func (idx *skillIndex) scan(base string, enabled map[string]bool) {
 	dirs, err := os.ReadDir(base)
-	if err != nil && (library || !errors.Is(err, os.ErrNotExist)) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		idx.issues = append(idx.issues, err.Error())
 	}
 	for _, dir := range dirs {
 		// 手动放入、导入和下载的技能都从同一层读取，历史版本不参与扫描。
-		if !library && dir.Name() == ".versions" {
+		if dir.Name() == ".versions" {
 			continue
 		}
 		path := filepath.Join(base, dir.Name())
-		if current, ok := idx.entries[dir.Name()]; !library && ok && current.managed && current.Root == path {
+		if current, ok := idx.entries[dir.Name()]; ok && current.managed && current.Root == path {
 			current.directory = dir.Name()
 			if current.issue == "" {
 				current.inspect()
@@ -192,15 +177,12 @@ func (idx *skillIndex) scan(base string, library bool, enabled map[string]bool) 
 			continue
 		}
 		if existing, ok := idx.entries[skill.Name]; ok {
-			if library && !existing.installable {
-				continue
-			}
 			existing.issue = fmt.Sprintf("技能 %s 重名，另一个目录为 %s", skill.Name, skill.Root)
 			idx.entries[skill.Name] = existing
 			continue
 		}
 		on, set := enabled[skill.Name]
-		idx.entries[skill.Name] = skillEntry{Skill: skill, directory: dir.Name(), enabled: !library && (!set || on), installable: library}
+		idx.entries[skill.Name] = skillEntry{Skill: skill, directory: dir.Name(), enabled: !set || on}
 	}
 }
 
@@ -220,13 +202,11 @@ func (s *Store) importSkill(path string) error {
 	if existing, ok := idx.entries[skill.Name]; ok {
 		return fmt.Errorf("技能 %s 已存在于 %s", skill.Name, existing.Root)
 	}
-	return s.registerSkill("", 0, skill.Name, dir, nil)
-}
 
-// 本机导入和从配置库选择共用一条登记路径，成员安装时还需同事务写入回执。
-func (s *Store) registerSkill(room string, revision int64, name, dir string, receipt func(*sql.Tx) error) error {
+	// 从个人中心原位导入，只登记链接，不复制或修改用户的原件。
+	name := skill.Name
 	var undo func()
-	err := s.Guard(room, revision, func(tx *sql.Tx) error {
+	err = s.Guard("", 0, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`INSERT INTO skill_settings(name,directory,enabled) VALUES(?,?,1)
 			ON CONFLICT(name) DO UPDATE SET directory=excluded.directory WHERE directory=''`, name, dir)
 		if err != nil {
@@ -234,11 +214,6 @@ func (s *Store) registerSkill(room string, revision int64, name, dir string, rec
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return fmt.Errorf("技能 %s 已经登记", name)
-		}
-		if receipt != nil {
-			if err := receipt(tx); err != nil {
-				return err
-			}
 		}
 		undo, err = s.switchSkill(name, "", dir)
 		return err

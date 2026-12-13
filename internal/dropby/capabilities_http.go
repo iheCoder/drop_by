@@ -13,7 +13,6 @@ type capability struct {
 	Description  string   `json:"description"`
 	Source       string   `json:"source"`
 	Enabled      bool     `json:"enabled"`
-	Installable  bool     `json:"installable,omitempty"`
 	Managed      bool     `json:"managed"`
 	Issue        string   `json:"issue,omitempty"`
 	Aliases      []string `json:"aliases,omitempty"`
@@ -23,11 +22,7 @@ type capability struct {
 
 func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 	s, box := a.engine.Store, a.engine.Tools
-	fetch := box.discoverSkills
-	if r.URL.Query().Get("kind") == "skill" {
-		fetch = s.skillIndex
-	}
-	idx, err := fetch()
+	idx, err := s.skillIndex()
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -36,7 +31,7 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 	for _, name := range idx.names() {
 		e := idx.entries[name]
 		items = append(items, capability{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Source: e.Root,
-			Enabled: e.enabled, Managed: e.managed, Installable: e.installable, Issue: e.issue, Aliases: e.Aliases, Dependencies: e.Dependencies})
+			Enabled: e.enabled, Managed: e.managed, Issue: e.issue, Aliases: e.Aliases, Dependencies: e.Dependencies})
 	}
 
 	// 斜杠选择器只要技能名称、别名和说明，不必展开成员工具。

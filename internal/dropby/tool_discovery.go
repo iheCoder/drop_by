@@ -2,7 +2,6 @@ package dropby
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -16,7 +15,6 @@ import (
 // 选不选、要不要补查另一种能力仍由当前行动的成员决定。
 type capabilityCard struct {
 	Declaration  json.RawMessage `json:"declaration,omitempty"`
-	Installable  bool            `json:"installable,omitempty"`
 	ID           string          `json:"id"`
 	Kind         string          `json:"kind"`
 	Name         string          `json:"name"`
@@ -89,7 +87,7 @@ func (u *toolUse) localCapabilities(a discovery.SearchArgs) (map[string]any, err
 		}
 	}
 	if a.Kind != "tool" {
-		idx, err := u.box.discoverSkills()
+		idx, err := u.box.Store.skillIndex()
 		if err != nil {
 			return nil, err
 		}
@@ -99,13 +97,13 @@ func (u *toolUse) localCapabilities(a discovery.SearchArgs) (map[string]any, err
 		}
 		for _, name := range idx.names() {
 			e := idx.entries[name]
-			if e.issue != "" && (e.enabled || e.installable) {
+			if e.issue != "" && e.enabled {
 				issues = append(issues, "技能 "+name+" 不可用，详情见个人中心")
 			}
-			if e.issue != "" || (!e.available() && !e.installable) {
+			if !e.available() {
 				continue
 			}
-			cards = append(cards, capabilityCard{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Aliases: e.Aliases, Dependencies: e.Dependencies, Installable: e.installable})
+			cards = append(cards, capabilityCard{ID: "skill:" + name, Kind: "skill", Name: name, Description: e.Description, Aliases: e.Aliases, Dependencies: e.Dependencies})
 		}
 	}
 
@@ -202,30 +200,4 @@ func (u *toolUse) loadSkill(a discovery.LoadArgs) (any, error) {
 		result["directory"] = "$SKILLS_DIR/" + e.directory
 	}
 	return result, nil
-}
-
-// 不在排序时自动安装。成员选定技能后，登记与成功回执一起落库。
-// 旧回执重放不会重新打开用户随后停用或移除的技能。
-func (u *toolUse) installSkill(a discovery.InstallArgs) (any, error) {
-	if a.Source != "" || a.Restore != "" {
-		if u.room.ResearchPaused {
-			return nil, fmt.Errorf("此聊天已暂停研究")
-		}
-		return u.obtainSkill(a)
-	}
-	idx, err := u.box.discoverSkills()
-	if err != nil {
-		return nil, err
-	}
-	e, ok := idx.entries[a.Name]
-	if !ok || e.issue != "" || !e.installable {
-		return nil, fmt.Errorf("%q 不在当前可安装的技能中", a.Name)
-	}
-	receipt := map[string]any{"installed": a.Name}
-	err = u.box.Store.registerSkill(u.room.ID, u.room.Revision, e.Name, e.Root, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(u.ctx, `UPDATE tool_runs SET result=?, status='succeeded' WHERE id=?`, asJSON(receipt), u.run.ID)
-		return err
-	})
-	u.receiptSaved = err == nil
-	return receipt, err
 }

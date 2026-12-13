@@ -87,6 +87,9 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 	s := u.box.Store
 	i := installation{ID: shortid.Random("pkg"), Kind: "skill", Source: a.Source, Origin: a.ID, MemberID: u.member.ID}
 	var err error
+	if a.Source == "" && a.Restore == "" {
+		return nil, errors.New("请选择安装来源 source（skills.sh、github、workspace）或用 restore 恢复已安装版本")
+	}
 	if a.Restore != "" {
 		i, err = s.installation(a.Restore)
 		if err != nil {

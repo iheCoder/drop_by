@@ -123,8 +123,6 @@ func TestExternalToolDiscoveryExecutionAndReplay(t *testing.T) {
 // 验证用户实际填写的 YAML。零条建议只关闭自动提示，不会移除主动检索。
 func TestCapabilityConfig(t *testing.T) {
 	raw := `capabilities:
-  suggestions: 3
-  skill_library: /my/skills
   mcp_servers:
     notes:
       command: notes-mcp
@@ -138,7 +136,7 @@ models: {}
 		t.Fatal(err)
 	}
 	server := cfg.Capabilities.MCP["notes"]
-	if cfg.Capabilities.SkillLibrary != "/my/skills" || server.Timeout == nil || server.Timeout.Seconds() != 75 || server.Env["NOTES_LANG"] != "zh" || server.Args[0] != "--stdio" {
+	if server.Timeout == nil || server.Timeout.Seconds() != 75 || server.Env["NOTES_LANG"] != "zh" || server.Args[0] != "--stdio" {
 		t.Fatal("能力配置未保留")
 	}
 }
