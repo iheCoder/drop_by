@@ -170,6 +170,19 @@
   .sources button { flex:1; border-radius:10px; color:#4e666d; font-size:14px; min-height:37px; transition:background .18s,color .18s; }
   .sources button:hover { color:#08756f; background:#ffffff66; }
   .sources button[aria-pressed=true] { background:white; box-shadow:0 2px 5px #203b4310; color:#126e6c; font-weight:600; }
+  /* 预览与拖放共用浅色底。浮层不截获指针，经过卡片或文字时不会反复进出。 */
+  .folder-overlay {
+    display:flex; position:absolute; inset:0; z-index:12; pointer-events:none;
+    background:rgb(239 249 248 / 78%); backdrop-filter:blur(5px); color:#165f60;
+    flex-direction:column; align-items:center; justify-content:center; gap:15px;
+    font-weight:600; font-size:18px; border-radius:inherit;
+    opacity:0; visibility:hidden; transition:opacity .18s,visibility .18s;
+  }
+  .folder-overlay svg { transform:translateY(7px); transition:transform .22s; }
+  [data-local] { position:relative; border-radius:18px; }
+  [data-local] .folder-overlay { background:#e4f5f1; font-size:15px; }
+  &.receiving > .folder-overlay,.receiving > .folder-overlay { opacity:1; visibility:visible; }
+  &.receiving > .folder-overlay svg,.receiving > .folder-overlay svg { transform:translateY(-3px) rotate(-5deg); }
   #skill-import .folder-pick,.folder-preview {
     width:100%; min-height:190px; padding:24px; background:#f1f8f8; border-radius:18px;
     display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;

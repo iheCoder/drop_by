@@ -89,7 +89,7 @@ header p{font-size:15px}section{padding:30px 0}li:before{display:inline-block;ma
 <small>04　/　安装与执行</small><h2>第二天，哪些东西还在？</h2>
 <p>内置工具随代码发布。手动放入、用户导入、从网上下载和成员自己编写的技能都属于外部能力。安装发生在数据目录中，安装数量增长不会把项目配置文件撑大。</p>
 <dl>
-<dt>技能原件与版本 · <code>data/skills/</code></dt><dd>直接放入目录即可发现。导入现有路径会链接到原件，移动原件可能让入口失效。下载的版本保存在 <code>.versions/</code>，切换当前入口即可恢复旧版。</dd>
+<dt>技能原件与版本 · <code>data/skills/</code></dt><dd>直接放入目录即可发现。旧的路径登记仍然链接原件。现在选择或拖入文件夹，会把整包和下载的版本一样保存在 <code>.versions/</code>，切换当前入口即可恢复旧版。</dd>
 <dt>安装记录 · <code>data/dropby.sqlite</code></dt><dd><code>capability_installs</code> 留下来源和版本，<code>skill_settings</code> 与 <code>managed_capabilities</code> 记录当前选择。远程 MCP 保存连接配置和声明。本地 MCP 和共享运行环境的包分别落在 <code>data/mcp/</code> 和 <code>data/tools/</code>。</dd>
 <dt>部署选项 · <code>config.yaml</code></dt><dd>保留工作区开关、超时和可选的预配置 MCP。已有配置省略 <code>capabilities.workspace.enabled</code> 时工作区关闭，仍能搜索、安装和阅读网络技能。预配置的本机命令直接在宿主机上运行。</dd>
 </dl>
@@ -128,7 +128,7 @@ header p{font-size:15px}section{padding:30px 0}li:before{display:inline-block;ma
 <section id="check">
 <small>06　/　回归清单</small><h2>下次改动，先走这三步</h2>
 <ol>
-<li><strong>看看聊天界面</strong><p>常驻工具栏没有技能按钮。打开个人中心 → 工具与技能 → 已安装，导入仓库示例 <code>examples/skills/reading-notes</code>。</p></li>
+<li><strong>看看聊天界面</strong><p>常驻工具栏没有技能按钮。打开个人中心 → 工具与技能 → 已安装，将 <code>examples/skills/reading-notes</code> 文件夹拖到页面上，或点「导入技能」选择它。核对预览再确认导入。</p></li>
 <li><strong>回到输入框</strong><p>输入 <kbd>/read</kbd>，用 Tab 选中、退格撤销。再输入 <kbd>/</kbd>，点「发现更多」。普通链接、路径和代码不应抢走输入焦点。</p></li>
 <li><strong>检查用户选择</strong><p>停用示例后重新查找，候选中应消失。重新启用后应能选中。最后移除示例登记，确认仓库原件仍在。</p></li>
 </ol>

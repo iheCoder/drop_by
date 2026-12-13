@@ -110,7 +110,28 @@ window.addEventListener('DOMContentLoaded', async () => {
       ['/api/install', {source:'github',id:'org/repo',path:'skills/slides',ref:'v2'}]
     ]), '导入来源切换后参数串用或丢失');
     window.fetch = fetchPages;
+    find('dialog [data-do=dismiss]').click();
+    await waitFor(() => !dialog().open, '导入弹窗没有关闭');
+
+    // 模拟分批返回的浏览器目录。入口在第二批，直接拖到已安装页也应打开同一份预览。
+    const batches = [[{fullPath:'/notes/参考.txt', file:done => done(new File(['摘要'],'参考.txt'))}],
+      [{fullPath:'/notes/SKILL.md', file:done => done(entry)}], []];
+    const dir = {isDirectory:true, createReader:() => ({readEntries:done => done(batches.shift())})};
+    const transfer = {types:['Files'], items:[{kind:'file', webkitGetAsEntry:()=>dir}]};
+    function drag(type) {
+      const event = new Event(type, {bubbles:true,cancelable:true});
+      Object.defineProperty(event, 'dataTransfer', {value:transfer});
+      find('.scroller').dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+    check(drag('dragover'), '已安装页没有接管文件拖放');
+    await waitFor(() => getComputedStyle(find('.folder-overlay')).opacity === '1', '整页没有显示接收区域');
+    check(drag('drop'), '拖入会触发浏览器打开文件');
+    await waitFor(() => find('[data-summary]')?.textContent.includes('2 个文件'), '未读取第二批文件');
+    check(!batches.length && !find('.folder-pick:not([hidden])'), '目录未读完或没有切换至预览');
     dialog().close();
+    tab('discover');
+    check(!drag('dragover'), '发现页不应抢占拖放');
     close();
 
     // 安装记录不可用不意味着没有安装。重试完成后，详情和列表应同时恢复真实状态。

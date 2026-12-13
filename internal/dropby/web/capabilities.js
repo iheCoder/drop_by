@@ -1,5 +1,31 @@
 'use strict';
 
+// 必须在 drop 事件内取得目录入口。Chromium 会把同一目录拆成多批，
+// 直到返回空数组才算读完。保留 File 引用，确认前不读取其他文件的正文。
+async function droppedSkillFiles(transfer) {
+  const items = Array.from(transfer.items).filter(item => item.kind === 'file');
+  if (items.length > 1) throw new Error('请一次拖入一个技能文件夹。');
+  const folder = items[0]?.webkitGetAsEntry?.();
+  if (!folder?.isDirectory) throw new Error('请拖入包含 SKILL.md 的文件夹，或点击重新选择。');
+  const files = [];
+  async function visit(dir) {
+    const reader = dir.createReader();
+    for (;;) {
+      const entries = await new Promise((resolve,reject) => reader.readEntries(resolve,reject));
+      if (!entries.length) break;
+      for (const entry of entries) {
+        if (entry.isDirectory) await visit(entry);
+        else {
+          const file = await new Promise((resolve,reject) => entry.file(resolve,reject));
+          files.push({path:entry.fullPath.slice(1), file});
+        }
+      }
+    }
+  }
+  await visit(folder);
+  return files;
+}
+
 // 目录覆盖聊天和列表。左栏和原来的聊天 DOM 都保留，返回时草稿、附件和阅读位置不变。
 function changeDirectoryView(change) {
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion:reduce)').matches) return change();
@@ -34,6 +60,7 @@ function showDirectory(slash, fromAccount) {
     ['discover','发现技能','Compass'], ['installed','已安装','SquaresFour'],
     ['tools','工具','Wrench'], ['history','安装记录','ClockCounterClockwise']
   ];
+  const overlay = `<div class="folder-overlay" aria-hidden="true">${glyph('document_folder',60)}松开以预览技能</div>`;
   page.hidden = false;
   page.innerHTML = `
     <header class="bar">
@@ -46,6 +73,7 @@ function showDirectory(slash, fromAccount) {
       <div data-issues></div><div data-list></div>
     </div></div>
     <aside class="peek" aria-label="技能预览" hidden></aside>
+    ${overlay}
     <dialog></dialog>`;
   const find = selector => page.querySelector(selector);
   const scroller = find('.scroller'), preview = find('.peek'), dialog = find('dialog');
@@ -69,6 +97,7 @@ function showDirectory(slash, fromAccount) {
     lookup?.abort();
     for (const request of Object.values(requests)) request.abort();
     lifetime.abort();
+    clearDrop();
     page.replaceChildren();
     page.hidden = true;
     page.onclick = page.onpointerdown = page.onkeydown = null;
@@ -321,6 +350,7 @@ function showDirectory(slash, fromAccount) {
   }
 
   function navigate(key) {
+    clearDrop();
     lookup?.abort();
     requests.tools?.abort();
     tab = key;
@@ -456,6 +486,39 @@ function showDirectory(slash, fromAccount) {
       </footer>`, r);
   }
 
+  // 整个已安装页都能接收目录。弹窗打开时只让本机导入表单接管拖放，
+  // 其余标签页以及聊天里的拖放、文字选择保持原来的行为。
+  function dropTarget(event) {
+    if (tab !== 'installed' || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    if (saving || closing) return;
+    return dialog.open ? find('#skill-import [data-local]:not([hidden])') : page;
+  }
+  function clearDrop() {
+    page.classList.remove('receiving');
+    find('[data-local]')?.classList.remove('receiving');
+  }
+  page.addEventListener('dragover', event => {
+    const target = dropTarget(event);
+    if (!target) return;
+    event.dataTransfer.dropEffect = 'copy';
+    if (!target.classList.contains('receiving')) {
+      hidePreview();
+      target.classList.add('receiving');
+    }
+  }, {signal});
+  page.addEventListener('dragleave', event => {
+    if (!page.contains(event.relatedTarget)) clearDrop();
+  }, {signal});
+  page.addEventListener('drop', event => {
+    clearDrop();
+    const target = dropTarget(event);
+    if (!target) return;
+    if (target === page) importer();
+    previewDrop(droppedSkillFiles(event.dataTransfer));
+  }, {signal});
+
+  let previewDrop;
   function importer() {
     modal('导入技能', `<form id="skill-import">
       <div class="sources" role="group" aria-label="来源">
@@ -463,6 +526,7 @@ function showDirectory(slash, fromAccount) {
         <button type="button" data-source="github" aria-pressed="false">GitHub 仓库</button>
       </div>
       <section data-local>
+        ${overlay}
         <input type="file" name="folder" webkitdirectory multiple hidden>
         <button class="folder-pick" type="button" data-pick>
           ${glyph('document_folder',54)}
@@ -523,6 +587,7 @@ function showDirectory(slash, fromAccount) {
       if (local) update();
     }
 
+    previewDrop = previewFolder;
     // 清空原生控件，支持修正文件后再次选中同一个目录。取消选择保留之前的预览。
     for (const button of form.querySelectorAll('[data-pick]')) button.onclick = () => fields.folder.click();
     fields.folder.onchange = () => {
@@ -666,6 +731,9 @@ function showDirectory(slash, fromAccount) {
     dialog.classList.remove('lit');
     closing = Promise.allSettled(dialog.getAnimations().map(animation => animation.finished)).then(() => {
       dialog.close();
+      clearDrop();
+      previewDrop = null;
+      dialog.replaceChildren();
       closing = null;
     });
     return closing;
