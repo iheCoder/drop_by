@@ -168,6 +168,31 @@ window.addEventListener('DOMContentLoaded', async () => {
         chat.scrollHeight - chat.clientHeight - chat.scrollTop < 2, '发送后没有跟到最新 ' + body);
     }
 
+    // 搜索落点与新卡片在同一页，才会触发旧发送回调里的 scrollIntoView。
+    // 用实际卡片表单发送，等 GET 发出后再搜索，最后检查落点仍然可见。
+    const pulled = [];
+    for (const kind of ['poll','chain','reveal']) {
+      await openRoom(room);
+      openCardEditor(kind);
+      const form = $('card-editor');
+      form.elements.titleText.value = '测试' + kind;
+      form.querySelectorAll('[name=option]').forEach((field,i) => field.value = '选项' + i);
+      if (kind === 'reveal') form.elements.answer.value = '答案';
+      if (kind === 'chain') form.elements.first.value = '第一条';
+      form.elements.titleText.dispatchEvent(new Event('input',{bubbles:true}));
+      const resume = delayNext('/api/conversations/' + room + '?activity');
+      const delivery = form.onsubmit(new Event('submit'));
+      await resume.started;
+      await openSearchHit({type:'message',room,id:'item50'});
+      check(messages.at(-1).card?.kind === kind, '搜索窗口没有包含刚发的卡片 ' + kind);
+      const top = chat.scrollTop;
+      resume();
+      await delivery;
+      const row = $('message-item50').getBoundingClientRect(), bounds = chat.getBoundingClientRect();
+      if (chat.scrollTop !== top || row.top < bounds.top || row.bottom > bounds.bottom) pulled.push(kind);
+    }
+    check(!pulled.length, '卡片刷新拉走了搜索位置 ' + pulled);
+
     // 后来从侧栏选中相同目标群，也不能接着打开先前搜索的作品。
     const releaseRoom = delayNext('/api/conversations/' + other + '?');
     const work = openSearchHit({type:'product', room:other, id:'work', version:1});
