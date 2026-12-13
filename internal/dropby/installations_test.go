@@ -242,3 +242,104 @@ func TestCommandSkillSelection(t *testing.T) {
 	run("install_skill", map[string]string{"restore": first})
 	run("run_command", map[string]string{"command": `grep -q '^one' "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + second + `/SKILL.md"`})
 }
+
+// 同一份上游仓库同时提供两个包。只允许在原 ID 的候选里用 path 消歧，
+// 仍支持目录名和技能正式名称不同，以及明确只给 GitHub 仓库的场景。
+func TestSkillSourceAndPreference(t *testing.T) {
+	old := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = old })
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, name := range []string{"pptx", "pdf", "misc"} {
+		f, err := z.Create("repo-main/skills/" + name + "/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "misc" {
+			name = "notes"
+		}
+		io.WriteString(f, "---\nname: "+name+"\ndescription: 文档\n---\n"+name)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	http.DefaultClient = &http.Client{Transport: directoryTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b.Bytes()))}, nil
+	})}
+	t.Run("wrong-path", func(t *testing.T) {
+		s, c, m := fixture(t)
+		e := NewEngine(s, nil, testConfig())
+		w := addWork(t, s, c, m, "chat")
+		args := map[string]string{"source": "skills.sh", "id": "org/repo/pptx", "path": "skills/pdf"}
+		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", args))
+		if err != nil || !strings.Contains(raw, `"status":"failed"`) || !strings.Contains(raw, "skills/pptx") || strings.Contains(raw, "skills/misc") {
+			t.Fatal(raw, err)
+		}
+		var count int
+		if err := s.db.QueryRow("SELECT count(*) FROM capability_installs").Scan(&count); err != nil || count != 0 || len(s.requestedSkills("/pptx /pdf")) != 0 {
+			t.Fatal("错误的路径留下登记", count, err)
+		}
+		args["path"] = "skills/pptx"
+		if raw, err = e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", args)); err != nil || !strings.Contains(raw, `"name":"pptx"`) {
+			t.Fatal(raw, err)
+		}
+		for _, slug := range []string{"notes", "misc"} {
+			s, _, _ := fixture(t)
+			requestChat(t, NewHandler(NewEngine(s, nil, testConfig())), "POST", "/api/install", asJSON(map[string]string{"source": "skills.sh", "id": "org/repo/" + slug, "path": "skills/misc"}), 200)
+			if len(s.requestedSkills("/notes")) != 1 {
+				t.Fatal(slug)
+			}
+		}
+	})
+	// 实际目录在时禁止覆盖；移走后，开关只说明用户的选择，不能阻碍安装。
+	for _, source := range []string{"skills.sh", "github", "local", "workspace"} {
+		for _, on := range []bool{false, true} {
+			t.Run(source+asJSON(on), func(t *testing.T) {
+				s, c, m := fixture(t)
+				cfg := testConfig()
+				cfg.Capabilities.Workspace.Enabled = true
+				e := NewEngine(s, nil, cfg)
+				h := NewHandler(e)
+				manual := filepath.Join(s.skillsDir(), "draft")
+				writeSkill(t, manual, "---\nname: pptx\ndescription: 原稿\n---\n手放")
+				requestChat(t, h, "PATCH", "/api/skills/pptx", asJSON(map[string]bool{"enabled": on}), 200)
+				params := map[string]any{"source": "skills.sh", "id": "org/repo/pptx", "update": on}
+				requestChat(t, h, "POST", "/api/install", asJSON(params), 400)
+				moved := filepath.Join(filepath.Dir(s.path), "moved")
+				if err := os.Rename(manual, moved); err != nil {
+					t.Fatal(err)
+				}
+				switch source {
+				case "local":
+					requestChat(t, h, "POST", "/api/skills", asJSON(map[string]string{"path": moved}), 200)
+				case "workspace":
+					w := addWork(t, s, c, m, "chat")
+					u := toolUse{box: e.Tools, member: m, work: w}
+					paths, err := u.workspacePaths()
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeSkill(t, filepath.Join(paths.Work, "new"), "---\nname: pptx\ndescription: 自建\n---\n")
+					raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("install_skill", map[string]string{"source": "workspace", "path": "new"}))
+					if err != nil || !strings.Contains(raw, `"enabled":`+asJSON(on)) {
+						t.Fatal(raw, err)
+					}
+				default:
+					if source == "github" {
+						params["source"], params["id"], params["path"] = "github", "org/repo", "skills/pptx"
+					}
+					raw := requestChat(t, h, "POST", "/api/install", asJSON(params), 200).Body.String()
+					if !strings.Contains(raw, `"enabled":`+asJSON(on)) {
+						t.Fatal(raw)
+					}
+				}
+				idx, err := s.skillIndex()
+				entry := idx.entries["pptx"]
+				if err != nil || !entry.managed || entry.issue != "" || entry.available() != on {
+					t.Fatal(entry, err)
+				}
+				requestChat(t, h, "POST", "/api/install", `{"source":"skills.sh","id":"org/repo/pptx"}`, 400)
+			})
+		}
+	}
+}

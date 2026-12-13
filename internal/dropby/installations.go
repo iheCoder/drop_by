@@ -152,7 +152,9 @@ func (u *toolUse) obtainSkill(a discovery.InstallArgs) (any, error) {
 			enabled = true
 		case err != nil:
 			return err
-		default:
+		case existing != "":
+			// 只有目录指向实际登记时才检查更新来源。手放的包移走后，
+			// 空目录记录只保留用户开关，仍在磁盘上的同名包已在上面检查。
 			if !a.Update && a.Restore == "" {
 				return fmt.Errorf("技能 %s 已登记，更新同一来源可用 update", i.Name)
 			}

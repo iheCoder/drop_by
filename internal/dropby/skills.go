@@ -228,7 +228,7 @@ func (s *Store) registerSkill(room string, revision int64, name, dir string, rec
 	var undo func()
 	err := s.Guard(room, revision, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`INSERT INTO skill_settings(name,directory,enabled) VALUES(?,?,1)
-			ON CONFLICT(name) DO UPDATE SET directory=excluded.directory,enabled=1 WHERE directory=''`, name, dir)
+			ON CONFLICT(name) DO UPDATE SET directory=excluded.directory WHERE directory=''`, name, dir)
 		if err != nil {
 			return err
 		}

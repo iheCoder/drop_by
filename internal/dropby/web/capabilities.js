@@ -58,10 +58,14 @@ function openCapabilities(slash) {
     const record = records.find(r => r.kind === 'skill' && r.active &&
       (local ? r.name === item.name : r.source === 'skills.sh' && r.origin === item.id));
     const sourceID = local ? (record?.source === 'skills.sh' ? record.origin : '') : item.id;
-    const known = featured.find(s => s.id === sourceID);
     const own = record && installed().find(s => s.name === record.name);
+    // 来源目录和实际名称可能不同。已安装页保留包的真实身份，
+    // 发现页同时标明它登记成了哪个名称，旧记录也不靠猜测改写。
+    const renamed = own && sourceID && sourceID.split('/').at(-1) !== own.name;
+    if (local && renamed) return {...own,sourceID,record};
+    const known = featured.find(s => s.id === sourceID);
     return {...known,...item,...own,installable:!own && Boolean(item.installable),title:known?.title || item.title || item.name,
-      description:item.description || known?.description || own?.description || '',sourceID,record};
+      description:item.description || known?.description || own?.description || '',sourceID,record,renamed};
   }
   const title = s => esc(s.title || s.name);
   const usable = s => s.enabled && !s.issue && s.members?.length !== 0;
@@ -95,7 +99,8 @@ function openCapabilities(slash) {
     } else if (s.installable && !s.issue) {
       action = `<button class="tagbtn" data-do="install" aria-label="安装${title(s)}">${glyph('Plus',14)}安装</button>`;
     } else {
-      action = `<button class="tagbtn owned" data-do="detail">${glyph(usable(s)?'Check':'PauseCircle',15)}${usable(s)?'已安装':status(s)}</button>`;
+      const label = usable(s) ? (s.renamed ? '登记为 /'+esc(s.name) : '已安装') : status(s);
+      action = `<button class="tagbtn owned" data-do="detail">${glyph(usable(s)?'Check':'PauseCircle',15)}${label}</button>`;
     }
     const secondary = tool && s.title && !s.id.startsWith('mcp:') ? s.name : publisher(s);
     return `<article class="tile ${s.issue || !s.enabled && !s.installable ? 'paused':''}" data-index="${i}">
