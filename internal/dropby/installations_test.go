@@ -22,7 +22,7 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 	old := http.DefaultClient
 	defer func() { http.DefaultClient = old }()
 	var count int
-	// 目录中存在两个技能，下载固定版本、复制脚本、点名、更新与恢复都应指向同一个包。
+	// 目录中存在两个技能，下载固定版本、读取脚本、点名、更新与恢复都应指向同一个包。
 	http.DefaultClient = &http.Client{Transport: directoryTransport(func(r *http.Request) (*http.Response, error) {
 		count++
 		if r.URL.Host != "codeload.github.com" || !strings.HasPrefix(r.URL.Path, "/org/repo/zip/") {
@@ -52,14 +52,15 @@ func TestInstallFromDirectoryAndRestore(t *testing.T) {
 	if exec(first) != raw || count != 1 {
 		t.Fatal("重复下载")
 	}
-	exec(toolCall("workspace_file", map[string]string{"action": "skill", "name": "layout", "path": "包"}))
-	u := toolUse{box: e.Tools, work: w, member: m}
-	paths, _ := u.workspacePaths()
-	dir := paths.Work
-	data, err := os.ReadFile(filepath.Join(dir, "包/scripts/run.py"))
-	if err != nil || string(data) != "print(42)" {
-		t.Fatal(err, string(data))
+	if got := exec(toolCall("load_skill", map[string]string{"name": "layout", "file": "scripts/run.py"})); !strings.Contains(got, "print(42)") {
+		t.Fatal(got)
 	}
+	u := toolUse{box: e.Tools, work: w, member: m}
+	paths, err := u.workspacePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := paths.Work
 	h := NewHandler(e)
 	requestChat(t, h, "POST", "/api/install", `{"source":"skills.sh","id":"org/repo/layout","ref":"v2","update":true}`, 200)
 	if got := s.requestedSkills("/layout"); len(got) != 1 || !strings.HasSuffix(got[0].Content, "v2") {
@@ -223,6 +224,14 @@ func TestCommandSkillSelection(t *testing.T) {
 		return saved.Result.ID
 	}
 	first := install("one")
+	// 在现有命令沙盒里复制版本链接和手放的包，改副本不能改变原件。
+	run("run_command", map[string]string{"command": `set -e
+cp -RH "$SKILLS_DIR/demo" working
+cp -RH "$SKILLS_DIR/my notes" notes
+echo changed >> working/SKILL.md
+grep -q '^changed' working/SKILL.md
+grep -q '^notes' notes/SKILL.md
+! grep -q '^changed' "$SKILLS_DIR/demo/SKILL.md"`})
 	second := install("two")
 	run("run_command", map[string]string{"command": `grep -q '^two' "$SKILLS_DIR/demo/SKILL.md" && grep -q '^notes' "$SKILLS_DIR/my notes/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + first + `/SKILL.md"`})
 	// 当多数技能可用时，合并读取规则也应排除停用项和旧版本。

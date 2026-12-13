@@ -110,7 +110,7 @@ capabilities:
 成员要把聊天里的表格做成演示文稿时，可以这样安排。
 
 1. 用 `workspace_file` 的 `import` 动作传入附件的 `url` 和目标 `path`。相对路径指向本次工作，传入 `$PERSONAL_DIR/项目/输入.csv` 可以留到下一次工作。
-2. 用 `run_command` 执行脚本。需要修改技能里的文件时，用 `workspace_file` 的 `skill` 动作指定技能名和新目录，制作可写副本。
+2. 用 `run_command` 执行脚本。可直接读取 `load_skill` 返回的只读目录。需要修改时，可以用命令在工作区制作副本，例如 `cp -RH "$SKILLS_DIR/reading-notes" ./notes`。
 3. 如果要复用程序库或 CLI，可用 `build_environment` 提供 `name`、`description`、`setup` 和可选的 `verify`。安装和验证在新版本目录下执行，失败保留旧版本。后续工作可搜索 `environment:名称` 并在 `run_command` 的 `environment` 参数中选择。安装目录的 `bin` 和 `node_modules/.bin` 自动加入 PATH。
 4. 用 `workspace_file` 的 `export` 动作保存文件快照，把返回的下载地址发给对方。即使临时目录已经释放，聊天中的链接仍能下载。
 

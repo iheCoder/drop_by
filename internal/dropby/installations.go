@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -210,60 +209,4 @@ func (u *toolUse) saveWorkspaceSkill(dir, dest string) error {
 	}
 	defer pkg.Close()
 	return os.CopyFS(dest, pkg.FS())
-}
-
-// 把已选技能复制成可修改的工作副本，依赖或脚本的本次改动不会覆盖原包。
-func (u *toolUse) copySkill(dest *os.Root, path, name, display string) (any, error) {
-	idx, err := u.box.Store.skillIndex()
-	if err != nil {
-		return nil, err
-	}
-	entry, ok := idx.entries[name]
-	if !ok || !entry.available() {
-		return nil, errors.New("技能未启用或无法读取")
-	}
-	src, err := os.OpenRoot(entry.Root)
-	if err != nil {
-		return nil, err
-	}
-	defer src.Close()
-	tmp := ".skill-" + u.run.ID
-	if err = dest.Mkdir(tmp, 0700); err != nil {
-		return nil, err
-	}
-	defer dest.RemoveAll(tmp)
-	err = fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err = u.ctx.Err(); err != nil {
-			return err
-		}
-		target := filepath.Join(tmp, rel)
-		if d.IsDir() {
-			return dest.MkdirAll(target, 0700)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("技能中包含非常规文件 %s", rel)
-		}
-		data, err := src.ReadFile(rel)
-		if err != nil {
-			return err
-		}
-		return dest.WriteFile(target, data, 0600|info.Mode().Perm()&0111)
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err = dest.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	if err = dest.Rename(tmp, path); err != nil {
-		return nil, fmt.Errorf("请指定新的技能目录 %w", err)
-	}
-	return map[string]any{"path": display, "name": name}, nil
 }

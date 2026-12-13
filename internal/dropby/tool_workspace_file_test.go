@@ -111,8 +111,8 @@ func TestWorkspaceFileRoundTrip(t *testing.T) {
 		}
 		switch calls.Add(1) {
 		case 1:
-			if !strings.Contains(asJSON(req.Tools), "workspace_file") || !strings.Contains(input, msg.Media[0].URL) {
-				t.Error("模型看不到工具或附件地址")
+			if !strings.Contains(asJSON(req.Tools), "workspace_file") || !strings.Contains(asJSON(req.Tools), `"enum":["import","export"]`) || !strings.Contains(input, msg.Media[0].URL) {
+				t.Error("文件传递动作或附件地址不符")
 			}
 			call("get", "workspace_file", map[string]string{"action": "import", "url": msg.Media[0].URL, "path": "输入/开支.csv"})
 		case 2:

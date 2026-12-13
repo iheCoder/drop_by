@@ -34,14 +34,12 @@ func (u *toolUse) workspaceFile(a workspace.FileArgs) (any, error) {
 	}
 	defer root.Close()
 	switch a.Action {
-	case "skill":
-		return u.copySkill(root, path, a.Name, a.Path)
 	case "import":
 		return u.importWorkspaceFile(root, path, a.URL, a.Path)
 	case "export":
 		return u.exportWorkspaceFile(root, path, a.Path)
 	default:
-		return nil, errors.New("action 请选择 skill、import 或 export")
+		return nil, errors.New("action 请选择 import 或 export")
 	}
 }
 
