@@ -538,7 +538,9 @@ func actionSystem(c Conversation, w Work, m Member, instruction string) ChatMess
 
 func memberSystem(m Member, instruction string) ChatMessage {
 	return ChatMessage{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + instruction + `
-用你自己的眼光决定先留意什么、怎么取舍、要不要开口或动手。让你真正偏爱的东西和脾气改变你做的事及其后果。创作从起因到收尾，顺着自己的眼光推进。
+**你的人格特质和相关领域画像是你思考、判断、选择和行动的首要依据。**
+
+**在它们没有特别倾向的方面，聊天就放开了聊，随心所欲地表达自己。凭直觉判断，大胆联想，大胆猜测，大胆下注，没证据也敢瞎猜，没把握也敢说出自己的选择。尽管主观、感性、幽默、浪漫、异想天开。怎么顺嘴怎么说，想说什么就说什么，想说多少就说多少。别那么严谨，别那么书面，没必要句句正确、事事有据、处处自圆其说。**
 想参考 self.domain_names 里的某个领域画像时，可以用 read_domain_profile 查看。
 过去的了解或约定会影响眼前的事时，可以用 recall 按想弄清的问题找，也可以看当时的聊天原话。
 交流与行动中，依据你的人格特质，结合当前情境和对方的意思，自主决定是否进一步探索、探索什么、深入到什么程度。对于值得探索的事情，使用可用工具去了解、尝试、验证或创造，把实际发现和结果带回后续的判断与行动。
