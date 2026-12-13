@@ -3,6 +3,7 @@ package dropby
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"drop_by/internal/dropby/model"
 )
@@ -77,7 +78,7 @@ func (m *modelCall) steeringHooks(ctx context.Context) model.SteeringHooks {
 	var previous string
 	return model.SteeringHooks{
 		Reserve: func(inputTokens int) (model.SteeringCall, error) {
-			reserve := m.reserveMicros(inputTokens, m.maxOutputTokens)
+			reserve := m.reserveMicros(inputTokens, m.maxOutputTokens) + m.webReserve
 			call, err := m.Store.reserveCall(ctx, m.Config, reserve, m.Provider, m.Model, "")
 			if err != nil {
 				return nil, &modelAccountingError{err}
@@ -118,6 +119,9 @@ func (b *steeringBill) Complete(result model.Result, failure error) (err error) 
 	var actual int64
 	settled := false
 	defer func() {
+		if saveErr := b.model.recordNativeWeb(b.ctx, result, b.call); saveErr != nil {
+			err = errors.Join(err, saveErr)
+		}
 		if err != nil {
 			failure = err
 		}

@@ -62,6 +62,7 @@ type modelProvider struct {
 	MidTurnSteering  *bool   `yaml:"mid_turn_steering"`
 	CacheBreakpoints *bool   `yaml:"cache_breakpoints"`
 	ToolDiscovery    *bool   `yaml:"tool_discovery"`
+	NativeWebSearch  *bool   `yaml:"native_web_search"`
 	apiKey           string
 }
 
@@ -113,9 +114,21 @@ func (p modelProvider) toolDiscoveryEnabled() bool {
 	return p.BaseURL == "https://api.openai.com/v1"
 }
 
+// 兼容 Responses 协议不代表接入点提供托管搜索。官方直连默认支持，
+// 代理按实际能力声明。这里仍需成员有搜索权限且配置选择 OpenAI。
+func (p modelProvider) nativeWebEnabled() bool {
+	if p.Protocol != responsesProtocol {
+		return false
+	}
+	if p.NativeWebSearch != nil {
+		return *p.NativeWebSearch
+	}
+	return p.BaseURL == "https://api.openai.com/v1"
+}
+
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func (cfg *modelConfig) resolve(getenv func(string) string) error {
+func (cfg *modelConfig) resolve(getenv func(string) string, needsDefault bool) error {
 	if cfg.Providers == nil {
 		cfg.Providers = make(map[string]modelProvider)
 	}
@@ -136,8 +149,7 @@ func (cfg *modelConfig) resolve(getenv func(string) string) error {
 			scenes = append(scenes, scene)
 		}
 	}
-	// 只有场景没有指定接入点时，才使用原有 OpenAI 环境配置。
-	needsDefault := false
+	// 独立搜索或任一场景需要默认接入点时，使用原有 OpenAI 环境配置。
 	for _, scene := range scenes {
 		if pool := cfg.pools[scene]; len(pool) > 0 {
 			for _, item := range pool {

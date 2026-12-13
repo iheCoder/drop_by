@@ -8,10 +8,14 @@ import (
 
 	"drop_by/internal/dropby/model"
 	"drop_by/internal/dropby/tools/browser"
+	"drop_by/internal/dropby/tools/web"
 )
 
 // 截图原件随整份工具结果持久化。工作窗口只存截图来源，断点续接和历史回读时仍取同一张图。
 func (run ToolRun) contextResult() string {
+	if run.Name == "web" && strings.Contains(run.Result, `"provider":"openai"`) {
+		return web.OpenAIReceipt(run.Result)
+	}
 	// 在线搜索的全部供应商原件可按记录号回读。各来源的候选、错误和翻页位置直接交付。
 	if run.Name == "search_capabilities" && strings.Contains(run.Result, `"sources":`) {
 		var fields map[string]json.RawMessage

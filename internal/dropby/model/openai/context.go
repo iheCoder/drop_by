@@ -48,10 +48,10 @@ func (m *Client) CompactBody(raw []byte) ([]byte, error) {
 func (m *Client) Compact(ctx context.Context, payload []byte) (result model.Result, err error) {
 	var out responseEnvelope
 	if err = upstream.PostJSON(ctx, m.HTTP, m.BaseURL+"/responses/compact", m.APIKey, payload, &out, &result.Raw); err != nil {
-		m.applyEnvelopeUsage(&result, out, nil)
+		m.applyTokenUsage(&result, out.Usage, nil)
 		return result, upstream.WithExecutionEvidence(err, len(out.Output) > 0)
 	}
-	m.applyEnvelopeUsage(&result, out, nil)
+	m.applyTokenUsage(&result, out.Usage, nil)
 	for _, item := range out.Output {
 		var value struct {
 			Type string `json:"type"`

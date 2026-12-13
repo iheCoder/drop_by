@@ -111,7 +111,7 @@ func TestLiveModelSelection(t *testing.T) {
 					local.editScenes([]modelScene{sceneResearch, sceneExploration}, func(s *modelSettings) { s.setReasoning("high") })
 					local.setModelLimit(2400, 4500)
 					local.WeeklyBudgetMicros = 700000
-					local.SearchKey = "" // 固定本地工具与输入，不调用外部搜索。
+					local.Search, local.SearchKey = searchSettings{}, "" // 固定本地工具与输入，不调用外部搜索。
 					transport := &selectionTransport{total: &total}
 					model := &HTTPModel{Config: local, Store: s, Client: &http.Client{Transport: transport, Timeout: 90 * time.Second}}
 					e := NewEngine(s, model, local)

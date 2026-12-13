@@ -99,7 +99,7 @@ browser:
 
 - `models.providers` 配置接入点的协议、API 根地址和 `api_key`。当前支持 `openai_responses` 和 `gemini_generate_content`。WebSocket 插话和显式缓存断点可按 Responses 接入点的能力启用。
 - `models.scenes` 直接选择供应商、模型和原生参数。示例沿用 Terra 日常聊天、Sol 研究、Sol 个人探索、Sol 人物设定。研究和探索分别配置。请求中的上下文、工具、JSON 格式及续接状态由接入代码组装。
-- 同一字段先读文件，其次才用环境变量和默认值。OpenAI 条目省略 `api_key` 时，依次查 `api_key_env` 指定的变量，或者默认的 `DROPBY_API_KEY`、`OPENAI_API_KEY`。自定义接入点只用自己的 `api_key` 或 `api_key_env`。搜索密钥可写在 `search.api_key`，省略时依次查 `DROPBY_SEARCH_KEY`、`DEEPSEEK_API_KEY`。
+- 同一字段先读文件，其次才用环境变量和默认值。OpenAI 条目省略 `api_key` 时，依次查 `api_key_env` 指定的变量，或者默认的 `DROPBY_API_KEY`、`OPENAI_API_KEY`。自定义接入点只用自己的 `api_key` 或 `api_key_env`。DeepSeek 搜索和读页的密钥可写在 `search.api_key`，省略时依次查 `DROPBY_SEARCH_KEY`、`DEEPSEEK_API_KEY`。
 - 从旧配置迁移时，把接入地址填到 `models.providers`，把模型、推理和输出长度填到对应场景。之前的模型环境变量仍可给默认 OpenAI 接入点补充缺省值。其余变量见 [.env.example](.env.example)。执行显式开启的真实模型测试时，用绝对路径指定 `DROPBY_CONFIG`。
 
 试用 Gemini 4 Hydrogen 时，可把示例里的 `Gemini` 接入点与可选 `chat` 段复制到本机配置并填写 Key。`base_url` 可以是 `https://generativelanguage.googleapis.com`，也可以是支持 Gemini 原生接口的中转地址。`generationConfig.thinkingConfig.thinkingLevel` 控制推理深度，`maxOutputTokens` 给推理与正文合计留出上限。生成会复用稳定的请求前缀，按返回的 `cachedContentTokenCount` 记录隐式缓存命中。默认在本地预估超限时调用 `countTokens` 复核。接入点不支持该接口时，可把该接入点的 `token_counting` 设为 `local`，改用本地估算判断容量。费用继续按生成接口返回的实际用量估算。
@@ -119,7 +119,23 @@ browser:
 
 费用在调用前事务性预留，成功返回 token 用量后按该模型费率与缓存明细结算；未知结果保留保守预留。账本保留每日明细，按服务进程本地时区的**周一 00:00 到下周一 00:00**累计；本机显式设置 `TZ=Asia/Shanghai`。升级前本周费用一并计入，重启不会清空。金额用完与余额不足以预留下一次请求分别说明。新版额外显示尚未结算的在途/未知预留，旧账不凭空重算。额度只在个人中心显示；聊天仅在当前额度不足时提示，预留结算释放余额或新周恢复后自动撤下提示并重新检查待执行工作。历史额度系统消息保留在数据库，但不再出现在聊天或列表。重启后也会重新核对当前配置，实际预留仍不可绕过。旧 `DROPBY_DAILY_*` 变量需迁移到新的周变量，避免把旧 3 美元误认为每周 3 美元。实际服务商账单可能包含缓存折扣和价格变更，界面资源限制不等于精确账单。
 
-联网工具采用 DeepSeek Search & Fetch，搜索与读取按每次 0.00075 美元保守预留。模型请求使用场景选定的协议，工具往返用的加密推理项目或签名随本地行动记录保存。OpenAI Responses 请求设置 `store=false`。场景可用有序的 `candidates` 配置备用模型。仅群聊回复使用可选的 `probability` 抽取首选，一位成员的一次行动及其工具往返共用选择。接入点明确未执行、切换可解决时才顺序尝试备用项，用量未知时保留预留并停下。 [DeepSeek Search & Fetch 接口](https://api-docs.deepseek.com/guides/search/) · [OpenAI Responses 推理接口](https://developers.openai.com/api/docs/guides/reasoning) · [Gemini GenerateContent 接口](https://aistudio.google.com/api-reference/generate-content)
+### 网页搜索和读页
+
+旧配置和[示例配置](config.example.yaml)默认使用 DeepSeek Search & Fetch。要切到 OpenAI，在已有的 `search` 下设置 `provider: openai`，重启使用新版代码的服务即可。下面是仅用 OpenAI 搜索的最小配置。
+
+```yaml
+search:
+  provider: openai
+```
+
+- 支持托管搜索的 OpenAI 主模型在生成时自行使用 `web_search`，沿用当前场景的模型和参数。官方地址默认开启，兼容地址默认关闭，可在对应的 `models.providers` 条目中用 `native_web_search` 指定。切换备用模型后按实际接入点重新选择。
+- Gemini 和未开原生搜索的主模型仍可调用 `web(query)`。独立搜索默认通过 `models.providers.OpenAI` 的地址和密钥调用 `gpt-6-luna`。用 `search.openai.provider`、`model` 和 `options` 改这条路径。所选独立接入点需要支持 Responses 原生网页搜索。
+- `search.openai.web_search` 配置两条路径共用的原生搜索参数。独立模型只收到查询和搜索设置，成员收到网页结果和来源。活动详情可查看实际检索词与来源，用量明细可查看本笔包含的搜索次数。具体费用见[计价说明](docs/model-pricing.md)。
+- 单独的 `web(url)`、`web(urls)` 由 `search.fetch_provider` 控制。省略时，DeepSeek 搜索继续提供 DeepSeek 读页，OpenAI 搜索默认关闭独立读页。需要保留读页时填 `deepseek` 并保留 DeepSeek 密钥，要关闭则填 `none`。切回 `provider: deepseek` 即可恢复原搜索。
+
+### 模型请求
+
+模型请求使用场景选定的协议，工具往返用的加密推理项目或签名随本地行动记录保存。OpenAI Responses 请求设置 `store=false`。场景可用有序的 `candidates` 配置备用模型。仅群聊回复使用可选的 `probability` 抽取首选，一位成员的一次行动及其工具往返共用选择。接入点明确未执行、切换可解决时才顺序尝试备用项，用量未知时保留预留并停下。 [DeepSeek Search & Fetch 接口](https://api-docs.deepseek.com/guides/search/) · [OpenAI Responses 推理接口](https://developers.openai.com/api/docs/guides/reasoning) · [Gemini GenerateContent 接口](https://aistudio.google.com/api-reference/generate-content)
 
 本轮参与机制删减了对所有成员统一施加的简短、不催促等社交要求。成员依据自己的特质、状态和目标决定参与；已有后续预约用于观察交流进展。成员自行决定继续或结束，不按消息数和工具轮数收尾。个人主动性与最新验证见 [个人活动和独立交流](docs/personal-activity.md)。真实辩论与 UI 验收、失败记录和适用边界见 [参与机制减法与辩论验收](docs/participation-simplification.md)。
 

@@ -29,7 +29,7 @@ func TestLiveMemberContextReplay(t *testing.T) {
 	// 回放固定使用聊天名单的首选模型，让下面的隔离输出预留实际生效。
 	delete(cfg.Models.pools, sceneChat)
 	cfg.setSteering(false)
-	cfg.SearchKey = ""
+	cfg.Search, cfg.SearchKey = searchSettings{}, ""
 	// 预留按请求字节的保守上界计算，和已结算成本分开限制。
 	cfg.WeeklyBudgetMicros, cfg.TemporaryBudgetMicros = 150_000, 0
 	cfg.editScenes([]modelScene{sceneChat, sceneMemberSettings}, func(s *modelSettings) { s.setOutputLimit(1500) })

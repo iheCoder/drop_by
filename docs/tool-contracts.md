@@ -76,6 +76,15 @@ Gemini 和未启用托管发现的 Responses 通过精简的 `search_capabilitie
 
 OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通过供应商配置 `tool_discovery` 按实际支持开启。配置示例见 [config.example.yaml](../config.example.yaml)。本地回归覆盖投递卡片后故障恢复、权限变化、跨厂商续接和压缩后的实际请求。
 
+## OpenAI 网页搜索
+
+`search.provider` 选择搜索服务，`search.fetch_provider` 选择单独读页。旧配置仍用 DeepSeek。暂停研究、成员搜索和读页权限按原规则判断，模型切换不增加权限。浏览器独立配置。
+
+- 原生路径按本次实际使用的 Responses 接入点决定。生成请求直接提供 `web_search`，不再声明本地 `web(query)`。如果允许单独读页，则保留 `web(url)` 和 `web(urls)`。Responses 会拒绝 `web_search` 与 `json_object` 同用，因此这类行动沿用系统消息约定结束 JSON。HTTP 与 WebSocket 走相同的构造与结算流程。
+- 独立路径使用 `web(query)`。查询原样作为独立模型的输入，配置中的 `web_search` 参数可由当次查询覆盖。独立请求只提供搜索工具并要求使用，未带入聊天历史、成员资料和其他工具。保留实际检索词、结果片段、来源、引用和原始响应。普通回执省去重复的响应原包，凭记录号用 `read_tool_result` 读回 `response`。DeepSeek 的 `count` 和 `need_content` 仅在对应服务可用。
+- 原生动作按实际 `web_search_call` 记录，`response` 保存该原始项目。服务没有返回检索词时保留动作和来源，不猜测查了什么。旧记录回放不会触发本地执行。原生 `open_page` 和 `find_in_page` 是托管搜索的一部分，不能承诺返回网页全文。
+- 独立搜索和单独读页按同一聊天、地址、账户、最终请求体复用五分钟，`refresh: true` 可重新请求。主模型的托管动作由供应商执行，不经过本地结果缓存。[计价和预留](model-pricing.md#网页费用)按实际请求区分。
+
 ## 技能发现、安装和命令执行
 
 普通消息由成员决定是否查技能。`recall` 检索记忆和聊天等记录，`search_capabilities` 可以独立查已安装的技能。用户用 `/` 点名时直接交付指定技能，跳过排序。查技能只读包声明，保留作者写的依赖，避免启动无关的 MCP 服务或猜测本机缺少什么。

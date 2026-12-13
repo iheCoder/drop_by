@@ -109,7 +109,7 @@ func TestLiveBrowserMember(t *testing.T) {
 		cfg.Browser = browser.Config{}
 	}
 	if mode == "choice" || mode == "daily" {
-		if cfg.SearchKey == "" {
+		if !cfg.SearchReady() || !cfg.fetchReady() {
 			t.Fatal("三工具实验缺少搜索配置")
 		}
 		m.Tools = []string{"search", "read_page", "browser"}

@@ -16,7 +16,7 @@ func TestLiveUnifiedWeb(t *testing.T) {
 		t.Skip("显式启用 DeepSeek 搜索和读页")
 	}
 	cfg, err := LoadConfig()
-	if err != nil || cfg.SearchKey == "" {
+	if err != nil || cfg.Search.Provider != "deepseek" || !cfg.SearchReady() || !cfg.fetchReady() {
 		t.Fatal("缺少搜索配置", err)
 	}
 	s, c, m := fixture(t)

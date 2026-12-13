@@ -231,6 +231,11 @@ func (m *Client) layoutTools(history []model.ChatMessage, defs []model.ToolDefin
 			continue
 		}
 		for _, f := range msg.ToolChange.Added {
+			// 改用原生搜索后，本地 web 可能只剩读页。旧窗口中同名的
+			// 查询声明不能和 web_search 同时生效，实际调用和回执仍原样回放。
+			if m.WebSearch != nil && f.Name == "web" {
+				continue
+			}
 			if group, ok := plan.allowed[f.Name]; !ok || group != "" || i < plan.withdrawn[f.Name] {
 				continue
 			}
@@ -241,11 +246,9 @@ func (m *Client) layoutTools(history []model.ChatMessage, defs []model.ToolDefin
 			}
 		}
 	}
-	if initial < 0 {
-		for _, d := range defs {
-			if d.Discovery == nil {
-				plan.top = append(plan.top, functionTool(d.Function))
-			}
+	for _, d := range defs {
+		if d.Discovery == nil && (initial < 0 || m.WebSearch != nil && d.Function.Name == "web") {
+			plan.top = append(plan.top, functionTool(d.Function))
 		}
 	}
 	if groups := toolNamespaces(defs, nil, true); len(groups) > 0 {

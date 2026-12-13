@@ -157,8 +157,10 @@ function usageRecord(row,daily,open) {
   const owner=usageIdentity(row,'member')[1], matter=usageMatterName(row);
   const time=(daily?'':usageDateLabel(row.day)+' ')+row.started_at.slice(11,16);
   const tokens=n=>n.toLocaleString('zh-CN');
-  const usage=!settled ? '等待核实' : (row.purpose==='search' || row.purpose==='read_page') ? '1 次外部请求' :
+  const external=(row.purpose==='search' || row.purpose==='read_page') && !row.web_search_calls && !row.input_tokens && !row.output_tokens;
+  let usage=!settled ? '等待核实' : external ? '1 次外部请求' :
     `输入 ${tokens(row.input_tokens)} · 输出 ${tokens(row.output_tokens)} tokens${row.cached_tokens?'<br>缓存读取 '+tokens(row.cached_tokens):''}${row.cache_write_tokens?'<br>缓存写入 '+tokens(row.cache_write_tokens):''}${row.reasoning_tokens!=null?'<br>其中推理 '+tokens(row.reasoning_tokens)+' tokens':''}`;
+  if (settled && row.web_search_calls) usage+='<br>含 '+tokens(row.web_search_calls)+' 次网页搜索';
   const room=state.conversations.find(c=>c.id===row.conversation_id);
   const link=room ? `<button type="button" class="usage-pill" data-action="usage-room" data-value="${escapeHTML(room.id)}">打开原会话 ${icon('chevron-right')}</button>` : '';
   return `<details class="usage-record" data-record="${row.id}" ${open?'open':''}><summary>${usageAvatar(row.member_id)}

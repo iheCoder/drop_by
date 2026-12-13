@@ -76,7 +76,7 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 		case "browser":
 			item.Enabled = box.browser != nil
 		case "web":
-			item.Enabled = box.Config.SearchKey != ""
+			item.Enabled = box.Config.SearchReady() || box.Config.fetchReady()
 		}
 		if room != "" {
 			item.Members = append([]string{}, byTool[f.Name]...)

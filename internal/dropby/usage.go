@@ -130,6 +130,7 @@ type usageEntry struct {
 	CachedTokens    int    `json:"cached_tokens"`
 	CacheWrite      int    `json:"cache_write_tokens"`
 	ReasoningTokens *int   `json:"reasoning_tokens,omitempty"`
+	WebSearchCalls  int    `json:"web_search_calls,omitempty"`
 }
 
 type dailyUsage struct {
@@ -289,7 +290,8 @@ func (s *Store) readUsageReport(ctx context.Context, start, end, today time.Time
  coalesce(json_extract(m.data,'$.name'),''),u.conversation_id,coalesce(c.name,''),u.root_id,coalesce(root.kind,''),
  coalesce(substr(msg.body,1,72),''),u.status,u.outcome,u.failure_reason,u.autonomous,u.cost_micros,
  CASE WHEN u.status='settled' THEN 0 ELSE u.reserved_micros END,
- u.input_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.reasoning_tokens
+ u.input_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.reasoning_tokens,
+ CASE WHEN json_valid(u.receipt) THEN coalesce(json_extract(u.receipt,'$.Tokens.web_search_calls'),0) ELSE 0 END
  FROM usage_calls u LEFT JOIN members m ON m.id=u.member_id
  LEFT JOIN conversations c ON c.id=u.conversation_id
  LEFT JOIN work root ON root.id=u.root_id AND root.conversation_id=u.conversation_id
@@ -304,7 +306,7 @@ func (s *Store) readUsageReport(ctx context.Context, start, end, today time.Time
 		var u usageEntry
 		if err = rows.Scan(&u.ID, &u.Day, &u.StartedAt, &u.Purpose, &u.Provider, &u.Model, &u.MemberID, &u.MemberName,
 			&u.ConversationID, &u.Conversation, &u.RootID, &u.RootKind, &u.Matter, &u.Status, &u.Outcome, &u.FailureReason, &u.Autonomous,
-			&u.CostMicros, &u.ReservedMicros, &u.InputTokens, &u.OutputTokens, &u.CachedTokens, &u.CacheWrite, &u.ReasoningTokens); err != nil {
+			&u.CostMicros, &u.ReservedMicros, &u.InputTokens, &u.OutputTokens, &u.CachedTokens, &u.CacheWrite, &u.ReasoningTokens, &u.WebSearchCalls); err != nil {
 			return report, err
 		}
 		report.Entries = append(report.Entries, u)

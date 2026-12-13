@@ -134,14 +134,14 @@ var actionTitles = map[string]string{
 func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 	// 原始回执保留统一工具名，展示按实际动作区分。
 	var op struct {
-		Query, URL   string
-		URLs         []string
-		Reaction     *reactionChange
-		Target, Kind string
+		Query, URL, Type string
+		URLs             []string
+		Reaction         *reactionChange
+		Target, Kind     string
 	}
 	_ = json.Unmarshal(run.Arguments, &op)
 	switch {
-	case run.Name == "web" && op.Query != "":
+	case run.Name == "web" && (op.Query != "" || op.Type == "search"):
 		run.Name = "search"
 	case run.Name == "web" && op.URL != "":
 		run.Name = "read_page"

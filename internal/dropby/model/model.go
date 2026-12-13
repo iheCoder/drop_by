@@ -39,10 +39,12 @@ func (m ChatMessage) IsToolDeclaration() bool {
 type ToolCall struct {
 	// 供应商省略可选 ID 时，ID 仅用于本地执行与断点恢复；原生回执应省略它。
 	// 老记录没有此标记，继续原样回传其已有的供应商 ID。
-	LocalIDOnly bool   `json:"local_id_only,omitempty"`
-	ID          string `json:"id"`
-	Type        string `json:"type"`
-	Function    struct {
+	LocalIDOnly bool `json:"local_id_only,omitempty"`
+	// 原生搜索请求仍可调用本地 web 读页。续接时不能把旧的 query 误送给第二个模型。
+	NativeWebSearch bool   `json:"native_web_search,omitempty"`
+	ID              string `json:"id"`
+	Type            string `json:"type"`
+	Function        struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
@@ -121,9 +123,11 @@ func IncompleteError(reason string) error {
 }
 
 type Tokens struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
-	InputDetails struct {
+	// 生成中已执行的托管网页搜索，随同一张结算回执持久化。
+	WebSearchCalls int `json:"web_search_calls,omitempty"`
+	InputTokens    int `json:"input_tokens"`
+	OutputTokens   int `json:"output_tokens"`
+	InputDetails   struct {
 		CachedTokens     int `json:"cached_tokens"`
 		CacheWriteTokens int `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`

@@ -9,15 +9,25 @@ import (
 	"strings"
 	"time"
 
+	"drop_by/internal/dropby/model"
+	"drop_by/internal/dropby/model/openai"
 	"drop_by/internal/dropby/tools/web"
+	"drop_by/internal/observe"
 )
 
 // 公开网页的缓存以最终请求为键。只有真正发出的请求才进入账本。
 func (u *toolUse) web() (any, error) {
-	search, fetch := webAccess(u.member)
-	request, urls, err := web.Prepare(u.call.Function.Arguments, search, fetch)
+	search, fetch := u.box.webAccess(u.member)
+	provider := u.box.Config.Search.Provider
+	request, urls, err := web.Prepare(u.call.Function.Arguments, provider, search, fetch)
 	if err != nil {
 		return nil, err
+	}
+	if provider == "openai" && request.Path == "search" {
+		if u.call.NativeWebSearch {
+			return nil, fmt.Errorf("本次搜索请使用已提供的 web_search，web 只用于单独读页")
+		}
+		return u.openAISearch(request)
 	}
 	if len(urls) == 0 {
 		return u.webRequest(request)
@@ -39,6 +49,64 @@ func (u *toolUse) web() (any, error) {
 		pages = append(pages, page)
 	}
 	return map[string]any{"pages": pages}, nil
+}
+
+// 独立搜索与成员的主模型分开选接入点。这里不走 Complete，以免把当前
+// 成员的模型池、历史、追加消息或其他工具一起交给负责搜索的模型。
+func (u *toolUse) openAISearch(request web.Request) (any, error) {
+	t := u.box
+	cfg := t.Config.Search.OpenAI
+	p := t.Config.Models.Providers[cfg.Provider]
+	if p.apiKey == "" {
+		return nil, fmt.Errorf("独立网页搜索接入点 %s 未配置密钥", cfg.Provider)
+	}
+	body, err := web.OpenAIRequest(request.Body, cfg.Model, cfg.Options, cfg.Tool)
+	if err != nil {
+		return nil, err
+	}
+	limit := cfg.maxOutputTokens
+	body["max_output_tokens"] = limit
+	reserve, err := openai.WebReserve(body["max_tool_calls"])
+	if err != nil {
+		return nil, err
+	}
+	request.Path, request.Body = "responses", body
+	return t.webCache.Fetch(u.ctx, u.room.ID, p.BaseURL, p.apiKey, request, func() (map[string]any, error) {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		httpModel := HTTPModel{Store: t.Store, Config: t.Config, Client: &http.Client{Timeout: t.Config.ModelRequestTimeout}}
+		call, err := httpModel.newModelCall(modelRoute{modelSettings{Provider: cfg.Provider, Model: cfg.Model, Options: cfg.Options, maxOutputTokens: limit}, p})
+		if err != nil {
+			return nil, err
+		}
+		ctx := withUsageCall(branchObservation(u.ctx), workUsage("search", u.member.ID, u.room, u.work))
+		noteActor(ctx, u.member.ID, u.room.ID)
+		beginCall(ctx)
+		response, err := call.generateHTTP(ctx, encoded, call.reserveMicros(len(encoded), limit)+reserve, observe.Current(u.ctx).Tool())
+		// 失败也保存收到的原始响应，便于成员查看错误。没有结算依据或
+		// 没有实际搜索的返回不能作为下一次搜索的成功缓存。
+		raw := json.RawMessage(scrub(response.Raw, p.apiKey))
+		if json.Valid(raw) {
+			u.evidence = raw
+		}
+		if err != nil {
+			return nil, err
+		}
+		if response.Incomplete {
+			return nil, model.IncompleteError(response.IncompleteReason)
+		}
+		if !response.HasUsage {
+			return nil, fmt.Errorf("OpenAI 搜索没有返回有效用量，费用待确认")
+		}
+		result, err := web.OpenAIResults(response.Message.ResponseItems)
+		if err != nil {
+			return nil, err
+		}
+		result["response"] = raw
+		return result, nil
+	})
 }
 
 func (u *toolUse) webRequest(request web.Request) (any, error) {

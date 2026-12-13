@@ -24,10 +24,6 @@ capabilities:
   #     env: {}
   #     timeout: 2m  # 省略时查目录等 30 秒，调用跟随行动。设为 0 时两者都跟随上层取消。
 
-search:
-  base_url: https://api.deepseek.com/v1/tools
-  # api_key: "在本机 config.yaml 中填写"
-
 # 使用已配对的本地 Chrome。启用后默认工具清单的成员可自主使用登录态。
 # 在仓库根目录执行 npm --prefix internal/dropby/tools/browser ci --ignore-scripts，并按 README 说明配对。
 browser:
@@ -81,6 +77,8 @@ models:
       cache_breakpoints: true
       # 官方地址默认启用原生工具发现和追加；其他 Responses 接入点可按实际支持开启。
       # tool_discovery: true
+      # 仅 search.provider 为 openai 时生效。官方地址默认开启，兼容地址默认关闭。
+      # native_web_search: true
 
     # 可选接入点。同一协议可用 Google 直连或支持 Gemini 原生 API 的中转站。
     # Gemini:
@@ -167,3 +165,21 @@ models:
         reasoning:
           effort: low
         max_output_tokens: 8000
+
+search:
+  # 搜索默认 deepseek。改成 openai 后，支持原生搜索的主模型自己搜，
+  # Gemini 等其他模型通过下方独立模型搜索。base_url 和 api_key 只用于 DeepSeek。
+  provider: deepseek
+  base_url: https://api.deepseek.com/v1/tools
+  # api_key: "在本机 config.yaml 中填写"
+  # 独立读页可设 deepseek 或 none。省略时，deepseek 搜索配 deepseek 读页，
+  # openai 搜索配 none。要保留 DeepSeek 读页，请显式开启并保留对应密钥。
+  # fetch_provider: deepseek
+  openai:
+    provider: OpenAI  # 引用 models.providers，以下模型与 options 仅用于独立搜索
+    model: gpt-6-luna
+    options:
+      reasoning: {effort: low}
+      # max_tool_calls: 3  # 可选，限制一次独立请求中的托管工具调用
+    # 两条路径共用的 web_search 原生参数。独立搜索时成员可随查询调整。
+    # web_search: {search_context_size: medium}

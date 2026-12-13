@@ -115,6 +115,24 @@ function activityQuote(message) {
 function stepPreview(text) {
   return `<p class="step-preview">${escapeHTML(text)}</p>`;
 }
+// 独立搜索可以改写成员交给它的问题。并列展示真实检索词和可点击的来源，
+// 不把供应商没有提供的词补成原问题，也不把全部检索结果说成成员引用过的网页。
+function webSources(t) {
+  let data;
+  try { data = JSON.parse(t.result); } catch { return ''; }
+  if (data?.provider !== 'openai') return '';
+  const actions = data.actions || [];
+  const queries = actions.flatMap(a => a.queries || (a.query ? [a.query] : []));
+  const searched = queries.length && queries.join(' · ') !== t.arguments.query ?
+    `<p class="journal-url">实际检索词 · ${escapeHTML(queries.join(' · '))}</p>` : '';
+  const links = new Map();
+  const sources = actions.flatMap(a => a.sources || []).concat(data.response?.action?.sources || []);
+  for (const item of [...(data.citations || []), ...(data.results || []), ...sources]) {
+    const url = item?.url || item?.image_url;
+    if (url && !links.has(url)) links.set(url, browserPageLink(url, item.title));
+  }
+  return searched + [...links.values()].map(link => `<p class="journal-url">${link}</p>`).join('');
+}
 function requestSteps(d, kind) {
   const search = kind === 'search', field = search ? 'query' : 'url';
   const runs = (d.tools || []).flatMap(t => {
@@ -125,22 +143,23 @@ function requestSteps(d, kind) {
         arguments:{url}, status:pages[i]?.error ? 'failed' : t.status, result:JSON.stringify(pages[i])
       }));
     }
+    if (search && t.name === 'web' && t.arguments?.type === 'search') return [t];
     return (t.name === 'web' || t.name === kind) && t.arguments?.[field] ? [t] : [];
   });
   if (!runs.length) return '';
   const failed = runs.filter(t => t.status === 'failed');
   const done = runs.filter(t => t.status === 'succeeded');
-  const count = new Set(done.map(t => t.arguments[field])).size;
+  const count = new Set(done.map(t => t.arguments[field]).filter(Boolean)).size;
   const summary = d.facts?.find(f => (search ? ['搜索','复用搜索'] : ['阅读','查看缓存']).includes(f.label));
   const rows = runs.map(t => {
-    const value = t.arguments[field];
+    const value = t.arguments[field] || '供应商未返回检索词';
     const outcome = t.status === 'succeeded' ? '' : stepFailure(t) || (t.status === 'running' ? '进行中' : '未完成');
     return `<p class="journal-url">${search ? escapeHTML(value) : browserPageLink(value)}
-      ${outcome ? `<small>${escapeHTML(outcome)}</small>` : ''}</p>`;
+      ${outcome ? `<small>${escapeHTML(outcome)}</small>` : ''}</p>${search ? webSources(t) : ''}`;
   }).join('');
-  const hint = (done[0] || runs[0]).arguments[field];
+  const hint = (done[0] || runs[0]).arguments[field] || '供应商未返回检索词';
   let title;
-  if (search) title = !count ? '尝试搜索' : summary?.label === '复用搜索' ? '复用搜索结果' : `搜索了 ${count} 组关键词`;
+  if (search) title = !done.length ? '尝试搜索' : !count ? '搜索网页' : summary?.label === '复用搜索' ? '复用搜索结果' : `搜索了 ${count} 组关键词`;
   else title = !count ? '尝试阅读 ' + pageHost(hint) + (runs.length > 1 ? ' 等' : '') :
     summary?.label === '查看缓存' ? '查看缓存' : `阅读了 ${count} 个网页`;
   const preview = search || count ? stepPreview(search ? hint : summary?.text || pageHost(hint)) : '';

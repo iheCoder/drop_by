@@ -44,6 +44,7 @@ type modelCall struct {
 	modelRoute
 	backend       model.Session
 	reserveMicros func(input, output int) int64
+	webReserve    int64
 	outputSchema  *model.OutputSchema
 	rejectedInput int
 	pressure      *windowPressure
@@ -274,6 +275,10 @@ func (m *modelCall) responseBody(messages []ChatMessage, defs []ToolDefinition, 
 }
 
 func (m *modelCall) complete(ctx context.Context, messages []ChatMessage, defs []ToolDefinition, jsonOutput bool, chain *[]ChatMessage) (ChatMessage, error) {
+	defs, err := m.routeWebSearch(defs)
+	if err != nil {
+		return ChatMessage{}, err
+	}
 	m.pressure, _ = ctx.Value(windowPressureKey{}).(*windowPressure)
 	m.applyAutonomousHydrogenCap(ctx)
 	beginCall(ctx)
@@ -312,7 +317,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 			return ChatMessage{}, e
 		}
 	}
-	reserve := m.reserveMicros(inputEstimate, m.maxOutputTokens)
+	reserve := m.reserveMicros(inputEstimate, m.maxOutputTokens) + m.webReserve
 	var response modelResult
 	// 每个真正发出的请求单独预留、结算。网络结果未知的旧请求不冒充免费；
 	// 只有确认未发的临时故障或带等待时间的短时限流才自动重试。
@@ -321,50 +326,7 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 		steering.RemainingInput = new(m.hardInputLimit() - inputEstimate - m.maxOutputTokens)
 		response, e = steerer.Steer(ctx, encoded, inputEstimate, steering, chain, m.steeringHooks(ctx))
 	} else {
-		var previous string
-		attempt := 0
-		e = retryRequest(ctx, func() (err error) {
-			attempt++
-			response = modelResult{}
-			var call usageReservation
-			settled := false
-			var actual int64
-			stepID := m.beginModelAttempt(ctx, string(encoded), attempt, previous, "")
-			previous = stepID
-			defer func() {
-				m.finishModelAttempt(ctx, stepID, response, err, settled, actual, reserve, call)
-			}()
-			call, err = m.Store.reserveCall(ctx, m.Config, reserve, m.Provider, m.Model, "")
-			if err != nil {
-				return &modelAccountingError{err}
-			}
-			defer func() { m.Store.finishUsageCall(call, scrub(modelFailureReason(response, err), m.apiKey), err != nil) }()
-			if err = m.Store.sending(call); err != nil {
-				return &modelAccountingError{err}
-			}
-			response, err = m.backend.Generate(ctx, encoded)
-			if response.CostError != nil {
-				return response.CostError
-			}
-			if response.HasUsage {
-				actual = response.CostMicros
-				reason := scrub(modelFailureReason(response, err), m.apiKey)
-				if e := m.Store.recordReceipt(call, usageReceipt{actual, response.Usage, usageOutcome(ctx, response)}, reason); e != nil {
-					return &modelAccountingError{e}
-				}
-				settled = true
-				if err != nil {
-					return requestEnded(err)
-				}
-			} else if err != nil {
-				if releaseErr := m.releaseUnsent(call, err); releaseErr != nil {
-					return releaseErr
-				}
-				return err
-			}
-			// 本地解析失败也有实际用量；结算后交给观测和成员原样记录。
-			return response.DecodeError
-		})
+		response, e = m.generateHTTP(ctx, encoded, reserve, "")
 	}
 	if e != nil {
 		if allowSmallerRetry && inputEstimate > 1 && errors.Is(e, model.ErrInputTooLarge) {
@@ -391,6 +353,63 @@ func (m *modelCall) completeWithinBudget(ctx context.Context, messages []ChatMes
 		m.pressure.LastReminder = req.reminder
 	}
 	return response.Message, nil
+}
+
+// 聊天和独立的托管搜索共用实际 HTTP 发送、重试和结算。独立搜索
+// 使用自己的请求体和观测父节点，不带入聊天历史或当前成员的模型候选。
+func (m *modelCall) generateHTTP(ctx context.Context, encoded []byte, reserve int64, parent string) (modelResult, error) {
+	var response modelResult
+	var previous string
+	attempt := 0
+	e := retryRequest(ctx, func() (err error) {
+		attempt++
+		response = modelResult{}
+		var call usageReservation
+		settled := false
+		var actual int64
+		stepID := m.beginModelAttempt(ctx, string(encoded), attempt, previous, parent)
+		previous = stepID
+		defer func() {
+			m.finishModelAttempt(ctx, stepID, response, err, settled, actual, reserve, call)
+		}()
+		call, err = m.Store.reserveCall(ctx, m.Config, reserve, m.Provider, m.Model, "")
+		if err != nil {
+			return &modelAccountingError{err}
+		}
+		defer func() { m.Store.finishUsageCall(call, scrub(modelFailureReason(response, err), m.apiKey), err != nil) }()
+		if err = m.Store.sending(call); err != nil {
+			return &modelAccountingError{err}
+		}
+		response, err = m.backend.Generate(ctx, encoded)
+		// 生成失败或没有可靠用量时也可能已经搜索。先处理账单，再保留收到的动作。
+		defer func() {
+			if saveErr := m.recordNativeWeb(ctx, response, call); saveErr != nil {
+				err = errors.Join(err, saveErr)
+			}
+		}()
+		if response.CostError != nil {
+			return response.CostError
+		}
+		if response.HasUsage {
+			actual = response.CostMicros
+			reason := scrub(modelFailureReason(response, err), m.apiKey)
+			if e := m.Store.recordReceipt(call, usageReceipt{actual, response.Usage, usageOutcome(ctx, response)}, reason); e != nil {
+				return &modelAccountingError{e}
+			}
+			settled = true
+			if err != nil {
+				return requestEnded(err)
+			}
+		} else if err != nil {
+			if releaseErr := m.releaseUnsent(call, err); releaseErr != nil {
+				return releaseErr
+			}
+			return err
+		}
+		// 本地解析失败也有实际用量；结算后交给观测和成员原样记录。
+		return response.DecodeError
+	})
+	return response, e
 }
 
 func requestJSON(ctx context.Context, client *http.Client, endpoint, key string, body []byte, out any) error {

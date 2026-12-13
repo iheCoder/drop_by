@@ -28,7 +28,7 @@ func TestLivePersonalityCreativeWriting(t *testing.T) {
 	defer s.Close()
 	cfg.WeeklyBudgetMicros = min(cfg.WeeklyBudgetMicros, 2_000_000)
 	cfg.TemporaryBudgetMicros = 0
-	cfg.SearchKey = ""
+	cfg.Search, cfg.SearchKey = searchSettings{}, ""
 	cfg.setSteering(false)
 	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: &http.Client{Timeout: 3 * time.Minute}}, cfg)
 

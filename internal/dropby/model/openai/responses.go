@@ -25,6 +25,7 @@ type Client struct {
 	CacheBreakpoints                 bool
 	AllowLegacyHistory               bool
 	ToolDiscovery                    bool
+	WebSearch                        map[string]any // nil 表示本次请求不挂托管搜索。
 	cache                            *cacheRequest
 }
 
@@ -78,15 +79,20 @@ func (m *Client) Build(messages []model.ChatMessage, cacheEnd int, defs []model.
 		input = append(input, map[string]any{"role": msg.Role, "content": content})
 	}
 	// 复制要组合的映射，避免并发调用改动启动时加载的原生参数。
-	body := map[string]any{"model": m.Model, "max_output_tokens": m.MaxOutputTokens, "store": false, "include": []string{"reasoning.encrypted_content"}}
+	body := map[string]any{"model": m.Model, "max_output_tokens": m.MaxOutputTokens, "store": false, "include": []any{"reasoning.encrypted_content"}}
 	maps.Copy(body, m.Options)
 	if include, ok := m.Options["include"].([]any); ok && !slices.Contains(include, "reasoning.encrypted_content") {
 		body["include"] = append(slices.Clone(include), "reasoning.encrypted_content")
 	}
+	if m.WebSearch != nil {
+		tools.top = append(tools.top, WebSearchTool(body, m.WebSearch))
+	}
 	if len(tools.top) > 0 {
 		body["tools"] = tools.top
 	}
-	if jsonOutput {
+	// Responses 明确拒绝 web_search 与 json_object 同用。挂原生搜索的
+	// 行动仍由原有系统消息约定结束 JSON，保留场景里其余 text 设置。
+	if jsonOutput && (m.WebSearch == nil || schema != nil) {
 		format := map[string]any{"type": "json_object"}
 		if schema != nil {
 			format = map[string]any{"type": "json_schema", "name": schema.Name, "schema": schema.Schema, "strict": true}
@@ -219,6 +225,7 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 			}
 			call := model.ToolCall{ID: item.CallID, Type: "function"}
 			call.Function.Name = item.Name
+			call.NativeWebSearch = item.Name == "web" && m.WebSearch != nil
 			call.Function.Arguments = item.Arguments
 			msg.ToolCalls = append(msg.ToolCalls, call)
 		case "tool_search_output":
@@ -263,12 +270,43 @@ func (m *Client) decodeResponse(out responseEnvelope) (model.Result, error) {
 }
 
 func (m *Client) applyEnvelopeUsage(result *model.Result, out responseEnvelope, cache *cacheRequest) {
+	// 即使后续消息解析失败，已经执行过的网页动作也要保留。
+	result.Message.ResponseItems = out.Output
+	m.applyTokenUsage(result, out.Usage, cache)
+	if !result.HasUsage {
+		return
+	}
+	// 只按本次生成的新动作结算。压缩可能原样带回旧的搜索项，只计 token。
+	calls, err := WebCalls(out.Output)
+	if err != nil {
+		result.CostError = err
+		result.HasUsage = false
+		return
+	}
+	for _, call := range calls {
+		switch call.Action.Type {
+		case "search":
+			if call.Status != "completed" {
+				result.CostError = fmt.Errorf("OpenAI 搜索状态为 %q，费用待核实", call.Status)
+				break
+			}
+			result.Usage.WebSearchCalls++
+			result.CostMicros += WebSearchMicros
+		case "open_page", "find_in_page":
+		default:
+			result.CostError = fmt.Errorf("OpenAI 返回无法计价的搜索动作 %q", call.Action.Type)
+		}
+	}
+	result.HasUsage = result.CostError == nil
+}
+
+func (m *Client) applyTokenUsage(result *model.Result, raw json.RawMessage, cache *cacheRequest) {
 	var counts struct {
 		Input  *int `json:"input_tokens"`
 		Output *int `json:"output_tokens"`
 	}
 	var usage responseUsage
-	if json.Unmarshal(out.Usage, &counts) != nil || counts.Input == nil || counts.Output == nil || json.Unmarshal(out.Usage, &usage) != nil {
+	if json.Unmarshal(raw, &counts) != nil || counts.Input == nil || counts.Output == nil || json.Unmarshal(raw, &usage) != nil {
 		return
 	}
 	longCacheRequested := cache != nil && cache.longWrite

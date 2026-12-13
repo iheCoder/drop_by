@@ -39,7 +39,9 @@ function focusBlock(id) {
 // 接入点和成员工具共同决定网页能力；群内职责也只在当前群显示。
 function capabilities(m) {
   const entries = [['list-checks','对话选择题'], ['pen-nib','文字与网页创作']];
-  if (state.search_ready && m.tools?.some(name=>['web','search','read_page'].includes(name))) entries.push(['globe-hemisphere-west','搜索与阅读']);
+  const search=state.search_ready && m.tools?.some(name=>name==='web' || name==='search');
+  const fetchPage=state.fetch_ready && m.tools?.some(name=>name==='web' || name==='read_page');
+  if (search || fetchPage) entries.push(['globe-hemisphere-west',search && fetchPage ? '搜索与阅读' : search ? '网页搜索' : '阅读网页']);
   entries.push(['brain','检索与记住经历'], ['calendar-check','定时跟进']);
   if (roomData?.conversation.kind === 'group' && roomData.conversation.responsibilities?.some(r => r.member_id === m.id)) {
     entries.push(['git-fork','参与分工与跟进']);

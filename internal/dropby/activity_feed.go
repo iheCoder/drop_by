@@ -194,6 +194,7 @@ ORDER BY position DESC,id,member_id LIMIT :limit`,
 }
 
 type activityArgs struct {
+	Type        string   `json:"type"`
 	ID          string   `json:"id"`
 	Query       string   `json:"query"`
 	URL         string   `json:"url"`
@@ -231,7 +232,7 @@ ORDER BY rowid`
 		query = `
 SELECT id,work_id,conversation_id,member_id,name,
  CASE WHEN name='browser' THEN arguments WHEN json_valid(arguments) THEN json_object(
-  'id',json_extract(arguments,'$.id'),'query',json_extract(arguments,'$.query'),
+  'id',json_extract(arguments,'$.id'),'query',json_extract(arguments,'$.query'),'type',json_extract(arguments,'$.type'),
   'url',json_extract(arguments,'$.url'),'title',json_extract(arguments,'$.title'),
   'instruction',json_extract(arguments,'$.instruction'),'text',json_extract(arguments,'$.text'),
   'target',json_extract(arguments,'$.target'),'reaction',json_extract(arguments,'$.reaction'),
@@ -286,7 +287,7 @@ ORDER BY rowid`
 			var input activityArgs
 			decode(args, &input)
 			r.Name = "read_page"
-			if input.Query != "" {
+			if input.Query != "" || input.Type == "search" {
 				r.Name = "search"
 			}
 			var batch struct {

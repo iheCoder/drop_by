@@ -30,7 +30,8 @@ func (t *Toolbox) memberTools(m Member, c Conversation) []string {
 	for _, name := range m.Tools {
 		switch name {
 		case "search", "read_page", "web":
-			if c.ResearchPaused || t.Config.SearchKey == "" || slices.Contains(result, "web") {
+			search, fetch := t.webAccess(m)
+			if c.ResearchPaused || (!search && !fetch) || slices.Contains(result, "web") {
 				continue
 			}
 			name = "web"
@@ -47,9 +48,10 @@ func (t *Toolbox) memberTools(m Member, c Conversation) []string {
 	return result
 }
 
-func webAccess(m Member) (bool, bool) {
+func (t *Toolbox) webAccess(m Member) (bool, bool) {
 	both := slices.Contains(m.Tools, "web")
-	return both || slices.Contains(m.Tools, "search"), both || slices.Contains(m.Tools, "read_page")
+	return (both || slices.Contains(m.Tools, "search")) && t.Config.SearchReady(),
+		(both || slices.Contains(m.Tools, "read_page")) && t.Config.fetchReady()
 }
 
 // 一次注册同时携带完整声明、执行入口和中断恢复方式。声明按请求创建，
@@ -166,8 +168,8 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		case "browser":
 			list = append(list, memberTool{browser.Definition(), (*toolUse).browse, "正在使用浏览器", noReplay})
 		case "web":
-			search, fetch := webAccess(m)
-			list = append(list, memberTool{web.Definition(all || search, all || fetch), inCurrentRoom((*toolUse).web), "正在搜索网页", reread})
+			search, fetch := t.webAccess(m)
+			list = append(list, memberTool{web.Definition(t.Config.Search.Provider, all || search, fetch || all && t.Config.Search.FetchProvider != "none"), inCurrentRoom((*toolUse).web), "正在搜索网页", reread})
 		}
 	}
 	list = append(list,
