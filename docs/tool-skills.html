@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>朋友怎样学会一项新技能 · Drop By 工具与技能复盘</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#173e42;--pine:#006c65;--dim:#50696c;--line:#d3e4df;--mint:#e7f5ef;scroll-padding-top:76px}
+body{margin:0;color:var(--ink);background:#fbfcf9;font:16px/1.82 system-ui,"PingFang SC",sans-serif;overflow-wrap:anywhere}
+main,footer,.bar{width:min(1040px,91%);margin:auto}
+nav{position:sticky;top:0;z-index:1;background:#fbfcf9f5;border-bottom:1px solid var(--line)}
+.bar,.switch{display:flex;align-items:center;gap:22px;white-space:nowrap;overflow:auto;padding:12px 0;font-size:14px}
+.bar strong{margin-right:auto;font-size:18px;letter-spacing:-.5px}
+a{color:var(--pine);text-underline-offset:4px}
+nav a{text-decoration:none}a:hover{text-decoration:underline}
+button{font:inherit;font-weight:600;color:var(--pine);cursor:pointer;border:1px solid var(--line);padding:7px 14px;border-radius:12px;background:white}
+button:hover{border-color:var(--pine)}button[aria-pressed=true]{color:white;background:var(--pine)}
+header{margin:28px auto 0;border-radius:26px;background:linear-gradient(90deg,#e1f5ed 4%,#e1f5edeb 31%,transparent 70%),url('../internal/dropby/web/assets/skill-shore.webp') right center/cover #e1f5ed;padding:48px 5%}
+header p{max-width:27em;margin:0}h1,h2,h3{line-height:1.35;text-wrap:balance}h1{font-size:clamp(34px,4.6vw,56px);letter-spacing:-.035em;margin:20px 0}h2{font-size:clamp(25px,3vw,34px);margin:10px 0 18px}h3{font-size:19px;margin:9px 0}
+small,.tag{font-size:13px;color:var(--pine);font-weight:650;letter-spacing:.06em}
+section{padding:42px 0;border-bottom:1px solid var(--line)}
+p{margin:10px 0;max-width:51em}p.note,footer{color:var(--dim);font-size:14px}
+code,kbd{border-radius:6px;background:#edf2f1;padding:.15em .34em;color:#22595c;font: .91em/1.65 ui-monospace,monospace}
+.grid,ol{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0 0;padding:0}
+article,li,details{border:1px solid var(--line);border-radius:16px;background:white;padding:20px}
+article p,li p{margin-bottom:0;font-size:15px}
+.switch{gap:8px;flex-wrap:wrap;white-space:normal}
+.route{padding:22px 24px;background:var(--mint);border-radius:18px;margin:10px 0}
+.route b{font-size:19px}
+ol{list-style:none;counter-reset:step}
+li{counter-increment:step}li:before{content:counter(step);display:block;background:var(--mint);width:30px;text-align:center;color:var(--pine);border-radius:50%;font-weight:700;margin-bottom:12px}
+details{margin:10px 0;padding:0 20px}
+summary{cursor:pointer;font-weight:650;padding:16px 0}summary::marker{color:var(--pine)}
+details[open]{padding-bottom:12px}details[open] summary{border-bottom:1px solid var(--line)}
+details b{color:#925018;margin-right:12px}
+dl{margin:20px 0 0}dt{font-weight:bold}dd{margin:2px 0 18px}
+footer{padding:32px 0 52px}footer a{display:inline-block;margin:0 16px 6px 0}
+@media(max-width:720px){
+.grid,ol{grid-template-columns:1fr;gap:10px}.bar{gap:12px;justify-content:space-between}.bar strong{display:none}
+header{padding:24px 20px 130px;background:linear-gradient(#e1f5ed 52%,transparent 80%),url('../internal/dropby/web/assets/skill-shore.webp') right bottom/auto 180px no-repeat #e1f5ed}
+header p{font-size:15px}section{padding:30px 0}li:before{display:inline-block;margin:0 10px 0 0}
+}
+@media print{nav,.switch{display:none}body{background:white;font-size:11pt}header{padding:0;background:none}section{padding:16px 0}details,article,li,.route{break-inside:avoid}h2{break-after:avoid}}
+</style>
+</head>
+<body>
+<nav aria-label="章节"><div class="bar"><strong>drop_by.</strong><a href="#start">缘起</a><a href="#paths">一次任务</a><a href="#search">召回</a><a href="#store">存储</a><a href="#bugs">故障复盘</a><a href="#check">验收</a></div></nav>
+<main>
+<header id="start">
+<div class="tag">工程手记　/　2026.12.13　·　PR #7</div>
+<h1>朋友怎样学会<br>一项新技能？</h1>
+<p>“把刚才聊的内容做成能改的幻灯片。”<br>成员怎样找到方法、准备好环境？<br>明天换一个人，为什么还能接着用？</p>
+</header>
+<section>
+<small>01　/　为什么做</small>
+<h2>聊天要轻松，技能要好找</h2>
+<p>把每项新能力的说明和参数都塞进每轮对话，会让一句普通问候也带上整本目录。反过来，完全依靠搜索，又可能漏掉用户已经知道的技能。我们保留了两条路。成员遇到任务时自己查，用户有明确偏好时直接用 <kbd>/</kbd> 点名。</p>
+<div class="grid">
+<article><small>方法</small><h3>Skill 教人怎么做</h3><p>一个带有 <code>SKILL.md</code> 的目录，可以附带模板、脚本和示例。先读说明，是否运行脚本由成员决定。</p></article>
+<article><small>动作</small><h3>工具把事情做出来</h3><p>例如 <code>run_command</code> 能直接验证程序。它可以独立使用，也可以执行技能中描述的步骤。</p></article>
+<article><small>连接</small><h3>MCP 接入外部服务</h3><p>服务声明自己能提供的工具。接入时记录声明，调用时再连接服务并传入实际参数。服务仍然需要可用。</p></article>
+</div>
+</section>
+<section id="paths">
+<small>02　/　交互推演</small><h2>同一份幻灯片，三种起点</h2>
+<p>切换情境，看看哪一步可以省略。这里用假设的 <code>pptx</code> 技能演示，页面不会发起请求或执行安装。</p>
+<div class="switch" id="choices" hidden></div>
+<div id="stories" aria-live="polite">
+<div class="route" data-label="只说需求"><b>“帮我把上面的讨论做成幻灯片。”</b><p>成员可以搜索“可编辑的演示文稿”，从候选中挑选技能，再用 <code>load_skill</code> 阅读正文和包内模板。已有合适工具时，也可以直接完成任务。</p></div>
+<div class="route" data-label="明确点名"><b>“/pptx 用刚才的内容做一份分享材料。”</b><p>若该技能已启用，正式行动会在 <code>requested_skills</code> 收到原文，跳过候选排名。停用时提示不可用，未知名称保留为原话。群聊中谁来接话仍由成员决定。</p></div>
+<div class="route" data-label="本机还没有"><b>“这里没有能做幻灯片的技能。”</b><p>成员可以单独给公开目录发送 <code>pptx</code>，核对来源后用 <code>install_skill</code> 安装，再读实际说明。若需要运行库，可在已启用的工作区准备环境。安装成功只证明包已登记，成品还要另行验证。</p></div>
+</div>
+<p class="note">交付时可以用 <code>workspace_file</code> 导出文件。在新版行动详情里，成功导出的快照可供下载。是否把文件发进聊天是另一个动作。</p>
+</section>
+<section id="search">
+<small>03　/　搜索与排序</small><h2>当用户只说“再试一下呢”</h2>
+<p>假设上文刚谈到“幻灯片里的字没法编辑”。只搜这句追问，几个字几乎不给线索。成员可以根据上下文给 <code>search_capabilities</code> 补一条 <code>hints</code>，描绘它希望找到的能力。</p>
+<div class="route"><small>假想技能描述 · 示例</small><p>输入分好章节的讨论纪要，输出包含可编辑文本框和独立图表的幻灯片文件。</p></div>
+<ol>
+<li><strong>分别查词与语义</strong><p>原话和每条提示各自独立搜索。BM25 找字词，BGE-M3 在本机找意思接近的描述。语义不可用时仍返回词法结果和提示。</p></li>
+<li><strong>按名次融合</strong><p>倒数排名融合（RRF）看两份名单里各自的名次，靠前贡献更大。精确命中的名称、别名和完整 ID 优先。各查询轮流取候选并去重。</p></li>
+<li><strong>把选择交还成员</strong><p>成员可以分页、换词、读全文或者放弃候选。普通消息不自动附加推荐，排序也不额外调用模型。工具仍按当时可用范围提供。</p></li>
+</ol>
+<p>联网查找需要单独提供 <code>online</code> 查询。skills.sh、GitHub、MCP Registry、npm 和 PyPI 分组返回，保留各自的上游顺序、错误和翻页位置。本机原话和假想描述不会自动拼入公开查询。</p>
+</section>
+<section id="store">
+<small>04　/　安装与执行</small><h2>第二天，哪些东西还在？</h2>
+<p>内置工具随代码发布。手动放入、用户导入、从网上下载和成员自己编写的技能都属于外部能力。安装发生在数据目录中，安装数量增长不会把项目配置文件撑大。</p>
+<dl>
+<dt>技能原件与版本 · <code>data/skills/</code></dt><dd>直接放入目录即可发现。导入现有路径会链接到原件，移动原件可能让入口失效。下载的版本保存在 <code>.versions/</code>，切换当前入口即可恢复旧版。</dd>
+<dt>安装记录 · <code>data/dropby.sqlite</code></dt><dd><code>capability_installs</code> 留下来源和版本，<code>skill_settings</code> 与 <code>managed_capabilities</code> 记录当前选择。远程 MCP 保存连接配置和声明。本地 MCP 和共享运行环境的包分别落在 <code>data/mcp/</code> 和 <code>data/tools/</code>。</dd>
+<dt>部署选项 · <code>config.yaml</code></dt><dd>保留工作区开关、超时和可选的预配置 MCP。已有配置省略 <code>capabilities.workspace.enabled</code> 时工作区关闭，仍能搜索、安装和阅读网络技能。预配置的本机命令直接在宿主机上运行。</dd>
+</dl>
+<h3>为什么最后选择 macOS 原生沙盒？</h3>
+<p>当前主要需要安装依赖、运行脚本和验证结果。直接复用 Mac 上的程序和目录，省去镜像维护和容器间的文件搬运。运行命令、安装脚本和动态本机 MCP 使用 <code>sandbox-exec</code>。沙盒启动失败会报错。它能联网，第三方程序仍可能对外发送内容或产生费用。</p>
+<div class="grid">
+<article><small>本次工作</small><h3>试验与临时文件</h3><code>$WORK_DIR</code><p>工作结束后清理。不要让已登记的服务依赖这里的脚本。</p></article>
+<article><small>同一成员</small><h3>跨任务接着做</h3><code>$PERSONAL_DIR</code><p>持续编辑个人项目。成员独立的 HOME 保存个人配置和缓存。</p></article>
+<article><small>所有成员</small><h3>共同维护与复用</h3><code>$SHARED_DIR</code><p>共享文件可读写。安装包则在安装阶段写入，使用时只读，避免改坏已有版本。</p></article>
+</div>
+</section>
+<section id="bugs">
+<small>05　/　六次故障复盘</small><h2>哪些错误必须由系统挡住？</h2>
+<p>依赖缺失时，成员可以读错误、换命令、再验证。若系统误报安装成功、丢掉停用选择或卡住整个页面，成员拿到的信息本身就有问题。下面六个案例决定了这次工程上的取舍。</p>
+<details open><summary>01　安装成功，换一次任务就启动不了</summary>
+<p><b>复现</b>在临时目录写好 server.py，直接登记 python3 server.py。当天探测成功，第二天脚本已随工作目录清理。</p>
+<p><b>修复</b>安装后在干净的工作与个人目录试启动。成员可以通过 setup 把入口写进安装包的 bin 目录。探测失败就返回真实错误，交给成员纠正。</p>
+<p><b>边界</b>探测能发现这类相对路径依赖，无法保证远程服务永远在线。复验要切换工作目录再调用。</p></details>
+<details><summary>02　移走手动技能后，在线重装仍报重名</summary>
+<p><b>原因</b>点过开关，数据库里留下了没有目录的状态行。安装时把它误当成另一个来源占用的登记。</p>
+<p><b>修复</b>区分开关偏好与实际安装。空目录的偏好行不占用安装来源。复验时先停用、移走原文件夹，再通过在线入口安装同名包。</p></details>
+<details><summary>03　想安装 PPT，实际拿到了 PDF</summary>
+<p><b>原因</b>市场 ID 指向 pptx，手填路径却指向 skills/pdf。原逻辑让显式路径跳过了市场标识核对。</p>
+<p><b>修复</b>对 skills.sh 同时检查指定路径与目标技能是否匹配。路径只缩小范围，不能让别的包冒用这个来源。直接从 GitHub 选择仓库内不同目录仍然可用。</p></details>
+<details><summary>04　一个在线目录卡住，后面的查询都发不出去</summary>
+<p><b>原因</b>顺序请求共用没有整体超时的客户端。即便其他目录很快，也要等前一个请求结束。</p>
+<p><b>修复</b>各查询并发进行，默认独立计时 10 秒，可在配置或单次请求覆盖，0 跟随上层取消。按输入顺序汇总结果。慢源仍可能占满自己的等待时间，结果不会逐条流式显示。</p></details>
+<details><summary>05　上游改名，停用的技能以新名字重新出现</summary>
+<p><b>原因</b>同一市场 ID 从 slides 改名为 slides-next。只按新名称查找，会新增一条默认启用的登记。</p>
+<p><b>修复</b>安装、更新和恢复都核对当前 skills.sh 来源，包含停用项。改名时返回新旧名称，保持原状态。可以选择同名版本，或确认后先移除旧登记。历史记录不自动迁移。</p></details>
+<details><summary>06　打开技能页，为什么要等三个 MCP？</summary>
+<p><b>复现</b>隔离测试中三个服务不响应，旧版完整目录请求耗时约 95 秒。等待期间，已停用的技能一度显示可安装。这个数字来自故障模拟，不能当作日常延迟。</p>
+<p><b>修复</b>技能页只读 <code>?kind=skill</code> 和安装记录，哪份先到就先更新。未确认时不提供安装，失败可重试。进入「工具」才加载完整目录，离开后忽略过期响应。</p>
+<p><b>复验</b>保持三个服务挂起，打开技能页应有零次 MCP 连接。从工具页返回后技能页仍可用。工具页自身仍可能等待慢服务。</p></details>
+</section>
+<section id="check">
+<small>06　/　回归清单</small><h2>下次改动，先走这三步</h2>
+<ol>
+<li><strong>看看聊天界面</strong><p>常驻工具栏没有技能按钮。打开个人中心 → 工具与技能 → 已安装，导入仓库示例 <code>examples/skills/reading-notes</code>。</p></li>
+<li><strong>回到输入框</strong><p>输入 <kbd>/read</kbd>，用 Tab 选中、退格撤销。再输入 <kbd>/</kbd>，点「发现更多」。普通链接、路径和代码不应抢走输入焦点。</p></li>
+<li><strong>检查用户选择</strong><p>停用示例后重新查找，候选中应消失。重新启用后应能选中。最后移除示例登记，确认仓库原件仍在。</p></li>
+</ol>
+<p>合并时旧版行动详情已拆到 <code>activity-detail.js</code>。保留主线的「行动、近况、成果」布局，把工具中文名和文件下载接回新详情。回归时还要看一次成功导出的文件能否从行动详情下载。</p>
+<p class="note">自动化复查可从 TestCapabilityCenterBrowser、TestMarketSkillRename、TestCommandSkillSelection 和 TestMemberWorkspaceBoundaries 开始。浏览器交互、真实外部服务和模型是否选对技能，需要分别验证。</p>
+</section>
+</main>
+<footer>
+<a href="tool-skills.md">配置与调用手册</a><a href="tool-contracts.md">工具接入约定</a><a href="../internal/dropby/installations.go">安装逻辑</a><a href="../internal/dropby/web/skill-picker.js">斜杠选择器</a><a href="https://github.com/iheCoder/drop_by/pull/7">PR #7</a><a href="#start">回到开头 ↑</a>
+<p>Drop By · 工具与技能复盘　/　按 2026 年 12 月 13 日主线实现记录。案例用于说明控制流程，具体工具选择由成员按任务决定。</p>
+</footer>
+<script>
+const choices=document.querySelector('#choices'),stories=[...document.querySelectorAll('#stories .route')];
+function selectStory(index){
+  stories.forEach((story,i)=>{
+    story.hidden=i!==index;
+    choices.children[i].setAttribute('aria-pressed',String(i===index));
+  });
+}
+stories.forEach((story,i)=>{
+  const button=document.createElement('button');
+  button.textContent=story.dataset.label;
+  button.onclick=()=>selectStory(i);
+  choices.append(button);
+});
+choices.hidden=false;
+selectStory(0);
+// 打印时展开所有分支和案例，关闭预览后还原阅读位置对应的选择。
+let saved;
+window.addEventListener('beforeprint',()=>{
+  if(saved)return;
+  saved=[...document.querySelectorAll('details:not([open]),.route[hidden]')];
+  saved.forEach(el=>el.tagName==='DETAILS'?el.open=true:el.hidden=false);
+});
+window.addEventListener('afterprint',()=>{
+  saved?.forEach(el=>el.tagName==='DETAILS'?el.open=false:el.hidden=true);
+  saved=null;
+});
+</script>
+</body>
+</html>
