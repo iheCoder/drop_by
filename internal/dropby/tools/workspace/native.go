@@ -21,8 +21,8 @@ import (
 type Sandbox struct {
 	Work, Home, Personal, Shared, Temp string
 	Skills, Tools, Package             string
-	// 本机显式关联的技能实际存放在数据目录外，只读提供给命令。
-	LinkedSkills []string
+	// skills 的当前可用目录，不包括停用项、冲突项和历史包。
+	ReadableSkills, ExcludedSkills []string
 }
 
 // 仅把程序及其运行所需的系统文件、指定的资料目录交给子进程。
@@ -99,26 +99,35 @@ func (s Sandbox) Process(ctx context.Context, cwd string, env map[string]string,
 	var policy strings.Builder
 	policy.WriteString(macPolicy)
 	var args []string
-	add := func(dir string, write bool) {
+	add := func(dir, action string) {
 		if dir == "" {
 			return
 		}
 		key := fmt.Sprintf("DIR%d", len(args))
 		args = append(args, "-D", key+"="+dir)
-		rights := "file-read* file-map-executable"
-		if write {
-			rights += " file-write*"
-		}
-		fmt.Fprintf(&policy, "(allow %s (subpath (param %q)))\n", rights, key)
+		fmt.Fprintf(&policy, "(%s (subpath (param %q)))\n", action, key)
 	}
+	const read = "allow file-read* file-map-executable"
 	for _, dir := range []string{s.Work, s.Home, s.Personal, s.Shared, s.Temp} {
-		add(dir, true)
+		add(dir, read+" file-write*")
 	}
-	add(s.Skills, false)
-	add(s.Tools, false)
-	add(s.Package, false)
-	for _, dir := range s.LinkedSkills {
-		add(dir, false)
+	// 可列出技能入口，读取正文只开放当前版本。共享工具保留 PATH 和
+	// NODE_PATH 对应的公共目录，其他安装版本由 environment 显式选择。
+	if s.Skills != "" {
+		args = append(args, "-D", "SKILLS="+s.Skills)
+		policy.WriteString("(allow file-read* (literal (param \"SKILLS\")))\n")
+	}
+	if s.Tools != "" {
+		for _, sub := range []string{"bin", "node_modules", "lib/node_modules"} {
+			add(filepath.Join(s.Tools, sub), read)
+		}
+	}
+	add(s.Package, read)
+	for _, dir := range s.ReadableSkills {
+		add(dir, read)
+	}
+	for _, dir := range s.ExcludedSkills {
+		add(dir, "deny file-read-data file-map-executable")
 	}
 	args = append(args, "-p", policy.String(), "--", program)
 	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append(args, argv...)...)

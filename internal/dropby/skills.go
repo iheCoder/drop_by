@@ -19,6 +19,8 @@ type skillEntry struct {
 	discovery.Skill
 	enabled, managed, installable bool
 	issue                         string
+	// 数据目录中的实际子目录名可能与 SKILL.md 声明的技能名不同。
+	directory string
 }
 
 func (e skillEntry) available() bool { return e.enabled && e.issue == "" }
@@ -107,10 +109,15 @@ func (s *Store) skillIndex() (skillIndex, error) {
 		if dir != "" {
 			// 旧安装记录与本机登记使用绝对路径，仍可原地读取。
 			link := filepath.Join(base, name)
-			if target, _ := os.Readlink(link); target == dir || !filepath.IsAbs(dir) {
-				dir = link
+			entry := skillEntry{Skill: discovery.Skill{Name: name, Root: dir}, managed: true, enabled: on}
+			if target, err := os.Readlink(link); target == dir {
+				entry.Root = link
+			} else if !filepath.IsAbs(dir) || !os.IsNotExist(err) {
+				// 系统登记的链接被替换，保留原记录，不能把后来放入的内容当成这一版本。
+				entry.Root = link
+				entry.issue = "技能入口缺失或已被替换，请检查目录或移除原登记"
 			}
-			idx.entries[name] = skillEntry{Skill: discovery.Skill{Name: name, Root: dir}, managed: true, enabled: on}
+			idx.entries[name] = entry
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -168,7 +175,8 @@ func (idx *skillIndex) scan(base string, library bool, enabled map[string]bool) 
 			continue
 		}
 		path := filepath.Join(base, dir.Name())
-		if current, ok := idx.entries[dir.Name()]; ok && current.managed && current.Root == path {
+		if current, ok := idx.entries[dir.Name()]; !library && ok && current.managed && current.Root == path {
+			current.directory = dir.Name()
 			if current.issue == "" {
 				current.inspect()
 			}
@@ -192,7 +200,7 @@ func (idx *skillIndex) scan(base string, library bool, enabled map[string]bool) 
 			continue
 		}
 		on, set := enabled[skill.Name]
-		idx.entries[skill.Name] = skillEntry{Skill: skill, enabled: !library && (!set || on), installable: library}
+		idx.entries[skill.Name] = skillEntry{Skill: skill, directory: dir.Name(), enabled: !library && (!set || on), installable: library}
 	}
 }
 

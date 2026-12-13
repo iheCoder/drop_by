@@ -247,6 +247,9 @@ func (u *toolUse) loadSkill(a discovery.LoadArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.directory != "" && u.box.Config.Capabilities.Workspace.Enabled && !u.room.ResearchPaused {
+		result["directory"] = "$SKILLS_DIR/" + e.directory
+	}
 	return result, nil
 }
 

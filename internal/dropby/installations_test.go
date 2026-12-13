@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -178,8 +179,66 @@ func TestUnifiedSkillDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := writeSkill(t, filepath.Join(base, "created"), "---\nname: created\ndescription: 手放\n---\nkeep")
+	// 入口被替换后，不能把新文件误当成数据库中的历史版本交给成员。
+	if got := s.requestedSkills("/created"); len(got) != 1 || got[0].Content != "" {
+		t.Fatal(got)
+	}
 	requestChat(t, h, "POST", "/api/install", asJSON(map[string]string{"restore": second.ID}), 400)
 	if data, err := os.ReadFile(file); err != nil || !strings.HasSuffix(string(data), "keep") {
 		t.Fatal(err)
 	}
+}
+
+// 成员不必在运行命令前加载技能，但能直接读的包应和 /点名、load_skill 一致。
+// 停用、切换版本后再运行命令，旧链接和保留的历史文件都不能绕过当前选择。
+func TestCommandSkillSelection(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("需要 macOS")
+	}
+	s, c, m := fixture(t)
+	cfg := testConfig()
+	cfg.Capabilities.Workspace.Enabled = true
+	e := NewEngine(s, nil, cfg)
+	w := addWork(t, s, c, m, "chat")
+	run := func(name string, args any) string {
+		t.Helper()
+		raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall(name, args))
+		if err != nil || !strings.Contains(raw, `"status":"succeeded"`) {
+			t.Fatal(raw, err)
+		}
+		return raw
+	}
+	writeSkill(t, filepath.Join(s.skillsDir(), "my notes"), "---\nname: notes\ndescription: 笔记\n---\nnotes")
+	if raw := run("load_skill", map[string]string{"name": "notes"}); !strings.Contains(raw, `"directory":"$SKILLS_DIR/my notes"`) {
+		t.Fatal(raw)
+	}
+	install := func(version string) string {
+		t.Helper()
+		run("run_command", map[string]string{"command": `mkdir -p pkg && printf '%s\n' --- 'name: demo' 'description: 示例' --- ` + version + ` > pkg/SKILL.md`})
+		raw := run("install_skill", map[string]any{"source": "workspace", "path": "pkg", "update": version != "one"})
+		var saved struct{ Result installation }
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil || saved.Result.ID == "" {
+			t.Fatal(raw, err)
+		}
+		return saved.Result.ID
+	}
+	first := install("one")
+	second := install("two")
+	run("run_command", map[string]string{"command": `grep -q '^two' "$SKILLS_DIR/demo/SKILL.md" && grep -q '^notes' "$SKILLS_DIR/my notes/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + first + `/SKILL.md"`})
+	// 当多数技能可用时，合并读取规则也应排除停用项和旧版本。
+	for _, name := range []string{"alpha", "beta", "gamma", "delta", "epsilon"} {
+		writeSkill(t, filepath.Join(s.skillsDir(), name), "---\nname: "+name+"\ndescription: 测试\n---\nactive")
+	}
+	for _, name := range []string{"demo", "notes"} {
+		if err := s.changeSkill(name, new(bool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("run_command", map[string]string{"command": `grep -q '^active' "$SKILLS_DIR/alpha/SKILL.md" && ! cat "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/my notes/SKILL.md"`})
+	on := true
+	if err := s.changeSkill("demo", &on); err != nil {
+		t.Fatal(err)
+	}
+	run("install_skill", map[string]string{"restore": first})
+	run("run_command", map[string]string{"command": `grep -q '^one' "$SKILLS_DIR/demo/SKILL.md" && ! cat "$SKILLS_DIR/.versions/` + second + `/SKILL.md"`})
 }

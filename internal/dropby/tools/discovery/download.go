@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"drop_by/internal/dropby/tools/market"
@@ -57,12 +58,15 @@ func (a InstallArgs) Download(ctx context.Context, dest string) (string, error) 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("下载 %s 失败，HTTP %s", a.ID, resp.Status)
 	}
-	f, err := os.CreateTemp("", "dropby-skill-*.zip")
+	// 下载和展开都在数据目录内。打开后即可去掉临时文件名，意外退出也不留整仓压缩包。
+	f, err := os.CreateTemp(filepath.Dir(dest), ".download-*.zip")
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
 	defer f.Close()
+	if err := os.Remove(f.Name()); err != nil {
+		return "", err
+	}
 	hash := sha256.New()
 	size, err := io.Copy(io.MultiWriter(f, hash), resp.Body)
 	if err != nil {

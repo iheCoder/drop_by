@@ -83,7 +83,7 @@ type LoadArgs struct {
 }
 
 func Load() model.ToolDefinition {
-	return tools.Define("load_skill", "按名称读取已启用技能的 SKILL.md 原文或包内参考文件。读目录可查看文件名。", map[string]any{
+	return tools.Define("load_skill", "按名称读取已启用技能的 SKILL.md 原文或包内参考文件。读目录可查看文件名。返回的 directory 是 run_command 可用的只读目录。", map[string]any{
 		"name":   tools.Text("技能名称"),
 		"file":   tools.Text("相对路径，默认 SKILL.md，传 . 看目录"),
 		"offset": map[string]any{"type": "integer", "minimum": 0, "description": "字符位置，从 0 起"},

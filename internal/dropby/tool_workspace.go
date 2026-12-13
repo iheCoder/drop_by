@@ -60,27 +60,63 @@ func (u *toolUse) workspacePaths() (workspace.Sandbox, error) {
 	return paths, nil
 }
 
-// 安装的技能直接从 SKILLS_DIR 读取。本机显式登记的外部目录只加入读取范围。
+// 沿用点名和加载技能的目录选择，只交给本次命令已启用的当前版本。
+// macOS 按实际文件位置授权，因此统一解析本机目录和已安装版本的链接。
 func (u *toolUse) sandbox() (workspace.Sandbox, error) {
 	paths, err := u.workspacePaths()
 	if err != nil {
 		return paths, err
 	}
-	rows, err := u.box.Store.db.QueryContext(u.ctx, "SELECT directory FROM skill_settings WHERE enabled=1 AND directory LIKE '/%'")
+	idx, err := u.box.Store.skillIndex()
 	if err != nil {
-		return paths, err
+		// 命令独立于技能库。索引读取失败时仍可运行程序，不提供技能文件。
+		slog.Warn("命令无法加载技能目录", "work", u.work.ID, "error", err)
+		return paths, nil
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var dir string
-		if err := rows.Scan(&dir); err != nil {
-			return paths, err
+	versions := filepath.Join(paths.Skills, ".versions")
+	local := make(map[string]bool)
+	for _, entry := range idx.entries {
+		if !entry.available() {
+			continue
 		}
-		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			paths.LinkedSkills = append(paths.LinkedSkills, real)
+		real, err := filepath.EvalSymlinks(entry.Root)
+		if err != nil {
+			continue
+		}
+		if parent := filepath.Dir(real); parent == paths.Skills || parent == versions {
+			local[real] = true
+		} else {
+			paths.ReadableSkills = append(paths.ReadableSkills, real)
 		}
 	}
-	return paths, rows.Err()
+
+	// 给几百个目录逐项生成沙盒规则会拖慢每一条命令。对数据目录内的
+	// 包比较两种等价写法，选「只读这些包」和「除这些包外可读」中较短的一种。
+	// 数据目录外的本机原件始终只按已启用的单个目录开放。
+	var excluded []string
+	complete := true
+	for _, parent := range []string{paths.Skills, versions} {
+		dirs, err := os.ReadDir(parent)
+		if err != nil && !os.IsNotExist(err) {
+			complete = false
+			break
+		}
+		for _, d := range dirs {
+			path := filepath.Join(parent, d.Name())
+			if path != versions && d.Type()&os.ModeSymlink == 0 && !local[path] {
+				excluded = append(excluded, path)
+			}
+		}
+	}
+	if complete && len(excluded)+1 < len(local) {
+		paths.ReadableSkills = append(paths.ReadableSkills, paths.Skills)
+		paths.ExcludedSkills = excluded
+	} else {
+		for dir := range local {
+			paths.ReadableSkills = append(paths.ReadableSkills, dir)
+		}
+	}
+	return paths, nil
 }
 
 func (u *toolUse) runCommand(a workspace.Args) (any, error) {
