@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -128,7 +129,8 @@ func TestLivePersonalityCreativeWriting(t *testing.T) {
 			if err := json.Unmarshal([]byte(run.Result), &receipt); err != nil || receipt.Download == "" {
 				t.Fatal("找不到短文下载入口", err)
 			}
-			download := preferenceRequest(h, "GET", receipt.Download, nil)
+			download := httptest.NewRecorder()
+			h.ServeHTTP(download, httptest.NewRequest(http.MethodGet, receipt.Download, nil))
 			if download.Code != http.StatusOK {
 				t.Fatal(download.Body.String())
 			}

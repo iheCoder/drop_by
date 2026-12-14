@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -102,6 +103,61 @@ func TestHTMLArtifactVersionsPreserveSourceAndFormat(t *testing.T) {
 	versions, _ = s.ArtifactVersions(list[0].ID)
 	if err != nil || !strings.Contains(result, `"status":"failed"`) || len(versions) != 2 {
 		t.Fatalf("非法格式仍产生版本: %v %s %+v", err, result, versions)
+	}
+}
+
+func TestArtifactReceiptURLs(t *testing.T) {
+	// 成员拿到的是工具回执，没有聊天页面作为相对路径的基址。
+	// 用随机端口启动真实 HTTP 入口，不拼域名、不改路径，直接使用回执里的三个地址。
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "research")
+	server := httptest.NewUnstartedServer(nil)
+	defer server.Close()
+	cfg := testConfig()
+	cfg.Address = server.Listener.Addr().String()
+	e := NewEngine(s, nil, cfg)
+	server.Config.Handler = NewHandler(e)
+	server.Start()
+
+	const html = "<button>打开第一章</button>"
+	call := toolCall("save_artifact", map[string]string{"title": "首版", "format": "html", "content": html})
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, call)
+	var saved toolReceipt
+	var links struct {
+		ID       string `json:"artifact_id"`
+		URL      string `json:"url"`
+		Download string `json:"download_url"`
+		Preview  string `json:"preview_url"`
+	}
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || json.Unmarshal(saved.Result, &links) != nil || links.ID == "" {
+		t.Fatalf("保存作品失败 %v %s", err, raw)
+	}
+	// 修改后再次读取，详情能看到新版，下载和预览仍指向当时保存的版本。
+	if _, err := e.Tools.saveArtifact(t.Context(), c, m, w, Artifact{ID: links.ID, Title: "新版", Content: "<p>第二版</p>"}); err != nil {
+		t.Fatal(err)
+	}
+	get := func(address string) string {
+		t.Helper()
+		if !strings.HasPrefix(address, server.URL+"/") {
+			t.Fatalf("地址没有使用当前服务 %q", address)
+		}
+		res, err := server.Client().Get(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("读取 %s 失败 %s %v", address, res.Status, err)
+		}
+		return string(body)
+	}
+	if !strings.Contains(get(links.URL), "新版") || get(links.Download) != html || get(links.Preview) != html {
+		t.Fatalf("回执地址未正确指向作品和保存版本 %s", raw)
+	}
+	reread, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("read_tool_result", map[string]string{"id": saved.ID}))
+	if err != nil || !strings.Contains(reread, links.Preview) {
+		t.Fatalf("回读作品入口失败 %v %s", err, reread)
 	}
 }
 

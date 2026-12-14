@@ -66,5 +66,6 @@ func (t *Toolbox) saveArtifact(ctx context.Context, c Conversation, m Member, w 
 	if err != nil {
 		return nil, err
 	}
-	return artifact.Receipt(a.ID, a.Title, a.Format, a.Version), nil
+	// 成员可能从独立浏览器直接打开回执，使用本机 HTTP 服务的配置地址。
+	return artifact.Receipt("http://"+t.Config.Address, a.ID, a.Title, a.Format, a.Version), nil
 }

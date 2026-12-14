@@ -69,8 +69,8 @@ func ApplyEdits(content string, edits []Edit) (string, error) {
 }
 
 // Receipt 只回传可核对的版本与入口。完整正文保存在作品和原始参数中，可由成员主动回读。
-func Receipt(id, title, format string, version int) map[string]any {
-	base := "/api/artifacts/" + id
+func Receipt(origin, id, title, format string, version int) map[string]any {
+	base := origin + "/api/artifacts/" + id
 	result := map[string]any{"artifact_id": id, "title": title, "version": version, "format": format, "url": base, "download_url": base + "/download?version=" + strconv.Itoa(version)}
 	if format == "html" {
 		result["preview_url"] = base + "/preview?version=" + strconv.Itoa(version)
