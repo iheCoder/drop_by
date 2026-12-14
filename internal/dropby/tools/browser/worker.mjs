@@ -94,6 +94,10 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       let result;
       try {
         checkRunning();
+        // 限定区域的文本查找默认会把“区域没定位到”也算成零条。先确认查询范围，
+        // 只报告这次定位的结果，不猜测元素消失的原因，也不改变其他动作的等待行为。
+        if (action === 'find' && locator && await locator.count() === 0)
+          throw new Error(`本次定位查找区域 ${ref} 匹配到 0 个元素，未执行区域内文字查找`);
         // 从进入 Playwright 到动作返回之间可能包括自动等待、实际输入和导航。
         // 仅凭中断异常无法确定点击是否已经发出。
         state.execution = 'unconfirmed';
@@ -156,6 +160,9 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         case 'find': {
           let matches = (locator ?? page).getByText(text, opts);
           const count = await matches.count();
+          // 定位与查找之间页面仍可能重绘，空结果只有在能确认范围时才交付。
+          if (!count && locator && await locator.count() === 0)
+            throw new Error(`查找后再次定位区域 ${input.ref} 匹配到 0 个元素，无法确认区域内的查找结果`);
           const found = [];
           for (let i = 0; i < count; i++) {
             // nth 在取快照时才定位。上一项的快照已覆盖父区域的原生编号，

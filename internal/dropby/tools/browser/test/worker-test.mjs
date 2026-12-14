@@ -166,6 +166,11 @@ try {
   const field = textbox(form.snapshot);
   const redraw = form.snapshot.match(/button "重绘" \[ref=(\w+)\]/)[1];
   await run('click', { ref: redraw, snapshot: false });
+  // 旧引用无法定位时，不能把局部查找交付成有效的空列表。
+  const missing = await call('find', { ref: field, text: '重绘' });
+  assert.ok(missing.error.includes(field));
+  assert.equal(missing.result.execution, 'not_executed');
+  assert.equal(missing.result.matches, undefined);
   const stale = await call('screenshot', { options: JSON.stringify({ mask: [redraw, field] }) });
   assert.match(stale.error, /遮罩.*observe/);
   assert.equal(stale.result.execution, 'not_executed');

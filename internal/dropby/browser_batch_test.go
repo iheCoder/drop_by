@@ -304,6 +304,87 @@ func TestBrowserTimeoutReceipt(t *testing.T) {
 	}
 }
 
+// 成员直接用作品回执打开预览。页面重建同名区域后，旧编号查不到区域，
+// 不能像重建前一样交付“区域里没有匹配文字”，也不能退回全页命中外面的文字。
+func TestBrowserScopedFindDelivery(t *testing.T) {
+	cfg := testConfig()
+	cfg.Browser, _ = browserHost(t)
+	server := httptest.NewUnstartedServer(nil)
+	defer server.Close()
+	cfg.Address = server.Listener.Addr().String()
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "research")
+	const html = `<p>区域外</p><section aria-label="目录">第一章</section>
+		<button onclick="const old=document.querySelector('section');old.replaceWith(old.cloneNode(true))">重建目录</button>`
+	var region string
+	turn := 0
+	model := modelFunc(func(_ context.Context, msgs []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+		turn++
+		call := func(name string, args any) ChatMessage {
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall(name, args)}}
+		}
+		if turn == 1 {
+			return call("save_artifact", map[string]string{"title": "目录测试", "format": "html", "content": html}), nil
+		}
+		var rec toolReceipt
+		if err := json.Unmarshal([]byte(msgs[len(msgs)-1].Content), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if turn != 5 && rec.Status != "succeeded" {
+			t.Fatalf("第 %d 轮未收到成功回执 %s", turn, rec.Result)
+		}
+		switch turn {
+		case 2:
+			var saved struct {
+				Preview string `json:"preview_url"`
+			}
+			if err := json.Unmarshal(rec.Result, &saved); err != nil || !strings.HasPrefix(saved.Preview, server.URL+"/") {
+				t.Fatal(err, saved)
+			}
+			return call("browser", map[string]string{"action": "goto", "url": saved.Preview}), nil
+		case 3:
+			var page struct{ Snapshot string }
+			if err := json.Unmarshal(rec.Result, &page); err != nil {
+				t.Fatal(err)
+			}
+			ref := func(label string) string {
+				match := regexp.MustCompile(label + ` \[ref=(\w+)\]`).FindStringSubmatch(page.Snapshot)
+				if match == nil {
+					t.Fatalf("未找到 %s %s", label, page.Snapshot)
+				}
+				return match[1]
+			}
+			region = ref(`region "目录"`)
+			find := toolCall("browser", map[string]string{"action": "find", "ref": region, "text": "区域外"})
+			click := toolCall("browser", map[string]any{"action": "click", "ref": ref(`button "重建目录"`), "snapshot": false})
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{find, click}}, nil
+		case 4:
+			if !strings.Contains(msgs[len(msgs)-2].Content, `"matches":[]`) {
+				t.Fatal("有效区域未返回空结果")
+			}
+			return call("browser", map[string]string{"action": "find", "ref": region, "text": "区域外"}), nil
+		case 5:
+			if rec.Status != "failed" || !strings.Contains(string(rec.Result), region) ||
+				!strings.Contains(string(rec.Result), `"execution":"not_executed"`) || strings.Contains(string(rec.Result), `"matches"`) {
+				t.Fatalf("无效区域没有交付明确的失败 %s %s", rec.Status, rec.Result)
+			}
+			return call("read_tool_result", map[string]string{"id": rec.ID}), nil
+		default:
+			if !strings.Contains(string(rec.Result), "未执行区域内文字查找") {
+				t.Fatalf("无法回读区域定位失败原因 %s", rec.Result)
+			}
+			return jsonReply(Outcome{}), nil
+		}
+	})
+	e := NewEngine(s, model, cfg)
+	defer e.Tools.Close()
+	server.Config.Handler = NewHandler(e)
+	server.Start()
+	if _, err := e.actLocked(t.Context(), c, m, w, "检查目录"); err != nil || turn != 6 {
+		t.Fatal(turn, err)
+	}
+}
+
 // 从真实扩展到成员下一次请求，导航超时不自动重试，也不吞掉部分加载的正文。
 func TestBrowserNavigationTimeoutDelivery(t *testing.T) {
 	cfg, site := browserHost(t)
