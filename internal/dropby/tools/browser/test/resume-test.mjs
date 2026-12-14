@@ -61,6 +61,42 @@ try {
   assert.equal(quiet.observed_page.title, '部分加载');
   await worker.close();
   console.log('fresh group uses one tab; navigation timeout preserves observable page');
+
+  // 重放真实操作顺序。相对地址失败、查看标签、改正地址，不应留下额外的空白页。
+  // 另一项工作先访问同一站点，也不能取得第一项工作的空白页。
+  worker = open(session + '-retry');
+  const invalid = { action: 'goto', url: '/api/artifacts/example/preview?version=7' };
+  const failed = await worker.call(invalid, undefined, true);
+  assert.equal(failed.current, undefined);
+  const pendingTab = (await worker.call({ action: 'tabs' })).tabs[0];
+  assert.equal(pendingTab.url, 'about:blank');
+  assert.equal(pendingTab.tab, failed.activity.tab);
+  const other = await worker.call({ action: 'goto', url: site.home + '/other' }, undefined, false, 'B');
+  assert.notEqual(other.tab, pendingTab.tab);
+  const corrected = await worker.call({ action: 'goto', url: site.home + '/preview' });
+  assert.equal(corrected.tab, pendingTab.tab);
+  assert.deepEqual((await worker.call({ action: 'tabs' })).tabs.map(t => t.url),
+    [site.home + '/preview', site.home + '/other']);
+
+  // 同一连接后续工作创建的页也能复用。显式 new 仍新建，用户后来写入的内容不能被覆盖。
+  const failFor = work => worker.call(invalid, undefined, true, work);
+  const another = await failFor('C');
+  assert.equal((await failFor('C')).activity.tab, another.activity.tab);
+  const revised = await worker.call({ action: 'goto', url: site.home + '/revised' }, undefined, false, 'C');
+  assert.equal(revised.tab, another.activity.tab);
+  const pagesBefore = new Set(profile.owner.pages());
+  const changed = await failFor('D');
+  const edited = profile.owner.pages().find(p => !pagesBefore.has(p) && p.url() === 'about:blank');
+  await edited.setContent('<textarea>new draft</textarea>');
+  const next = await worker.call({ action: 'goto', url: site.home + '/next' }, undefined, false, 'D');
+  assert.notEqual(next.tab, changed.activity.tab);
+  assert.equal(await edited.getByRole('textbox').inputValue(), 'new draft');
+  const previous = await failFor('E');
+  const explicit = await worker.call({ action: 'new', url: site.home + '/new' }, undefined, false, 'E');
+  assert.notEqual(explicit.tab, previous.activity.tab);
+  await worker.close();
+  console.log('corrected goto reuses only its own untouched blank; new and drafts preserved');
+
   worker = open();
   // 真实扩展恢复一个空白地址的动态页面，另一项工作首次 goto 应另外建页。
   const initial = (await worker.call({ action: 'tabs' })).tabs[0];

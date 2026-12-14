@@ -16,6 +16,8 @@ export function trackTabs(context) {
   // 只认领这条连接实际 newPage 返回的对象。手动移入的页面和重连后的
   // 旧页面都可能有用户草稿，不能从网址或组内顺序推断是谁创建的。
   const creators = new WeakMap();
+  // 只记住本次连接里各项工作自行打开、导航失败的空白页。它不成为默认操作页。
+  const failedBlanks = new Map();
   const describe = (tab, page, work) => {
     const creator = creators.get(page);
     const opener = openers.get(page);
@@ -51,10 +53,15 @@ export function trackTabs(context) {
       if (!existing) changed.add(id);
       const documents = new Map([['', { prefix: key() }]]);
       scopes.set(page, documents);
+      const forgetBlank = () => {
+        const work = creators.get(page);
+        if (failedBlanks.get(work) === id) failedBlanks.delete(work);
+      };
       // 框架换文档后原生编号可能从头复用。只移除实际离开的文档，
       // 避免一个广告刷新导致主页面和旁边的表单都不能再操作。
       const forget = (frame) => {
         if (frame === page.mainFrame()) {
+          forgetBlank();
           documents.clear();
           documents.set('', { prefix: key() });
         } else {
@@ -66,6 +73,7 @@ export function trackTabs(context) {
       page.on('framenavigated', forget);
       page.on('framedetached', forget);
       page.once('close', () => {
+        forgetBlank();
         pages.delete(id);
         changed.delete(id);
         closed.add(id);
@@ -119,17 +127,28 @@ export function trackTabs(context) {
         throw new Error('元素编号不属于当前页面，请重新 observe 获取引用');
       return page.getByRef(match[2]);
     },
-    // 扩展在首次建组时会附送一个空白文档。重连时页面编号会重排，
-    // 只在本次连接期间诞生、仍是空文档的独页上接续首次导航。
-    async takeInitial(started, work) {
-      const id = this.initial;
+    rememberFailedGoto(id, work) {
       const page = pages.get(id);
-      if (!page || pages.size !== 1 || page.url() !== 'about:blank') return;
-      const fresh = await page.evaluate(since =>
-        performance.timeOrigin >= since && location.href === 'about:blank' &&
+      if (work && page?.url() === 'about:blank' && creators.get(page) === work)
+        failedBlanks.set(work, id);
+    },
+    // 建组时只接管本次连接新生的唯一空白文档。之后更正地址可以复用本工作
+    // 上次失败留下的页，即使组里还有其他页面。复用前重新检查，避免覆盖后来写入的草稿。
+    async takeBlank(started, work) {
+      const retry = failedBlanks.get(work);
+      if (!retry && started === undefined) return;
+      const id = retry ?? this.initial;
+      const page = pages.get(id);
+      const eligible = () => pages.get(id) === page && page.url() === 'about:blank' &&
+        (retry ? failedBlanks.get(work) === id : pages.size === 1);
+      const empty = page && eligible() && await page.evaluate(since =>
+        (since === undefined || performance.timeOrigin >= since) && location.href === 'about:blank' &&
         !window.opener && !window.name && document.head?.childNodes.length === 0 &&
         document.body?.childNodes.length === 0, started).catch(() => false);
-      if (!fresh || pages.size !== 1 || pages.get(id) !== page || page.url() !== 'about:blank') return;
+      const reusable = empty && eligible();
+      failedBlanks.delete(work);
+      if (!reusable) return;
+      if (retry) return id;
       creators.set(page, work);
       changed.add(id);
       return id;
