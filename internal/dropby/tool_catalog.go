@@ -13,6 +13,7 @@ import (
 	"drop_by/internal/dropby/tools/memory"
 	"drop_by/internal/dropby/tools/records"
 	"drop_by/internal/dropby/tools/web"
+	"drop_by/internal/dropby/tools/whiteboard"
 	"drop_by/internal/dropby/tools/work"
 	"drop_by/internal/dropby/tools/workspace"
 )
@@ -55,7 +56,7 @@ func (t *Toolbox) webAccess(m Member) (bool, bool) {
 }
 
 // 一次注册同时携带完整声明、执行入口和中断恢复方式。声明按请求创建，
-// 不会把一次模型适配、成员权限或临时职责的变化写回全局表。
+// 不会把一次模型适配、成员权限或当前场景的变化写回全局表。
 type memberTool struct {
 	definition ToolDefinition
 	run        toolHandler
@@ -98,9 +99,21 @@ func (tool *memberTool) prepare(run *ToolRun, args map[string]any) {
 		if args["scope"] == "user" {
 			tool.run, tool.replay = (*toolUse).rememberUser, idempotent
 		}
-	case "read_work":
-		// 在群里查自己的个人事项，回执仍归本人。发起它的聊天工作可通过 WorkID 追溯。
-		if room, explicit := args["conversation_id"].(string); explicit && room == "" {
+	case "whiteboard":
+		if args["action"] == "list" || args["action"] == "read" {
+			tool.replay = reread
+			tool.label = "正在查看白板"
+		}
+	case "schedule_work":
+		if args["action"] == "cancel" {
+			tool.label = "正在取消后续安排"
+		}
+		if args["action"] != "list" {
+			break
+		}
+		tool.replay, tool.label = reread, "正在查看后续安排"
+		// 跨会话查安排时，回执仍归本人。发起它的聊天工作可通过 WorkID 追溯。
+		if room, explicit := args["conversation_id"].(string); explicit && room != run.ConversationID {
 			run.ConversationID = ""
 		}
 	case "chat_card":
@@ -130,32 +143,14 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		{records.Read(), withArgs((*toolUse).readResult), "正在核对已有材料", reread},
 		{memory.Recall(), inCurrentRoom((*toolUse).recall), "正在回顾", reread},
 		{memory.Remember(), inCurrentRoom((*toolUse).remember), "正在整理经历", noReplay},
-		{work.Read(), withArgs((*toolUse).readWork), "正在查看实际进展", reread},
+		{whiteboard.Definition(), withArgs((*toolUse).board), "正在维护白板", idempotent},
 		{artifact.App(), withArgs((*toolUse).useApp), "正在使用网页作品", idempotent},
 		{artifact.Save(chatScene), withArgs((*toolUse).save), "正在保存成果", noReplay},
-		{work.Cancel(), withArgs((*toolUse).cancel), "正在取消已不需要的安排", noReplay},
+		{work.Schedule(c.ResearchPaused && !all), withArgs((*toolUse).schedule), "正在安排后续工作", noReplay},
 	}
 	if len(t.Config.Models.modes) > 0 {
 		list = append(list, memberTool{t.Config.Models.switchDefinition(actionScene(c.Kind == "personal", w.Kind)), withArgs((*toolUse).switchMode), "正在切换模式", idempotent})
 	}
-	if all || !c.ResearchPaused {
-		list = append(list, memberTool{work.Schedule(), withArgs((*toolUse).schedule), "正在安排后续工作", noReplay})
-	}
-	// 本轮读到的临时职责允许再次确认结束，委托能力则按当前数据库判断。
-	closeWork := all
-	for _, r := range c.Responsibilities {
-		if r.MemberID == m.ID && r.ScopeID != "" {
-			closeWork = true
-			break
-		}
-	}
-	if closeWork {
-		list = append(list, memberTool{work.CloseResponsibility(), withArgs((*toolUse).closeResponsibility), "正在整理已完成的分工", noReplay})
-	}
-	if all || t.Store.CanDelegate(c, m, w) {
-		list = append(list, memberTool{work.Delegate(), withArgs((*toolUse).delegate), "正在和同伴分工", noReplay})
-	}
-
 	// 发送和读聊天的目标房间在执行时才确定。空标签表示由实际落点报告动态。
 	list = append(list,
 		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent})

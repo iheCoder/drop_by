@@ -103,6 +103,7 @@ function account() {
       <button class="secondary" data-action="edit-account">编辑资料</button></div>
     <div class="account-links">
       <button type="button" data-action="memory-open">${skillCatalog.glyph('notebook',39)}关于我</button>
+      <button type="button" data-action="my-boards">${skillCatalog.glyph('clipboard_task',39)}我的白板</button>
       <button type="button" data-action="capabilities-open">${skillCatalog.glyph('toolbox',39)}工具与技能</button>
     </div>
     <section id="account-usage" class="account-usage">${accountUsage()}</section>

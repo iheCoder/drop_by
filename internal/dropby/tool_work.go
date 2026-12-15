@@ -10,7 +10,7 @@ import (
 	"drop_by/internal/dropby/tools/work"
 )
 
-func (u *toolUse) readWork(args work.ReadArgs) (any, error) {
+func (u *toolUse) listSchedule(args work.ReadArgs) (any, error) {
 	t, m := u.box, u.member
 	if args.Limit < 0 {
 		return nil, fmt.Errorf("读取数量不能为负数")
@@ -27,13 +27,6 @@ func (u *toolUse) readWork(args work.ReadArgs) (any, error) {
 	roomID := c.ID
 	if personal {
 		roomID = ""
-	}
-	if args.ID != "" {
-		w, err := t.Store.ReadWork(roomID, args.ID)
-		if err == nil && roomID == "" && w.MemberID != m.ID {
-			return nil, fmt.Errorf("这不是你的个人行动")
-		}
-		return roleWork(w), err
 	}
 	jobs, err := t.Store.OpenWork(roomID, personal)
 	if err != nil {
@@ -62,8 +55,17 @@ func (u *toolUse) readWork(args work.ReadArgs) (any, error) {
 
 // 研究与回访共享材料选择，各自保留原来的时刻语义及入库流程。
 func (u *toolUse) schedule(a work.ScheduleArgs) (any, error) {
+	switch a.Action {
+	case "list":
+		return u.listSchedule(a.ReadArgs)
+	case "cancel":
+		return u.box.Store.CancelOwnWork(u.room, u.member, a.ID)
+	case "", "create":
+	default:
+		return nil, fmt.Errorf("action 请选择 create、list 或 cancel")
+	}
 	if len(a.ContextSources) > 0 {
-		selected, err := u.box.Store.selectWorkSources(u.ctx, u.member.ID, u.member.ID, a.ContextSources)
+		selected, err := u.box.Store.selectWorkSources(u.ctx, u.member.ID, a.ContextSources)
 		if err != nil {
 			return nil, err
 		}
@@ -81,26 +83,6 @@ func (u *toolUse) schedule(a work.ScheduleArgs) (any, error) {
 		return u.box.Store.ScheduleFollowup(u.room, u.member, u.work, a.Instruction, a.Reason, due, a.ContextSources...)
 	}
 	return u.box.Schedule(u.ctx, u.room, u.member, u.work, a.Instruction, a.Reason, due, a.ContextSources...)
-}
-
-func (u *toolUse) delegate(a work.DelegateArgs) (any, error) {
-	if len(a.ContextSources) > 0 {
-		selected, err := u.box.Store.selectWorkSources(u.ctx, u.member.ID, a.MemberID, a.ContextSources)
-		if err != nil {
-			return nil, err
-		}
-		a.ContextSources = selected
-	}
-	assigned, err := u.box.Store.delegateWork(u.room, u.member, u.work, a.MemberID, a.Instruction, a.Reason, a.ContextSources, a.Coordinate)
-	return map[string]any{"work_id": assigned.ID, "work": assigned}, err
-}
-
-func (u *toolUse) closeResponsibility(a work.IDArgs) (any, error) {
-	return map[string]string{"responsibility_id": a.ID, "status": "closed"}, u.box.Store.CloseResponsibility(u.room, u.member, u.work, a.ID)
-}
-
-func (u *toolUse) cancel(a work.IDArgs) (any, error) {
-	return u.box.Store.CancelOwnWork(u.room, u.member, a.ID)
 }
 
 func (t *Toolbox) Schedule(ctx context.Context, c Conversation, m Member, source Work, instruction, reason string, due time.Time, materials ...workSourceRef) (any, error) {

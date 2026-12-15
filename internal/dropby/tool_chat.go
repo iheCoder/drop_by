@@ -46,6 +46,18 @@ func (u *toolUse) readConversation(args chat.ReadArgs) (any, error) {
 		defer t.Activity(Activity{ConversationID: room.ID, MemberID: m.ID, Kind: "read", Label: "正在看聊天近况"})()
 	}
 	room.Avatar = ""
+	page := map[string]any{}
+	if args.IncludeMembers {
+		var people []map[string]any
+		for _, id := range room.MemberIDs {
+			person, err := t.Store.Member(id)
+			if err != nil {
+				return nil, err
+			}
+			people = append(people, map[string]any{"id": id, "name": person.Name, "profile": person.Profile, "tools": t.memberTools(person, room)})
+		}
+		page["members"] = people
+	}
 	limit := args.Limit
 	if limit == 0 {
 		limit = 16
@@ -75,7 +87,7 @@ func (u *toolUse) readConversation(args chat.ReadArgs) (any, error) {
 		if more {
 			messages = messages[:limit]
 		}
-		page := map[string]any{"messages": messages, "has_more": more}
+		page["messages"], page["has_more"] = messages, more
 		if len(messages) == 0 {
 			page["summary"] = "这条之后没有新消息"
 		}
@@ -85,5 +97,6 @@ func (u *toolUse) readConversation(args chat.ReadArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"conversation": room, "messages": messages}, nil
+	page["conversation"], page["messages"] = room, messages
+	return page, nil
 }

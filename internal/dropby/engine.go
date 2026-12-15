@@ -268,7 +268,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 						status, due = "pending", time.Now().Add(time.Second)
 						break
 					}
-					// 人物或群职责变化都可能使上下文过时，原真人消息仍须处理。
+					// 人物或群资料变化都可能使上下文过时，原真人消息仍须处理。
 					// 只有资料更新事务留下的记录才允许忽略被后来编辑覆盖的旧偏好。
 					retry, retryReason, retryErr := e.reconsiderAfterStale(w)
 					if retryErr != nil {
@@ -337,25 +337,24 @@ func (e *Engine) reconsiderAfterStale(w Work) (bool, string, error) {
 }
 
 type Control struct {
-	receiptID             string
-	personalMemberID      string
-	ResponsibilityChanges []ResponsibilityChange `json:"responsibility_changes"`
-	RelatedWorkID         string                 `json:"related_work_id"`
-	PreferenceUpdates     []PreferenceUpdate     `json:"preference_updates"`
-	Discussion            string                 `json:"discussion"`
-	Research              string                 `json:"research"`
-	Guidance              string                 `json:"guidance"`
-	StopIDs               []string               `json:"stop_ids"`
-	CompleteIDs           []string               `json:"complete_ids"`
-	ResumeIDs             []string               `json:"resume_ids"`
-	Updates               []struct {
+	receiptID         string
+	personalMemberID  string
+	RelatedWorkID     string             `json:"related_work_id"`
+	PreferenceUpdates []PreferenceUpdate `json:"preference_updates"`
+	Discussion        string             `json:"discussion"`
+	Research          string             `json:"research"`
+	Guidance          string             `json:"guidance"`
+	StopIDs           []string           `json:"stop_ids"`
+	CompleteIDs       []string           `json:"complete_ids"`
+	ResumeIDs         []string           `json:"resume_ids"`
+	Updates           []struct {
 		ID          string `json:"id"`
 		Instruction string `json:"instruction"`
 	} `json:"updates"`
 }
 
 // applyControl 落实成员明确提交的用户指令，不再调用全群共用解释模型。
-// 职责、暂停和工作仍保存在原有表中，其他成员读取同一份实际状态。
+// 暂停和工作仍保存在原有表中，其他成员读取同一份实际状态。
 func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, requested ...Control) error {
 	control := Control{Discussion: "keep", Research: "keep", Guidance: c.Guidance}
 	if len(requested) > 0 {
@@ -378,9 +377,6 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 		return err
 	}
 	return e.Store.guardWorkChanges(c.ID, c.Revision, func(tx *sql.Tx) error {
-		if err := e.Store.applyResponsibilities(tx, c, w, control.ResponsibilityChanges); err != nil {
-			return err
-		}
 		if control.RelatedWorkID != "" && control.RelatedWorkID != w.ID {
 			var present int
 			if err := tx.QueryRow(`SELECT count(*) FROM work WHERE id=? AND conversation_id=?`, control.RelatedWorkID, c.ID).Scan(&present); err != nil {
@@ -550,7 +546,9 @@ wakeup 是你的长期自主活动节律。一次自主唤醒给你时间按自�
 工作窗口会延续。旧记录可按需回读，以最新现场为准。
 personal_focus 是你上次记下的近期关注。自己有了新兴趣、关心的重点变了，或已经放下某个方向时，用 set_personal_focus 更新。
 state 是在这段聊天里的当前感受或目标；省略沿用，空串清除。state_source_ids 可附来源。
-conversation.responsibilities 是当前组织职责，按真人约定用 apply_instruction 记录；工作安排、进展与结束通过相应工具处理。`}
+白板是群里大家共同维护的协作空间。通过白板，大家可以了解一件事目前的情况、彼此的分工和约定，以及接下来需要怎样配合。
+情况发生变化时，及时更新原有内容，保留接下来仍然有用的信息，让刚回来的同伴也能看明白，接着做下去。
+一个群可以有多块白板。你可以参与自己愿意一起做的事情，也可以关注感兴趣的事情。需要让同伴及时知道某件事时，可以直接在群里告诉他们。`}
 }
 
 // 私聊、群聊和个人活动都能发现同一份领域名称索引，正文由成员选择读取。
@@ -590,7 +588,6 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 	if err != nil {
 		return nil, err
 	}
-	canCoordinate := e.Store.CanDelegate(c, m, w)
 	people := []map[string]string{{"id": "user", "name": "你（真人）"}}
 	for _, id := range c.MemberIDs {
 		member, err := e.Store.Member(id)
@@ -598,11 +595,6 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 			return nil, err
 		}
 		person := map[string]string{"id": id, "name": member.Name}
-		if canCoordinate && id != m.ID {
-			// 协调依据是公开人物设定和当前群的工作；不读取同伴其他会话的私有状态。
-			person["profile"] = member.Profile
-			person["tools"] = strings.Join(e.Tools.memberTools(member, c), ", ")
-		}
 		people = append(people, person)
 	}
 	focus, err := e.Store.personalActivity(m.ID)
@@ -647,7 +639,6 @@ type Outcome struct {
 	Outcome        string   `json:"outcome"`
 	Notify         bool     `json:"notify"`
 	Evidence       []string `json:"evidence"`
-	Unfinished     bool     `json:"unfinished"`
 	ReplyTo        string   `json:"reply_to,omitempty"`
 	State          *string  `json:"state,omitempty"`
 	StateSourceIDs []string `json:"state_source_ids,omitempty"`
@@ -754,11 +745,6 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	seen := observedThrough(input)
 	if len(after) > 0 {
 		seen = max(seen, after[0])
-	}
-	// 用本次实际行动的工具起点识别新委托；旧记录中的安排不能吞掉这次尚未完成的工作。
-	var toolStart int64
-	if err := e.Store.db.QueryRow(`SELECT coalesce(max(rowid),0) FROM tool_runs WHERE work_id=?`, w.ID).Scan(&toolStart); err != nil {
-		return Outcome{}, err
 	}
 	messages := []ChatMessage{actionSystem(c, w, m, instruction), {Role: "user", Content: asJSON(input), PendingDelivery: true}}
 	if original, ok := input["latest_messages"].([]Message); ok {
@@ -935,6 +921,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		if len(messages) > 0 && messages[len(messages)-1].Role == "assistant" {
 			r = messages[len(messages)-1]
 		} else {
+			if err := e.Store.refreshBoards(c, m.ID, messages); err != nil {
+				return Outcome{}, err
+			}
 			// 已成功压缩的窗口立即保存，不依赖随后生成成功。
 			modelCtx := context.WithValue(ctx, preparedContextKey{}, savePreparedContext(func(prepared []ChatMessage) error {
 				cp.Messages, cp.Seen = prepared, seen
@@ -1014,15 +1003,6 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				}
 			}
 			out.Evidence = evidence
-			if out.Unfinished {
-				var delegated int
-				if err := e.Store.db.QueryRow(`SELECT count(*) FROM tool_runs r JOIN work child ON child.id=json_extract(r.result,'$.work_id') WHERE r.work_id=? AND r.rowid>? AND r.status='succeeded' AND r.name IN ('schedule_work','schedule_exploration','schedule_followup','delegate_work') AND child.status IN ('pending','running','waiting_budget')`, w.ID, toolStart).Scan(&delegated); err != nil {
-					return out, err
-				}
-				if delegated > 0 {
-					out.Unfinished = false
-				}
-			}
 			out.seen = seen
 			out.roomRevision = c.Revision
 			if c.ID != "" {
@@ -1121,7 +1101,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		if err = refreshPause(); err != nil {
 			return Outcome{}, err
 		}
-		// 落实指令、取消工作或结束职责都可能改变下一步可用的能力。
+		// 落实指令或取消工作都可能改变下一步可用的能力。
 		// 等整批回执配对完，再按现有权限重新声明。
 		if next := e.Config.Models.selectedMode(scene, r.ToolCalls, messages[batchStart+1:]); next != scene {
 			activate(next)
@@ -1234,6 +1214,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 
 // Hub 不存聊天数据。重连时前端从 SQLite 重新读消息，所以丢失一次通知也不会丢消息。
 type Hub struct {
+	boards      map[chan string]struct{}
 	apps        map[chan string]struct{}
 	mu          sync.Mutex
 	subscribers map[chan string]struct{}
@@ -1242,7 +1223,7 @@ type Hub struct {
 }
 
 func NewHub() *Hub {
-	return &Hub{apps: map[chan string]struct{}{}, subscribers: map[chan string]struct{}{}, reactions: map[chan string]struct{}{}, presence: map[chan string]struct{}{}}
+	return &Hub{boards: map[chan string]struct{}{}, apps: map[chan string]struct{}{}, subscribers: map[chan string]struct{}{}, reactions: map[chan string]struct{}{}, presence: map[chan string]struct{}{}}
 }
 func (h *Hub) Subscribe() (chan string, func()) {
 	return h.subscribe(h.subscribers)

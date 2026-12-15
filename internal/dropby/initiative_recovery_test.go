@@ -116,24 +116,6 @@ func TestPersonalSocialToolsTargetConversation(t *testing.T) {
 }
 
 // 成员自行理解任命，工具落地后其他人能读到同一职责，无需公共控制调用。
-func TestMemberInstructionRecordsSharedResponsibility(t *testing.T) {
-	s, c, ms := groupWithMembers(t, 2)
-	msg := userMessage(c, "阿苇，这次你来组织辩论")
-	s.AddUserMessage(msg, time.Hour)
-	w := latestChatWork(t, s, c.ID)
-	e := NewEngine(s, nil, testConfig())
-	r, err := e.Tools.Execute(context.Background(), c, ms[0], w, toolCall("apply_instruction", map[string]any{"source_id": msg.ID, "responsibility_changes": []ResponsibilityChange{{MemberID: ms[0].ID, ScopeID: "this", Body: "组织本次辩论"}}}))
-	if err != nil || !strings.Contains(r, "succeeded") {
-		t.Fatal(r, err)
-	}
-	c, _ = s.Conversation(c.ID)
-	input, _ := e.contextFor(c, ms[1], w)
-	if !strings.Contains(asJSON(input), "组织本次辩论") || !s.CanDelegate(c, ms[0], w) {
-		t.Fatal("共享职责没有生效")
-	}
-}
-
-// 等待中的本人聊天在现有调用结束后接手。没有同时运行两个会覆盖状态的分身。
 func TestPersonalActivityYieldsAtSavedBoundary(t *testing.T) {
 	s, c, m := fixture(t)
 	p, _ := s.personalConversation(m.ID)
@@ -235,7 +217,7 @@ func TestPersonalStopInstructionPreventsSameBatchPublication(t *testing.T) {
 			if !strings.Contains(asJSON(ms), msg.Body) {
 				t.Fatal("私聊没收到真人指示")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_work", map[string]string{"conversation_id": ""})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_work", map[string]string{"action": "list", "conversation_id": ""})}}, nil
 		case 2:
 			if !strings.Contains(ms[len(ms)-1].Content, w.ID) {
 				t.Fatal("在私聊找不到本人的个人行动")

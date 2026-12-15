@@ -1,0 +1,369 @@
+package dropby
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// 经角色真实工具入口拿完整回执，创建、编辑和个人选择都由执行身份决定。
+func boardCall(t *testing.T, e *Engine, c Conversation, m Member, w Work, args map[string]any) boardView {
+	t.Helper()
+	var b boardView
+	if err := json.Unmarshal(openingTool(t, e, c, m, w, toolCall("whiteboard", args)), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestWhiteboardSharedEditingAndHistory(t *testing.T) {
+	s, c, ms := groupWithMembers(t, 2)
+	e := NewEngine(s, nil, testConfig())
+	a, b := ms[0], ms[1]
+	w := addWork(t, s, c, a, "chat")
+	h := NewHandler(e)
+	events, stop := e.Hub.Subscribe()
+	defer stop()
+	// 同次创建恢复时只能有一块白板。提交长正文、修改和关系时都不写群消息或改变聊天修订号。
+	body := strings.Repeat("共同约定\n", 10000) + "旧分工"
+	create := toolCall("whiteboard", map[string]any{"action": "create", "title": "共同创作", "content": body, "participating": true})
+	first := openingTool(t, e, c, a, w, create)
+	if string(first) != string(openingTool(t, e, c, a, w, create)) {
+		t.Fatal("恢复时重复创建")
+	}
+	var v1 boardView
+	if err := json.Unmarshal(first, &v1); err != nil || v1.Version != 1 || v1.Content != body || v1.Phase != "planning" {
+		t.Fatal("创建丢失正文或版本", err)
+	}
+	other := boardCall(t, e, c, a, w, map[string]any{"action": "create", "title": "阅读页面", "following": true})
+	if other.ID == v1.ID || other.Participating {
+		t.Fatal("不同白板或关系混淆")
+	}
+	v2 := boardCall(t, e, c, b, w, map[string]any{"action": "edit", "id": v1.ID, "version": 1, "phase": "in_progress", "status": "等校对", "edits": []map[string]string{{"old_text": "旧分工", "new_text": "新分工"}}})
+	if v2.Version != 2 || v2.Editor != b.ID || !slices.Equal(v2.Participants, []string{a.ID}) || !strings.HasSuffix(v2.Content, "新分工") {
+		t.Fatal("局部编辑未落盘或自动接受了分工")
+	}
+	// 本人与同伴同时写。旧版本冲突不能覆盖别人的修改。部分替换失败也不能只改状态。
+	postBoard := func(args map[string]any, code int) string {
+		t.Helper()
+		res := preferenceRequest(h, http.MethodPost, "/api/whiteboards", args)
+		if res.Code != code {
+			t.Fatalf("HTTP %d %s", res.Code, clip(res.Body.String(), 200))
+		}
+		return res.Body.String()
+	}
+	postBoard(map[string]any{"action": "edit", "id": v1.ID, "version": 1, "content": "过期"}, 409)
+	postBoard(map[string]any{"action": "edit", "id": v1.ID, "version": 2, "status": "失效", "edits": []map[string]string{{"old_text": "不存在", "new_text": "不应写入"}}}, 400)
+	postBoard(map[string]any{"action": "follow", "id": v1.ID}, 200)
+	list := postBoard(map[string]any{"action": "list", "phase": "in_progress", "following": true, "query": "新分工"}, 200)
+	if !strings.Contains(list, "等校对") || strings.Contains(list, "共同约定") || strings.Contains(list, other.ID) {
+		t.Fatal("目录错误", clip(list, 300))
+	}
+	// 人的关注不可从群白板读出，整篇替换与历史都保留真实修改人。
+	edited := postBoard(map[string]any{"action": "edit", "id": v1.ID, "version": 2, "content": body + "新尾部", "phase": "completed"}, 200)
+	if !strings.Contains(edited, "新尾部") {
+		t.Fatal("长正文被截断")
+	}
+	old := boardCall(t, e, c, b, w, map[string]any{"action": "read", "id": v1.ID, "version": 2, "history": true})
+	if old.Content != v2.Content || len(old.History) != 3 || old.History[0].Editor != "user" || old.Following {
+		t.Fatal("历史或私有关注错误")
+	}
+	if active, err := s.sceneBoards(c, a.ID); err != nil || len(active) != 1 || active[0].ID != other.ID {
+		t.Fatal("已完结白板仍主动加载", err)
+	}
+	postBoard(map[string]any{"action": "edit", "id": v1.ID, "version": 3, "phase": "in_progress"}, 200)
+	if active, err := s.sceneBoards(c, a.ID); err != nil || len(active) != 2 || active[0].Version != 4 {
+		t.Fatal("重新开启后参与关系丢失", err)
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT (SELECT count(*) FROM work)+(SELECT count(*) FROM messages)+(SELECT count(*) FROM artifacts)").Scan(&n); err != nil || n != 1 || len(events) > 0 {
+		t.Fatalf("白板触发新工作、消息、产物或群通知 %d %d %v", n, len(events), err)
+	}
+}
+
+func TestWhiteboardDecisionAndLiveContext(t *testing.T) {
+	s, c, ms := groupWithMembers(t, 3)
+	a, b, observer := ms[0], ms[1], ms[2]
+	w := addWork(t, s, c, a, "chat")
+	e := NewEngine(s, nil, testConfig())
+	board := boardCall(t, e, c, a, w, map[string]any{"action": "create", "title": "接力", "content": "等同伴保存", "status": "正在核对", "participating": true, "following": true})
+	boardCall(t, e, c, b, w, map[string]any{"action": "follow", "id": board.ID})
+	boardCall(t, e, c, b, w, map[string]any{"action": "create", "title": "另一个项目"})
+	// 同一条群消息，三个人获得不同信息。实际快速判断继续只返回 join，不带工具。
+	msg := userMessage(c, "还有一个新想法")
+	if err := s.Publish(msg, c.Revision); err != nil {
+		t.Fatal(err)
+	}
+	for _, person := range []Member{a, b, observer} {
+		e.Model = groupTestModel(func(_ context.Context, ms []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
+			raw := ms[1].Content
+			wantBody := 0
+			if person.ID == a.ID {
+				wantBody = 1
+			}
+			if len(defs) != 0 || !strings.Contains(ms[0].Content, "想说点什么，或做点什么") || !strings.Contains(raw, msg.Body) || strings.Contains(raw, "另一个项目") || strings.Count(raw, "等同伴保存") != wantBody || strings.Contains(raw, "正在核对") != (person.ID != observer.ID) {
+				t.Fatal(person.ID, raw)
+			}
+			return jsonReply(map[string]bool{"join": person.ID == a.ID}), nil
+		})
+		if join, err := e.groupInterest(t.Context(), c, person, w, 0, 1); err != nil || join != (person.ID == a.ID) {
+			t.Fatal(join, err)
+		}
+	}
+	// 第一次正式思考尚未结束，同伴已改板。下一次工具往返交付最新版，原现场只出现一次。
+	calls := 0
+	e.Model = modelFunc(func(_ context.Context, ms []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
+		calls++
+		raw := asJSON(ms)
+		if !strings.Contains(asJSON(defs), "whiteboard") || strings.Contains(raw, "conversation.responsibilities") || strings.Contains(asJSON(defs), "suspend_current") {
+			t.Fatal("新工具或提示词错误")
+		}
+		switch calls {
+		case 1:
+			if !strings.Contains(raw, "等同伴保存") {
+				t.Fatal("正式行动没看到白板")
+			}
+			boardCall(t, e, c, b, w, map[string]any{"action": "edit", "id": board.ID, "version": 1, "content": "现在可以接力"})
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_conversation", map[string]any{"conversation_id": c.ID, "include_members": true})}}, nil
+		case 2:
+			if strings.Count(raw, "现在可以接力") != 1 || strings.Contains(raw, "等同伴保存") || !strings.Contains(ms[len(ms)-1].Content, b.Profile) {
+				t.Fatal("同伴改动未替换原现场或未交付公开资料")
+			}
+			return jsonReply(Outcome{Outcome: "可以继续"}), nil
+		default:
+			t.Fatal("多余唤醒")
+		}
+		return ChatMessage{}, nil
+	})
+	if _, err := e.memberAction(t.Context(), c, a, w); err != nil || calls != 2 {
+		t.Fatal(calls, err)
+	}
+	// 个人活动获得跨群近况，按需才读正文。
+	own, _ := s.personalConversation(a.ID)
+	private := addWork(t, s, own, a, "explore")
+	e.Model = modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+		raw := asJSON(ms)
+		if !strings.Contains(raw, "正在核对") || strings.Contains(raw, "现在可以接力") {
+			t.Fatal("个人活动默认信息不符合关系")
+		}
+		return jsonReply(Outcome{}), nil
+	})
+	if _, err := e.memberAction(t.Context(), own, a, private); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWhiteboardMembershipAndRecall(t *testing.T) {
+	s, c, ms := groupWithMembers(t, 2)
+	a, b := ms[0], ms[1]
+	e := NewEngine(s, nil, testConfig())
+	w := addWork(t, s, c, a, "chat")
+	room, err := s.CreateConversation("另外的群", "group", []string{a.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := e.Tools.Execute(t.Context(), c, a, w, toolCall("whiteboard", map[string]any{"action": "create", "conversation_id": room.ID, "title": "外群项目", "following": true}))
+	var receipt struct {
+		ID     string `json:"tool_run_id"`
+		Result boardView
+	}
+	if err != nil || json.Unmarshal([]byte(raw), &receipt) != nil || receipt.Result.ID == "" {
+		t.Fatal(raw, err)
+	}
+	// 在群内查询或创建别处的白板，不让回执或列表把个人关注、外群内容泄露给同伴。
+	for _, call := range []ToolCall{toolCall("read_tool_result", map[string]any{"id": receipt.ID}), toolCall("whiteboard", map[string]any{"id": receipt.Result.ID, "action": "read"}), toolCall("whiteboard", map[string]any{"id": receipt.Result.ID, "action": "edit", "version": 1, "title": "尝试改名"})} {
+		result, err := e.Tools.Execute(t.Context(), c, b, w, call)
+		if err != nil || !strings.Contains(result, `"status":"failed"`) || strings.Contains(result, "外群项目") {
+			t.Fatal(result, err)
+		}
+	}
+	for _, m := range ms {
+		list := openingTool(t, e, c, m, w, toolCall("whiteboard", map[string]any{"action": "list", "conversation_id": "", "following": true}))
+		if strings.Contains(string(list), "外群项目") != (m.ID == a.ID) {
+			t.Fatal(string(list))
+		}
+	}
+}
+
+func TestScheduleWorkManagementAndRecall(t *testing.T) {
+	s, c, ms := groupWithMembers(t, 2)
+	a, b := ms[0], ms[1]
+	e := NewEngine(s, nil, testConfig())
+	parent := addWork(t, s, c, a, "chat")
+	// 通过正式工具入口预约。暂停后仍可看和撤销，不能另开研究或代替别人撤销。
+	create := map[string]any{"action": "create", "kind": "followup", "instruction": "明天看回复", "delay_seconds": 86400}
+	openingTool(t, e, c, a, parent, toolCall("schedule_work", create))
+	job := childWork(t, s, parent.ID)
+	c.ResearchPaused = true
+	list := openingTool(t, e, c, b, parent, toolCall("schedule_work", map[string]any{"action": "list", "member_id": a.ID, "limit": 1}))
+	var plans struct {
+		Work []Work `json:"work"`
+	}
+	if json.Unmarshal(list, &plans) != nil || len(plans.Work) != 1 || plans.Work[0].ID != job.ID {
+		t.Fatal(string(list))
+	}
+	cancel := map[string]any{"action": "cancel", "id": job.ID}
+	for _, tc := range []struct {
+		m    Member
+		args map[string]any
+	}{{b, cancel}, {a, create}} {
+		raw, err := e.Tools.Execute(t.Context(), c, tc.m, parent, toolCall("schedule_work", tc.args))
+		if err != nil || !strings.Contains(raw, `"status":"failed"`) {
+			t.Fatal(err, raw)
+		}
+	}
+	openingTool(t, e, c, a, parent, toolCall("schedule_work", cancel))
+	for _, id := range []string{job.ID, parent.ID} {
+		var actual Work
+		raw := openingTool(t, e, c, b, parent, toolCall("recall", map[string]any{"id": id}))
+		if json.Unmarshal(raw, &actual) != nil || actual.ID != id || id == job.ID && actual.Status != "stopped" {
+			t.Fatal(string(raw))
+		}
+	}
+}
+
+// 让真实群聊调度处理一次真人插话、一次同伴交接。模型替身只给出选择，
+// 检查没有登记等待或后台工作的情况下，成员可以接手修改白板而不发气泡。
+func TestWhiteboardHandoffWithoutPolling(t *testing.T) {
+	s, c, ms := groupWithMembers(t, 2)
+	a, b := ms[0], ms[1]
+	seed := addWork(t, s, c, b, "research")
+	e := NewEngine(s, nil, testConfig())
+	board := boardCall(t, e, c, b, seed, map[string]any{"action": "create", "title": "校对", "participating": true, "content": "等同伴核对后接手"})
+	if _, err := s.db.Exec("UPDATE work SET status='done' WHERE id=?", seed.ID); err != nil {
+		t.Fatal(err)
+	}
+	var judgments, actions int
+	e.Model = groupTestModel(func(ctx context.Context, ms []ChatMessage, defs []ToolDefinition, _ bool) (ChatMessage, error) {
+		actor := ctx.Value(usageCallKey{}).(usageCall).member
+		if sceneFromContext(ctx) == sceneQuickDecision {
+			if actor != b.ID {
+				return jsonReply(map[string]bool{"join": false}), nil
+			}
+			judgments++
+			if len(defs) > 0 || !strings.Contains(ms[1].Content, "等同伴核对后接手") {
+				t.Error("没有带上协作约定")
+			}
+			return jsonReply(map[string]bool{"join": strings.Contains(ms[1].Content, "已经核对好")}), nil
+		}
+		if actor != b.ID {
+			t.Error("不应为其他人自动派工")
+		}
+		actions++
+		if actions == 1 {
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("whiteboard", map[string]any{"action": "edit", "id": board.ID, "version": 1, "content": "开始排版", "status": "已接手"})}}, nil
+		}
+		return jsonReply(Outcome{Outcome: "已接手"}), nil
+	})
+	// 两条真实消息分别到达，第二条是普通同伴发言，没有显式点名或专用回应字段。
+	for i, body := range []string{"换个字体怎么样？", "已经核对好，可以继续了。"} {
+		msg := userMessage(c, body)
+		if i == 1 {
+			msg.AuthorID = a.ID
+		}
+		if err := s.Publish(msg, c.Revision); err != nil {
+			t.Fatal(err)
+		}
+		w := addWork(t, s, c, b, "chat")
+		if err := e.process(t.Context(), w); err != nil {
+			t.Fatal(err)
+		}
+		if judgments != i+1 || actions != i*2 {
+			t.Fatalf("第 %d 条后判断 %d 次，正式请求 %d 次", i+1, judgments, actions)
+		}
+		// 无新消息时再次调度，白板更新不会让本人或同伴重复判断。
+		if err := e.process(t.Context(), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT (SELECT count(*) FROM messages)+(SELECT count(*) FROM work)").Scan(&count); err != nil || count != 5 || judgments != 2 || actions != 2 {
+		t.Fatal(count, judgments, actions, err)
+	}
+	got := boardCall(t, e, c, b, seed, map[string]any{"action": "read", "id": board.ID})
+	if got.Status != "已接手" || got.Version != 2 {
+		t.Fatal("协作更新未保存")
+	}
+}
+
+// 在重启前后沿用同一调用号。老库中的委托人仍可追溯，但研究成功和失败都不会再生成自动复看。
+func TestWhiteboardReopenAndLegacyWork(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { s.Close() }()
+	a := Member{ID: "member_a", Name: "阿岚", CreatedAt: now()}
+	b := Member{ID: "member_b", Name: "小芽", CreatedAt: now()}
+	for _, m := range []Member{a, b} {
+		if err = s.AddMember(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := s.CreateConversation("重启测试", "group", []string{a.ID, b.ID}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := addWork(t, s, c, b, "chat")
+	e := NewEngine(s, nil, testConfig())
+	create := toolCall("whiteboard", map[string]any{"action": "create", "title": "接力", "participating": true})
+	original := openingTool(t, e, c, b, w, create)
+	if _, err = s.db.Exec(`ALTER TABLE conversations ADD COLUMN coordinator_id TEXT NOT NULL DEFAULT '';
+ UPDATE conversations SET coordinator_id='member_a';
+ CREATE TABLE responsibilities(id TEXT,body TEXT);
+ INSERT INTO responsibilities VALUES('old','此前的分工')`); err != nil {
+		t.Fatal(err)
+	}
+	e.Tools.Close()
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	c, err = s.Conversation(c.ID)
+	if err != nil || strings.Contains(asJSON(c), "coordinator_id") || strings.Contains(asJSON(c), "responsibilities") {
+		t.Fatal("仍在使用旧职责", c, err)
+	}
+	e = NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
+		return jsonReply(Outcome{Outcome: "排版完成"}), nil
+	}), testConfig())
+	if replay := openingTool(t, e, c, b, w, create); string(replay) != string(original) {
+		t.Fatal("重启后同一次创建没有复用回执")
+	}
+	if boards, err := s.sceneBoards(c, b.ID); err != nil || len(boards) != 1 || boards[0].Title != "接力" {
+		t.Fatal(boards, err)
+	}
+	for _, status := range []string{"done", "failed"} {
+		job := addWork(t, s, c, b, "research")
+		if _, err := s.db.Exec("UPDATE work SET assigned_by=?,status='running' WHERE id=?", a.ID, job.ID); err != nil {
+			t.Fatal(err)
+		}
+		job, err = s.ReadWork(c.ID, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status == "done" {
+			if err = e.process(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+		} else if err = s.Finish(job, status, "模拟失败", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := s.ReadWork(c.ID, job.ID)
+		if err != nil || saved.AssignedBy != a.ID || saved.Status != status {
+			t.Fatal(saved, err)
+		}
+	}
+	var records, callbacks int
+	if err := s.db.QueryRow("SELECT (SELECT count(*) FROM responsibilities WHERE body='此前的分工'),(SELECT count(*) FROM work WHERE kind='revisit')").Scan(&records, &callbacks); err != nil || records != 1 || callbacks != 0 {
+		t.Fatal(records, callbacks, err)
+	}
+}

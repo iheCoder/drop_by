@@ -12,13 +12,9 @@ import (
 )
 
 func TestToolCatalogMatchesExecutableTools(t *testing.T) {
-	// 召集人同时持有临时职责，群聊中可见全部工具。声明和执行必须取同一份目录，
+	// 群聊中可见全部工具。声明和执行必须取同一份目录，
 	// 模型侧适配当次声明后，不能污染下一次调用或成员的配置。
 	s, c, m := fixture(t)
-	if _, err := s.db.Exec("UPDATE conversations SET coordinator_id=? WHERE id=?", m.ID, c.ID); err != nil {
-		t.Fatal(err)
-	}
-	c.Responsibilities = []Responsibility{{ID: "active", ScopeID: "scope", MemberID: m.ID}}
 	w := Work{Kind: "chat", ID: "scope", MemberID: m.ID, ConversationID: c.ID}
 	cfg := testConfig()
 	cfg.Browser.Enabled = true
@@ -26,8 +22,8 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 	defer box.Close()
 	want := []string{
 		"apply_instruction", "set_wakeup_rhythm", "set_personal_focus", "read_domain_profile", "organize_context",
-		"send_message", "read_tool_result", "recall", "remember", "read_work", "artifact_app", "save_artifact", "cancel_work",
-		"schedule_work", "close_responsibility", "delegate_work",
+		"send_message", "read_tool_result", "recall", "remember", "whiteboard", "artifact_app", "save_artifact",
+		"schedule_work",
 		"chat_card", "web", "browser", "read_conversation", "search_capabilities", "load_skill", "install_capability",
 	}
 	var got []string
@@ -56,7 +52,7 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 		}
 	}
 	c.ResearchPaused = true
-	for _, name := range []string{"web", "browser", "schedule_work", "delegate_work"} {
+	for _, name := range []string{"web", "browser", "delegate_work", "cancel_work", "close_responsibility", "read_work"} {
 		if _, ok := box.lookup(m, c, w, name); ok {
 			t.Errorf("暂停后仍能执行 %s", name)
 		}

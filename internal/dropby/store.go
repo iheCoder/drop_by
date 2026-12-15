@@ -135,11 +135,7 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
-	if err = s.initCoordination(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err = s.initResponsibilities(); err != nil {
+	if err = s.initWorkHistory(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -168,6 +164,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.initPersonality(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.initBoards(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -308,7 +308,7 @@ func (s *Store) CreateConversation(name, kind string, ids []string, interval tim
 
 func (s *Store) Conversation(id string) (Conversation, error) {
 	var c Conversation
-	e := s.db.QueryRow(`SELECT id,name,kind,revision,discussion_paused,research_paused,guidance,updated_at,coordinator_id,avatar FROM conversations WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Revision, &c.DiscussionPaused, &c.ResearchPaused, &c.Guidance, &c.UpdatedAt, &c.CoordinatorID, &c.Avatar)
+	e := s.db.QueryRow(`SELECT id,name,kind,revision,discussion_paused,research_paused,guidance,updated_at,avatar FROM conversations WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Revision, &c.DiscussionPaused, &c.ResearchPaused, &c.Guidance, &c.UpdatedAt, &c.Avatar)
 	if e != nil {
 		return c, e
 	}
@@ -329,10 +329,6 @@ func (s *Store) Conversation(id string) (Conversation, error) {
 	rows.Close()
 	if e != nil {
 		return c, e
-	}
-	c.Responsibilities, e = s.Responsibilities(c.ID)
-	if c.CoordinatorID != "" {
-		c.Responsibilities = append(c.Responsibilities, Responsibility{ID: "legacy_" + c.ID, MemberID: c.CoordinatorID, Body: "用户此前在群设置中约定：需要一起做事时帮助分工与跟进。"})
 	}
 	return c, e
 }
@@ -826,13 +822,6 @@ func (s *Store) Finish(w Work, status, result string, due time.Time) error {
 	count, err := changed.RowsAffected()
 	if err != nil {
 		return err
-	}
-	// 正常研究在保存结果的事务里回报；运行异常也应让协调者知道实际阻碍。
-	// 只在本次确实结束工作时通知，被真人停止或已保存的任务不能被旧执行复活。
-	if count > 0 && (status == "failed" || status == "paused") {
-		if err := queueCoordinationReview(tx, w, status, result); err != nil {
-			return err
-		}
 	}
 	// 一次自主活动结束时，如果下一次已经落在过去，就从结束时刻重抽。
 	// 不把运行期间错过的那次立刻再开一遍。恢复中的同一次活动保持原时间。

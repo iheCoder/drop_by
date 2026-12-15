@@ -2,6 +2,8 @@ package dropby
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -173,6 +175,16 @@ func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any
 	}
 	if q.ID == "" && (q.Revision != nil || q.SourceBodies) {
 		return nil, fmt.Errorf("读取记忆版本及来源需要 id")
+	}
+	// 工作只按真实 ID 回读。沿用工作材料的访问范围，不混入日常回忆或向量索引。
+	if q.ID != "" && len(q.Types) == 0 && q.BeforeSeq == 0 && q.Version == 0 && q.Revision == nil && !q.SourceBodies {
+		w, err := s.visibleWork(ctx, member, q.ID)
+		if err == nil && (q.Room == "" || w.ConversationID == q.Room) && (q.Author == "" || w.MemberID == q.Author) {
+			return roleWork(w), nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 	records, err := s.recallRows(ctx, member, q)
 	if err != nil {

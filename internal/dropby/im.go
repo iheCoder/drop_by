@@ -133,18 +133,16 @@ func (s *Store) UpdateGroup(c Conversation, edit GroupEdit) (Conversation, error
 			if seen[id] {
 				continue
 			}
+			if _, err := tx.Exec(`DELETE FROM board_relations WHERE member_id=? AND board_id IN (SELECT id FROM board_versions WHERE conversation_id=?)`, id, c.ID); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`DELETE FROM participants WHERE conversation_id=? AND member_id=?`, c.ID, id); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`UPDATE work SET status='stopped',result=CASE WHEN result='' THEN '这位成员已离开本群，保留已完成成果。' ELSE result END WHERE conversation_id=? AND member_id=? AND status IN ('pending','running','waiting_budget','paused')`, c.ID, id); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE responsibilities SET revoked=1 WHERE conversation_id=? AND member_id=?`, c.ID, id); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`UPDATE conversations SET coordinator_id='' WHERE id=? AND coordinator_id=?`, c.ID, id); err != nil {
-				return err
-			}
+
 		}
 		for _, id := range edit.MemberIDs {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO participants VALUES(?,?)`, c.ID, id); err != nil {

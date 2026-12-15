@@ -16,7 +16,7 @@ import (
 )
 
 func TestAnotherMemberCanReplyAfterFirstSchedulesResearch(t *testing.T) {
-	// 复现真人第一句话触发研究时全群提前结束的故障。第一人安排研究且标 unfinished，
+	// 复现真人第一句话触发研究时全群提前结束的故障。第一人用工具安排研究，
 	// 第二人仍愿意回应；预期两人的话都被发布，研究只安排一份，最后可以一起安静。
 	s, c, first := fixture(t)
 	second := first
@@ -55,7 +55,7 @@ func TestAnotherMemberCanReplyAfterFirstSchedulesResearch(t *testing.T) {
 			if len(ms) == 3 {
 				return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_work", map[string]any{"kind": "exploration", "instruction": "查找公开原始材料", "reason": "需要核实", "delay_seconds": 10})}}, nil
 			}
-			return jsonReply(Outcome{Message: "我先说个看法，再去核对原始材料。", Unfinished: true}), nil
+			return jsonReply(Outcome{Message: "我先说个看法，再去核对原始材料。"}), nil
 		}
 		return jsonReply(Outcome{Message: "我更关注另一面的影响，不必等资料才开始讨论。"}), nil
 	})
@@ -300,7 +300,7 @@ func TestResearchSavesRequestedNoteBeforeClosing(t *testing.T) {
 		t.Fatal(err)
 	}
 	artifacts, err := s.Artifacts(c.ID)
-	if err != nil || len(artifacts) != 1 || out.Unfinished {
+	if err != nil || len(artifacts) != 1 || out.Outcome != "已保存短笔记" {
 		t.Fatalf("收尾未形成实际成果: %+v %+v %v", artifacts, out, err)
 	}
 }

@@ -150,8 +150,8 @@ func TestHistoricalTimeLookupIsOptional(t *testing.T) {
 		t.Fatal(err)
 	}
 	work := addWork(t, s, room, m, "explore")
-	call := toolCall("read_work", map[string]string{"id": work.ID})
-	old := ToolRun{ID: "old_read", WorkID: work.ID, MemberID: m.ID, CallID: call.ID, Name: "read_work", Arguments: json.RawMessage(call.Function.Arguments), Result: `{"error":"当时读取失败"}`, Status: "failed", CreatedAt: "2026-11-09T16:48:28Z"}
+	call := toolCall("recall", map[string]string{"id": work.ID})
+	old := ToolRun{ID: "old_read", WorkID: work.ID, MemberID: m.ID, CallID: call.ID, Name: "recall", Arguments: json.RawMessage(call.Function.Arguments), Result: `{"error":"当时读取失败"}`, Status: "failed", CreatedAt: "2026-11-09T16:48:28Z"}
 	if err = s.RecordTool(old); err != nil {
 		t.Fatal(err)
 	}
@@ -186,8 +186,8 @@ func TestHistoricalTimeLookupIsOptional(t *testing.T) {
 func TestInterruptedReadKeepsObservationTime(t *testing.T) {
 	s, room, m := fixture(t)
 	work := addWork(t, s, room, m, "chat")
-	call := toolCall("read_work", map[string]string{"id": work.ID})
-	old := ToolRun{ID: "interrupted_read", WorkID: work.ID, MemberID: m.ID, ConversationID: room.ID, CallID: call.ID, Name: "read_work", Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: "2026-01-01T08:00:00Z"}
+	call := toolCall("recall", map[string]string{"id": work.ID})
+	old := ToolRun{ID: "interrupted_read", WorkID: work.ID, MemberID: m.ID, ConversationID: room.ID, CallID: call.ID, Name: "recall", Arguments: json.RawMessage(call.Function.Arguments), Status: "running", CreatedAt: "2026-01-01T08:00:00Z"}
 	if err := s.RecordTool(old); err != nil {
 		t.Fatal(err)
 	}

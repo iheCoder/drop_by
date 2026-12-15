@@ -62,6 +62,7 @@ func Send() model.ToolDefinition {
 }
 
 type ReadArgs struct {
+	IncludeMembers bool   `json:"include_members"`
 	ConversationID string `json:"conversation_id"`
 	AfterMessageID string `json:"after_message_id"`
 	Limit          int
@@ -70,6 +71,7 @@ type ReadArgs struct {
 func Read() model.ToolDefinition {
 	return tools.Define("read_conversation", "查看自己所在聊天的信息和最近消息。", map[string]any{"conversation_id": tools.Text("conversations 中的聊天 ID"),
 		"limit":            tools.Limit(),
+		"include_members":  map[string]any{"type": "boolean", "description": "同时查看群成员的公开人物设定和工具，方便商量分工"},
 		"after_message_id": tools.Text("只看这个聊天里某条消息之后的新发言。用上次看到的最后一条消息 ID 接着读；省略则看最近消息。"),
 	}, "conversation_id")
 }

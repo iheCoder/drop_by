@@ -165,18 +165,14 @@ func TestBrowserMembersConcurrent(t *testing.T) {
 	check(b, "tabs")
 }
 
-// 研究成员可以在自己的事务中把同一工作排回 pending。此时调度收尾仍然传入 done，
-// 只有数据库实际工作终结后才释放默认页。多成员工作需同时清理各自的引用。
-func TestBrowserResearchContinuation(t *testing.T) {
+// 网络故障重试仍要沿用原操作页。即使旧执行晚到，释放也要以数据库实际终态为准。
+func TestBrowserResearchRetryAndCancellation(t *testing.T) {
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "research")
-	e := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
-		return jsonReply(map[string]any{"outcome": "继续看原文", "unfinished": true}), nil
-	}), testConfig())
 	if ok, err := s.Claim(w.ID); !ok || err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.memberAction(t.Context(), c, m, w); err != nil {
+	if err := s.Finish(w, "pending", "网络中断", time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Finish(w, "done", "", time.Time{}); err != nil {
@@ -185,7 +181,7 @@ func TestBrowserResearchContinuation(t *testing.T) {
 	if s.workFinished(w.ID) {
 		t.Fatal("未完成的研究被判为终态")
 	}
-	if _, err := s.db.Exec("UPDATE work SET status='stopped' WHERE id=?", w.ID); err != nil {
+	if _, err := s.CancelOwnWork(c, m, w.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Finish(w, "pending", "", time.Time{}); err != nil {

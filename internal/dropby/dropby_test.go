@@ -699,29 +699,42 @@ func TestLastModelRoundClosesAfterSavingArtifact(t *testing.T) {
 	}
 }
 
-func TestPartialResearchKeepsWorkAndCanShareExistingProgress(t *testing.T) {
-	// 旧断点中的 unfinished 仍可继续研究；不再额外生成一次分享审批。
-	s, c, m := fixture(t)
-	w := addWork(t, s, c, m, "research")
-	s.Claim(w.ID)
-	e := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
-		return jsonReply(Outcome{Outcome: "已找到原始资料，还需要核对版本差异", Unfinished: true}), nil
-	}), testConfig())
-	if err := e.process(context.Background(), w); err != nil {
-		t.Fatal(err)
-	}
-	jobs, _ := s.Works(c.ID)
-	pending, sharing := false, false
-	for _, job := range jobs {
-		if job.ID == w.ID {
-			pending = job.Status == "pending" && strings.Contains(job.Result, "原始资料")
-		}
-		if job.Kind == "share" {
-			sharing = true
-		}
-	}
-	if !pending || sharing {
-		t.Fatalf("部分进展没有与后续工作分开保存: %+v", jobs)
+func TestLegacyUnfinishedDoesNotScheduleWork(t *testing.T) {
+	// 旧响应可能来自本轮模型，也可能在恢复时直接从断点消费。
+	// 即使文字说还要继续，收尾也只记录结果，不重排原研究或另建研究。
+	for _, kind := range []string{"chat", "revisit", "research"} {
+		t.Run(kind, func(t *testing.T) {
+			s, c, m := fixture(t)
+			w := addWork(t, s, c, m, kind)
+			if ok, err := s.Claim(w.ID); err != nil || !ok {
+				t.Fatalf("领取工作失败: %v", err)
+			}
+			const result = "已找到原始资料，还需要核对版本差异"
+			calls := 0
+			e := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
+				calls++
+				return jsonReply(map[string]any{"outcome": result, "unfinished": true}), nil
+			}), testConfig())
+			if kind == "research" {
+				// 模拟已收到最终响应、尚未提交研究结果时中断。
+				if _, err := e.act(t.Context(), c, m, w, "核对资料"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := e.memberAction(t.Context(), c, m, w); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Finish(w, "done", "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			jobs, err := s.Works(c.ID)
+			if err != nil || calls != 1 || len(jobs) != 1 || jobs[0].ID != w.ID || jobs[0].Status != "done" {
+				t.Fatalf("行动应只执行一次并结束: calls=%d jobs=%+v err=%v", calls, jobs, err)
+			}
+			if kind == "research" && jobs[0].Result != result {
+				t.Fatalf("断点中的研究结果丢失: %+v", jobs[0])
+			}
+		})
 	}
 }
 
@@ -741,7 +754,11 @@ func TestFirstReplyAllowsToolsAndRespectsPause(t *testing.T) {
 	}
 	c.ResearchPaused = true
 	for _, d := range e.Tools.Definitions(m, c, first) {
-		if d.Function.Name == "web" || d.Function.Name == "schedule_work" {
+		// 暂停仍允许查看和取消后续，但不能新建。
+		if d.Function.Name == "schedule_work" && strings.Contains(asJSON(d), `"create"`) {
+			t.Fatal("暂停时仍声明可新建后续")
+		}
+		if d.Function.Name == "web" {
 			t.Fatal("pause ignored")
 		}
 	}

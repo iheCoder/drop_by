@@ -129,7 +129,7 @@ func TestBrowserBatchRecovery(t *testing.T) {
 			s, c, m := fixture(t)
 			w := addWork(t, s, c, m, "chat")
 			fill := toolCall("browser", map[string]string{"action": "fill", "text": "new"})
-			read := toolCall("read_work", map[string]string{"id": w.ID})
+			read := toolCall("recall", map[string]string{"id": w.ID})
 			press := toolCall("browser", map[string]string{"action": "press", "key": "Enter"})
 			calls := []ToolCall{fill, read, press}
 			cp := actionCheckpoint{ID: s.ids.New("msg"), WorkID: w.ID, MemberID: m.ID, Revision: c.Revision, ProfileRevision: m.ProfileRevision,
@@ -216,7 +216,7 @@ func TestBrowserDisabledOnResume(t *testing.T) {
 	w := addWork(t, s, c, m, "chat")
 	click := toolCall("browser", map[string]string{"action": "click", "ref": "form_e2"})
 	next := toolCall("browser", map[string]string{"action": "press", "key": "Enter"})
-	read := toolCall("read_work", map[string]string{"id": w.ID})
+	read := toolCall("recall", map[string]string{"id": w.ID})
 	config := testConfig()
 	config.Browser.Enabled = true
 	before := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {

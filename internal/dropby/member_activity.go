@@ -370,14 +370,11 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 			return err
 		}
 		if w.Kind == "research" {
-			status := "done"
-			if out.Unfinished {
-				status = "pending"
-			}
-			if _, err := tx.Exec(`UPDATE work SET status=?,result=?,due_at=? WHERE id=? AND status='running'`, status, out.Outcome, time.Now().UnixMilli(), w.ID); err != nil {
+			// 完成的是本次行动。结果可以说明还有哪些事没做，后续安排由成员通过工具明确发起。
+			if _, err := tx.Exec(`UPDATE work SET status='done',result=?,due_at=? WHERE id=? AND status='running'`, out.Outcome, time.Now().UnixMilli(), w.ID); err != nil {
 				return err
 			}
-			return queueCoordinationReview(tx, w, status, out.Outcome)
+			return nil
 		}
 		if c.ID == "" {
 			_, err := tx.Exec(`UPDATE work SET status='done',result=? WHERE id=? AND status='running'`, out.Outcome, w.ID)
@@ -393,10 +390,7 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 		e.Hub.Publish(target.ID)
 	}
 	noteParticipation(ctx, m.ID, recordedAction, out.Outcome)
-	if out.Unfinished && w.Kind != "research" && w.Kind != "share" {
-		_, err = e.Tools.Schedule(ctx, c, m, w, out.Outcome, "", time.Now())
-	}
-	return out.seen, err
+	return out.seen, nil
 }
 
 func (e *Engine) recordMemberAction(w Work, member, action, reason string) error {

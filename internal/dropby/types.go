@@ -36,21 +36,18 @@ type Question struct {
 }
 
 type Conversation struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Kind      string   `json:"kind"`
-	MemberIDs []string `json:"member_ids"`
-	// 协调者是这一个群里的可选职责，不改变成员的长期性格或其他群里的身份。
-	Responsibilities []Responsibility `json:"responsibilities"`
-	Avatar           string           `json:"avatar,omitempty"`
-	CoordinatorID    string           `json:"coordinator_id,omitempty"`
-	Revision         int64            `json:"revision"`
-	DiscussionPaused bool             `json:"discussion_paused"`
-	ResearchPaused   bool             `json:"research_paused"`
-	Guidance         string           `json:"guidance"`
-	UpdatedAt        string           `json:"updated_at"`
-	LastMessage      string           `json:"last_message"`
-	LastSeq          int64            `json:"last_seq"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Kind             string   `json:"kind"`
+	MemberIDs        []string `json:"member_ids"`
+	Avatar           string   `json:"avatar,omitempty"`
+	Revision         int64    `json:"revision"`
+	DiscussionPaused bool     `json:"discussion_paused"`
+	ResearchPaused   bool     `json:"research_paused"`
+	Guidance         string   `json:"guidance"`
+	UpdatedAt        string   `json:"updated_at"`
+	LastMessage      string   `json:"last_message"`
+	LastSeq          int64    `json:"last_seq"`
 }
 
 type Message struct {
@@ -112,7 +109,7 @@ type Work struct {
 	ContextSources   []workSourceRef  `json:"context_sources,omitempty"`
 	OriginalSourceID string           `json:"original_source_id,omitempty"` // 改约后仍能定位最初那次交代。
 	FirstSpeakers    []string         `json:"first_speakers,omitempty"`
-	// 真实委托者用于任务回报；空串仍表示成员自行安排的行动。
+	// 历史工作保留当时的委托者。
 	AssignedBy     string `json:"assigned_by,omitempty"`
 	Autonomous     bool   `json:"autonomous,omitempty"` // 工作来源。自主探索及其续接计入探索额度，不表示单人配额。
 	RootID         string `json:"root_id,omitempty"`    // 同一事项的来源关联，不用它累计消息或行动配额。

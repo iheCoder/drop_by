@@ -63,11 +63,11 @@
 
 ## 成员工具的渐进式加载
 
-[成员工具目录](../internal/dropby/tool_catalog.go) 以当前聊天、成员、工作和配置决定可用能力。个人中心展示全目录。普通聊天的直接工具包括 `send_message`、`read_conversation`、`web`、`recall`、`remember`、`organize_context`、`read_tool_result`、`read_domain_profile`、`set_personal_focus` 和 `read_work`。网页需要原有授权和搜索配置。研究和个人探索仍直接提供保存作品，临时职责和委托能力按真实条件提供。
+[成员工具目录](../internal/dropby/tool_catalog.go) 以当前聊天、成员、工作和配置决定可用能力。个人中心展示全目录。普通聊天的直接工具包括 `send_message`、`read_conversation`、`web`、`recall`、`remember`、`organize_context`、`read_tool_result`、`read_domain_profile`、`set_personal_focus` 和 `whiteboard`。网页需要原有授权和搜索配置。研究和个人探索仍直接提供保存作品。
 
 - `send_message` 用 `messages` 发送多条独立消息，`target=private` 从群内找到或新建真人私聊。单独用 `reaction` 指定 `message_id`、`emoji`、`present` 添加或撤回回应，不生成气泡。群聊说明原文随群聊接话的系统消息交付。
 - `chat_card` 的 `kind=question` 发布可自由回答的选择题。投票、接龙、揭晓和参与已有卡片保持原行为。
-- `schedule_work` 用 `kind=followup` 预约回访或用 `kind=exploration` 安排研究制作，保留各自的时间和材料语义。
+- `whiteboard` 管理群白板。`schedule_work` 管理成员自己的预约，`recall` 按工作 ID 回读记录。见[群白板与后续安排](#群白板与后续安排)。
 - `web` 用 `query` 搜索，用 `url` 直接读页，或用 `urls` 逐页读取。批量回执的 `pages` 按输入顺序保留各页正文或错误。缓存、刷新和账本按实际端点和单次请求处理。旧成员单独的搜索或读页权限继续生效。
 
 启用托管发现的 OpenAI Responses 请求中，按需工具随 namespace 和 `defer_loading` 提交给供应商，模型通过 `tool_search` 展开。新增直接能力或已展开工具的新版本通过 `additional_tools` 追加。完整 HTTP 请求体仍有延迟声明。
@@ -101,7 +101,8 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 | --- | --- | --- |
 | `chat` | 群聊说明、发消息、私聊、提问、表情、互动卡片、读取聊天 | `tool_chat.go` |
 | `member` | 真人指令、作息、近期关注、领域画像 | `tool_member.go` |
-| `work` | 回访与探索、分工、结束职责、查看和取消事项 | `tool_work.go` |
+| `work` | 安排、查询和取消回访及研究制作 | `tool_work.go` |
+| `whiteboard` | 多人维护群里的协作内容，选择参与和关注 | `whiteboard.go` |
 | `memory` | 回忆、记录经历与真人托付的记忆 | `tool_memory.go` |
 | `artifact` | 保存和修改作品 | `tool_artifact.go` |
 | `records` | 整理上下文、按字段或位置回读工具记录 | `tool_records.go` |
@@ -117,7 +118,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 
 ### 本次行动的模式
 
-`switch_mode` 的选项来自 `models.scenes` 中带 `mode` 的场景。用 `description` 说明选择时机，`prompt` 可省略。成员仍以本人身份行动，沿用本轮历史和已有工具权限。同批调用处理完后，下一次模型请求使用最后一次成功选择的场景。模式和工具回执一起随行动断点恢复，新行动按原有场景开始。群聊接话判断发生在行动前，不调用这个工具。
+`switch_mode` 的选项来自 `models.scenes` 中带 `mode` 的场景。用 `description` 说明选择时机，`prompt` 可省略。成员仍以本人身份行动，沿用本轮历史和已有工具权限。同批调用处理完后，下一次模型请求使用最后一次成功选择的场景。模式和工具回执一起随行动断点恢复，新行动按原有场景开始。群聊参与判断发生在行动前，不调用这个工具。
 
 ### 网页引用与浏览器导航
 
@@ -130,3 +131,38 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 导航超时仍返回失败和原始错误，若能观察到页面，附带 observed_page 的实际标签、网址、标题和快照。页面可能还在变化或仍为旧文档，snapshot=false 时不采集快照。不会自动重试导航。
 
 浏览器 `find` 指定 `ref` 时只查该区域。定位不到区域会返回失败和对应引用，不推断原因、不退回全页。区域有效但没有匹配文字时才返回成功的空列表。
+
+## 群白板与后续安排
+
+白板归群，群里可以同时维护多件事。真人和成员都能查看和编辑。标题说明在做什么，阶段方便筛选，当前状态由当事人用自己的话概括，Markdown 正文放大家接下来还需要的分工、约定和依赖。修改原文即可，历次修改者、时间及内容由程序保存。作品仍通过 `save_artifact` 保存。
+
+| whiteboard 操作 | 用法 |
+| --- | --- |
+| `list` | 当前群内查找。指定 `conversation_id` 选择其他群，显式空串或在群外省略时查本人所在的所有群。可按 `phase`、`participating`、`following`、`query` 筛选。关键词匹配标题、状态或正文 |
+| `read` | 用 `id` 取全文，按 `version` 打开旧版，`history=true` 同时查看版本目录 |
+| `create` | 填 `title`，按需填 `phase`、`status`、`content`。群外需要指定目标群 |
+| `edit` | 填 `id` 和所依据的 `version`。可以只更新变化的字段，正文用 `content` 整篇替换或用 `edits` 局部替换。版本冲突时读取最新版后再改。多处修改和状态一起提交 |
+| `participate`、`follow` | 传 `id` 选择参与或关注。分别用 `participating=false` 和 `following=false` 退出。也能随创建或编辑一起设置。只有本人能改变自己的选择 |
+
+例如，调整分工的同时更新当前状态，先前的内容留在第 3 版。
+
+```json
+{
+  "action": "edit", "id": "board_example", "version": 3,
+  "status": "插图已定稿，等排版。",
+  "edits": [{"old_text": "阿岚在画插图。", "new_text": "小芽负责排版，阿岚核对印刷色。"}]
+}
+```
+
+默认阶段为筹备中 `planning`。筹备中、进行中 `in_progress` 的白板随相关群消息进入快速判断和正式行动。参加者看到全文，其他关注者只获得近况。同时选择两者时只带一份。个人活动默认看到跨群近况。参与者在群内可见，关注关系只返回给本人。原始调用仍保留在用户可审计的技术记录里。创建、编辑或在正文中提到某人不会自动替任何人选择参与。
+
+暂停中 `paused` 和已完结 `completed` 可以主动查找、修改或重新开启。重新开启会保存一版进行中的白板。阶段变化不控制已预约的工作，也不阻止新的交流。白板事件只刷新界面。行动中的成员在下一次正常请求时刷新现场，不另起模型调用。及时交接依靠群聊发言，程序不会判断某个条件是否达成，也不会替同伴派工、催办或向组织者自动回报。商量分工时可用 `read_conversation(include_members=true)` 查看群成员的公开设定和工具。
+
+| 后续安排 | 行为 |
+| --- | --- |
+| `schedule_work(action=create)` | `kind=followup` 按相对延时或带时区的绝对时刻预约回访，`kind=exploration` 也允许立即研究或制作。保留 `instruction`、`reason` 和 `context_sources` |
+| `schedule_work(action=list)` | 查尚未结束的安排。可选 `member_id`、`offset`、`limit`。省略 `conversation_id` 沿用当前场景，显式空串查本人个人活动及安排。普通聊天中正在做的事情未必有预约 |
+| `schedule_work(action=cancel,id=…)` | 仅撤销本人当前场景的安排。在途工作如实返回尚未取消，已经结束的工作保留原结果。暂停研究时仍可查询和取消 |
+| `recall(id=…)` | 按真实工作 ID 回读本人可见的工作，包括普通聊天、个人活动和已结束的安排。长结果可以加 `full=true`。工作不进入默认的语义检索。原始工具回执继续用 `read_tool_result` 读取 |
+
+历史职责、委托来源和旧回执保留在原库中，不转为当前白板、参与关系或新任务。

@@ -46,6 +46,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("POST /api/skills", a.changeSkill)
 	mux.HandleFunc("PATCH /api/skills/{name}", a.changeSkill)
 	mux.HandleFunc("DELETE /api/skills/{name}", a.changeSkill)
+	mux.HandleFunc("POST /api/whiteboards", a.whiteboards)
 	mux.HandleFunc("GET /api/search", a.search)
 	mux.HandleFunc("POST /api/link-preview", previewLink)
 	mux.HandleFunc("GET /api/usage", a.usageDetails)
@@ -71,7 +72,6 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/latest", a.latestMessage)
 	mux.HandleFunc("GET /api/conversations/{id}/activity", a.activityPage)
 	mux.HandleFunc("GET /api/conversations/{id}/activity/{work}", a.activityRecord)
-	mux.HandleFunc("PATCH /api/conversations/{id}/coordinator", a.coordinator)
 	mux.HandleFunc("POST /api/conversations/{id}/messages", a.sendMessage)
 	mux.HandleFunc("GET /api/conversations/{id}/messages", a.messageHistory)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/card-entry", a.cardEntry)
@@ -690,28 +690,6 @@ func (a *API) conversation(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, data)
 }
 
-func (a *API) coordinator(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		MemberID string `json:"member_id"`
-	}
-	if !readBody(w, r, &in) {
-		return
-	}
-	c, err := a.engine.Store.Conversation(r.PathValue("id"))
-	if err != nil {
-		respond(w, 404, map[string]string{"error": "聊天不存在"})
-		return
-	}
-	// 修订号会让旧职责的副作用失效，并由现有 ErrStale 分支重读上下文。
-	// 不以普通取消中断聊天，否则会把尚未回答的真人问题误标为已被新消息替代。
-	updated, err := a.engine.Store.SetCoordinator(c, in.MemberID)
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	a.engine.Hub.Publish(c.ID)
-	respond(w, 200, updated)
-}
 func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	c, err := a.engine.Store.Conversation(r.PathValue("id"))
 	if err != nil {
@@ -821,6 +799,8 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	defer closeApps()
 	reactions, closeReactions := a.engine.Hub.SubscribeReactions()
 	defer closeReactions()
+	boards, closeBoards := a.engine.Hub.subscribe(a.engine.Hub.boards)
+	defer closeBoards()
 	// 活动更新不触发聊天重载或群聊调度。新连接和丢失中间通知的慢客户端都读取完整当前状态。
 	presence, closePresence := a.engine.Hub.subscribe(a.engine.Hub.presence)
 	defer closePresence()
@@ -842,6 +822,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case key := <-apps:
 			fmt.Fprintf(w, "event: app-state\ndata: %s\n\n", key)
+			flusher.Flush()
+		case room := <-boards:
+			fmt.Fprintf(w, "event: whiteboards\ndata: %s\n\n", asJSON(map[string]string{"conversation_id": room}))
 			flusher.Flush()
 		case room := <-reactions:
 			fmt.Fprintf(w, "event: reactions\ndata: %s\n\n", asJSON(map[string]string{"conversation_id": room}))

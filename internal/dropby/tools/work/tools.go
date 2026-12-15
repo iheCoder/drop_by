@@ -15,7 +15,7 @@ type Source struct {
 
 func sources() any {
 	return map[string]any{
-		"type": "array", "description": "如果接手的人需要知道前面为什么这样约、已经查到了哪里，可以附上当时的对话或已有结果。",
+		"type": "array", "description": "给后续安排附上相关对话或已有结果。",
 		"items": map[string]any{"type": "object", "properties": map[string]any{
 			"id":      tools.Text("相关消息、作品、工作或工具记录 ID"),
 			"version": map[string]any{"type": "integer", "minimum": 1, "description": "作品版本，省略则选定现在能看到的最新版"},
@@ -31,14 +31,9 @@ type ReadArgs struct {
 	Offset, Limit  int
 }
 
-func Read() model.ToolDefinition {
-	return tools.Define("read_work", "查看当前聊天的实际工作状态与结果。提供 id 读完整工作；省略 id 列出未完工作，可按 member_id 筛选、offset 翻页。可用 conversation_id 选择本人参与的其他聊天。", map[string]any{"id": tools.Text("实际工作ID"), "member_id": tools.Text("可选，浏览某位成员的未完工作"), "offset": map[string]any{"type": "integer", "minimum": 0},
-		"limit":           tools.Limit(),
-		"conversation_id": tools.Text("省略看当前场景；填本人参与的聊天 ID 看该聊天，显式填空字符串看自己的个人活动和安排"),
-	})
-}
-
 type ScheduleArgs struct {
+	ReadArgs
+	Action         string
 	Kind           string
 	Instruction    string
 	Reason         string
@@ -47,15 +42,29 @@ type ScheduleArgs struct {
 	ContextSources []Source `json:"context_sources"`
 }
 
-func Schedule() model.ToolDefinition {
-	return tools.Deferred(tools.Define("schedule_work", "followup 预约稍后核对进展，到时查看最新消息和工作再决定行动。exploration 安排后台研究或制作。一次安排，服务需运行。", map[string]any{
+func Schedule(paused bool) model.ToolDefinition {
+	actions := []string{"create", "list", "cancel"}
+	desc := "create 用 kind 和 instruction 预约一次回访或后台研究制作。list 查未结束的安排。cancel 取消自己在当前场景尚未执行的安排。用 recall 按 id 回读工作记录。"
+	hint := "安排、查看或取消回访和后台研究、制作"
+	if paused {
+		actions = []string{"list", "cancel"}
+		desc = "研究已暂停，可以用 list 查看安排，用 cancel 取消自己的安排。"
+		hint = "查看或取消已有安排"
+	}
+	return tools.Deferred(tools.Define("schedule_work", desc, map[string]any{
+		"action":          map[string]any{"type": "string", "enum": actions},
+		"id":              tools.Text("cancel 时指定自己的工作 ID"),
+		"member_id":       tools.Text("list 可按成员筛选"),
+		"conversation_id": tools.Text("list 默认当前场景，可选本人参与的聊天，显式空字符串看本人的个人活动和安排"),
+		"offset":          map[string]any{"type": "integer", "minimum": 0},
+		"limit":           tools.Limit(),
 		"kind":            map[string]any{"type": "string", "enum": []string{"followup", "exploration"}},
 		"instruction":     tools.Text("具体要核对的事情或研究制作的方向"),
 		"reason":          tools.Text("来自什么交流、兴趣或新材料"),
 		"delay_seconds":   map[string]any{"type": "integer", "minimum": 0, "description": "回访至少 1 秒，探索可立即开始"},
 		"due_at":          tools.Text("绝对预约时间，RFC3339，含时区，与 delay_seconds 二选一"),
 		"context_sources": sources(),
-	}, "kind", "instruction"), "future_work", "预约回访或安排后台研究、制作")
+	}, "action"), "future_work", hint)
 }
 
 // 自然语言里的“明早九点”由模型根据当前时区转成绝对时刻，执行层只核对
@@ -88,27 +97,4 @@ func (a ScheduleArgs) Due(at time.Time, followup bool) (time.Time, error) {
 		}
 	}
 	return FollowupTime(at, a.DelaySeconds, a.DueAt)
-}
-
-type DelegateArgs struct {
-	MemberID            string `json:"member_id"`
-	Instruction, Reason string
-	Coordinate          bool
-	ContextSources      []Source `json:"context_sources"`
-}
-
-func Delegate() model.ToolDefinition {
-	return tools.Define("delegate_work", "依据当前真实约定，委托同群成员完成一项具体工作。coordinate=true 可请对方组织这个子事项，不扩大原授权。写明预期结果、边界及选择理由；完成或遇到问题后会获得复看机会。", map[string]any{"member_id": tools.Text("本群另一成员ID"), "instruction": tools.Text("具体任务、预期结果和边界"), "reason": tools.Text("为什么需要这件事、为什么选择这位成员"), "coordinate": map[string]any{"type": "boolean", "description": "是否委托对方组织这项子工作；默认自己完成具体产出"},
-		"context_sources": sources(),
-	}, "member_id", "instruction")
-}
-
-type IDArgs struct{ ID string }
-
-func Cancel() model.ToolDefinition {
-	return tools.Deferred(tools.Define("cancel_work", "取消自己在当前聊天里已经安排、但现在不再需要的后续或研究；不能取消同伴的工作，自己的已结束工作会返回实际终态。先从已有工作中取真实 ID；用户改意或事情已解决时及时取消。", map[string]any{"id": tools.Text("自己的待执行工作 ID")}, "id"), "future_work", "取消自己的工作安排")
-}
-
-func CloseResponsibility() model.ToolDefinition {
-	return tools.Define("close_responsibility", "当前事项已经完成时，结束自己对应的临时组织职责。不取消研究、不修改长期约定；需先收齐实际结果，有未完工作时返回 waiting 及具体工作。", map[string]any{"id": tools.Text("conversation.responsibilities 中自己的临时职责ID")}, "id")
 }

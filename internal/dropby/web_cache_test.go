@@ -110,24 +110,14 @@ func TestSearchOverviewKeepsEverySource(t *testing.T) {
 func TestNewArrangementsAreDistinctButReplaysAreSafe(t *testing.T) {
 	// 相同指令的新工具调用仍建立新安排；重放原 call ID 只能返回原记录，
 	// 不能重复委托、改写预约时点，也不能通过取消再安排来模拟恢复。
-	for _, name := range []string{"schedule_exploration", "schedule_followup", "delegate_work"} {
+	for _, name := range []string{"schedule_exploration", "schedule_followup"} {
 		t.Run(name, func(t *testing.T) {
 			s, c, members := groupWithMembers(t, 2)
-			var err error
-			c, err = s.SetCoordinator(c, members[0].ID)
-			if err != nil {
-				t.Fatal(err)
-			}
 			w := addWork(t, s, c, members[0], "research")
 			box := Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
 			args := map[string]any{"instruction": "核对同一个节目", "reason": "本次自己的问题", "delay_seconds": 60}
-			if name == "delegate_work" {
-				args = map[string]any{"instruction": "核对同一个节目", "reason": "本次自己的问题", "member_id": members[1].ID}
-			}
-			if name != "delegate_work" {
-				args["kind"] = strings.TrimPrefix(name, "schedule_")
-				name = "schedule_work"
-			}
+			args["kind"] = strings.TrimPrefix(name, "schedule_")
+			name = "schedule_work"
 			call := toolCall(name, args)
 			call.ID = "first"
 			first, err := box.Execute(context.Background(), c, members[0], w, call)

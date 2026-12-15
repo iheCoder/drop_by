@@ -87,13 +87,10 @@ func TestLiveIndependentCoordination(t *testing.T) {
 			t.Errorf("%s 未发言", m.Name)
 		}
 	}
-	// 临时职责在讨论结束后可以正常关闭；验收查历史记录，不要求永久保留为活跃。
-	var agreements int
-	s.db.QueryRow(`SELECT count(*) FROM responsibilities WHERE conversation_id=?`, c.ID).Scan(&agreements)
-	if agreements == 0 {
-		t.Error("组织职责未实际保存")
-	}
-	t.Logf("recorded responsibilities=%d active=%d", agreements, len(room.Responsibilities))
+	// 由角色自行决定是否需要白板，统计实际协作痕迹。
+	var boards int
+	s.db.QueryRow("SELECT count(DISTINCT id) FROM board_versions WHERE conversation_id=?", c.ID).Scan(&boards)
+	t.Logf("whiteboards=%d", boards)
 	for _, job := range jobs {
 		if job.Status == "failed" || job.Status == "waiting_budget" {
 			t.Errorf("验收工作未完成：%s %s %s", job.ID, job.Status, job.Result)

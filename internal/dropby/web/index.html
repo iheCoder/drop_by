@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/portrait-motion.css">
   <link rel="stylesheet" href="/chat-cards.css">
   <link rel="stylesheet" href="/friend-profile.css">
+  <link rel="stylesheet" href="/whiteboards.css">
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/friend-profile.js" defer></script>
@@ -56,6 +57,7 @@
   <link rel="stylesheet" href="/capabilities.css">
   <link rel="stylesheet" href="/search.css">
   <script src="/search-location.js" defer></script>
+  <script src="/whiteboards.js" defer></script>
   <script src="/search.js" defer></script>
 </head>
 <body>
@@ -82,6 +84,7 @@
         <span id="presence-announcement" class="sr-only" role="status" aria-atomic="true"></span>
         <button class="icon-button header-action" id="show-activity" aria-controls="inspector" aria-expanded="false" hidden aria-label="行动" data-tip="行动"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle class="tint" cx="12" cy="12" r="9"/><path d="M3 10a9.1 9.1 0 1 1 1 7M2.5 5.5V10H7"/><path class="part" d="M12 6.8V12l3.4 2.1"/></svg></button>
         <button class="icon-button header-action" id="show-status" aria-controls="inspector" aria-expanded="false" hidden aria-label="近况" data-tip="近况"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle class="tint line" cx="12" cy="7" r="4.2"/><path class="tint line" d="M3.8 20c0-4 3.3-6.4 8.2-6.4s8.2 2.4 8.2 6.4Z"/></svg><span id="work-count" class="header-count"></span></button>
+        <button class="icon-button header-action" id="show-boards" aria-controls="inspector" aria-expanded="false" hidden aria-label="白板" data-tip="白板"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect class="tint line" x="2" y="3" width="20" height="15" rx="2"/><path d="M8 21h8M12 18v3M6 7.5h9M6 12h5"/></svg></button>
         <button class="icon-button header-action" id="show-artifacts" aria-controls="inspector" aria-expanded="false" hidden aria-label="成果" data-tip="成果"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="tint line" d="M2 18V5a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10"/><rect class="part line face" x="2" y="9" width="20" height="11" rx="2"/></svg><span id="artifact-count" class="header-count"></span></button>
       </header>
 

@@ -246,13 +246,9 @@ func TestWorkCarriesEvidenceAcrossOrganizationAndChange(t *testing.T) {
 
 // 同一份群资料可以预约给自己，也能交给群里接手的人。安排与到期都沿用
 // 原件的可读范围，失败时不创建一份缺了依据的工作。
-func TestSelectedMaterialsForFollowupAndDelegate(t *testing.T) {
+func TestSelectedMaterialsForFollowupAndResearch(t *testing.T) {
 	s, room, members := groupWithMembers(t, 2)
 	from, to := members[0], members[1]
-	if _, err := s.SetCoordinator(room, from.ID); err != nil {
-		t.Fatal(err)
-	}
-	room, _ = s.Conversation(room.ID)
 	parent := addWork(t, s, room, from, "chat")
 	question := userMessage(room, "这次想弄清的原始问题")
 	if err := s.Publish(question, room.Revision); err != nil {
@@ -260,15 +256,11 @@ func TestSelectedMaterialsForFollowupAndDelegate(t *testing.T) {
 	}
 	base := NewEngine(s, nil, testConfig())
 	refs := []workSourceRef{{ID: question.ID}}
-	for _, name := range []string{"schedule_work", "delegate_work"} {
+	for _, kind := range []string{"followup", "exploration"} {
 		args := map[string]any{"instruction": "接着核对原始材料", "reason": "上次只完成了初步判断", "context_sources": refs}
-		if name == "schedule_work" {
-			args["kind"] = "followup"
-			args["delay_seconds"] = 60
-		} else {
-			args["member_id"] = to.ID
-		}
-		result := openingTool(t, base, room, from, parent, toolCall(name, args))
+		args["kind"] = kind
+		args["delay_seconds"] = 60
+		result := openingTool(t, base, room, from, parent, toolCall("schedule_work", args))
 		var r struct {
 			ID string `json:"work_id"`
 		}
@@ -280,9 +272,6 @@ func TestSelectedMaterialsForFollowupAndDelegate(t *testing.T) {
 			t.Fatal(w, err)
 		}
 		callee := from
-		if name == "delegate_work" {
-			callee = to
-		}
 		base.Model = modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 			request, _ := memberRequestMessages(ms)
 			raw := asJSON(request)
@@ -299,7 +288,7 @@ func TestSelectedMaterialsForFollowupAndDelegate(t *testing.T) {
 	own, _ := s.personalConversation(from.ID)
 	personal := addWork(t, s, own, from, "explore")
 	// 安排人也能在群里查自己让位的个人事项；查询回执本身仍是私有的。
-	raw, err := base.Tools.Execute(t.Context(), room, from, parent, toolCall("read_work", map[string]string{"id": personal.ID, "conversation_id": ""}))
+	raw, err := base.Tools.Execute(t.Context(), room, from, parent, toolCall("recall", map[string]string{"id": personal.ID, "conversation_id": ""}))
 	var ownerRead struct {
 		ID     string `json:"tool_run_id"`
 		Status string
@@ -319,7 +308,7 @@ func TestSelectedMaterialsForFollowupAndDelegate(t *testing.T) {
 	if err := json.Unmarshal(saved, &art); err != nil {
 		t.Fatal(err)
 	}
-	raw, err = base.Tools.Execute(t.Context(), room, from, parent, toolCall("delegate_work", map[string]any{"member_id": to.ID, "instruction": "未经分享的附件测试", "reason": "核对", "context_sources": []workSourceRef{{ID: art.ID}}}))
+	raw, err = base.Tools.Execute(t.Context(), room, to, parent, toolCall("schedule_work", map[string]any{"kind": "exploration", "instruction": "未经分享的附件测试", "reason": "核对", "context_sources": []workSourceRef{{ID: art.ID}}}))
 	var count int
 	if er := s.db.QueryRow(`SELECT count(*) FROM work WHERE instruction='未经分享的附件测试'`).Scan(&count); er != nil {
 		t.Fatal(er)

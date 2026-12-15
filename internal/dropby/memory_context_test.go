@@ -48,7 +48,7 @@ func TestTopicWindowRetainsIdentityGoalsAndRetrievableHistory(t *testing.T) {
 	if input["self"].(map[string]any)["profile"] != nil || !strings.Contains(memberSystem(m, "").Content, m.Profile) || input["current_state"] != nil || input["work"] != nil {
 		t.Fatal("身份丢失，或旧状态/工作仍自动注入")
 	}
-	jobs, err := e.Tools.perform(context.Background(), c, m, job, toolCall("read_work", map[string]string{"id": job.ID}))
+	jobs, err := e.Tools.perform(context.Background(), c, m, job, toolCall("recall", map[string]string{"id": job.ID}))
 	if err != nil || !strings.Contains(asJSON(jobs), job.ID) {
 		t.Fatal("旧的未完成工作不能主动查回")
 	}

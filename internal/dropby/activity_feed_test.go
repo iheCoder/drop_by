@@ -165,7 +165,7 @@ func TestPersonalWorkReadFromGroupHasReadableReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := NewEngine(s, nil, testConfig())
-	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("read_work", map[string]string{"conversation_id": ""}))
+	raw, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("schedule_work", map[string]string{"action": "list", "conversation_id": ""}))
 	var receipt toolReceipt
 	if err != nil || json.Unmarshal([]byte(raw), &receipt) != nil || receipt.Status != "succeeded" {
 		t.Fatal(err, raw)

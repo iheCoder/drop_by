@@ -270,14 +270,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .room-details-head h3 { font-size: 20px; margin: 0 0 8px; }
 .room-details-head p { color: var(--muted); font-size: 12px; line-height: 1.7; margin: 0; }
 /* 群协调是一个可撤销的会话设置；保存留在原位，避免弹窗和侧栏重建打断选择。 */
-.coordinator-form { border-top: 1px solid var(--line); padding-top: 21px; margin-top: 20px; }
-.coordinator-form .field { margin-bottom: 12px; }
-.coordinator-form select { font-size: 13px; }
-.coordinator-current { color: var(--muted); font-size: 11px; line-height: 1.8; margin: 0 0 13px; }
-.coordinator-save { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.coordinator-save button { flex: 0 0 auto; }
 .form-status { color: var(--muted); font-size: 11px; line-height: 1.7; }
-.coordinator-badge { display: inline-block; margin-left: 8px; padding: 2px 6px; border-radius: 5px; font-size: 10px; line-height: 1.5; font-weight: 400; color: #466397; background: var(--blue-soft); vertical-align: middle; }
 .panel-nav { display: flex; flex-direction: column; gap: 6px; margin: 20px 0; border-top: 1px solid var(--line); padding-top: 18px; }
 .panel-nav button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 11px 8px; border-radius: 10px; min-height: 44px; font-size: 13px; }
 .panel-nav button:hover { background: var(--hover); }

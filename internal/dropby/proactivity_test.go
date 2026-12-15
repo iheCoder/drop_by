@@ -283,7 +283,7 @@ func TestRunningFollowupContinuesWithoutHumanInterruption(t *testing.T) {
 
 func TestDelegatedFollowupDoesNotDuplicateFinishedResearch(t *testing.T) {
 	// 真实验收曾出现作品完成、复看已安排，但模型仍返回 unfinished=true。
-	// 本次成功委托的实际记录应防止原研究与新后续同时重做一件事。
+	// 保留工具明确安排的复看，旧字段不影响原研究的收尾。
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "research")
 	if _, err := s.Claim(w.ID); err != nil {
@@ -295,7 +295,7 @@ func TestDelegatedFollowupDoesNotDuplicateFinishedResearch(t *testing.T) {
 		if calls == 1 {
 			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("schedule_work", map[string]any{"kind": "followup", "instruction": "稍后复看已完成的卡片", "reason": "留一点距离再判断", "delay_seconds": 60})}}, nil
 		}
-		return jsonReply(Outcome{Outcome: "卡片已完成，稍后复看已安排", Unfinished: true}), nil
+		return jsonReply(map[string]any{"outcome": "卡片已完成，稍后复看已安排", "unfinished": true}), nil
 	}), testConfig())
 	if err := e.process(context.Background(), w); err != nil {
 		t.Fatal(err)
@@ -313,8 +313,7 @@ func TestDelegatedFollowupDoesNotDuplicateFinishedResearch(t *testing.T) {
 }
 
 func TestSharingFinishedWorkDoesNotCreateGenericResearch(t *testing.T) {
-	// 分享已经保存的作品时，模型可能把未来复看误当成本次未完成。
-	// 单纯的分享阶段不应再创建“向用户告知已完成”的无效研究。
+	// 分享时提到未来复看，不能据此创建一份研究。
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "share")
 	e := NewEngine(s, modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
@@ -327,7 +326,7 @@ func TestSharingFinishedWorkDoesNotCreateGenericResearch(t *testing.T) {
 			return jsonReply(Outcome{Outcome: "已告知"}), nil
 		}
 
-		return jsonReply(Outcome{Message: "卡片已保存，稍后再复看。", Unfinished: true}), nil
+		return jsonReply(Outcome{Message: "卡片已保存，稍后再复看。"}), nil
 	}), testConfig())
 	if err := e.process(context.Background(), w); err != nil {
 		t.Fatal(err)

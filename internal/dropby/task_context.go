@@ -41,7 +41,7 @@ func (s *Store) workMaterial(ctx context.Context, member string, ref workSourceR
 		if err == nil {
 			w = roleWork(w)
 			item.Kind, item.Room, item.Author, item.Status = "work", w.ConversationID, w.MemberID, w.Status
-			item.Title, item.Preview, item.ReadWith = w.Instruction, clip(w.Result, recallPreviewChars), "read_work"
+			item.Title, item.Preview, item.ReadWith = w.Instruction, clip(w.Result, recallPreviewChars), "recall"
 			return item, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -77,16 +77,12 @@ func (s *Store) workMaterial(ctx context.Context, member string, ref workSourceR
 	return item, nil
 }
 
-func (s *Store) selectWorkSources(ctx context.Context, from, to string, refs []workSourceRef) ([]workSourceRef, error) {
+func (s *Store) selectWorkSources(ctx context.Context, member string, refs []workSourceRef) ([]workSourceRef, error) {
 	chosen := make([]workSourceRef, 0, len(refs))
 	for _, ref := range refs {
-		item, err := s.workMaterial(ctx, from, ref)
-		if err == nil && from != to {
-			// 引用不会改变原件的归属。按安排人看到的同一版，核对接手人能否打开。
-			_, err = s.workMaterial(ctx, to, item.workSourceRef)
-		}
+		item, err := s.workMaterial(ctx, member, ref)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("找不到双方可打开的这份委托材料：%s", ref.ID)
+			return nil, fmt.Errorf("找不到可打开的工作材料：%s", ref.ID)
 		}
 		if err != nil {
 			return nil, err

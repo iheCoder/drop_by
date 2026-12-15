@@ -43,7 +43,7 @@ func (t *Toolbox) Close() {
 	}
 }
 
-// 成员事务可能已经把未完研究排回 pending。只在有现场时查询实际终态。
+// 让位或故障恢复时仍要保留操作页。只在有现场时查询工作的实际终态。
 func (t *Toolbox) finishWork(workID string) {
 	if t.Config.Capabilities.Workspace.Enabled {
 		t.Store.finishWorkspace(workID)

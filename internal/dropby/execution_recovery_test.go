@@ -122,7 +122,7 @@ func TestToolCallReplayUsesRecordedResult(t *testing.T) {
 	}
 }
 
-// 费用与连接错误留在运行详情，而非角色默认上下文和 read_work 的事项视图。
+// 费用与连接错误留在运行详情，而非角色默认上下文和 recall 的事项视图。
 func TestRoleContextExcludesExecutionDiagnostics(t *testing.T) {
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "followup")
@@ -137,9 +137,9 @@ func TestRoleContextExcludesExecutionDiagnostics(t *testing.T) {
 	if strings.Contains(asJSON(input), secret) {
 		t.Fatal("执行错误混入角色上下文")
 	}
-	result, err := e.Tools.Execute(context.Background(), c, m, w, toolCall("read_work", map[string]string{"id": w.ID}))
+	result, err := e.Tools.Execute(context.Background(), c, m, w, toolCall("recall", map[string]string{"id": w.ID}))
 	if err != nil || strings.Contains(result, secret) {
-		t.Fatalf("read_work 泄漏诊断: %s %v", result, err)
+		t.Fatalf("recall 泄漏诊断: %s %v", result, err)
 	}
 }
 

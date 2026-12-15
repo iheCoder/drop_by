@@ -171,13 +171,6 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 		if errors.As(err, &transport) {
 			failure["execution_error"] = true
 		}
-		var pending *pendingResearchError
-		if errors.As(err, &pending) {
-			// 工具没有结束职责，但也没有发生执行故障。明确返回未完工作，
-			// 模型可等待既有回报，不必把收尾反复尝试成新的后台任务。
-			status = "waiting"
-			result = map[string]any{"status": "waiting", "reason": err.Error(), "pending_work": pending.Work}
-		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, ErrStale) {
 			status = "cancelled"
 		}
@@ -192,7 +185,7 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 	}
 	run.Status, run.Result = status, raw
 	finishTool(ctx, toolStep, status, run.contextResult())
-	if !(run.Name == "send_message" && args["reaction"] != nil) && call.Function.Name != artifact.AppName {
+	if !(run.Name == "send_message" && args["reaction"] != nil) && run.Name != "whiteboard" && call.Function.Name != artifact.AppName {
 		t.Hub.Publish(c.ID)
 	}
 	// 即使失败也返回实际记录 ID，成员可以如实说明失败的具体来由。

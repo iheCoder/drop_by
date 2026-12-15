@@ -96,7 +96,7 @@ func TestRequestedSkillDeliveryAndRecovery(t *testing.T) {
 			if err := s.Publish(userMessage(room, "/story 还要一个结尾"), room.Revision); err != nil {
 				t.Error(err)
 			}
-			io.WriteString(w, `{"status":"completed","output":[{"type":"function_call","name":"read_work","call_id":"look","arguments":"{}"}],"usage":{"input_tokens":1000,"output_tokens":50}}`)
+			io.WriteString(w, `{"status":"completed","output":[{"type":"function_call","name":"whiteboard","call_id":"look","arguments":"{\"action\":\"list\"}"}],"usage":{"input_tokens":1000,"output_tokens":50}}`)
 			return
 		case 3:
 			if strings.Count(raw, "第一版的尾注") != 1 || strings.Count(raw, "新版的尾注") != 1 || !strings.Contains(raw, "还要一个结尾") {

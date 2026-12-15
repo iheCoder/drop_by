@@ -65,38 +65,13 @@ func TestParticipationSharedErrorsStillStopWork(t *testing.T) {
 	}
 }
 
-func TestCloseWaitsForActualWorkAndCancellationIsOwned(t *testing.T) {
+func TestCancellationIsOwned(t *testing.T) {
 	s, c, people := groupWithMembers(t, 2)
-	c, root := responsibilityStep(t, s, c, "这次请你组织", Control{ResponsibilityChanges: []ResponsibilityChange{{MemberID: people[0].ID, ScopeID: "this", Body: "为雨天活动取名"}}})
-	child, err := s.DelegateWork(c, people[0], root, people[1].ID, "提出一个名字", "你关注用词")
-	if err != nil {
-		t.Fatal(err)
-	}
-	role := c.Responsibilities[0]
-	toolbox := Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
-	raw, err := toolbox.Execute(context.Background(), c, people[0], root, toolCall("close_responsibility", map[string]string{"id": role.ID}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var response struct {
-		Status string `json:"status"`
-		Result struct {
-			Pending []Work `json:"pending_work"`
-		} `json:"result"`
-	}
-	json.Unmarshal([]byte(raw), &response)
-	if response.Status != "waiting" || len(response.Result.Pending) != 1 || response.Result.Pending[0].ID != child.ID {
-		t.Fatalf("收尾没有说明在等谁: %s", raw)
-	}
-	// 协调者也不能取消同伴工作；失败的研究仍不能算结果已经收齐。
+	child := addWork(t, s, c, people[1], "research")
+	var err error
 	if _, err = s.CancelOwnWork(c, people[0], child.ID); err == nil {
 		t.Fatal("取消越过成员归属")
 	}
-	s.db.Exec(`UPDATE work SET status='failed' WHERE id=?`, child.ID)
-	if err = s.CloseResponsibility(c, people[0], root, role.ID); err == nil {
-		t.Fatal("失败工作被算成已完成")
-	}
-	// 真正结束后再收尾；重复确认不能改写已保存结果，也不影响其他职责。
 	s.db.Exec(`UPDATE work SET status='done',result='提出了雨声留白' WHERE id=?`, child.ID)
 	if _, err = s.CancelOwnWork(c, people[1], child.ID); err != nil {
 		t.Fatal(err)
@@ -104,12 +79,6 @@ func TestCloseWaitsForActualWorkAndCancellationIsOwned(t *testing.T) {
 	unchanged, _ := s.ReadWork(c.ID, child.ID)
 	if unchanged.Status != "done" || unchanged.Result != "提出了雨声留白" {
 		t.Fatal("重复取消篡改了完成事实")
-	}
-	for i := 0; i < 2; i++ {
-		raw, err = toolbox.Execute(context.Background(), c, people[0], root, toolCall("close_responsibility", map[string]string{"id": role.ID}))
-		if err != nil || !strings.Contains(raw, `"status":"succeeded"`) {
-			t.Fatalf("重复确认职责结束被当成故障: %v %s", err, raw)
-		}
 	}
 	if _, err = s.CancelOwnWork(c, people[1], "missing"); err == nil {
 		t.Fatal("未知工作被当作成功取消")
@@ -138,11 +107,8 @@ func TestActivitySummariesKeepExecutionAndOutcomeDistinct(t *testing.T) {
 	// HTTP 展示读取实际记录，旧委托的工具成功不等于对方完成。
 	// 后续状态变化后摘要更新；历史错误仍保留，已撤销职责不能继续显示为当前失败。
 	s, c, people := groupWithMembers(t, 2)
-	c, root := responsibilityStep(t, s, c, "请组织一个雨天活动", Control{ResponsibilityChanges: []ResponsibilityChange{{MemberID: people[0].ID, ScopeID: "this", Body: "临时组织雨天活动"}}})
-	child, err := s.DelegateWork(c, people[0], root, people[1].ID, "想一个名字", "你喜欢文字")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := addWork(t, s, c, people[0], "chat")
+	child := addWork(t, s, c, people[1], "research")
 	run := ToolRun{ID: newID("tool"), WorkID: root.ID, ConversationID: c.ID, MemberID: people[0].ID, Name: "delegate_work", Arguments: json.RawMessage(asJSON(map[string]string{"member_id": people[1].ID, "instruction": "想一个名字"})), Status: "succeeded", Result: asJSON(map[string]string{"work_id": child.ID}), CreatedAt: now()}
 	s.RecordTool(run)
 	d, err := s.actionSummary(run)
@@ -157,15 +123,21 @@ func TestActivitySummariesKeepExecutionAndOutcomeDistinct(t *testing.T) {
 	if !strings.Contains(d.Detail, "当前进展：已结束") || d.Status != "已安排" {
 		t.Fatalf("没有区分动作和当前结果: %+v", d)
 	}
-	role := c.Responsibilities[0]
+	// 新库不再创建职责表。这里重建旧版历史行，确认原有失败回执还能查看。
+	if _, err := s.db.Exec(`CREATE TABLE responsibilities(id TEXT,conversation_id TEXT,member_id TEXT,body TEXT,source_id TEXT,revoked INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	roleID := newID("responsibility")
 	old := run
 	old.ID = newID("tool")
 	old.Name = "close_responsibility"
 	old.Status = "failed"
-	old.Arguments = json.RawMessage(asJSON(map[string]string{"id": role.ID}))
+	old.Arguments = json.RawMessage(asJSON(map[string]string{"id": roleID}))
 	old.Result = `{"error":"这件事还有未完研究；先核对"}`
 	s.RecordTool(old)
-	s.CloseResponsibility(c, people[0], root, role.ID)
+	if _, err := s.db.Exec(`INSERT INTO responsibilities(id,conversation_id,member_id,body,source_id,revoked) VALUES(?,?,?,?,?,1)`, roleID, c.ID, people[0].ID, "临时组织雨天活动", root.SourceID); err != nil {
+		t.Fatal(err)
+	}
 	d, _ = s.actionSummary(old)
 	if d.Status != "当时未结束 · 现已结束" || !strings.Contains(d.Detail, "现在已结束") {
 		t.Fatalf("历史失败仍冒充当前状态: %+v", d)

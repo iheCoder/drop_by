@@ -1036,7 +1036,7 @@ func TestBudgetRestartKeepsUnaffordableWorkParked(t *testing.T) {
 	}
 }
 
-func TestHumanDelegationAndTimedFollowupUseSiteBudget(t *testing.T) {
+func TestHumanResearchAndTimedFollowupUseSiteBudget(t *testing.T) {
 	s, c, members := groupWithMembers(t, 2)
 	cfg := explorationConfig(20_000_000)
 	reserveExplorationAt(t, s, cfg, time.Now(), "other", "fill", "model", 2_000_000)
@@ -1045,10 +1045,6 @@ func TestHumanDelegationAndTimedFollowupUseSiteBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _ = s.Conversation(c.ID)
-	c, err := s.SetCoordinator(c, members[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	parent := latestChatWork(t, s, c.ID)
 	calls := 0
 	e := NewEngine(s, modelFunc(func(ctx context.Context, _ []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
@@ -1062,37 +1058,30 @@ func TestHumanDelegationAndTimedFollowupUseSiteBudget(t *testing.T) {
 		}
 		return jsonReply(Outcome{Outcome: "材料核对完成"}), nil
 	}), cfg)
-	assigned, err := s.DelegateWork(c, members[0], parent, members[1].ID, "核对材料", "按真人要求安排")
-	if err != nil {
+	if _, err := e.Tools.Schedule(t.Context(), c, members[0], parent, "核对材料", "按真人要求安排", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	assigned := childWork(t, s, parent.ID)
 	if ok, err := s.Claim(assigned.ID); err != nil || !ok {
 		t.Fatalf("领取真人委托: %v %v", ok, err)
 	}
 	if err := e.process(context.Background(), assigned); err != nil {
 		t.Fatalf("真人委托不应被自主窗口挡住: %v", err)
 	}
-	review, err := s.ReadWork(c.ID, "coordination_"+assigned.ID)
-	if err != nil || autonomousWork(review) || review.RootID != parent.ID || review.SourceID != msg.ID {
-		t.Fatalf("结果回报应继承真人来源: %+v %v", review, err)
-	}
-	if err := e.process(context.Background(), review); err != nil {
-		t.Fatalf("真人结果回报不应被自主窗口挡住: %v", err)
-	}
 	due := time.Now().Add(time.Hour).Truncate(time.Second)
 	follow := toolCall("schedule_work", map[string]any{"kind": "followup", "instruction": "核对稍后有无变化", "due_at": due.Format(time.RFC3339)})
-	if _, err := e.Tools.Execute(context.Background(), c, members[0], review, follow); err != nil {
+	if _, err := e.Tools.Execute(context.Background(), c, members[0], assigned, follow); err != nil {
 		t.Fatalf("保存真人约定的明确时刻: %v", err)
 	}
-	timed := childWork(t, s, review.ID)
+	timed := childWork(t, s, assigned.ID)
 	if autonomousWork(timed) || timed.DueAt != due.UnixMilli() || timed.RootID != parent.ID || timed.SourceID != msg.ID {
 		t.Fatalf("明确预约应沿用原任务的来源和指定时间: %+v", timed)
 	}
 	if err := e.process(context.Background(), timed); err != nil {
 		t.Fatalf("真人预约到期时不应被自主窗口挡住: %v", err)
 	}
-	if calls != 3 {
-		t.Fatalf("应执行委托、回报、到期复看，得到 %d 次", calls)
+	if calls != 2 {
+		t.Fatalf("应执行研究、到期复看，得到 %d 次", calls)
 	}
 	for _, row := range usageRows(t, s) {
 		if row.root == parent.ID && row.autonomous {

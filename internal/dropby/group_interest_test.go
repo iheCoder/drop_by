@@ -46,8 +46,9 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 				return
 			}
 			var snapshot struct {
-				Recent []Message `json:"recent_messages"`
-				New    []Message `json:"new_messages"`
+				Boards []boardView `json:"whiteboards"`
+				Recent []Message   `json:"recent_messages"`
+				New    []Message   `json:"new_messages"`
 			}
 			// Responses 会按内容块编码用户输入，回读真正发给供应商的 JSON。
 			for _, turn := range turns {
@@ -60,6 +61,9 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 					}
 				}
 				_ = json.Unmarshal([]byte(body), &snapshot)
+			}
+			if len(snapshot.Boards) != 1 || snapshot.Boards[0].Content != "确认款式后再排版" || !strings.Contains(req.Instructions+request, "想说点什么，或做点什么") {
+				t.Error("实际快速判断没有读到白板和行动提示")
 			}
 			var fresh []string
 			for _, msg := range snapshot.New {
@@ -84,6 +88,9 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 			}
 		case "gpt-6.1-terra":
 			actions.Add(1)
+			if !strings.Contains(request, "确认款式后再排版") || !strings.Contains(asJSON(req.Tools), "whiteboard") || strings.Contains(asJSON(req.Tools), "delegate_work") {
+				t.Error("正式 HTTP 请求缺少白板或仍有旧工具")
+			}
 			if !strings.Contains(request, "后来补的") || !strings.Contains(request, "第一句") || len(req.Tools) == 0 {
 				t.Error("正式请求没有读到完整现场和聊天工具")
 			}
@@ -98,6 +105,9 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 	cfg.setModelEndpoint(server.URL)
 	cfg.editScenes([]modelScene{sceneQuickDecision}, func(s *modelSettings) { s.Model = "gpt-6-luna" })
 	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg)
+	// 测试服务器同时核对轻量和正式两种请求的真实编码。
+	seed := addWork(t, s, c, m, "research")
+	boardCall(t, e, c, m, seed, map[string]any{"action": "create", "title": "排版", "content": "确认款式后再排版", "participating": true})
 	for _, body := range []string{"第一句", "第二句"} {
 		if err := e.Submit(userMessage(c, body)); err != nil {
 			t.Fatal(err)

@@ -69,7 +69,7 @@ const toolNamesForDetail = {
   search_capabilities:'查找工具与技能', load_skill:'阅读技能', install_skill:'安装技能', call_mcp_tool:'调用外部工具',
   browser:'使用浏览器', web:'搜索与阅读网页', search:'搜索网页', read_page:'阅读网页', send_message:'发送消息',
   send_private:'发起私聊', ask_question:'提问', remember:'保存笔记', save_artifact:'保存作品',
-  schedule_work:'安排后续', schedule_exploration:'安排后续', schedule_followup:'安排后续', cancel_work:'取消后续',
+  whiteboard:'群白板', schedule_work:'管理后续', schedule_exploration:'安排后续', schedule_followup:'安排后续', cancel_work:'取消后续',
   apply_instruction:'更新约定', delegate_work:'安排协作', close_responsibility:'结束分工',
   set_wakeup_rhythm:'调整自主活动', read_domain_profile:'查看领域画像', switch_mode:'切换模式', read_conversation:'查看聊天',
   organize_context:'整理思路', read_work:'查看进展', recall:'回顾', read_tool_result:'核对材料'
@@ -91,7 +91,7 @@ function activityDiagnostics(d) {
   const work = d.work ? technicalJSON({work:d.work, failure_reason:d.failure_reason}) : '';
   const trace = errors.map(e => `<details class="technical-record"><summary>输入计数失败<small>${escapeHTML(activityTime(e.at))}</small></summary>${technicalCode(e.output || '未保存服务商响应')}</details>`).join('');
   const steps = tools.map(t => {
-    const title = toolNamesForDetail[t.name] || t.name;
+    const title = t.name === 'schedule_work' ? ({list:'查看后续安排',cancel:'取消后续安排'}[t.arguments?.action] || '安排后续') : toolNamesForDetail[t.name] || t.name;
     const context = t.arguments?.url || t.arguments?.query || t.arguments?.title;
     return `<details class="technical-record"><summary><span>${escapeHTML(title)}<small>${escapeHTML(activityTime(t.created_at))}${context ? ' · '+escapeHTML(context) : ''}</small></span>
       ${t.status === 'failed' ? `<em>${escapeHTML(stepFailure(t))}</em>` : ''}</summary>

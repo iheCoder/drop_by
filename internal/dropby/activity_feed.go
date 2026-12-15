@@ -28,7 +28,7 @@ func activityScopeMember(c Conversation) string {
 	return ""
 }
 
-const listedActivityTools = `'browser','web','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
+const listedActivityTools = `'whiteboard','browser','web','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
 
 type activityKey struct {
 	At         string
@@ -194,6 +194,7 @@ ORDER BY position DESC,id,member_id LIMIT :limit`,
 }
 
 type activityArgs struct {
+	Action      string   `json:"action"`
 	Type        string   `json:"type"`
 	ID          string   `json:"id"`
 	Query       string   `json:"query"`
@@ -232,7 +233,7 @@ ORDER BY rowid`
 		query = `
 SELECT id,work_id,conversation_id,member_id,name,
  CASE WHEN name='browser' THEN arguments WHEN json_valid(arguments) THEN json_object(
-  'id',json_extract(arguments,'$.id'),'query',json_extract(arguments,'$.query'),'type',json_extract(arguments,'$.type'),
+  'action',json_extract(arguments,'$.action'),'id',json_extract(arguments,'$.id'),'query',json_extract(arguments,'$.query'),'type',json_extract(arguments,'$.type'),
   'url',json_extract(arguments,'$.url'),'title',json_extract(arguments,'$.title'),
   'instruction',json_extract(arguments,'$.instruction'),'text',json_extract(arguments,'$.text'),
   'target',json_extract(arguments,'$.target'),'reaction',json_extract(arguments,'$.reaction'),
@@ -527,7 +528,26 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		var receipt activityReceipt
 		json.Unmarshal(tool.Arguments, &args)
 		decode(tool.Result, &receipt)
+		if tool.Name == "schedule_work" {
+			if args.Action == "list" {
+				continue
+			}
+			if args.Action == "cancel" {
+				tool.Name = "cancel_work"
+			}
+		}
 		switch tool.Name {
+		case "whiteboard":
+			if args.Action == "create" || args.Action == "edit" {
+				label := "更新白板"
+				if args.Action == "create" {
+					label = "新建白板"
+				}
+				operations = append(operations, activityFact{Label: label, Text: receipt.Title})
+				if operation == "" {
+					operation = label
+				}
+			}
 		case "search":
 			query := strings.TrimSpace(args.Query)
 			if query != "" && !slices.Contains(queries, query) {

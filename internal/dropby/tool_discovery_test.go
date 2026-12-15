@@ -173,7 +173,7 @@ func TestMemberHostedDiscoverySurvivesRestartAndOrganization(t *testing.T) {
 			}
 			slices.Sort(deferred)
 			if !search || len(direct) != 10 || !slices.Contains(direct, "web") || !slices.Contains(direct, "send_message") || !slices.Contains(direct, personalFocusTool) ||
-				!slices.Equal(deferred, []string{"apply_instruction", "artifact_app", "cancel_work", "chat_card", "install_capability", "load_skill", "save_artifact", "schedule_work", "search_capabilities", "set_wakeup_rhythm"}) {
+				!slices.Equal(deferred, []string{"apply_instruction", "artifact_app", "chat_card", "install_capability", "load_skill", "save_artifact", "schedule_work", "search_capabilities", "set_wakeup_rhythm"}) {
 				t.Error("首个群聊请求的直接工具与目录不符", direct, deferred)
 			}
 			fmt.Fprintf(w, `{"status":"completed","output":[{"type":"tool_search_call","execution":"server","arguments":{"paths":["chat_extras"]}},{"type":"tool_search_output","execution":"server","id":"search1","provider_extra":"recover-me","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]}]},{"type":"function_call","namespace":"chat_extras","call_id":"card-once","name":"chat_card","arguments":%q}],"usage":{"input_tokens":200,"output_tokens":30}}`, asJSON(map[string]string{"kind": "reveal", "text": "猜一猜", "reveal": "原始答案"}))
@@ -385,7 +385,7 @@ func TestStandaloneCompactionRestoresDiscoveredTools(t *testing.T) {
 			generations.Add(1)
 			checkRestoredDiscovery(t, req.Input, "chat_card")
 			if !strings.Contains(input, "compact-fixture") || strings.Contains(input, "old-search-event") ||
-				strings.Index(input, "compact-fixture") > strings.Index(input, "additional_tools") || strings.Contains(input, "schedule_work") {
+				strings.Index(input, "compact-fixture") > strings.Index(input, "additional_tools") || strings.Contains(input, "cancel_work") {
 				t.Error("摘要、恢复声明和已撤回工具的相对位置有误")
 			}
 			io.WriteString(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"完成"}]}],"usage":{"input_tokens":600,"output_tokens":2}}`)
@@ -405,8 +405,8 @@ func TestStandaloneCompactionRestoresDiscoveredTools(t *testing.T) {
 	chain := []ChatMessage{
 		{Role: "system", Content: member.Profile},
 		{Role: "user", Content: strings.Repeat("虚构的已读资料。", 310)},
-		{Role: "assistant", NativeSource: backend.Source(), LoadedTools: []string{"chat_card", "schedule_work"}, ResponseItems: []json.RawMessage{
-			json.RawMessage(`{"type":"tool_search_output","id":"old-search-event","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]},{"type":"namespace","name":"future_work","tools":[{"type":"function","name":"schedule_work"}]}]}`),
+		{Role: "assistant", NativeSource: backend.Source(), LoadedTools: []string{"chat_card", "cancel_work"}, ResponseItems: []json.RawMessage{
+			json.RawMessage(`{"type":"tool_search_output","id":"old-search-event","tools":[{"type":"namespace","name":"chat_extras","tools":[{"type":"function","name":"chat_card"}]},{"type":"namespace","name":"future_work","tools":[{"type":"function","name":"cancel_work"}]}]}`),
 		}},
 		{Role: "user", Content: "当前原话", PendingDelivery: true},
 	}

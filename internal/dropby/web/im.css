@@ -101,12 +101,6 @@
   .account-links button { flex-direction:column; gap:7px; font-size:14px; padding:14px 4px; }
   .account-usage { padding:16px; }
 }
-.responsibility { padding:16px 0; border-bottom:1px solid var(--line); font-size:13px; line-height:1.8; }
-.responsibility > strong { display:flex; gap:8px; align-items:center; }
-.responsibility small { font-weight:400; color:var(--muted); }
-.responsibility p { margin:8px 0 2px; }
-.responsibility .quiet { display:inline-flex; align-items:center; gap:6px; padding-inline:0; }
-.responsibility .icon { width:14px; height:14px; }
 .own-member { cursor:default; }
 
 /* Standard Markdown spacing lives inside the bubble. Preformatted blocks and tables

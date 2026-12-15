@@ -121,7 +121,7 @@ func TestPresenceUsesActualOperationAndDestination(t *testing.T) {
 	}{
 		{"read_conversation", "read", direct.ID, map[string]any{"conversation_id": direct.ID}},
 		{"send_message", "reply", direct.ID, map[string]any{"conversation_id": direct.ID, "messages": []string{"刚才的想法，我单独发给你。"}}},
-		{"read_work", "tools", group.ID, map[string]any{}},
+		{"schedule_work", "tools", group.ID, map[string]any{"action": "list"}},
 	} {
 		call := toolCall(step.name, step.args)
 		out, err := e.Tools.Execute(t.Context(), group, m, work, call)

@@ -245,7 +245,7 @@ function renderSidebar() {
   });
 }
 function renderWelcome() {
-  $('welcome').hidden = false; $('chat-body').hidden = true; $('composer-wrap').hidden = true; $('show-artifacts').hidden = true; $('show-activity').hidden = true; $('show-status').hidden = true;
+  $('welcome').hidden = false; $('chat-body').hidden = true; $('composer-wrap').hidden = true; $('show-boards').hidden = true; $('show-artifacts').hidden = true; $('show-activity').hidden = true; $('show-status').hidden = true;
   $('room-title').textContent = '有空，来坐坐'; $('room-subtitle').textContent = '从认识一位朋友开始';
   renderHeaderPeople(null); delete $('chat-header').dataset.kind; $('room-details').disabled = true;
   $('welcome-action').innerHTML = state.members.length ? `邀请朋友，开一个群 ${icon('plus')}` : `认识第一位朋友 ${icon('plus')}`;
@@ -364,7 +364,7 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   const paused = [c.discussion_paused && '讨论已暂停', c.research_paused && '研究已停止'].filter(Boolean);
   $('chat-header').classList.toggle('room-paused', paused.length > 0);
   $('room-subtitle').textContent = [c.kind === 'direct' ? '私聊 · AI 朋友' : '', ...paused].filter(Boolean).join(' · ');
-  $('show-artifacts').hidden = false; refreshBadges();
+  $('show-boards').hidden = c.kind !== 'group'; $('show-artifacts').hidden = false; refreshBadges();
   $('message-input').placeholder = data.messages.some(m => m.question && m.question_status === 'open') ? '写下你的回答，或者聊点别的…' : '说点什么…';
   $('earlier').hidden = !hasEarlier;
   $('later').hidden = !hasLater;
@@ -511,6 +511,7 @@ function syncPanelButtons() {
   $('header-members').querySelector('.roster-more')?.setAttribute('aria-expanded', String(panelView === 'room'));
   $('show-activity').setAttribute('aria-expanded', String(panelView.startsWith('activity')));
   $('show-status').setAttribute('aria-expanded', String(panelView === 'status'));
+  $('show-boards').setAttribute('aria-expanded', String(panelView === 'boards'));
   $('show-artifacts').setAttribute('aria-expanded', String(panelView.startsWith('artifact')));
   const directProfile = roomData?.conversation.kind === 'direct' && $('person-popover').matches(':popover-open') && personID === roomData.conversation.member_ids[0];
   $('room-details').setAttribute('aria-expanded', String(panelView === 'room' || directProfile));
@@ -697,8 +698,7 @@ function roomDetails(scroll = true) {
   if (!scroll && $('panel-content').dataset.roomSignature===signature) return;
   const top=$('panel-content').scrollTop;
   const people=c.member_ids.map(id=>`<button class="person-button" data-action="profile" data-id="${id}">${avatar(member(id))}<span class="person-copy"><span class="person-name">${escapeHTML(authorName(id))}</span><span class="person-note">${escapeHTML(memberIntroduction(member(id)))}</span></span>${icon('chevron-right')}</button>`).join('');
-  const roles=(c.responsibilities || []).map(r=>`<div class="responsibility"><strong>${escapeHTML(authorName(r.member_id))}<small>${r.scope_id ? '这件事' : '长期约定'}</small></strong><p>${escapeHTML(r.body)}</p>${r.source_id ? `<button class="quiet" data-action="jump-message" data-id="${r.source_id}">回到这次约定 ${icon('arrow-up')}</button>` : ''}</div>`).join('');
-  showPanel('聊天详情', '', `<div class="room-details-head">${groupAvatar(c)}<h3>${escapeHTML(c.name)}</h3><p>${c.member_ids.length+1} 位成员</p></div><button class="secondary full-width" data-action="edit-group">${icon('pencil')}编辑群资料与成员</button><h3 class="section-label">群成员</h3><div class="person-button own-member">${avatar(state.profile)}<span class="person-copy"><span class="person-name">${escapeHTML(authorName('user'))}</span><span class="person-note">我</span></span></div>${people}<h3 class="section-label">在这里的约定</h3>${roles || '<p class="empty-note">还没有特别的分工。需要一起做事时，在聊天里告诉大家就好。</p>'}<p class="profile-caption">例如「@小舟，这次你帮我们安排一下」。约定会留在这里，平时大家仍按自己的方式聊天。</p><div class="panel-nav"><button data-action="activity">${icon('history')}行动${icon('chevron-right')}</button><button data-action="status">${icon('user-round')}近况${icon('chevron-right')}</button><button data-action="artifacts">${icon('folder')}成果${icon('chevron-right')}</button></div>`, 'room');
+  showPanel('聊天详情', '', `<div class="room-details-head">${groupAvatar(c)}<h3>${escapeHTML(c.name)}</h3><p>${c.member_ids.length+1} 位成员</p></div><button class="secondary full-width" data-action="edit-group">${icon('pencil')}编辑群资料与成员</button><h3 class="section-label">群成员</h3><div class="person-button own-member">${avatar(state.profile)}<span class="person-copy"><span class="person-name">${escapeHTML(authorName('user'))}</span><span class="person-note">我</span></span></div>${people}<div class="panel-nav"><button data-action="boards">${icon('notebook')}白板${icon('chevron-right')}</button><button data-action="activity">${icon('history')}行动${icon('chevron-right')}</button><button data-action="status">${icon('user-round')}近况${icon('chevron-right')}</button><button data-action="artifacts">${icon('folder')}成果${icon('chevron-right')}</button></div>`, 'room');
   $('panel-content').dataset.roomSignature=signature;
   renderMemberPresence();
   if (!scroll) $('panel-content').scrollTop=top;

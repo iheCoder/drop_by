@@ -364,7 +364,7 @@ func (s *Store) organizedChatAction(w Work, member string, selected []Message) (
 
 // 已完成的 outcome 属于运行记录；不把“本轮安静”等决定续接为下一轮状态。
 // 仅用于已完成窗口，绝不用于待消费的断点。旧行动来由也不再充当新指令；
-// 若它单独携带了原话，则把原话留下。真实任务记录仍可通过 read_work 回查。
+// 若它单独携带了原话，则把原话留下。真实任务记录仍可通过 recall 回查。
 func completedHistory(history []ChatMessage) []ChatMessage {
 	result := make([]ChatMessage, 0, len(history))
 	known := contextMessages(history)
