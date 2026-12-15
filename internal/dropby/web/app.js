@@ -511,7 +511,7 @@ function syncPanelButtons() {
   $('header-members').querySelector('.roster-more')?.setAttribute('aria-expanded', String(panelView === 'room'));
   $('show-activity').setAttribute('aria-expanded', String(panelView.startsWith('activity')));
   $('show-status').setAttribute('aria-expanded', String(panelView === 'status'));
-  $('show-boards').setAttribute('aria-expanded', String(panelView === 'boards'));
+  $('show-boards').setAttribute('aria-expanded', String(panelView === 'boards' || !!$('wb-peek')?.matches(':popover-open')));
   $('show-artifacts').setAttribute('aria-expanded', String(panelView.startsWith('artifact')));
   const directProfile = roomData?.conversation.kind === 'direct' && $('person-popover').matches(':popover-open') && personID === roomData.conversation.member_ids[0];
   $('room-details').setAttribute('aria-expanded', String(panelView === 'room' || directProfile));
@@ -853,6 +853,8 @@ document.addEventListener('change', async event => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
+    // 纸墙和放大的纸使用原生浮层，让 Escape 只关闭最上面的一层。
+    if (document.querySelector('.wb-menu:popover-open,.wb-wall:popover-open,.wb-wall[open],.wb-zoom[open]')) return;
     if ($('crop-dialog').open || $('chat-image-viewer').open) return;
     if (closeTransient(true)) { event.preventDefault(); return; }
     if (!$('mention-options').hidden) $('mention-options').hidden = true;
