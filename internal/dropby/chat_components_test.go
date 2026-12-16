@@ -88,7 +88,7 @@ func TestChatImageUploadAndProviderInputs(t *testing.T) {
 	for _, history := range [][]ChatMessage{
 		appendDeliveredMessages(nil, list[:1]),
 		appendDeliveredMessages(nil, list[1:]),
-		{{Role: "user", Content: asJSON(map[string]any{"new_messages": list[:1]}), PendingDelivery: true}},
+		{{Role: "user", Content: asJSON(map[string]any{"time": now(), "self": m.ID, "trigger": "chat", "latest_messages": list[:1]}), PendingDelivery: true}},
 	} {
 		input, err := s.attachVision(history)
 		if err != nil {

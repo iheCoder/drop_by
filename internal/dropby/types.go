@@ -69,6 +69,7 @@ type Message struct {
 	Media          []ChatMedia    `json:"media,omitempty"`
 	Images         []ChatImage    `json:"images,omitempty"`
 	Card           *ChatCard      `json:"card,omitempty"`
+	Whiteboards    []boardQuote   `json:"whiteboards,omitempty"`
 	ArtifactQuote  *ArtifactQuote `json:"artifact_quote,omitempty"`
 	imageData      [][]byte
 	cardForViewer  *ChatCard

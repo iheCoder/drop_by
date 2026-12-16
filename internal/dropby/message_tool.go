@@ -3,6 +3,7 @@ package dropby
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 
 // 单条沿用原回执。多条保留首条预览供现有动态使用，同时按发送顺序返回全部 ID。
 type sendReceipt struct {
+	Whiteboards    []boardQuote      `json:"whiteboards,omitempty"`
 	ConversationID string            `json:"conversation_id"`
 	MessageID      string            `json:"message_id"`
 	Message        string            `json:"message"`
@@ -25,11 +27,14 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 	} else if target == "" {
 		target = c.ID
 	}
+	if len(bodies) == 0 && len(args.Whiteboards) > 0 {
+		bodies = []string{""}
+	}
 	if len(bodies) == 0 {
 		return nil, fmt.Errorf("消息不能为空")
 	}
-	for _, body := range bodies {
-		if strings.TrimSpace(body) == "" {
+	for i, body := range bodies {
+		if strings.TrimSpace(body) == "" && (i != len(bodies)-1 || len(args.Whiteboards) == 0) {
 			return nil, fmt.Errorf("消息不能为空")
 		}
 	}
@@ -77,10 +82,16 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 			}
 			ids[i] = id
 			var savedBody string
-			err := tx.QueryRow(`SELECT body FROM messages WHERE id=?`, id).Scan(&savedBody)
+			var savedBoards []byte
+			err := tx.QueryRow(`SELECT body,`+boardQuotesColumn+` FROM messages m WHERE id=?`, id).Scan(&savedBody, &savedBoards)
 			switch err {
 			case nil:
 				body, reused[i] = savedBody, true
+				if len(savedBoards) > 0 {
+					if err := json.Unmarshal(savedBoards, &receipt.Whiteboards); err != nil {
+						return err
+					}
+				}
 			case sql.ErrNoRows:
 				// 搜索可能发生在另一聊天或个人活动里，按来源工作查找。保留模型的原始
 				// send_message 参数，落库前才渲染；回执告诉发送者各个气泡实际交付的文本。
@@ -100,9 +111,13 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 					ReplyTo: args.ReplyTo, Evidence: args.Evidence, Notify: args.Notify, CreatedAt: now(),
 					inlineHTML: args.Inline && i == len(bodies)-1,
 				}
+				if i == len(bodies)-1 {
+					msg.Whiteboards = boardReferences(args.Whiteboards)
+				}
 				if err := publishMessage(tx, msg); err != nil {
 					return err
 				}
+				receipt.Whiteboards = msg.Whiteboards
 				// 主动发给真人私聊只负责投递。普通跨聊天发送和指定工作仍唤醒目标会话。
 				if args.Target != "private" && (destination.ID != c.ID || directedWork(w)) {
 					if err := t.Store.wakeConversation(tx, msg, w); err != nil {
@@ -140,7 +155,7 @@ func (t *Toolbox) sendMessage(ctx context.Context, c Conversation, m Member, w W
 
 // 消息已提交但工具回执尚未落盘时，从同一调用实际写入的气泡恢复回执。
 func (s *Store) interruptedSendReceipt(base string) (sendReceipt, error) {
-	rows, err := s.db.Query(`SELECT id,conversation_id,body FROM messages WHERE id=? OR id GLOB ? ORDER BY seq`, base, base+"_*")
+	rows, err := s.db.Query(`SELECT id,conversation_id,body,`+boardQuotesColumn+` FROM messages m WHERE id=? OR id GLOB ? ORDER BY seq`, base, base+"_*")
 	if err != nil {
 		return sendReceipt{}, err
 	}
@@ -148,11 +163,19 @@ func (s *Store) interruptedSendReceipt(base string) (sendReceipt, error) {
 	var receipt sendReceipt
 	for rows.Next() {
 		var id, room, body string
-		if err := rows.Scan(&id, &room, &body); err != nil {
+		var boards []byte
+		if err := rows.Scan(&id, &room, &body, &boards); err != nil {
 			return sendReceipt{}, err
 		}
 		if receipt.MessageID == "" {
 			receipt = sendReceipt{ConversationID: room, MessageID: id, Message: body}
+		}
+		if len(boards) > 0 {
+			if err := json.Unmarshal(boards, &receipt.Whiteboards); err != nil {
+				return sendReceipt{}, err
+			}
+		}
+		if receipt.MessageID == id {
 			continue
 		}
 		if receipt.MessageIDs == nil {

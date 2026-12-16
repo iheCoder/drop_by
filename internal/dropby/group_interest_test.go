@@ -33,6 +33,16 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 			return
 		}
 		request := string(req.Input)
+		// 判断与行动使用同一份已整理的历史。取出真实请求来核对，防止跨模型
+		// 编码时把旧工具回执丢掉，或把旧行动的任务、最终记录又当成指令。
+		for _, text := range []string{"同伴选好纸色后再继续", "样纸已经送达", "第一句"} {
+			if strings.Count(request, text) != 1 {
+				t.Errorf("%s 未正确续接 %q", req.Model, text)
+			}
+		}
+		if strings.Contains(req.Instructions+request, "过期的行动要求") || strings.Contains(request, "只供运行记录") {
+			t.Error("仍在交付旧指令或旧结论")
+		}
 		out := `{}`
 		switch req.Model {
 		case "gpt-6-luna":
@@ -47,8 +57,8 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 			}
 			var snapshot struct {
 				Boards []boardView `json:"whiteboards"`
-				Recent []Message   `json:"recent_messages"`
-				New    []Message   `json:"new_messages"`
+				All    []Message
+				New    []string `json:"new_message_ids"`
 			}
 			// Responses 会按内容块编码用户输入，回读真正发给供应商的 JSON。
 			for _, turn := range turns {
@@ -60,14 +70,19 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 						body += p.Text
 					}
 				}
+				if _, batch, ok := messageBlock(ChatMessage{Role: "user", Content: body}); ok {
+					snapshot.All = append(snapshot.All, batch...)
+				}
 				_ = json.Unmarshal([]byte(body), &snapshot)
 			}
 			if len(snapshot.Boards) != 1 || snapshot.Boards[0].Content != "确认款式后再排版" || !strings.Contains(req.Instructions+request, "想说点什么，或做点什么") {
 				t.Error("实际快速判断没有读到白板和行动提示")
 			}
 			var fresh []string
-			for _, msg := range snapshot.New {
-				fresh = append(fresh, msg.Body)
+			for _, msg := range snapshot.All {
+				if contains(snapshot.New, msg.ID) {
+					fresh = append(fresh, msg.Body)
+				}
 			}
 			if n == 1 {
 				if !reflect.DeepEqual(fresh, []string{"第一句", "第二句"}) {
@@ -81,7 +96,7 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 				}
 				out = `{"join":false}`
 			} else {
-				if n != 2 || !reflect.DeepEqual(fresh, []string{"后来补的"}) || len(snapshot.Recent) != 2 {
+				if n != 2 || !reflect.DeepEqual(fresh, []string{"后来补的"}) || len(snapshot.All) != 3 {
 					t.Errorf("重复或漏判 %v %+v", n, snapshot)
 				}
 				out = `{"join":true}`
@@ -106,6 +121,17 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 	cfg.editScenes([]modelScene{sceneQuickDecision}, func(s *modelSettings) { s.Model = "gpt-6-luna" })
 	e := NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: server.Client()}, cfg)
 	// 测试服务器同时核对轻量和正式两种请求的真实编码。
+	call := toolCall("recall", map[string]string{"id": "old"})
+	history := []ChatMessage{
+		{Role: "system", Content: "过期的行动要求"},
+		{Role: "user", Content: organizedContextPrefix + `{"note":"同伴选好纸色后再继续"}`},
+		{Role: "assistant", NativeSource: "previous", ToolCalls: []ToolCall{call}},
+		{Role: "tool", ToolCallID: call.ID, Content: `{"result":"样纸已经送达"}`},
+		{Role: "assistant", Content: `{"outcome":"只供运行记录"}`},
+	}
+	if _, err := s.db.Exec("INSERT INTO working_contexts(conversation_id,member_id,seen,messages) VALUES(?,?,0,?)", c.ID, m.ID, asJSON(history)); err != nil {
+		t.Fatal(err)
+	}
 	seed := addWork(t, s, c, m, "research")
 	boardCall(t, e, c, m, seed, map[string]any{"action": "create", "title": "排版", "content": "确认款式后再排版", "participating": true})
 	for _, body := range []string{"第一句", "第二句"} {
@@ -127,6 +153,10 @@ func TestGroupInterestSnapshotsAndRoute(t *testing.T) {
 	}
 	if err := e.Submit(userMessage(c, "后来补的")); err != nil {
 		t.Fatal(err)
+	}
+	var stored string
+	if err := s.db.QueryRow("SELECT messages FROM working_contexts WHERE conversation_id=? AND member_id=?", c.ID, m.ID).Scan(&stored); err != nil || stored != asJSON(history) {
+		t.Error("判断改写了成员的工作窗口", err)
 	}
 	close(finish)
 	if err := <-done; err != nil {

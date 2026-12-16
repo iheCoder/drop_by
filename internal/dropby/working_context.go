@@ -93,8 +93,11 @@ type organizedReceipt struct {
 // 选回旧消息或恢复行动时，连同真人引用的作品原句一起交付；附件、表情等仍按原路径读取。
 func (s *Store) contextSourceMessage(where string, args ...any) (Message, error) {
 	var msg Message
-	var quote []byte
-	err := s.db.QueryRow(`SELECT m.conversation_id,m.seq,m.id,m.author_id,m.body,m.reply_to,m.created_at,`+artifactQuoteColumn+` FROM messages m WHERE `+where, args...).Scan(&msg.ConversationID, &msg.Seq, &msg.ID, &msg.AuthorID, &msg.Body, &msg.ReplyTo, &msg.CreatedAt, &quote)
+	var quote, boards []byte
+	err := s.db.QueryRow(`SELECT m.conversation_id,m.seq,m.id,m.author_id,m.body,m.reply_to,m.created_at,`+artifactQuoteColumn+`,`+boardQuotesColumn+` FROM messages m WHERE `+where, args...).Scan(&msg.ConversationID, &msg.Seq, &msg.ID, &msg.AuthorID, &msg.Body, &msg.ReplyTo, &msg.CreatedAt, &quote, &boards)
+	if err == nil && len(boards) > 0 {
+		err = json.Unmarshal(boards, &msg.Whiteboards)
+	}
 	if err == nil && len(quote) > 0 {
 		err = json.Unmarshal(quote, &msg.ArtifactQuote)
 	}
@@ -197,6 +200,15 @@ type savePreparedContext func([]ChatMessage) error
 // 待消费的 assistant 响应由恢复路径先处理，不能在未配对的调用中插入现场。
 func withScene(history []ChatMessage, scene ChatMessage) []ChatMessage {
 	return append(refreshScene(history), scene)
+}
+
+// 新行动和只读判断沿用同一份已完成的个人窗口。替换上次的场景指令，
+// 不把另一项未执行完的断点、旧的行动来由或它的工具权限带到这次请求。
+func startWindow(history []ChatMessage, system, scene ChatMessage) []ChatMessage {
+	if len(history) > 0 && history[0].Role == "system" {
+		history = history[1:]
+	}
+	return withScene(append([]ChatMessage{system}, history...), scene)
 }
 
 // 行动的原始来由属于一次性交付的经历，不是每次更新现场都要重申的指令。

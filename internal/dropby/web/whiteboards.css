@@ -201,3 +201,25 @@
 .wb-sheet .wb-leaf article .markdown :is(h1,h2,h3) { font-size:17px; line-height:1.6; margin:22px 0 12px; }
 .wb-sheet .wb-leaf article .markdown :is(h1,h2,h3):first-child { margin-top:0; }
 .wb-sheet .wb-leaf article .markdown p { margin:12px 0; }
+
+/* 引用保留纸墙的纸色，在气泡下独立排版。只发白板时不留空泡。 */
+.message-bubble:empty:has(+.wb-quote) { display:none; }
+.wb-quote {
+  display:grid; position:relative; width:min(310px,100%); min-width:min(215px,56vw); margin-top:6px;
+  gap:3px; padding:11px 32px 12px 15px; text-align:left; line-height:1.55; overflow-wrap:anywhere;
+  border:1px solid var(--tape); border-radius:5px 13px 13px 5px; box-shadow:0 3px 8px #3044460a;
+  background:linear-gradient(145deg,#ffffff65,transparent),var(--paper); color:#253c42;
+}
+.user-message .wb-quote { margin-left:auto; }
+.wb-quote:hover { border-color:var(--draw); }
+.wb-quote small,.wb-quote small span { display:flex; gap:6px; align-items:center; }
+.wb-quote small { justify-content:space-between; font-size:12px; color:#486369; }
+.wb-quote strong { font-size:16px; }
+.wb-quote>span { font-size:13px; color:#41575d; white-space:pre-wrap; }
+.wb-quote>.icon { position:absolute; right:9px; top:calc(50% - 8px); width:16px; height:16px; }
+.wb-sheet .wb-original { padding:4px 0; font-size:13px; color:var(--blue); }
+.wb-leaf .wb-foot { flex-wrap:wrap; }
+#board-quote-draft:not([hidden]) { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+#board-quote-draft button { display:flex; gap:6px; align-items:center; font-size:13px; max-width:100%; padding:4px 9px; border-radius:8px; background:var(--paper); border:1px solid var(--tape); color:#294349; }
+#board-quote-draft span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#board-quote-draft .icon { width:15px; height:15px; flex:none; }

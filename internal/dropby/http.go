@@ -706,7 +706,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Body = strings.TrimSpace(in.Body)
-	if (in.Body == "" && len(in.Images) == 0 && len(in.Media) == 0 && in.ArtifactQuote == nil) || len([]rune(in.Body)) > 8000 {
+	if (in.Body == "" && len(in.Images) == 0 && len(in.Media) == 0 && in.ArtifactQuote == nil && len(in.Whiteboards) == 0) || len([]rune(in.Body)) > 8000 {
 		respond(w, 400, map[string]string{"error": "请输入消息或添加附件，正文最多 8000 字"})
 		return
 	}
@@ -732,7 +732,7 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		q.bindSource(source)
 	}
-	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, Media: in.Media, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote}
+	m := Message{ID: a.engine.Store.ids.New("msg"), ConversationID: c.ID, AuthorID: "user", Body: in.Body, ReplyTo: in.ReplyTo, Mentions: in.Mentions, CreatedAt: now(), Images: in.Images, Media: in.Media, imageData: in.imageData, ArtifactQuote: in.ArtifactQuote, Whiteboards: boardReferences(in.Whiteboards)}
 	m.setAttachmentURLs()
 	if draft := in.Card; draft != nil {
 		m.Card, err = newChatCard(draft.Kind, m.Body, draft.Options, draft.Reveal)
@@ -746,6 +746,10 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	// 标题、卡片、首条接龙和唤醒成员的工作一起提交；中途失败不会发出空卡。
 	if err = a.engine.Submit(m); err != nil {
+		if errors.Is(err, errBoardQuote) {
+			respond(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
 		a.fail(w, err)
 		return
 	}

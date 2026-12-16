@@ -357,7 +357,7 @@ func (s *Store) Conversations() ([]Conversation, error) {
 		if e != nil {
 			return nil, e
 		}
-		e = s.db.QueryRow(`SELECT CASE WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' WHEN mime LIKE 'video/%' THEN '[视频]' ELSE '[文件] '||name END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
+		e = s.db.QueryRow(`SELECT CASE WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' WHEN mime LIKE 'video/%' THEN '[视频]' ELSE '[文件] '||name END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),(SELECT '[白板] '||json_extract(quotes,'$[0].title') FROM message_board_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
@@ -424,20 +424,26 @@ func (s *Store) attachChatMessageDetails(result []Message) error {
 }
 
 // 列表和按 ID 回读共用消息解码，保留引用、问题和原始作者信息。
+const boardQuotesColumn = `(SELECT quotes FROM message_board_quotes WHERE message_id=m.id)`
 const artifactQuoteColumn = `(SELECT quote FROM message_artifact_quotes WHERE message_id=m.id)`
 const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)),
  (SELECT json_group_array(json_object('position',position,'name',name,'mime',mime,'size',size)) FROM (SELECT position,name,mime,size FROM message_media WHERE message_id=m.id ORDER BY position)),
- COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn + `,` + historicalCitations
+ COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn + `,` + boardQuotesColumn + `,` + historicalCitations
 
 func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	var m Message
 	var mentions, evidence, question, images, media, card, sources string
-	var quote []byte
-	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote, &sources); e != nil {
+	var quote, boards []byte
+	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote, &boards, &sources); e != nil {
 		return m, e
 	}
 	if sources != "" && sources != "[]" {
 		m.Body = linksFromResults(sources).render(m.Body)
+	}
+	if len(boards) > 0 {
+		if err := json.Unmarshal(boards, &m.Whiteboards); err != nil {
+			return m, err
+		}
 	}
 	if len(quote) > 0 {
 		if err := json.Unmarshal(quote, &m.ArtifactQuote); err != nil {
@@ -485,6 +491,11 @@ func insertMessage(tx *sql.Tx, m Message) error {
 	}
 	if e = insertChatImages(tx, m); e != nil {
 		return e
+	}
+	if len(m.Whiteboards) > 0 {
+		if e = insertBoardQuotes(tx, m); e != nil {
+			return e
+		}
 	}
 	if m.ArtifactQuote != nil {
 		if _, e = tx.Exec(`INSERT INTO message_artifact_quotes(message_id,quote) VALUES(?,?)`, m.ID, asJSON(m.ArtifactQuote)); e != nil {

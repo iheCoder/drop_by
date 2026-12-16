@@ -9,32 +9,43 @@ import (
 
 // 判断位置与正式行动的阅读位置独立：即使决定旁听，也不能让稍后的正式请求漏掉原文。
 func (e *Engine) groupInterest(ctx context.Context, c Conversation, m Member, w Work, after, through int64) (bool, error) {
-	// 沿用聊天界面的一页近期现场，未判断的原文全部附上，两个查询共用同一条消息边界。
-	earlier, err := e.Store.Messages(c.ID, after+1, 60)
+	// 判断在独立的读副本上运行。已经旁听过、尚未交给正式行动的原话仍是
+	// 这次的背景，只有越过判断位置的新消息才列在 new_message_ids 中。
+	window, err := e.Store.loadWorkingContext(c.ID, m.ID)
 	if err != nil {
 		return false, err
 	}
-	fresh, err := e.Store.messagesAfter(c.ID, after, through+1, -1)
+	var since []int64
+	if len(window.Messages) > 0 {
+		since = []int64{window.Seen}
+	}
+	if c.LastSeq > through {
+		c.LastSeq, c.LastMessage = 0, ""
+	}
+	input, err := e.sceneInput(c, m, w, through+1, since...)
 	if err != nil {
 		return false, err
 	}
-	input := map[string]any{"member_id": m.ID, "recent_messages": earlier, "new_messages": fresh}
-	boards, err := e.Store.sceneBoards(c, m.ID)
-	if err != nil {
-		return false, err
+	arrived := withoutDelivered(input["latest_messages"].([]Message), window.Messages)
+	fresh := []string{}
+	for _, msg := range arrived {
+		if msg.Seq > after {
+			fresh = append(fresh, msg.ID)
+		}
 	}
-	if len(boards) > 0 {
-		input["whiteboards"] = boards
+	input["latest_messages"], input["new_message_ids"] = arrived, fresh
+	system := ChatMessage{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + boardGuidance + "\n以你的人格特质和相关领域画像为首要依据，判断眼前的变化有没有让你想说点什么，或做点什么。只返回 JSON 对象 {\"join\":true} 或 {\"join\":false}。"}
+	messages := startWindow(window.Messages, system, ChatMessage{Role: "user", Content: asJSON(input), PendingDelivery: true})
+	e.Store.dateStoredToolReceipts(messages)
+	if err := e.Store.refreshBoards(c, m.ID, messages); err != nil {
+		return false, err
 	}
 	ctx = context.WithValue(branchObservation(ctx), modelSceneKey{}, sceneQuickDecision)
 	ctx = withUsageCall(ctx, workUsage(string(sceneQuickDecision), m.ID, c, w))
 	noteActor(ctx, m.ID, c.ID)
 	// 这是判断本人是否参与的真实阅读，即使最后选择旁听也会正常收起。
 	defer e.beginActivity(Activity{ConversationID: c.ID, MemberID: m.ID, Kind: "read", Label: "正在读群里的新消息"})()
-	response, err := e.Model.Complete(ctx, []ChatMessage{
-		{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n结合你的人格、近期群聊和相关白板，判断这些新消息有没有让你想说点什么，或做点什么。只返回 JSON 对象 {\"join\":true} 或 {\"join\":false}。"},
-		{Role: "user", Content: asJSON(input), PendingDelivery: true},
-	}, nil, true)
+	response, err := e.Model.Complete(ctx, messages, nil, true)
 	if err != nil {
 		return false, err
 	}

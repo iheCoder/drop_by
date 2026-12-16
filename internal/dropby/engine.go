@@ -532,6 +532,10 @@ func actionSystem(c Conversation, w Work, m Member, instruction string) ChatMess
 	return memberSystem(m, instruction)
 }
 
+const boardGuidance = `白板是群里大家共同维护的协作空间。大家可以在这里了解一件事的进展、彼此的分工和约定，以及接下来需要怎样配合。谁在等什么，到了哪一步由谁告诉谁，也可以在这里约好。
+情况发生变化时，及时更新原有内容，保留接下来仍然有用的信息，让刚回来的同伴也能看明白，接着做下去。
+一个群可以有多块白板。你可以参与自己愿意一起做的事情，也可以关注感兴趣的事情。需要让同伴及时知道某件事时，可以直接在群里告诉他们，也可以在消息中引用白板。`
+
 func memberSystem(m Member, instruction string) ChatMessage {
 	return ChatMessage{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + instruction + `
 **你的人格特质和相关领域画像是你思考、判断、选择和行动的首要依据。**
@@ -546,9 +550,7 @@ wakeup 是你的长期自主活动节律。一次自主唤醒给你时间按自�
 工作窗口会延续。旧记录可按需回读，以最新现场为准。
 personal_focus 是你上次记下的近期关注。自己有了新兴趣、关心的重点变了，或已经放下某个方向时，用 set_personal_focus 更新。
 state 是在这段聊天里的当前感受或目标；省略沿用，空串清除。state_source_ids 可附来源。
-白板是群里大家共同维护的协作空间。通过白板，大家可以了解一件事目前的情况、彼此的分工和约定，以及接下来需要怎样配合。
-情况发生变化时，及时更新原有内容，保留接下来仍然有用的信息，让刚回来的同伴也能看明白，接着做下去。
-一个群可以有多块白板。你可以参与自己愿意一起做的事情，也可以关注感兴趣的事情。需要让同伴及时知道某件事时，可以直接在群里告诉他们。`}
+` + boardGuidance}
 }
 
 // 私聊、群聊和个人活动都能发现同一份领域名称索引，正文由成员选择读取。
@@ -561,6 +563,12 @@ func (e *Engine) memberIdentity(m Member, c Conversation) map[string]any {
 }
 
 func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64) (map[string]any, error) {
+	return e.sceneInput(c, m, w, 0, afterSeq...)
+}
+
+// 正式行动读到最新现场。判断只读触发它的那一批，后来补的话留给下一次判断。
+// 两者共享当前身份、群成员和续接范围，只有正式行动解析真人点名的技能。
+func (e *Engine) sceneInput(c Conversation, m Member, w Work, before int64, afterSeq ...int64) (map[string]any, error) {
 	if c.Kind == "personal" {
 		input, err := e.personalContext(m, w)
 		if err != nil {
@@ -584,7 +592,7 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 	if len(afterSeq) > 0 {
 		after = afterSeq[0]
 	}
-	messages, err := e.Store.messagesAfter(c.ID, after, 0, -1)
+	messages, err := e.Store.messagesAfter(c.ID, after, before, -1)
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +614,9 @@ func (e *Engine) contextFor(c Conversation, m Member, w Work, afterSeq ...int64)
 		if message.Seq > seen {
 			unread = append(unread, message.ID)
 			// 旧窗口缺失时这里也有已读的原话，不能因为重新带了历史就再次点名。
-			e.Store.attachRequestedSkills(&messages[i])
+			if before == 0 {
+				e.Store.attachRequestedSkills(&messages[i])
+			}
 		}
 	}
 	rhythm, err := e.Store.WakeRhythm(m.ID)
@@ -796,18 +806,14 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 
 	} else {
 		if len(window.Messages) > 0 {
-			messages = refreshScene(window.Messages)
+			messages = window.Messages
 			// 只在另一场自由探索开场时收起已经交付的网页。已有断点从上面的分支
 			// 直接恢复，即使是部署前开始的活动，也继续看到它当时正在读的全文。
 			if personal && w.Kind == "explore" && w.ID != "" {
+				messages = refreshScene(messages)
 				e.Store.referencePreviousWebResults(ctx, w, messages)
 			}
-			if messages[0].Role == "system" {
-				messages[0] = currentSystem
-			} else {
-				messages = append([]ChatMessage{currentSystem}, messages...)
-			}
-			messages = withScene(messages, currentInput)
+			messages = startWindow(messages, currentSystem, currentInput)
 		}
 		// 行动来由只在新行动交付一次；恢复与整理都沿用成员已有的理解。
 		arrived, _ := input["latest_messages"].([]Message)

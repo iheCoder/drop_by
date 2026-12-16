@@ -35,6 +35,7 @@ type incomingChatCard struct {
 }
 
 type incomingChatMessage struct {
+	Whiteboards   []string          `json:"whiteboards,omitempty"`
 	Card          *incomingChatCard `json:"card,omitempty"`
 	Body          string            `json:"body"`
 	ReplyTo       string            `json:"reply_to"`

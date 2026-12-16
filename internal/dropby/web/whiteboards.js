@@ -2,7 +2,7 @@
 
 // 小纸墙和整面纸墙共享目录；阅读和编辑共用一张纸。切换大小只移动节点，
 // 不重新请求正文，也不重新打开聊天室，两个输入区各自保留草稿。
-(() => {
+const groupBoards = (() => {
   const phases = {planning:'筹备中', in_progress:'进行中', paused:'暂停中', completed:'已完结'};
   const esc = escapeHTML;
   const request = args => post('/api/whiteboards', args);
@@ -235,7 +235,32 @@
       <article>${richText(b.content||'')}</article>`;
   }
 
-  function openSheet(room,board,wall,rect) {
+  // 群聊保留发言时的近况。打开时直接读最新正文，已经变动的白板可以回看分享时的版本。
+  function cards(message) {
+    return (message.whiteboards||[]).map(b=>`
+      <button type="button" class="wb-quote wb-${tint(message.conversation_id,b.id)}" data-open-board="${esc(b.id)}" data-version="${b.version}">
+        <small>白板 · 第 ${b.version} 版 <span>${phase(b.phase)}</span></small>
+        <strong>${esc(b.title)}</strong>${b.status?`<span>${esc(b.status)}</span>`:''}
+        ${icon('chevron-right')}
+      </button>`).join('');
+  }
+  const draft=$('board-quote-draft');
+  function renderDraft() {
+    draft.hidden=!boardDraft.length;
+    draft.innerHTML=boardDraft.map(b=>`<button type="button" data-remove-board="${esc(b.id)}" class="wb-${tint(selected,b.id)}" aria-label="移除白板引用 · ${esc(b.title)}">
+      ${icon('sticky-note')}<span>${esc(b.title)}</span>${icon('x')}</button>`).join('');
+  }
+  function updateDraft(boards) {
+    boardDraft=boards;
+    renderDraft();sizeComposer();rememberDraft();
+    $('message-input').focus();
+  }
+  draft.onclick=e=>{
+    const button=e.target.closest('[data-remove-board]');
+    if (button) updateDraft(boardDraft.filter(b=>b.id!==button.dataset.removeBoard));
+  };
+
+  function openSheet(room,board,wall,rect,quotedVersion) {
     const sheet=document.createElement('section');
     sheet.className='wb-sheet wb-'+tint(board?.conversation_id||room,board?.id);
     sheet.dataset.wbRoom=board?.conversation_id||room;
@@ -318,10 +343,12 @@
         <h2>${esc(b.title)}</h2><div class="wb-status">${esc(b.status)}</div>
         <div class="wb-people">${faces(b)}<span>${people(b)||'还没有人参与'}</span>
           ${btn('join',icon(b.participating?'check':'plus')+(b.participating?'已参与':'参与'),'',b.participating?'退出参与':'参与这块白板')}</div>
+        ${quotedVersion && quotedVersion!==b.version?`<button class="wb-original" type="button" data-wb="version" data-version="${quotedVersion}">已更新 · 查看引用时的第 ${quotedVersion} 版${icon('chevron-right')}</button>`:''}
         <article>${richText(b.content||'')}</article>
         <details class="wb-history" ${historyOpen?'open':''}><summary>修改历史 · ${b.version} 版</summary>
         ${b.history.map(v=>`<button type="button" data-wb="version" data-version="${v.version}">第 ${v.version} 版 <small>${byline(v)}</small>${icon('chevron-right')}</button>`).join('')}</details>
         </div><div class="wb-foot">${star(b)}${glyph('history','history','版本历史')}
+        ${personal?'':btn('quote',icon('reply')+'引用','', '引用到群聊')}
         ${['completed','paused'].includes(b.phase)?btn('reopen','重新开启'):''}
         ${btn('edit',icon('pencil')+'编辑','wb-primary')}</div></div>`;
       find('.wb-scroll').scrollTop=y;
@@ -340,6 +367,10 @@
           catch(err) {if (n===serial) report(sheet,err);}
           finally {button.disabled=false;}
         };
+        if (action==='quote' && room===selected) {
+          if (wall || zoom.open || matchMedia('(max-width:960px)').matches) {close();wall?.close();}
+          updateDraft([...boardDraft.filter(x=>x.id!==b.id),{id:b.id,title:b.title}]);
+        }
         if (action==='edit') edit(b);
         if (action==='join') change({action:'participate',participating:!b.participating});
         if (action==='star') change({action:'follow',following:!b.following});
@@ -444,8 +475,11 @@
   }
 
   document.addEventListener('click',event=>{
+    const card=event.target.closest('[data-open-board]');
+    if (card) return openSheet(selected,{id:card.dataset.openBoard},null,card.getBoundingClientRect(),Number(card.dataset.version));
     const action=event.target.closest('[data-action]')?.dataset.action;
     if (action==='boards') fullWall(selected);
     if (action==='my-boards') fullWall('');
   });
+  return {cards,renderDraft};
 })();

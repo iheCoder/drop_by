@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"drop_by/internal/dropby/tools/chat"
 )
 
 // 经角色真实工具入口拿完整回执，创建、编辑和个人选择都由执行身份决定。
@@ -105,7 +107,7 @@ func TestWhiteboardDecisionAndLiveContext(t *testing.T) {
 			if person.ID == a.ID {
 				wantBody = 1
 			}
-			if len(defs) != 0 || !strings.Contains(ms[0].Content, "想说点什么，或做点什么") || !strings.Contains(raw, msg.Body) || strings.Contains(raw, "另一个项目") || strings.Count(raw, "等同伴保存") != wantBody || strings.Contains(raw, "正在核对") != (person.ID != observer.ID) {
+			if len(defs) != 0 || !strings.Contains(ms[0].Content, "想说点什么，或做点什么") || !strings.Contains(raw, msg.Body) || !strings.Contains(raw, "另一个项目") || strings.Count(raw, "等同伴保存") != wantBody || !strings.Contains(raw, "正在核对") {
 				t.Fatal(person.ID, raw)
 			}
 			return jsonReply(map[string]bool{"join": person.ID == a.ID}), nil
@@ -147,7 +149,7 @@ func TestWhiteboardDecisionAndLiveContext(t *testing.T) {
 	private := addWork(t, s, own, a, "explore")
 	e.Model = modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		raw := asJSON(ms)
-		if !strings.Contains(raw, "正在核对") || strings.Contains(raw, "现在可以接力") {
+		if !strings.Contains(raw, "正在核对") || strings.Contains(raw, "现在可以接力") || strings.Contains(raw, "另一个项目") {
 			t.Fatal("个人活动默认信息不符合关系")
 		}
 		return jsonReply(Outcome{}), nil
@@ -365,5 +367,67 @@ func TestWhiteboardReopenAndLegacyWork(t *testing.T) {
 	var records, callbacks int
 	if err := s.db.QueryRow("SELECT (SELECT count(*) FROM responsibilities WHERE body='此前的分工'),(SELECT count(*) FROM work WHERE kind='revisit')").Scan(&records, &callbacks); err != nil || records != 1 || callbacks != 0 {
 		t.Fatal(records, callbacks, err)
+	}
+}
+
+// 真人与成员分享的是同一张白板。历史消息和恢复后的发送回执仍指向发言时那一版。
+func TestBoardQuoteDelivery(t *testing.T) {
+	s, c, ms := groupWithMembers(t, 2)
+	e := NewEngine(s, nil, testConfig())
+	h := NewHandler(e)
+	m := ms[0]
+	w := addWork(t, s, c, m, "chat")
+	a := boardCall(t, e, c, m, w, map[string]any{"action": "create", "title": "配音", "status": "等初稿", "content": "只在打开时读取", "following": true})
+	b := boardCall(t, e, c, m, w, map[string]any{"action": "create", "title": "宣传画"})
+	share := map[string]any{"whiteboards": []string{a.ID, b.ID}}
+	post := func(room string, code int) string {
+		t.Helper()
+		r := preferenceRequest(h, http.MethodPost, "/api/conversations/"+room+"/messages", share)
+		if r.Code != code {
+			t.Fatalf("发送引用 HTTP %d %s", r.Code, r.Body)
+		}
+		return r.Body.String()
+	}
+	human := post(c.ID, 201)
+	// 真人发言会替换未开始的群聊工作。用这条消息实际唤起的工作回复。
+	w = latestChatWork(t, s, c.ID)
+	if ok, err := s.Claim(w.ID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if !strings.Contains(human, "等初稿") || strings.Contains(human, "只在打开时读取") || strings.Contains(human, "following") {
+		t.Fatal(human)
+	}
+	// 混入一张外群白板时，连同前面的气泡都不能留下。
+	other, err := s.CreateConversation("另一群", "group", c.MemberIDs, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(other.ID, 400)
+	foreign := boardCall(t, e, other, m, addWork(t, s, other, m, "chat"), map[string]any{"action": "create", "title": "别处"})
+	if _, err = e.Tools.sendMessage(t.Context(), c, m, w, newID("msg"), chat.SendArgs{Messages: []string{"第一条", "第二条"}, Whiteboards: []string{a.ID, foreign.ID}}); err == nil {
+		t.Fatal("跨群引用成功")
+	}
+	call := toolCall("send_message", map[string]any{"messages": []string{"第一条", "看看这里"}, "whiteboards": []string{a.ID, b.ID}})
+	raw := openingTool(t, e, c, m, w, call)
+	var receipt sendReceipt
+	if err = json.Unmarshal(raw, &receipt); err != nil || len(receipt.Whiteboards) != 2 || len(receipt.MessageIDs) != 2 {
+		t.Fatal(string(raw), err)
+	}
+	boardCall(t, e, c, m, w, map[string]any{"action": "edit", "id": a.ID, "version": 1, "status": "已录好"})
+	recovered, err := s.interruptedSendReceipt(receipt.MessageID)
+	if err != nil || !slices.Equal(recovered.Whiteboards, receipt.Whiteboards) || recovered.Whiteboards[0].Status != "等初稿" {
+		t.Fatal(recovered, err)
+	}
+	if string(raw) != string(openingTool(t, e, c, m, w, call)) {
+		t.Fatal("恢复后回执变了")
+	}
+	openingTool(t, e, c, m, w, toolCall("send_message", share))
+	list, err := s.Messages(c.ID, 0, 20)
+	if err != nil || len(list) != 4 || !slices.Equal(list[0].Whiteboards, receipt.Whiteboards) || len(list[1].Whiteboards) != 0 || !slices.Equal(list[2].Whiteboards, receipt.Whiteboards) || len(list[3].Whiteboards) != 2 || list[3].Whiteboards[0].Version != 2 || list[3].Body != "" {
+		t.Fatal(list, err)
+	}
+	old, err := s.contextSourceMessage("m.id=?", list[0].ID)
+	if err != nil || !slices.Equal(old.Whiteboards, receipt.Whiteboards) {
+		t.Fatal(old, err)
 	}
 }

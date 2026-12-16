@@ -14,6 +14,41 @@ import (
 	"drop_by/internal/dropby/tools/whiteboard"
 )
 
+// 消息只带分享时的标识、版本和公开近况。正文按需打开，关注关系不会随消息发给同伴。
+type boardQuote struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Title   string `json:"title"`
+	Phase   string `json:"phase"`
+	Status  string `json:"status"`
+}
+
+var errBoardQuote = errors.New("请引用当前群里的白板")
+
+func boardReferences(ids []string) []boardQuote {
+	var quotes []boardQuote
+	for _, id := range ids {
+		quotes = append(quotes, boardQuote{ID: id})
+	}
+	return quotes
+}
+
+// 在消息事务中从原板取值，任何一张不属于目标群就一起回滚。以后改板不改写旧发言。
+func insertBoardQuotes(tx *sql.Tx, m Message) error {
+	for i := range m.Whiteboards {
+		b := &m.Whiteboards[i]
+		err := tx.QueryRow(`SELECT version,title,phase,status FROM board_versions WHERE conversation_id=? AND id=? ORDER BY version DESC LIMIT 1`, m.ConversationID, b.ID).Scan(&b.Version, &b.Title, &b.Phase, &b.Status)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errBoardQuote
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(`INSERT INTO message_board_quotes(message_id,quotes) VALUES(?,?)`, m.ID, asJSON(m.Whiteboards))
+	return err
+}
+
 type boardRevision struct {
 	Version int    `json:"version"`
 	Editor  string `json:"editor_id"`
@@ -43,7 +78,9 @@ func (s *Store) initBoards() error {
  CREATE INDEX IF NOT EXISTS boards_room ON board_versions(conversation_id,id,version);
  CREATE TABLE IF NOT EXISTS board_relations (
  board_id TEXT NOT NULL, member_id TEXT NOT NULL, participating INTEGER NOT NULL, following INTEGER NOT NULL,
- PRIMARY KEY(board_id,member_id));`)
+ PRIMARY KEY(board_id,member_id));
+ CREATE TABLE IF NOT EXISTS message_board_quotes(
+ message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, quotes TEXT NOT NULL);`)
 	return err
 }
 
@@ -71,7 +108,11 @@ func boardViews(tx *sql.Tx, actor, room string, a whiteboard.Args, scene bool) (
 		query += " AND b.version=(SELECT max(version) FROM board_versions WHERE id=b.id)"
 	}
 	if scene {
-		query += " AND (me.participating OR me.following) AND b.phase IN ('planning','in_progress')"
+		// 群内人人能发现活跃白板。到个人活动时只带本人参与或关注的跨群近况。
+		query += " AND b.phase IN ('planning','in_progress')"
+		if room == "" {
+			query += " AND (me.participating OR me.following)"
+		}
 	}
 	if a.Action == "list" {
 		if a.Phase != nil {

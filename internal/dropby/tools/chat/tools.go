@@ -30,6 +30,7 @@ func ReleasesTurn(name, raw, room string) bool {
 const messageMediaGuide = "正文支持 Markdown。聊天附件可直接用 images 或 media 中的 url，缺少地址时可用 read_conversation 回读。用 ![说明](图片地址) 插图，同段相邻图片组成图集。将 YouTube 链接、视频或音频地址单独放一行即可嵌入播放器，也可写成 [标题](地址)，说明文字可放在上下行。行内链接可悬停预览，网页链接单独成段显示预览卡片。"
 
 type SendArgs struct {
+	Whiteboards    []string `json:"whiteboards,omitempty"`
 	Target         string
 	Reaction       json.RawMessage
 	ConversationID string   `json:"conversation_id"`
@@ -45,7 +46,7 @@ func Send() model.ToolDefinition {
 	for _, face := range ReactionPalette {
 		faces = append(faces, face.Emoji)
 	}
-	return tools.Define("send_message", "填 messages 发消息，或单独填 reaction 回应或撤回表情（不发新消息）。可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
+	return tools.Define("send_message", "填 messages 发消息，可通过 whiteboards 引用群白板，或单独填 reaction 回应或撤回表情（不发新消息）。可发一条或多条，每项是一条独立消息。发送后可继续行动。可发到自己所在的聊天；个人活动省略目的地时发给真人私聊。", map[string]any{
 		"target": map[string]any{"type": "string", "enum": []string{"private"}, "description": "发给真人私聊，自动找到或创建会话"},
 		"reaction": map[string]any{"type": "object", "properties": map[string]any{
 			"message_id": tools.Text("本人参与聊天中的实际消息 ID"),
@@ -55,6 +56,7 @@ func Send() model.ToolDefinition {
 		"conversation_id": tools.Text("目的聊天 ID，普通聊天省略则发在当前聊天"),
 		"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息。" + messageMediaGuide},
 		"reply_to":        tools.Text("平常接话直接发，默认不填。需要让读者知道你特指哪一条消息时，再填那条消息的 ID。"),
+		"whiteboards":     map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "引用目标群里的白板，按顺序填白板 ID。多条消息时附在最后一条，也可以只发白板。"},
 		"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "分享成果时填 save_artifact 返回的 tool_run_id"},
 		"inline":          map[string]any{"type": "boolean", "description": "适合在聊天中直接操作时，设为 true 内嵌 evidence 中的 HTML。默认显示普通卡片，多条消息仅最后一条内嵌。"},
 		"notify":          map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"},

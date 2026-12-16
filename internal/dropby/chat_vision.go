@@ -3,7 +3,6 @@ package dropby
 import (
 	"bytes"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 
 	"drop_by/internal/dropby/model"
@@ -24,14 +23,6 @@ func (s *Store) attachVision(ordered []ChatMessage) ([]ChatMessage, error) {
 	var source Message
 	for i := len(ordered) - 1; i >= 0 && index < 0; i-- {
 		_, messages, _ := messageBlock(ordered[i])
-		if len(messages) == 0 && ordered[i].Role == "user" && ordered[i].PendingDelivery {
-			var decision struct {
-				NewMessages []Message `json:"new_messages"`
-			}
-			if json.Unmarshal([]byte(ordered[i].Content), &decision) == nil {
-				messages = decision.NewMessages
-			}
-		}
 		for j := len(messages) - 1; j >= 0; j-- {
 			if messages[j].AuthorID == "user" {
 				source, index = messages[j], i

@@ -12,6 +12,7 @@ function attachmentLabel(type) {
 
 function attachmentSummary(message) {
   const kinds = new Set(message.images?.length ? ['图片'] : []);
+  for (const b of message.whiteboards || []) kinds.add('白板 · ' + b.title);
   for (const file of message.media || []) kinds.add(attachmentLabel(file.mime));
   return [...kinds].map(kind => `[${kind}]`).join('');
 }

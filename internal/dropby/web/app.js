@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state = { members: [], conversations: [], active_rooms: [] };
 let selected = localStorage.getItem('dropby-room') || '';
-let roomData = null, messages = [], replyTo = null, artifactQuoteDraft = null, loadSequence = 0;
+let roomData = null, messages = [], replyTo = null, artifactQuoteDraft = null, boardDraft = [], loadSequence = 0;
 let roomNavigation = 0, hasEarlier = false, hasLater = false;
 let refreshTimer, toastTimer, budgetRefreshTimer, currentVersions = [];
 let syncingMessages = false, refreshQueued = false, waitingForMessageCheck = false;
@@ -253,7 +253,7 @@ function renderWelcome() {
 
 // 草稿属于具体会话。切换聊天时保留输入和引用，回来后可以接着写。
 function rememberDraft() {
-  if (selected) drafts.set(selected, {skills:skillPicker.picks(), body: $('message-input').value, reply: replyTo, images: imageDraft, artifact: artifactQuoteDraft});
+  if (selected) drafts.set(selected, {skills:skillPicker.picks(), body: $('message-input').value, reply: replyTo, images: imageDraft, artifact: artifactQuoteDraft, boards: boardDraft});
 }
 function sizeComposer() {
   const input = $('message-input'); input.style.height = 'auto';
@@ -264,7 +264,7 @@ function sizeComposer() {
     const height = Math.max(40, room) + 'px';
     list.style.maxHeight = list.id === 'skill-options' ? `min(45dvh, ${height})` : height;
   }
-  $('send').disabled = sending || (!input.value.trim() && !skillPicker.picks().length && !imageDraft.length && !artifactQuoteDraft);
+  $('send').disabled = sending || (!input.value.trim() && !skillPicker.picks().length && !imageDraft.length && !artifactQuoteDraft && !boardDraft.length);
 }
 function selectRoom(id) {
   showCardPicker(false);
@@ -273,7 +273,7 @@ function selectRoom(id) {
   if (id !== selected) {
     skillPicker.close();
     rememberDraft(); closePanel(); selected = id; messages = []; renderedMessages = ''; hasLater = false;
-    const draft = drafts.get(id); replyTo = draft?.reply || null; artifactQuoteDraft = draft?.artifact || null;
+    const draft = drafts.get(id); replyTo = draft?.reply || null; artifactQuoteDraft = draft?.artifact || null; boardDraft = draft?.boards || [];
     skillPicker.restore(draft?.skills);
     $('message-input').value = draft?.body || ''; setImageDraft(draft?.images || []); renderReply(); sizeComposer();
   }
@@ -410,6 +410,7 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
     previous=m;
     return prior && prior.author_id===m.author_id && prior.reply_to===m.reply_to &&
       !prior.artifact_quote && !m.artifact_quote && !prior.card && !m.card &&
+      !prior.whiteboards?.length && !m.whiteboards?.length &&
       !prior.artifacts?.length && !m.artifacts?.length &&
       Math.floor(Date.parse(prior.created_at)/60000)===Math.floor(Date.parse(m.created_at)/60000);
   }
@@ -442,7 +443,7 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
     const question = q ? `${m.body !== q.text ? `<span class="question-text">${m.body ? '\n\n' : ''}${escapeHTML(q.text)}</span>` : ''}${choices}${hint}${m.question_status === 'answered' ? '<span class="question-closed">已回答</span>' : ''}` : '';
     const prose = m.body && m.card?.kind !== 'chain' ? media.markdown(m.body) : '';
     const caption = m.card?.kind === 'reveal' ? '<div class="reveal-caption">'+cardGlyph('reveal')+'揭晓</div>' : '';
-    return `${divider}<article class="message ${isUser ? 'user-message' : ''}${continues(m) ? ' together' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.media?.length && !m.body && !m.reply_to && !m.artifact_quote ? ' media-only' : ''}">${artifactQuoteButton(m)}${chatAttachments(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
+    return `${divider}<article class="message ${isUser ? 'user-message' : ''}${continues(m) ? ' together' : ''}" id="message-${m.id}" data-message-id="${m.id}">${isUser ? avatar(person) : `<button class="avatar-button" data-action="profile" data-id="${m.author_id}" aria-label="了解 ${escapeHTML(authorName(m.author_id))}">${avatar(person)}</button>`}<div class="message-content"><div class="message-meta"><strong>${escapeHTML(authorName(m.author_id))}</strong><time datetime="${m.created_at}">${chatTimestamp(m.created_at, today, true)}</time><button type="button" class="message-menu-trigger" popovertarget="message-menu" data-id="${m.id}" aria-label="消息操作" aria-haspopup="dialog" aria-controls="message-menu" aria-expanded="false">${icon('ellipsis')}</button></div><div class="message-bubble${m.images?.length && !m.media?.length && !m.body && !m.reply_to && !m.artifact_quote && !m.whiteboards?.length ? ' media-only' : ''}">${artifactQuoteButton(m)}${chatAttachments(m)}${caption}${prose}${question}${interactiveCard(m)}</div>${groupBoards.cards(m)}${quote}${replyNoticeFor(m)}${m.artifacts?.length ? `<div class="message-artifacts">${m.artifacts.map(artifactCard).join('')}</div>` : ''}<div class="message-reactions" hidden></div></div></article>`;
   }).join('') : `<div class="empty-chat"><div class="empty-avatars">${roomData.conversation.member_ids.map(id => avatar(member(id))).join('')}</div><strong>${roomData.conversation.kind === 'direct' ? `和 ${escapeHTML(authorName(roomData.conversation.member_ids[0]))} 打个招呼` : '人到齐了，随便聊聊'}</strong><p>一个念头、一件小事、一个好奇的问题。<br>从哪里开始，都可以。</p></div>`;
   media.renderThread(threadHTML);
   for (const [id,top] of listOffsets) if ($(id)) $(id).scrollTop = top;
@@ -496,6 +497,7 @@ async function jumpToMessage(id) {
 
 function renderReply() {
   renderArtifactDraft();
+  groupBoards.renderDraft();
   $('reply-preview').hidden = !replyTo;
   $('reply-preview').innerHTML = replyTo ? `<span>接 ${escapeHTML(authorName(replyTo.author_id))} 的话：${escapeHTML((replyTo.body || attachmentSummary(replyTo)).slice(0, 140))}</span><button class="icon-button" data-action="clear-reply" aria-label="取消引用">${icon('x')}</button>` : '';
 }
@@ -873,6 +875,7 @@ function captureReadingPosition() {
 }
 
 async function sendMessage(body, quotedID = '', clearDraft = true) {
+  const boards = clearDraft ? boardDraft : [];
   const files = clearDraft ? imageDraft : [], quote = clearDraft ? artifactQuoteDraft : null, reply = replyTo;
   // 只在提交当前草稿时将选中的技能还原为斜杠原文。快捷答复和互动卡片沿用自己的内容。
   const skills = clearDraft ? skillPicker.picks() : [];
@@ -881,7 +884,7 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
     const separator = /^[ \t]*(?:```|~~~)/.test(body) ? '\n' : ' ';
     body = skills.map(skill => '/' + skill.name).join(' ') + separator + body;
   }
-  if (!selected || (!body.trim() && !files.length && !quote) || sending) return;
+  if (!selected || (!body.trim() && !files.length && !quote && !boards.length) || sending) return;
   if (clearDraft) skillPicker.close();
   const id = selected, original = $('message-input').value, stillHere = captureReadingPosition();
   const mentions = roomData.conversation.member_ids.filter(memberID => {
@@ -891,6 +894,7 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
   sending = true; sizeComposer();
   try {
     const path = `/api/conversations/${id}/messages`, data = {body:body.trim(),reply_to:quotedID,mentions};
+    if (boards.length) data.whiteboards = boards.map(b => b.id);
     if (quote) data.artifact_quote = quote;
     if (files.length || quote?.snapshot) {
       const form = new FormData(); form.append('message',JSON.stringify(data));
@@ -900,9 +904,9 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
       await api(path,{method:'POST',body:form});
     } else await post(path,data);
     if (id === selected) {
-      if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && replyTo === reply && imageDraft === files && skillPicker.picks() === skills) {
+      if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && boardDraft === boards && replyTo === reply && imageDraft === files && skillPicker.picks() === skills) {
         $('message-input').value = ''; skillPicker.restore(); setImageDraft([]); drafts.delete(id);
-        replyTo = null; artifactQuoteDraft = null; renderReply();
+        replyTo = null; artifactQuoteDraft = null; boardDraft = []; renderReply();
       }
       // 回执只清理刚发出的草稿。用户已跳走时，交给下方的常规同步更新数据。
       if (stillHere()) {
@@ -915,7 +919,7 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
       }
     } else {
       const draft = drafts.get(id);
-      if (clearDraft && draft?.body === original && draft.artifact === quote && draft.reply === reply && draft.images === files && draft.skills === skills) drafts.delete(id);
+      if (clearDraft && draft?.body === original && draft.artifact === quote && draft.boards === boards && draft.reply === reply && draft.images === files && draft.skills === skills) drafts.delete(id);
     }
     scheduleRefresh();
   } finally { sending = false; sizeComposer(); if (stillHere() && !$('global-search').open) $('message-input').focus(); }

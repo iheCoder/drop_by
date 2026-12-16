@@ -12,7 +12,7 @@ import (
 func (u *toolUse) send(a chat.SendArgs) (any, error) {
 	// 表情只更新原消息，回执随回应一起提交，不能产生新的气泡或释放群聊发言轮次。
 	if len(a.Reaction) > 0 {
-		if len(a.Messages) > 0 {
+		if len(a.Messages) > 0 || len(a.Whiteboards) > 0 {
 			return nil, fmt.Errorf("请分开调用发送消息和回应表情")
 		}
 		result, err := u.box.reactToMessage(u.ctx, u.room, u.member, a.Reaction, u.run.ID)
