@@ -36,7 +36,7 @@ type sceneInfo struct {
 var labels = map[string]string{
 	"goto": "打开网页", "new": "新建标签页", "close": "关闭标签页", "tabs": "查看标签页",
 	"back": "后退", "forward": "前进", "reload": "刷新网页", "observe": "查看页面",
-	"find": "页内查找", "screenshot": "截图", "scroll": "滚动", "wait": "等待",
+	"find": "页内查找", "inspect": "检查元素", "screenshot": "截图", "scroll": "滚动", "wait": "等待",
 	"fill": "填写", "click": "点击", "hover": "悬停", "press": "按键",
 }
 

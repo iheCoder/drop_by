@@ -1,3 +1,5 @@
+import { inspect } from './inspect.mjs';
+
 // 阅读正文和链接不刷新 Playwright 的编号表。局部读取在同一次 DOM 取样里
 // 确认目标仍存在，节点重建不能被解释成“这部分没有内容”。
 function readPage(root, views) {
@@ -57,7 +59,10 @@ export async function observe(tabs, page, result, request, options, before) {
   const views = (request.view ?? 'structure').split(',').map(v => v.trim());
   if (views.some(v => !['structure', 'text', 'links'].includes(v))) throw new Error('未知观察视角 ' + request.view);
   const target = ref ? await tabs.locator(page, ref) : page;
-  if (ref) result.scope = ref;
+  if (ref) {
+    result.scope = ref;
+    if (request.context) result.context = await inspect(target, { include: [], context: request.context });
+  }
   const current = {};
   if (views.includes('text') || views.includes('links')) {
     // getByRef 在 Playwright 的隔离环境里解析，用返回的同一个节点读取网页，

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { connect } from './session.mjs';
 import { trackTabs } from './tabs.mjs';
+import { inspect } from './inspect.mjs';
 import { observe } from './observation.mjs';
 import { inspectTarget } from './activity.mjs';
 
@@ -189,20 +190,25 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
           image = (await (locator ?? page).screenshot(opts)).toString('base64');
           break;
         }
+        case 'inspect':
+          return { tab: id, url: page.url(), ref: input.ref,
+            ...await inspect(locator ?? page.locator('html'), input) };
         case 'find': {
           let matches = (locator ?? page).getByText(text, opts);
           const count = await matches.count();
           // 定位与查找之间页面仍可能重绘，空结果只有在能确认范围时才交付。
           if (!count && locator && await locator.count() === 0)
             throw new Error(`查找后再次定位区域 ${input.ref} 匹配到 0 个元素，无法确认区域内的查找结果`);
-          const found = [];
+          const found = [], contexts = [];
           for (let i = 0; i < count; i++) {
             // nth 在取快照时才定位。上一项的快照已覆盖父区域的原生编号，
             // 再读取同一区域的下一项前，重新解析原引用，不能退回全页查找。
             if (locator && i > 0) matches = (await tabs.locator(page, input.ref)).getByText(text, opts);
-            found.push(await tabs.snapshot(page, matches.nth(i), view));
+            const item = matches.nth(i);
+            if (input.context) contexts.push(await inspect(item, { include: [], context: input.context }));
+            found.push(await tabs.snapshot(page, item, view));
           }
-          return { tab: id, url: page.url(), matches: found };
+          return { tab: id, url: page.url(), matches: found, contexts: input.context ? contexts : undefined };
         }
         case 'observe':
           Object.assign(view, opts);

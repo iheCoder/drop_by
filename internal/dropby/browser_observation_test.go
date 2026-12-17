@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func browserRef(t *testing.T, snapshot, label string) string {
@@ -197,5 +198,58 @@ func TestBrowserPreviousChatWindow(t *testing.T) {
 	}
 	if _, err = e.actLocked(t.Context(), c, m, next, "讨论为什么要纠正自己"); err != nil || count != 3 {
 		t.Fatal(err, count)
+	}
+}
+
+// 管理后台同名按钮。先查所在项目，再检查按钮是否可见、禁用、被遮挡，
+// 以及内层滚动容器的位置。列表重建后只报告旧引用的实时匹配数。
+func TestBrowserInspectElement(t *testing.T) {
+	url, run := browserScenario(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<div id="list" style="overflow:auto;height:120px">
+		<div id="a"><span>项目甲</span><button disabled id="blocked">发布</button></div>
+		<div id="b"><span>项目乙</span><button>发布</button></div>
+		<div style="height:600px"></div></div>
+		<div id="cover" style="position:fixed;inset:0 0 auto 0;height:50px"></div>
+		<button onclick="document.querySelector('#a').remove()">重绘</button>`)
+	})
+	opened := run("browser", map[string]string{"action": "goto", "url": url})
+	var page struct{ Snapshot string }
+	if err := json.Unmarshal(opened.Result, &page); err != nil {
+		t.Fatal(err)
+	}
+	rebuild := browserRef(t, page.Snapshot, `button "重绘"`)
+	ctx := map[string]any{"ancestors": 2, "siblings": true}
+	match := run("browser", map[string]any{"action": "find", "text": "发布", "context": ctx})
+	var found struct{ Matches []string }
+	if err := json.Unmarshal(match.Result, &found); err != nil || len(found.Matches) != 2 || !strings.Contains(string(match.Result), "项目乙") {
+		t.Fatal(string(match.Result))
+	}
+	first := regexp.MustCompile(`\[ref=(\w+)\]`).FindStringSubmatch(found.Matches[0])
+	if first == nil {
+		t.Fatal(found.Matches)
+	}
+	ref := first[1]
+	check := func() string {
+		return string(run("browser", map[string]any{"action": "inspect", "ref": ref, "context": ctx}).Result)
+	}
+	body := check()
+	for _, want := range []string{`"visible":true`, `"enabled":false`, `"inside_target":false`, `"id":"cover"`, `"client_height":120`, `"项目甲"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("缺 %s %s", want, body)
+		}
+	}
+	local := run("browser", map[string]any{"action": "observe", "ref": ref, "context": ctx})
+	if !strings.Contains(string(local.Result), "项目甲") || strings.Contains(string(local.Result), "项目乙") {
+		t.Fatal(string(local.Result))
+	}
+	scroll := run("browser", map[string]any{"action": "inspect", "ref": ref, "include": []string{"scroll"}})
+	if !strings.Contains(string(scroll.Result), "scroll") || strings.Contains(string(scroll.Result), "inside_target") {
+		t.Fatal(string(scroll.Result))
+	}
+	run("browser", map[string]any{"action": "click", "ref": rebuild, "snapshot": false})
+	start := time.Now()
+	if body := check(); !strings.Contains(body, `"count":0`) || strings.Contains(body, "项目乙") || time.Since(start) > 5*time.Second {
+		t.Fatal(body)
 	}
 }
