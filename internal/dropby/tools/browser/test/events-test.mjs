@@ -33,4 +33,13 @@ assert.equal(result.total, 3);
 assert.ok(!result.events[0].stack && result.archive.events[0].stack);
 await assert.rejects(journal.inspectEvent({ event: pending.event }), /不在/);
 await assert.rejects(eventJournal(tabs).list({ since: 'submit' }), /起点/);
+// 开始请求的记录已被挤出后，查询从新操作算起，仍要标出迟到响应造成的缺口。
+const slow = { ...request, url: () => '/slow' };
+page.emit('request', slow);
+for (let i = 0; i < 3; ++i) page.emit('pageerror', new Error('later ' + i));
+await journal.begin(page, 'p', 'later');
+const sinceLater = () => journal.list({ since: 'later', kind: ['network'] });
+assert.equal((await sinceLater()).coverage.incomplete, false);
+page.emit('requestfinished', slow);
+assert.equal((await sinceLater()).coverage.incomplete, true);
 console.log('pending response, retained events and connection boundaries OK');

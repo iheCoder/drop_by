@@ -132,6 +132,26 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 
 浏览器 `find` 指定 `ref` 时只查该区域。定位不到区域会返回失败和对应引用，不推断原因、不退回全页。区域有效但没有匹配文字时才返回成功的空列表。
 
+### 浏览器观察与回读
+
+成员沿用 `browser` 选择想看的范围。工具记录当时能取得的内容，变化是否重要、哪个请求与问题相关，由成员结合任务判断。
+
+| 想弄清的事 | 调用和回执 |
+| --- | --- |
+| 只读一个区域的文字和链接 | `observe` 传 `ref` 和 `view="text,links"`。默认的 `structure` 提供可操作的编号，三种视角可组合。 |
+| 翻页后哪些评论变了 | 点击时传 `observe_after={"ref":"区域编号","view":"text","compare_to":"上次观察的工具记录 ID"}`。同一标签、同一范围按实际内容比较，标出出现、缺少和次序变化。结构中仅编号变化的条目单列。默认交付差异，`report="both"` 同时交付当前原文。比较缺少基准或观察失败单独报告，保留原操作的执行状态。 |
+| 两个同名按钮分别属于谁，中心点命中了什么 | `find`、局部观察或 `inspect` 可传 `context={"ancestors":2,"siblings":true}`。`inspect` 可按 `include` 选择属性、状态、几何或滚动信息。命中测试只描述元素所在文档的中心点，当下匹配数为零也不推断原因。 |
+| 点击到现在发生过什么 | `events` 的 `since` 填操作的工具记录 ID。用 `kind`、`query` 筛选网络、控制台、页面异常、弹窗和 DOM 变化。给 `ref` 只查能定位到该区域的 DOM 变化。默认每页 30 条，按 `offset`、`limit` 翻页，`detail=true` 展开。时间接近的事件没有自动因果归属。 |
+| 接口实际返回了什么 | `inspect` 传 `event` 号查单条事件。只有显式传 `fields=["code","/data/detail"]` 或 `body=true` 才尝试读取已完成的响应。正文不可用会给出原因，不会重复请求。 |
+
+页面从本次连接首次操作时开始记录。每个成员的浏览器连接按 `browser.event_capacity` 分别保留最近的事件和操作起点，默认各 4096 条。查询区间有已知缺口会标 `coverage.incomplete`，起点过期会报错。连接结束后，尚未取出的事件不再可查。查事件不会改变当前操作页。
+
+完整工具结果保存在本地。`archived_fields` 列出本次未展开的字段，同群成员可用 `read_tool_result` 查找和回读。给原工具记录 `id` 和 `result_path`，例如普通正文用 `/text`，差异观察的正文用 `/archive/text`，按字段查看过的网络响应原文用 `/archive/body`。失败回执内的浏览器现场要加 `/browser` 前缀。可继续用 `query`、`offset`、`length` 摘读。同伴回读保留最初观察者、时间和记录 ID。
+
+同一工作、同一文档内，点击、悬停、输入、按键和滚动默认附带的结构与已交付快照完全相同时，用 `snapshot_same_as` 指回原记录。显式 `snapshot=true` 取完整快照，`snapshot=false` 关闭自动附加，`observe_after` 指定的观察仍执行。新工作开场和群聊接话判断按工作 ID 收起上一项工作中已交付、可回读的浏览器长回执。同一工作、断点恢复、待交付内容、便笺和明确选留的原文保持原样。
+
+隔离验收用 `DROPBY_BROWSER_ACTIVITY_TEST=1 go test -count=1 -run '^TestBrowser' ./internal/dropby ./internal/dropby/tools/browser` 和 `npm --prefix internal/dropby/tools/browser run test:worker`。长调研用本地 HTTP 端点模拟成员选择，核对实际发送的请求、换工作和另一成员的回读，不调用付费模型。
+
 ## 群白板与后续安排
 
 白板归群，群里可以同时维护多件事。真人和成员都能查看和编辑。标题说明在做什么，阶段方便筛选，当前状态由当事人用自己的话概括，Markdown 正文放大家接下来还需要的分工、约定和依赖。修改原文即可，历次修改者、时间及内容由程序保存。作品仍通过 `save_artifact` 保存。

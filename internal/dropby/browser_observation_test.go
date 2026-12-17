@@ -145,12 +145,13 @@ func TestBrowserObserveAfter(t *testing.T) {
 		t.Fatal("丢失快照")
 	}
 	base := run("browser", map[string]string{"action": "observe", "ref": section, "view": "text"})
-	after := map[string]string{"ref": section, "view": "text", "compare_to": base.ID}
+	after := map[string]any{"ref": section, "view": "text", "compare_to": base.ID, "context": map[string]int{"ancestors": 1}}
 	click := func(label string) string {
 		ref := browserRef(t, view.Snapshot, `button "`+label+`"`)
 		return string(run("browser", map[string]any{"action": "click", "ref": ref, "observe_after": after}).Result)
 	}
-	if body := click("替换"); !strings.Contains(body, "乙") || !strings.Contains(body, "甲") || strings.Contains(body, "范围外内容") {
+	if body := click("替换"); !strings.Contains(body, "乙") || !strings.Contains(body, "甲") ||
+		!strings.Contains(body, `"ancestors":[{"tag":"body"}]`) || strings.Contains(body, "范围外内容") {
 		t.Fatal(body)
 	}
 	if body := click("移除"); !strings.Contains(body, "observation_error") || !strings.Contains(body, `"execution":"completed"`) || strings.Contains(body, "范围外内容") {

@@ -53,6 +53,10 @@ func (u *toolUse) readResult(args records.ReadArgs) (any, error) {
 	// 避免把数据库里的完整草稿再附在响应旁边。
 	body := run.Result
 	page := map[string]any{"tool_run_id": args.ID, "name": run.Name, "created_at": run.CreatedAt}
+	// 同伴回读到的是同一份现场，保留最初观察者，避免把回读当成第二次独立访问。
+	if run.Name == "browser" && run.MemberID != m.ID {
+		page["member_id"] = run.MemberID
+	}
 	if run.RereadAt != "" {
 		page["reread_at"] = run.RereadAt
 	}

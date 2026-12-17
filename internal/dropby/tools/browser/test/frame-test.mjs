@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { trackTabs } from '../tabs.mjs';
+import { observe } from '../observation.mjs';
 
 const browser = await chromium.launch({
   executablePath: process.env.DROPBY_TEST_CHROME || chromium.executablePath(),
@@ -52,6 +53,28 @@ try {
   const link = text.match(/link .*" \[ref=(\w+)\]/)[1];
   const target = await tabs.locator(page, link);
   assert.equal(await target.innerText(), 'read: "name" [ref=e2]');
+
+  // 两个同名项目只移除一个，另一个移到末尾。替换节点生成新编号，
+  // 名称内恰好写着编号的变化则必须作为真实文本变化交付。
+  await page.setContent('<button>甲</button><button>甲</button><button>乙</button><button>读 [ref=demo_e1]</button>');
+  const tab = tabs.id(page);
+  const before = { tab, snapshot: await snapshot() };
+  await page.evaluate(() => {
+    const [one, two, third, last] = document.querySelectorAll('button');
+    one.remove();
+    document.body.append(two);
+    third.replaceWith(third.cloneNode(true));
+    last.textContent = '读 [ref=demo_e2]';
+  });
+  const diff = await observe(tabs, page, { tab }, { compare_to: 'before' }, { mode: 'ai' }, before);
+  const { appeared, absent, references, reordered } = diff.changes.snapshot;
+  assert.equal(reordered, true);
+  assert.equal(appeared.length, 1);
+  assert.match(appeared[0].value, /demo_e2/);
+  assert.equal(absent.length, 2);
+  assert.ok(absent.some(item => item.value.includes('demo_e1')));
+  assert.ok(references.some(item => item.value.includes('乙')));
+  assert.equal(diff.archive.snapshot, await snapshot());
   console.log('iframe document changes, main-page controls and literal reference text OK');
 } finally {
   await browser.close();

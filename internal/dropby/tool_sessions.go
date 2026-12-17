@@ -31,27 +31,33 @@ func newToolbox(store *Store, model Model, cfg Config, hub *Hub, activity func(A
 	if cfg.Browser.Enabled {
 		box.sessions = browser.New(cfg.Browser, store.path, store.lockRequest)
 		box.browser = func(ctx context.Context, run ToolRun) (json.RawMessage, error) {
-			request := browser.Request{Work: run.WorkID, RunID: run.ID, Input: run.Arguments}
-			var args struct {
-				Compare string `json:"compare_to"`
-				After   struct {
-					Compare string `json:"compare_to"`
-				} `json:"observe_after"`
-			}
-			// 缺少对照只影响观察，尤其不能把一次已成功的点击报告为失败。
-			_ = json.Unmarshal(run.Arguments, &args)
-			if args.After.Compare != "" {
-				args.Compare = args.After.Compare
-			}
-			if args.Compare != "" {
-				if previous, err := store.readableToolRun(run.MemberID, args.Compare); err == nil && previous.Name == "browser" && json.Valid([]byte(previous.Result)) {
-					request.Before = json.RawMessage(previous.Result)
-				}
-			}
-			return box.sessions.Execute(ctx, run.MemberID, request)
+			return box.sessions.Execute(ctx, run.MemberID, store.browserRequest(run))
 		}
 	}
 	return box
+}
+
+// 实验组和常用组都从成员可读的同一份原件获取基准。对照缺失只影响观察，
+// 不能因为读不到上次的页面就把这次已完成的点击报告为失败。
+func (s *Store) browserRequest(run ToolRun) browser.Request {
+	request := browser.Request{Work: run.WorkID, RunID: run.ID, Input: run.Arguments}
+	var args struct {
+		Action  string
+		Compare string `json:"compare_to"`
+		After   struct {
+			Compare string `json:"compare_to"`
+		} `json:"observe_after"`
+	}
+	_ = json.Unmarshal(run.Arguments, &args)
+	if args.Action != "observe" {
+		args.Compare = args.After.Compare
+	}
+	if args.Compare != "" {
+		if previous, err := s.readableToolRun(run.MemberID, args.Compare); err == nil && previous.Name == "browser" && json.Valid([]byte(previous.Result)) {
+			request.Before = json.RawMessage(previous.Result)
+		}
+	}
+	return request
 }
 
 func (t *Toolbox) Close() {

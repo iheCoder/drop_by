@@ -65,17 +65,31 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
   const prefix = binding.slice(-10);
   let sequence = 0;
 
+  function dropped(item) {
+    const state = pages.get(tabs.get(item.data.tab));
+    if (state) state.dropped = Math.max(state.dropped, item.seq);
+  }
+
   function append(tab, kind, data, extra = {}) {
     const seq = ++sequence, event = prefix + '_' + seq;
     const entry = { seq, data: { ...data, event, tab, kind, at: Date.now() }, ...extra };
     entries.set(event, entry);
     if (entries.size > capacity) {
       const [id, oldest] = entries.entries().next().value;
-      const state = pages.get(tabs.get(oldest.data.tab));
-      if (state) state.dropped = Math.max(state.dropped, oldest.seq);
+      dropped(oldest);
       entries.delete(id);
     }
     return entry;
+  }
+
+  // 慢请求可能在旧记录移出后才完成。此时新操作也错过了它的响应，
+  // 查询这段时间时要报告缺口，不能把空列表当成观察完整。
+  function updateRequest(request) {
+    const item = requests.get(request);
+    if (!item) return;
+    item.seq = ++sequence;
+    if (entries.has(item.data.event)) return item;
+    dropped(item);
   }
 
   // 在导航/点击之前接上监听。请求开始时即有记录，后续响应、结束或失败更新
@@ -90,17 +104,15 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
       requests.set(request, append(tab, 'network', data));
     });
     page.on('response', response => {
-      const item = requests.get(response.request());
+      const item = updateRequest(response.request());
       if (!item) return;
       item.response = response;
-      item.seq = ++sequence;
       Object.assign(item.data, { state: 'response', status: response.status(), responded_at: Date.now(),
         content_type: response.headers()['content-type'] });
     });
     function finish(request, failed) {
-      const item = requests.get(request);
+      const item = updateRequest(request);
       if (!item) return;
-      item.seq = ++sequence;
       item.data.state = failed ? 'failed' : 'finished';
       item.data.finished_at = Date.now();
       if (failed) item.data.error = request.failure()?.errorText;

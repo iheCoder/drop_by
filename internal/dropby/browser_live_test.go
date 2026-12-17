@@ -47,7 +47,7 @@ func experimentalBrowser(t *testing.T, mode string, box *Toolbox) browserFixture
 	}
 	t.Cleanup(worker.Close)
 	box.browser = func(ctx context.Context, run ToolRun) (json.RawMessage, error) {
-		return worker.Call(ctx, browser.Request{Work: run.WorkID, RunID: run.ID, Input: run.Arguments})
+		return worker.Call(ctx, box.Store.browserRequest(run))
 	}
 	return fixture
 }
