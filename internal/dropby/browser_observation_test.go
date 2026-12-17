@@ -95,3 +95,107 @@ func TestBrowserObservationDelivery(t *testing.T) {
 		t.Fatal(turn, err)
 	}
 }
+
+// 用隔离扩展直连工具箱，验证真实的操作和数据库回读。各场景只启动一次浏览器。
+func browserScenario(t *testing.T, handler http.HandlerFunc) (string, func(string, any) toolReceipt) {
+	t.Helper()
+	cfg := testConfig()
+	cfg.Browser, _ = browserHost(t)
+	site := httptest.NewServer(handler)
+	t.Cleanup(site.Close)
+	s, c, m := fixture(t)
+	box := NewEngine(s, nil, cfg).Tools
+	t.Cleanup(box.Close)
+	w := addWork(t, s, c, m, "chat")
+	return site.URL, func(name string, args any) toolReceipt {
+		t.Helper()
+		raw, err := box.Execute(t.Context(), c, m, w, toolCall(name, args))
+		var r toolReceipt
+		if err != nil || json.Unmarshal([]byte(raw), &r) != nil || r.Status != "succeeded" {
+			t.Fatal(err, raw)
+		}
+		return r
+	}
+}
+
+// 交付相同的整页无需再抄一次。明确要求全文、局部差异、局部失效
+// 分别校验，尤其是已经完成的点击不得变成操作失败或回退到整页。
+func TestBrowserObserveAfter(t *testing.T) {
+	url, run := browserScenario(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<aside>范围外内容</aside><section aria-label="列表">甲</section>
+<button onclick="document.querySelector('section').innerText='乙'">替换</button>
+<button onclick="document.querySelector('section').remove()">移除</button>`)
+	})
+	page := run("browser", map[string]string{"action": "goto", "url": url})
+	var view struct{ Snapshot string }
+	if err := json.Unmarshal(page.Result, &view); err != nil {
+		t.Fatal(err)
+	}
+	section := browserRef(t, view.Snapshot, `region "列表"`)
+	same := run("browser", map[string]any{"action": "press", "key": "Shift"})
+	if strings.Contains(string(same.Result), "范围外内容") || !strings.Contains(string(same.Result), page.ID) {
+		t.Fatal(string(same.Result))
+	}
+	raw := run("read_tool_result", map[string]string{"id": same.ID, "result_path": "/archive/snapshot"})
+	forced := run("browser", map[string]any{"action": "press", "key": "Shift", "snapshot": true})
+	if !strings.Contains(string(raw.Result), "范围外内容") || !strings.Contains(string(forced.Result), "范围外内容") {
+		t.Fatal("丢失快照")
+	}
+	base := run("browser", map[string]string{"action": "observe", "ref": section, "view": "text"})
+	after := map[string]string{"ref": section, "view": "text", "compare_to": base.ID}
+	click := func(label string) string {
+		ref := browserRef(t, view.Snapshot, `button "`+label+`"`)
+		return string(run("browser", map[string]any{"action": "click", "ref": ref, "observe_after": after}).Result)
+	}
+	if body := click("替换"); !strings.Contains(body, "乙") || !strings.Contains(body, "甲") || strings.Contains(body, "范围外内容") {
+		t.Fatal(body)
+	}
+	if body := click("移除"); !strings.Contains(body, "observation_error") || !strings.Contains(body, `"execution":"completed"`) || strings.Contains(body, "范围外内容") {
+		t.Fatal(body)
+	}
+}
+
+// 群内的快速判断和正式行动都只能携带上次已读页面的线索。
+// 换题前的同一工作仍要拿到原文，整理便笺及主动选留的内容不受影响。
+func TestBrowserPreviousChatWindow(t *testing.T) {
+	s, c, m := fixture(t)
+	old := addWork(t, s, c, m, "chat")
+	next := addWork(t, s, c, m, "chat")
+	next.MemberID = ""
+	m.Tools = append(m.Tools, "browser")
+	box := NewEngine(s, nil, testConfig()).Tools
+	box.browser = func(context.Context, ToolRun) (json.RawMessage, error) {
+		return json.RawMessage(asJSON(map[string]any{"title": "视频产品", "url": "https://example.org", "snapshot": strings.Repeat("旧定价全文", 7000) + "末段"})), nil
+	}
+	call := toolCall("browser", map[string]string{"action": "goto", "url": "https://example.org"})
+	raw, err := box.Execute(t.Context(), c, m, old, call)
+	var src toolReceipt
+	if err != nil || json.Unmarshal([]byte(raw), &src) != nil {
+		t.Fatal(err)
+	}
+	history := []ChatMessage{{Role: "user", Content: organizedContextPrefix + asJSON(organizedContext{Note: "更在意重试成本"})}, {Role: "assistant", ToolCalls: []ToolCall{call}}, {Role: "tool", ToolCallID: call.ID, Content: raw}}
+	if _, err = s.db.Exec("INSERT INTO working_contexts(conversation_id,member_id,seen,messages) VALUES(?,?,0,?)", c.ID, m.ID, asJSON(history)); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	e := NewEngine(s, groupTestModel(func(_ context.Context, msgs []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+		count++
+		input := asJSON(msgs)
+		if !strings.Contains(input, "更在意重试成本") || !strings.Contains(input, src.ID) || !strings.Contains(input, "视频产品") || strings.Contains(input, "末段") != (count == 1) {
+			t.Fatalf("请求 %d，长度 %d，原回执 %d", count, len(input), len(raw))
+		}
+		if count < 3 {
+			return jsonReply(map[string]bool{"join": true}), nil
+		}
+		return jsonReply(Outcome{}), nil
+	}), testConfig())
+	for _, work := range []Work{old, next} {
+		if _, err = e.groupInterest(t.Context(), c, m, work, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = e.actLocked(t.Context(), c, m, next, "讨论为什么要纠正自己"); err != nil || count != 3 {
+		t.Fatal(err, count)
+	}
+}

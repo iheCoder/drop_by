@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { connect } from './session.mjs';
 import { trackTabs } from './tabs.mjs';
@@ -34,11 +35,29 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
   const reply = (data) => process.stdout.write(JSON.stringify(data) + '\n');
   try {
     let tabs, current, work, initialSince;
+    // 只记最后一次完整结构的指纹。工作或文档变化、显式要求原文时，
+    // 即使页面看起来相同也重新交付。工具原件保留当时的完整快照。
+    const delivered = new WeakMap();
+    function rememberStructure(page, result, input, run) {
+      if (!run || result.scope || result.snapshot === undefined) return;
+      const hash = createHash('sha256').update(result.snapshot).digest('hex');
+      const last = delivered.get(page);
+      const doc = tabs.document(page);
+      if (last?.work === work && last?.doc === doc && last?.hash === hash &&
+          ['click', 'hover', 'press', 'fill', 'scroll'].includes(input.action) && input.snapshot === undefined &&
+          !input.snapshot_options && !input.observe_after) {
+        result.snapshot_same_as = last.run;
+        result.archive = { snapshot: result.snapshot };
+        delete result.snapshot;
+      } else {
+        delivered.set(page, { work, hash, doc, run });
+      }
+    }
     // 断开连接时 Playwright 也会给所有 Page 发送 close。此时只能确认失去
     // 连接，无法声称 Chrome 里的网页被关闭，交给下一次连接重新观察。
     const changes = () => !stopping && browser?.isConnected() ? tabs?.changes(work) : undefined;
 
-    async function perform({input, before}, state) {
+    async function perform({input, before, run_id}, state) {
       const { activity } = state;
       checkRunning();
       // 同时开放三种工具时，纯搜索任务无需连接 Chrome，也不应留下空白标签页。
@@ -108,6 +127,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         state.execution = 'unconfirmed';
         result = await operate(input, id, page, locator, opts, view, state, before);
         if (maskRefs) await screenshotMasks(tabs, page, maskRefs);
+        rememberStructure(page, result, input, run_id);
         state.execution = 'completed';
         if (action !== 'close') current = id;
         if (result.url) result.title = await page.title().catch(() => undefined);
@@ -123,7 +143,14 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
           const observed = state.observed_page = { tab: id, url: page.url() };
           try {
             observed.title = await page.title();
-            if (input.snapshot !== false) observed.snapshot = await tabs.snapshot(page, page, view);
+            if (input.observe_after || input.snapshot !== false) {
+              await observe(tabs, page, observed, input.observe_after ?? {}, view, before);
+              // 失败证据同样只在原件里存档，把档案提到回执统一处理的位置。
+              if (observed.archive) {
+                state.archive = observed.archive;
+                delete observed.archive;
+              }
+            }
           } catch (observation) {
             observed.observation_error = observation.message;
           }
@@ -225,9 +252,9 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       // 动作和观察分开报告。点击已返回而页面仍在变化时，观察失败不应让成员误以为需要再点一次。
       if (action !== 'observe') state.execution = 'completed';
       const result = { tab: id, url: page.url(), status: response?.status() };
-      if (action === 'observe' || snapshot) {
+      if (action === 'observe' || snapshot || input.observe_after) {
         try {
-          await observe(tabs, page, result, action === 'observe' ? input : {}, view, before);
+          await observe(tabs, page, result, action === 'observe' ? input : input.observe_after ?? {}, view, before);
         } catch (error) {
           if (action === 'observe') throw error;
           result.observation_error = error.message;

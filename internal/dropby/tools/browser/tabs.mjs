@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 // 仅转换 AI 快照的节点属性。页面名称、正文和 URL 内的同形文字要原样保留。
 // 名称可能包含转义引号，含冒号等字符的节点还会由 YAML 加一层单引号。
@@ -27,6 +27,9 @@ export function trackTabs(context) {
   // 每次重新接管都分配新的编号。即使浏览器重排了同网址的页面，旧页号也不会指向另一页。
   const key = () => randomUUID().slice(0, 12).replace('-', '');
   const prefix = key();
+  // 文档号在结构里的每个节点重复。用八个可直接复制的字符表示随机号，
+  // 不拆散页面与节点身份，跨页、框架重载或重连后仍须匹配本次文档。
+  const documentKey = () => randomBytes(6).toString('base64url').replaceAll('-', '_');
   const scopes = new WeakMap();
   const partial = new WeakSet();
 
@@ -51,7 +54,7 @@ export function trackTabs(context) {
     if (!page.isClosed()) {
       pages.set(id, page);
       if (!existing) changed.add(id);
-      const documents = new Map([['', { prefix: key() }]]);
+      const documents = new Map([['', { prefix: documentKey() }]]);
       scopes.set(page, documents);
       const forgetBlank = () => {
         const work = creators.get(page);
@@ -63,7 +66,7 @@ export function trackTabs(context) {
         if (frame === page.mainFrame()) {
           forgetBlank();
           documents.clear();
-          documents.set('', { prefix: key() });
+          documents.set('', { prefix: documentKey() });
         } else {
           for (const [id, doc] of documents) {
             if (doc.frame === frame) documents.delete(id);
@@ -93,6 +96,7 @@ export function trackTabs(context) {
   return {
     initial: pages.size === 1 ? pages.keys().next().value : undefined,
     get: (id) => pages.get(id),
+    document: page => scopes.get(page).get('')?.prefix,
     // e2 之类的原生编号可在另一页、重连或导航后重复。工具的 ref 附带原页面标识，
     // 同一页多次 observe 仍可使用先前的引用。截图遮罩和局部查找走同一套转换。
     async snapshot(page, target, options) {
@@ -106,7 +110,7 @@ export function trackTabs(context) {
       const pending = [];
       const result = text.replace(snapshotRef, (_, node, ref, frameID = '') => {
         if (!seen.has(frameID)) {
-          const prefix = key();
+          const prefix = documentKey();
           seen.set(frameID, { prefix });
           pending.push(bindFrame(page, frameID, ref, prefix));
         }

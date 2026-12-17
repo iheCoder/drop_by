@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -46,12 +47,16 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 	default:
 		return body
 	}
+	if w.ConversationID != "" && name != "browser" && name != "read_tool_result" {
+		return body
+	}
 	var receipt toolReceipt
 	if json.Unmarshal([]byte(body), &receipt) != nil || receipt.Status != "succeeded" || receipt.ID == "" || len(receipt.Result) == 0 {
 		return body
 	}
 
-	// 从原调用取标题、链接和查询词。只有本人的其他自由活动里真正落库的结果
+	// 从原调用取标题、链接和查询词。聊天只处理上一项工作的浏览器资料，个人探索沿用原网页范围。
+	// 只有本人实际读过且真正落库的结果
 	// 才能收起；若上次回读了整份网页，也找回同一个原件，保留专门读出的一小段。
 	var sourceID, sourceStatus, title, url, query string
 	var browserArgs []byte
@@ -61,13 +66,15 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 		CASE WHEN src.name='browser' THEN src.arguments END
 		FROM tool_runs r JOIN work w ON w.id=r.work_id
 		JOIN tool_runs src ON src.id=CASE WHEN r.name='read_tool_result' THEN json_extract(r.result,'$.tool_run_id') ELSE r.id END
-		WHERE r.id=? AND r.name=? AND r.member_id=? AND w.kind='explore' AND w.conversation_id IS NULL AND w.id<>?
+		WHERE r.id=? AND r.name=? AND r.member_id=? AND w.id<>?
+		AND r.conversation_id=? AND ((w.kind='explore' AND w.conversation_id IS NULL)
+			OR (w.conversation_id IS NOT NULL AND src.name='browser'))
 		AND r.status='succeeded'
 		AND ((src.status='succeeded' AND (src.id=r.id OR json_extract(r.result,'$.content')=src.result))
 			OR (src.name='browser' AND r.name='read_tool_result' AND json_extract(r.result,'$.browser_image_id')=src.id))
 		AND (src.name='browser' OR (src.name IN ('web','read_page') AND length(json_extract(src.result,'$.content'))>0)
 			OR (src.name='web' AND json_array_length(src.result,'$.pages')>0) OR (src.name IN ('web','search') AND json_array_length(src.result,'$.results')>0))`,
-		receipt.ID, name, w.MemberID, w.ID).Scan(&sourceID, &sourceStatus, &title, &url, &query, &browserArgs)
+		receipt.ID, name, w.MemberID, w.ID, w.ConversationID).Scan(&sourceID, &sourceStatus, &title, &url, &query, &browserArgs)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			slog.WarnContext(ctx, "无法核对旧网页的回读线索，沿用原回执", "work", w.ID, "tool_run_id", receipt.ID, "error", err)
@@ -89,9 +96,10 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 				NextOffset    int     `json:"next_offset"`
 				HasMore       bool    `json:"has_more"`
 				ArgumentsPath *string `json:"arguments_path"`
+				ResultPath    *string `json:"result_path"`
 				ImageID       string  `json:"browser_image_id"`
 			}
-			if json.Unmarshal(receipt.Result, &page) != nil || page.ArgumentsPath != nil {
+			if json.Unmarshal(receipt.Result, &page) != nil || page.ArgumentsPath != nil || page.ResultPath != nil {
 				return body
 			}
 			// 截图完成与工作取消可能同时发生。回读成功不代表原操作成功，
@@ -139,5 +147,9 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 	if query != "" {
 		ref["query"] = query
 	}
-	return asJSON(ref)
+	encoded := asJSON(ref)
+	if w.ConversationID != "" && len(encoded) >= len(body) && !strings.Contains(body, `"browser_image_id"`) {
+		return body
+	}
+	return encoded
 }

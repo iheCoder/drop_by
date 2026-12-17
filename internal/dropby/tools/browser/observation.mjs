@@ -74,7 +74,7 @@ export async function observe(tabs, page, result, request, options, before) {
   if (!compare_to) return Object.assign(result, current);
 
   const previous = before?.browser?.observed_page ?? before?.browser ?? before;
-  const source = { ...previous, ...previous?.archive };
+  const source = { ...previous, ...previous?.archive, ...before?.browser?.archive };
   result.compare_to = compare_to;
   if (!previous || previous.tab !== result.tab || previous.scope !== ref) {
     result.comparison_error = '基准不存在、标签页或观察区域不同';

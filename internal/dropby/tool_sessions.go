@@ -34,9 +34,16 @@ func newToolbox(store *Store, model Model, cfg Config, hub *Hub, activity func(A
 			request := browser.Request{Work: run.WorkID, RunID: run.ID, Input: run.Arguments}
 			var args struct {
 				Compare string `json:"compare_to"`
+				After   struct {
+					Compare string `json:"compare_to"`
+				} `json:"observe_after"`
 			}
 			// 缺少对照只影响观察，尤其不能把一次已成功的点击报告为失败。
-			if json.Unmarshal(run.Arguments, &args) == nil && args.Compare != "" {
+			_ = json.Unmarshal(run.Arguments, &args)
+			if args.After.Compare != "" {
+				args.Compare = args.After.Compare
+			}
+			if args.Compare != "" {
 				if previous, err := store.readableToolRun(run.MemberID, args.Compare); err == nil && previous.Name == "browser" && json.Valid([]byte(previous.Result)) {
 					request.Before = json.RawMessage(previous.Result)
 				}
