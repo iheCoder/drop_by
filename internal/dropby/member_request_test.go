@@ -83,6 +83,8 @@ func TestMemberRequestsKeepDeliveredHistoryAcrossActions(t *testing.T) {
 	cfg.setSteering(true)
 	engine := NewEngine(s, &HTTPModel{Store: s, Config: cfg, Client: server.Client()}, cfg)
 	first := addWork(t, s, room, member, "chat")
+	// 和群聊入队时一样，来源是刚收到的原话，没有额外任务。
+	first.SourceID, first.Instruction, first.Reason = novel.ID, novel.Body, ""
 	if _, err := engine.memberAction(t.Context(), room, member, first); err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +94,7 @@ func TestMemberRequestsKeepDeliveredHistoryAcrossActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := addWork(t, s, room, member, "followup")
+	second.SourceID, second.Instruction, second.Reason = comment.ID, comment.Body, ""
 	if _, err := engine.memberAction(t.Context(), room, member, second); err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +102,16 @@ func TestMemberRequestsKeepDeliveredHistoryAcrossActions(t *testing.T) {
 		t.Fatalf("应收到阅读、工具续接、下一轮三个请求，实际收到 %d", len(requests))
 	}
 	initial, afterTool, next := <-requests, <-requests, <-requests
+	for _, req := range []wireRequest{initial, afterTool, next} {
+		raw := asJSON(req.Input)
+		if strings.Contains(raw, actionCausePrefix) || strings.Contains(raw, "结合当前现场，以自己的身份行动或交流") ||
+			strings.Contains(raw, first.ID) || strings.Contains(raw, second.ID) {
+			t.Fatal("普通聊天又收到了工作记录或催行动的开场")
+		}
+		if !strings.Contains(raw, "只有尽了心思") || strings.Count(raw+string(req.Tools), "个人活动省略目的地时发给真人私聊") != 1 {
+			t.Fatal("群聊防重复说明丢失，或默认发送目的地没有只说明一次")
+		}
+	}
 	if string(afterTool.Tools) != string(next.Tools) {
 		t.Fatal("换一轮聊天改变了可用工具")
 	}
@@ -123,7 +136,7 @@ func TestMemberRequestsKeepDeliveredHistoryAcrossActions(t *testing.T) {
 	}
 }
 
-// 返回去掉传输书签后的历史。末尾两项分别是当前现场与行动来由。
+// 返回去掉传输书签后的历史。普通聊天末尾只附当前现场。
 func requestTestHistory(t *testing.T, items []map[string]json.RawMessage, newID string) ([]map[string]json.RawMessage, int) {
 	t.Helper()
 	if len(items) < 3 {
@@ -135,16 +148,13 @@ func requestTestHistory(t *testing.T, items []map[string]json.RawMessage, newID 
 		Latest json.RawMessage `json:"latest_messages"`
 		Time   string          `json:"time"`
 	}
-	if err := json.Unmarshal(items[len(items)-2]["content"], &note); err != nil {
+	if err := json.Unmarshal(items[len(items)-1]["content"], &note); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(note), &scene); err != nil || !reflect.DeepEqual(scene.NewIDs, []string{newID}) || scene.Latest != nil || scene.Time == "" {
 		t.Fatalf("末尾说明应点明新消息编号并保留当前时间: %v %s", err, note)
 	}
-	if !strings.Contains(string(items[len(items)-1]["content"]), "本次行动的来由") {
-		t.Fatal("当前行动来由丢失")
-	}
-	history := items[:len(items)-2]
+	history := items[:len(items)-1]
 	boundary := -1
 	for i, item := range history {
 		for _, field := range []string{"content", "output"} {

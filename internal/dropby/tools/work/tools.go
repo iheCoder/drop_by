@@ -15,10 +15,10 @@ type Source struct {
 
 func sources() any {
 	return map[string]any{
-		"type": "array", "description": "给后续安排附上相关对话或已有结果。",
+		"type": "array", "description": "给后续安排附上相关对话、白板或已有结果。",
 		"items": map[string]any{"type": "object", "properties": map[string]any{
-			"id":      tools.Text("相关消息、作品、工作或工具记录 ID"),
-			"version": map[string]any{"type": "integer", "minimum": 1, "description": "作品版本，省略则选定现在能看到的最新版"},
+			"id":      tools.Text("相关消息、白板、作品、工作或工具记录 ID"),
+			"version": map[string]any{"type": "integer", "minimum": 1, "description": "指定白板或作品版本。省略时白板取开工时的最新版，作品取安排时的最新版。"},
 		}, "required": []string{"id"}},
 	}
 }

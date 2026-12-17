@@ -1,10 +1,17 @@
 package dropby
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"maps"
+)
 
 // 成员窗口还负责断点恢复。只在发请求时分开历史与当前说明，避免调整持久化或工具执行顺序。
 // 原话从第一次交付起就用收尾后沿用的格式，最新说明不再插在后续可复用的工具与聊天之间。
 func memberRequestMessages(messages []ChatMessage) ([]ChatMessage, int) {
+	return orderMemberWindow(messages, false)
+}
+
+func orderMemberWindow(messages []ChatMessage, forCompaction bool) ([]ChatMessage, int) {
 	var scene map[string]json.RawMessage
 	var sceneAt int
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -66,8 +73,26 @@ func memberRequestMessages(messages []ChatMessage) ([]ChatMessage, int) {
 		}
 		cacheEnd--
 	}
+	// 压缩时仍用工作记录定位并保护当前原话。发给模型时，聊天可直接引用消息，
+	// 个人活动没有触发消息，保留现场里的简短编号供引用经历。
+	if !forCompaction {
+		if scene["conversation"] != nil {
+			delete(scene, "trigger")
+		}
+		delete(cause, "work_id")
+		// 聊天原话已在历史里，自由探索已有开场。真正的安排、所选材料、
+		// 记忆和整理后的发言回执随现场交付，不再另起一条“本次行动的来由”。
+		var w Work
+		if json.Unmarshal(cause["trigger"], &w) == nil {
+			chat := w.Kind == "chat" || w.Kind == "followup"
+			if w.Kind == "explore" || (chat && w.Instruction == "" && w.Reason == "") {
+				delete(cause, "trigger")
+			}
+		}
+		maps.Copy(scene, cause)
+	}
 	history = append(history, ChatMessage{Role: "user", Content: asJSON(scene)})
-	if cause != nil {
+	if forCompaction && cause != nil {
 		history = append(history, ChatMessage{Role: "user", Content: actionCausePrefix + asJSON(cause)})
 	}
 	return history, cacheEnd

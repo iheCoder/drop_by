@@ -270,10 +270,9 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 			return 0, nil
 		}
 	}
-	instruction := "结合当前现场，以自己的身份行动或交流。"
-	if w.Kind == "research" || w.Kind == "revisit" || w.Kind == "share" {
-		instruction = "结合当前情况继续自己的这项行动。"
-	} else if c.Kind == "personal" {
+	// 聊天已有原话，预约也有当时的交代。是否还要继续，留给成员自己判断。
+	var instruction string
+	if c.Kind == "personal" && !directedWork(w) {
 		instruction = "这是你的个人活动机会。可以从自己的兴趣、经历、对人的了解或新接触的东西出发，使用工具、创作或找人交流；当前聊天不是唯一的方向。"
 	}
 	out, err := e.actLocked(ctx, c, m, w, instruction)

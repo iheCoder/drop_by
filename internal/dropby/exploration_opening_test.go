@@ -84,6 +84,9 @@ func TestFreeExplorationDeliversChosenMemoriesOnce(t *testing.T) {
 			return
 		}
 		input := asJSON(req.Input)
+		if !strings.Contains(input, "使用工具、创作或找人交流") || !strings.Contains(input, "也可以什么都不做") || !strings.Contains(input, "不必为了这次唤醒刻意找话题或制造成果") {
+			t.Error("自由探索应保留原来的选择和不必交差的说明")
+		}
 		for _, unwanted := range []string{old.Body, incoming.Body, "这条只留在普通记忆", "同伴自己的印象", "聊天自己的便笺"} {
 			if strings.Contains(input, unwanted) {
 				t.Errorf("个人活动收到未选择的记录 %s", unwanted)
@@ -194,8 +197,8 @@ func TestWorkCarriesEvidenceAcrossOrganizationAndChange(t *testing.T) {
 		turn++
 		req, _ := memberRequestMessages(ms)
 		input := asJSON(req)
-		if strings.Contains(ms[0].Content, "这是你的个人活动机会") || !strings.Contains(ms[0].Content, "继续自己的这项行动") {
-			t.Error("具体委托得到了自由活动的开场")
+		if strings.Contains(ms[0].Content, "这是你的个人活动机会") || strings.Contains(input, "继续自己的这项行动") || strings.Contains(input, actionCausePrefix) {
+			t.Error("已有安排不应再收到自由探索的开场或继续行动的催促")
 		}
 		for _, want := range []string{original.Body, reason, artifact, "当时的表：应收账款增加。"} {
 			if !strings.Contains(input, want) {
@@ -275,6 +278,9 @@ func TestSelectedMaterialsForFollowupAndResearch(t *testing.T) {
 		base.Model = modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 			request, _ := memberRequestMessages(ms)
 			raw := asJSON(request)
+			if strings.Count(raw, w.ID) != 1 || !strings.Contains(raw, w.Instruction) || strings.Contains(raw, "继续自己的这项行动") {
+				t.Error("回访或研究应保留一份实际安排，不预设还要继续")
+			}
 			if strings.Count(raw, question.Body) != 1 || !strings.Contains(raw, "context_sources") || !strings.Contains(raw, question.ID) {
 				t.Error("附件未送到，或同一句原话在聊天和委托里重复")
 			}

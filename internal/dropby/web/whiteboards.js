@@ -407,7 +407,7 @@ const groupBoards = (() => {
         <input type="hidden" name="phase" value="${b?.phase||'planning'}">${stage(b?.phase||'planning')}
         <input aria-label="标题" name="title" required placeholder="白板标题" value="${esc(b?.title)}">
         <textarea aria-label="进度" name="status" rows="1" placeholder="一句话写下最新进度"></textarea>
-        ${b?'':'<label><input type="checkbox" name="participating"> 我参与这件事</label>'}
+        <label><input type="checkbox" name="participating" checked> 我参与这件事</label>
         <div class="wb-format">${btn('h','H','','小标题')}${btn('bold','<b>B</b>','','加粗')}${btn('i','<i>I</i>','','斜体')}${btn('list','≡','','列表')}<small>Markdown</small></div>
         <textarea aria-label="白板正文" name="content" rows="9" placeholder="写下现在的分工和约定…"></textarea>
         <div class="wb-conflict"></div></div></form>`;
@@ -456,7 +456,8 @@ const groupBoards = (() => {
       form.onsubmit=async e=>{
         e.preventDefault();
         if (submit.disabled) return;
-        const args=b?{action:'edit',id:b.id,version:b.version}:{action:'create',conversation_id:room,participating:fields.participating.checked};
+        const args=b?{action:'edit',id:b.id,version:b.version}:{action:'create',conversation_id:room};
+        args.participating=fields.participating.checked;
         for (const key of ['title','status','phase','content']) {
           if (!b||fields[key].value!==(b[key]||'')) args[key]=fields[key].value;
         }

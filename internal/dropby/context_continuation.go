@@ -265,7 +265,7 @@ func historyFingerprint(history []ChatMessage) string {
 // 请求组装已把当前现场和行动说明移到末尾。压缩只接收已读前缀，遇到
 // 待交付工具回执时把原 assistant 批次一并保留，确保每个 call_id 都成对。
 func splitCompactionWindow(messages []ChatMessage) (core, history, next []ChatMessage) {
-	messages, _ = memberRequestMessages(messages)
+	messages, _ = orderMemberWindow(messages, true)
 	var live, transcript []ChatMessage
 	for _, item := range messages {
 		switch {

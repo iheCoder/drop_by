@@ -248,6 +248,8 @@ func (s *Store) changeBoard(tx *sql.Tx, actor, room string, a whiteboard.Args) (
 		if err != nil {
 			return b, err
 		}
+		// 每次保存都默认加入，即使之前退出过。随本次保存明确选择不参与时仍以本人选择为准。
+		fallthrough
 	case "participate":
 		if a.Participating == nil {
 			a.Participating = new(true)

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
+	"drop_by/internal/dropby/tools/whiteboard"
 	"drop_by/internal/dropby/tools/work"
 )
 
@@ -19,6 +21,7 @@ type workMaterial struct {
 	Room     string `json:"conversation_id"`
 	Author   string `json:"author_id,omitempty"`
 	Title    string `json:"title,omitempty"`
+	Phase    string `json:"phase,omitempty"`
 	Status   string `json:"status,omitempty"`
 	Preview  string `json:"preview,omitempty"`
 	ReadWith string `json:"read_with,omitempty"`
@@ -34,7 +37,27 @@ func (s *Store) visibleWork(ctx context.Context, member, id string) (Work, error
 func (s *Store) workMaterial(ctx context.Context, member string, ref workSourceRef) (workMaterial, error) {
 	item := workMaterial{workSourceRef: ref}
 	if ref.ID == "" || ref.Version < 0 {
-		return item, fmt.Errorf("请提供真实记录 ID 和有效的作品版本")
+		return item, fmt.Errorf("请提供真实记录 ID 和有效的版本")
+	}
+	// 白板按开工时的成员资格和版本读取，完结或暂停的板也能作为材料。
+	// 这里只交付出处与进度，避免把现场中已有的整篇白板再放进工作说明。
+	if strings.HasPrefix(ref.ID, "board_") {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return item, err
+		}
+		defer tx.Rollback()
+		boards, err := boardViews(tx, member, "", whiteboard.Args{Action: "read", ID: ref.ID, Version: ref.Version}, false)
+		if err != nil {
+			return item, err
+		}
+		if len(boards) == 0 {
+			return item, sql.ErrNoRows
+		}
+		b := boards[0]
+		item.Kind, item.Room, item.Author, item.Version = "whiteboard", b.Room, b.Editor, b.Version
+		item.Title, item.Phase, item.Status, item.ReadWith = b.Title, b.Phase, b.Status, "whiteboard"
+		return item, nil
 	}
 	if ref.Version == 0 {
 		w, err := s.visibleWork(ctx, member, ref.ID)
@@ -87,8 +110,13 @@ func (s *Store) selectWorkSources(ctx context.Context, member string, refs []wor
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(chosen, item.workSourceRef) {
-			chosen = append(chosen, item.workSourceRef)
+		// 作品默认锁定安排时的版本。白板没指定版本时保留这个选择，
+		// 让开工时看到期间发生的交接，也允许同时引用一份指定的旧版。
+		if item.Kind != "whiteboard" {
+			ref = item.workSourceRef
+		}
+		if !slices.Contains(chosen, ref) {
+			chosen = append(chosen, ref)
 		}
 	}
 	return chosen, nil

@@ -32,7 +32,7 @@ func TestWhiteboardSharedEditingAndHistory(t *testing.T) {
 	defer stop()
 	// 同次创建恢复时只能有一块白板。提交长正文、修改和关系时都不写群消息或改变聊天修订号。
 	body := strings.Repeat("共同约定\n", 10000) + "旧分工"
-	create := toolCall("whiteboard", map[string]any{"action": "create", "title": "共同创作", "content": body, "participating": true})
+	create := toolCall("whiteboard", map[string]any{"action": "create", "title": "共同创作", "content": body})
 	first := openingTool(t, e, c, a, w, create)
 	if string(first) != string(openingTool(t, e, c, a, w, create)) {
 		t.Fatal("恢复时重复创建")
@@ -41,13 +41,19 @@ func TestWhiteboardSharedEditingAndHistory(t *testing.T) {
 	if err := json.Unmarshal(first, &v1); err != nil || v1.Version != 1 || v1.Content != body || v1.Phase != "planning" {
 		t.Fatal("创建丢失正文或版本", err)
 	}
-	other := boardCall(t, e, c, a, w, map[string]any{"action": "create", "title": "阅读页面", "following": true})
-	if other.ID == v1.ID || other.Participating {
+	if !v1.Participating || !slices.Equal(v1.Participants, []string{a.ID}) {
+		t.Fatal("创建者没有默认参与")
+	}
+	other := boardCall(t, e, c, a, w, map[string]any{"action": "create", "title": "阅读页面", "participating": false, "following": true})
+	if other.ID == v1.ID || other.Participating || !other.Following {
 		t.Fatal("不同白板或关系混淆")
 	}
 	v2 := boardCall(t, e, c, b, w, map[string]any{"action": "edit", "id": v1.ID, "version": 1, "phase": "in_progress", "status": "等校对", "edits": []map[string]string{{"old_text": "旧分工", "new_text": "新分工"}}})
-	if v2.Version != 2 || v2.Editor != b.ID || !slices.Equal(v2.Participants, []string{a.ID}) || !strings.HasSuffix(v2.Content, "新分工") {
-		t.Fatal("局部编辑未落盘或自动接受了分工")
+	if v2.Version != 2 || v2.Editor != b.ID || !strings.HasSuffix(v2.Content, "新分工") {
+		t.Fatal("局部编辑未落盘")
+	}
+	if !v2.Participating || len(v2.Participants) != 2 || !slices.Contains(v2.Participants, a.ID) || !slices.Contains(v2.Participants, b.ID) {
+		t.Fatal("保存后应同时保留创建者和编辑者", v2.Participants)
 	}
 	// 本人与同伴同时写。旧版本冲突不能覆盖别人的修改。部分替换失败也不能只改状态。
 	postBoard := func(args map[string]any, code int) string {
@@ -60,15 +66,19 @@ func TestWhiteboardSharedEditingAndHistory(t *testing.T) {
 	}
 	postBoard(map[string]any{"action": "edit", "id": v1.ID, "version": 1, "content": "过期"}, 409)
 	postBoard(map[string]any{"action": "edit", "id": v1.ID, "version": 2, "status": "失效", "edits": []map[string]string{{"old_text": "不存在", "new_text": "不应写入"}}}, 400)
-	postBoard(map[string]any{"action": "follow", "id": v1.ID}, 200)
+	var followed boardView
+	if err := json.Unmarshal([]byte(postBoard(map[string]any{"action": "follow", "id": v1.ID}, 200)), &followed); err != nil || followed.Participating || !followed.Following {
+		t.Fatal("编辑失败或仅关注不应加入", err)
+	}
 	list := postBoard(map[string]any{"action": "list", "phase": "in_progress", "following": true, "query": "新分工"}, 200)
 	if !strings.Contains(list, "等校对") || strings.Contains(list, "共同约定") || strings.Contains(list, other.ID) {
 		t.Fatal("目录错误", clip(list, 300))
 	}
 	// 人的关注不可从群白板读出，整篇替换与历史都保留真实修改人。
 	edited := postBoard(map[string]any{"action": "edit", "id": v1.ID, "version": 2, "content": body + "新尾部", "phase": "completed"}, 200)
-	if !strings.Contains(edited, "新尾部") {
-		t.Fatal("长正文被截断")
+	var saved boardView
+	if err := json.Unmarshal([]byte(edited), &saved); err != nil || !strings.HasSuffix(saved.Content, "新尾部") || !saved.Participating || !saved.Following {
+		t.Fatal("真人保存应保留长正文和关注，并默认参与", err)
 	}
 	old := boardCall(t, e, c, b, w, map[string]any{"action": "read", "id": v1.ID, "version": 2, "history": true})
 	if old.Content != v2.Content || len(old.History) != 3 || old.History[0].Editor != "user" || old.Following {
@@ -84,6 +94,96 @@ func TestWhiteboardSharedEditingAndHistory(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow("SELECT (SELECT count(*) FROM work)+(SELECT count(*) FROM messages)+(SELECT count(*) FROM artifacts)").Scan(&n); err != nil || n != 1 || len(events) > 0 {
 		t.Fatalf("白板触发新工作、消息、产物或群通知 %d %d %v", n, len(events), err)
+	}
+}
+
+func TestWhiteboardRejoinOnEdit(t *testing.T) {
+	s, c, ms := groupWithMembers(t, 2)
+	e := NewEngine(s, nil, testConfig())
+	m := ms[0]
+	w := addWork(t, s, c, m, "chat")
+	board := boardCall(t, e, c, m, w, map[string]any{"action": "create", "title": "合写", "following": true})
+
+	// 退出不影响关注。即使只改进度，再次保存也会默认加入。
+	left := boardCall(t, e, c, m, w, map[string]any{"action": "participate", "id": board.ID, "participating": false})
+	if left.Participating || !left.Following {
+		t.Fatal("退出参与应保留关注")
+	}
+	joined := boardCall(t, e, c, m, w, map[string]any{"action": "edit", "id": board.ID, "version": 1, "status": "待校对"})
+	if !joined.Participating || !joined.Following {
+		t.Fatal("退出后再次编辑应默认参与")
+	}
+	// 随编辑明确退出时，从同伴视角回读，确认改动已保存且公开名单同步更新。
+	boardCall(t, e, c, m, w, map[string]any{"action": "edit", "id": board.ID, "version": 2, "title": "合写定稿", "participating": false})
+	view := boardCall(t, e, c, ms[1], w, map[string]any{"action": "read", "id": board.ID})
+	if view.Title != "合写定稿" || len(view.Participants) != 0 {
+		t.Fatal("明确不参与时应只保存修改", view)
+	}
+}
+
+func TestWhiteboardAsWorkMaterial(t *testing.T) {
+	for _, kind := range []string{"followup", "exploration"} {
+		t.Run(kind, func(t *testing.T) {
+			s, c, members := groupWithMembers(t, 2)
+			a, b := members[0], members[1]
+			e := NewEngine(s, nil, testConfig())
+			parent := addWork(t, s, c, a, "chat")
+			board := boardCall(t, e, c, a, parent, map[string]any{"action": "create", "title": "校对", "status": "等初稿", "content": "第一版约定", "participating": false})
+
+			// 同一项工作既要知道最新进度，也要核对最初约定。两种引用不能提前合并。
+			refs := []workSourceRef{{ID: board.ID}, {ID: board.ID, Version: 1}}
+			reply := openingTool(t, e, c, a, parent, toolCall("schedule_work", map[string]any{
+				"action": "create", "kind": kind, "instruction": "核对交接", "delay_seconds": 60, "context_sources": refs,
+			}))
+			var scheduled struct {
+				ID string `json:"work_id"`
+			}
+			if err := json.Unmarshal(reply, &scheduled); err != nil {
+				t.Fatal(err)
+			}
+			task, err := s.ReadWork(c.ID, scheduled.ID)
+			if err != nil || !slices.Equal(task.ContextSources, refs) {
+				t.Fatal(task, err)
+			}
+
+			// 同伴在开工前完结白板。此时普通现场不再展示它，工作材料仍可按版本打开。
+			latest := boardCall(t, e, c, b, parent, map[string]any{"action": "edit", "id": board.ID, "version": 1,
+				"phase": "completed", "status": "已交付", "content": strings.Repeat("校对记录", 2000) + "最终约定"})
+			called := false
+			engine := NewEngine(s, modelFunc(func(_ context.Context, ms []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+				called = true
+				req, _ := memberRequestMessages(ms)
+				var cause struct {
+					Sources []workMaterial `json:"context_sources"`
+				}
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(req[len(req)-1].Content, actionCausePrefix)), &cause); err != nil || len(cause.Sources) != 2 {
+					t.Fatal(cause, err)
+				}
+				for i, want := range []boardView{latest, board} {
+					got := cause.Sources[i]
+					if got.Kind != "whiteboard" || got.ReadWith != "whiteboard" || got.ID != want.ID || got.Room != c.ID ||
+						got.Version != want.Version || got.Title != want.Title || got.Phase != want.Phase || got.Status != want.Status || got.Author != want.Editor {
+						t.Fatalf("引用与原板不符 %+v", got)
+					}
+					read := boardCall(t, e, c, a, task, map[string]any{"action": "read", "id": got.ID, "version": got.Version})
+					if read.Content != want.Content || read.Participating || read.Following {
+						t.Fatal("回读正文或本人关系不符")
+					}
+				}
+				return jsonReply(Outcome{Outcome: "核对完毕"}), nil
+			}), testConfig())
+			if _, err := engine.memberAction(t.Context(), c, a, task); err != nil || !called {
+				t.Fatal("未收到工作材料", err)
+			}
+
+			// 持有 ID 不能绕过群成员资格，引用不存在的历史版也不能退回最新版。
+			if _, err := s.selectWorkSources(t.Context(), "member_outside", refs); err == nil {
+				t.Fatal("群外成员选中了白板")
+			}
+			if _, err := s.selectWorkSources(t.Context(), a.ID, []workSourceRef{{ID: board.ID, Version: 3}}); err == nil {
+				t.Fatal("不存在的版本被接受")
+			}
+		})
 	}
 }
 

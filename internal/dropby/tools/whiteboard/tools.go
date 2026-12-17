@@ -6,7 +6,7 @@ import (
 	"drop_by/internal/dropby/tools/artifact"
 )
 
-// 关系由本人选择。省略与明确退出不同，修改进展也不代表接受分工。
+// 关系参数保留省略与明确选择 false 的区别。
 type Args struct {
 	Action        string          `json:"action"`
 	ID            string          `json:"id"`
@@ -37,7 +37,7 @@ func Definition() model.ToolDefinition {
 		"version":         map[string]any{"type": "integer", "minimum": 1, "description": "edit 填所依据的版本。read 可指定旧版，默认最新"},
 		"history":         map[string]any{"type": "boolean", "description": "read 同时列出各次修改的版本、时间和修改者"},
 		"query":           tools.Text("list 按标题、状态或正文查找"),
-		"participating":   map[string]any{"type": "boolean", "description": "参与公开，在群里默认看到活跃白板全文，个人活动也能看到近况。true 参与，false 退出。list 时用作筛选"},
+		"participating":   map[string]any{"type": "boolean", "description": "创建和每次编辑默认参与，可传 false 不参与或退出。参与公开，在群里默认看到活跃白板全文，个人活动也能看到近况。list 时用作筛选"},
 		"following":       map[string]any{"type": "boolean", "description": "关注仅自己可见，个人活动时也能看到活跃白板的阶段和近况。true 关注，false 取消。list 时用作筛选"},
 		"edits": map[string]any{"type": "array", "description": "依次替换正文中的原文，new_text 为空表示删除", "items": map[string]any{"type": "object", "properties": map[string]any{
 			"old_text": tools.Text("原文"), "new_text": tools.Text("替换后的内容"), "occurrence": map[string]any{"type": "integer", "minimum": 1, "description": "多处相同时指定第几处"},
