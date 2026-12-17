@@ -78,7 +78,16 @@ func (w *Worker) Close() {
 	w.out.Close()
 }
 
-func (w *Worker) Call(ctx context.Context, workID string, arguments json.RawMessage) (json.RawMessage, error) {
+// 调用编号与比较原件由宿主提供。成员传入的参数和页面内容不能指定宿主身份。
+type Request struct {
+	Input   json.RawMessage `json:"input"`
+	Current any             `json:"current,omitempty"`
+	Work    string          `json:"work"`
+	RunID   string          `json:"run_id"`
+	Before  json.RawMessage `json:"before,omitempty"`
+}
+
+func (w *Worker) Call(ctx context.Context, request Request) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return notExecuted(), err
 	}
@@ -86,12 +95,9 @@ func (w *Worker) Call(ctx context.Context, workID string, arguments json.RawMess
 	stopped := make(chan struct{})
 	unregister := context.AfterFunc(ctx, func() { w.stop(); close(stopped) })
 	var reply workerReply
-	current, _ := w.current.Load(workID)
-	err := json.NewEncoder(w.in).Encode(struct {
-		Input   json.RawMessage `json:"input"`
-		Current any             `json:"current,omitempty"`
-		Work    string          `json:"work"`
-	}{arguments, current, workID})
+	workID := request.Work
+	request.Current, _ = w.current.Load(workID)
+	err := json.NewEncoder(w.in).Encode(request)
 	if err == nil {
 		err = w.dec.Decode(&reply)
 	}

@@ -61,7 +61,7 @@ func (b *Manager) start(member string) (*Worker, error) {
 // 因此 A 等网页时，B 仍能操作。排队期间被停止的调用不进入执行器。
 type browserConnection string
 
-func (b *Manager) Execute(ctx context.Context, memberID, workID string, arguments json.RawMessage) (json.RawMessage, error) {
+func (b *Manager) Execute(ctx context.Context, memberID string, request Request) (json.RawMessage, error) {
 	release, err := b.lock(ctx, browserConnection(memberID))
 	if err != nil {
 		return notExecuted(), err
@@ -88,7 +88,7 @@ func (b *Manager) Execute(ctx context.Context, memberID, workID string, argument
 		b.workers.Store(memberID, worker)
 	}
 	// 在途断线的操作不能重发。只有下一次调用才重建连接，回到原标签组。
-	return worker.Call(ctx, workID, arguments)
+	return worker.Call(ctx, request)
 }
 
 // 同一工作可能有多名成员参与。只有工作确实结束才清除各自的默认页，不关闭真实标签。

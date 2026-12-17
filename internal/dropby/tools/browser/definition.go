@@ -7,13 +7,16 @@ import (
 
 // 页面引用来自 Playwright 当前快照。成员自行决定查看、操作、切页和重新观察的时机。
 func Definition() model.ToolDefinition {
-	return tools.Deferred(tools.Define("browser", "操作本地浏览器。goto 打开网址，observe 查看结构，find 按文字查找，screenshot 查看画面或指定元素原图，点击、输入、按键、滚动等按当前快照里的 ref 定位。页面变化后用新引用。tabs 查看成员标签组和可操作页面（可接续用户移入组的网页），new 新建，close 关闭。标签页会跨工作保留。用完且无需接续的页面可以关闭，需要后续接续的可以保留。", map[string]any{
+	return tools.Deferred(tools.Define("browser", "操作本地浏览器。goto 打开网址，observe 阅读或比较页面，find 按文字查找，screenshot 查看画面或指定元素原图，点击、输入、按键、滚动等按当前快照里的 ref 定位。页面变化后用新引用。tabs 查看成员标签组和可操作页面（可接续用户移入组的网页），new 新建，close 关闭。标签页会跨工作保留。用完且无需接续的页面可以关闭，需要后续接续的可以保留。", map[string]any{
 		"action":           map[string]any{"type": "string", "enum": []string{"tabs", "new", "close", "goto", "back", "forward", "reload", "observe", "find", "screenshot", "click", "fill", "press", "hover", "scroll", "wait"}},
 		"tab":              tools.Text("默认延续本项工作的操作页。弹窗不切页，跨工作或重连可从 tabs 选择标签页 ID 再 observe。无当前页时 goto 使用新页面。导航超时可查看 observed_page 中的实际网址和可用快照，页面可能仍在变化。changed_tabs 标明新页和来源变化，source 为 this_work 本工作创建、other_work 其他工作创建、popup 弹窗、unknown 来源未确认（含用户移入或重连的页）"),
 		"description":      tools.Text("可选，简述这一步想对什么对象做什么，供最近行动回看"),
 		"url":              tools.Text("goto 目标地址，new 时可选"),
 		"ref":              tools.Text("元素编号。observe 可指定局部，scroll 可指定滚动区域，press 省略则在页面按键"),
 		"text":             tools.Text("fill 填写的内容，find 查找的文字，wait 按网页正文匹配，和 ref 同用时只在指定区域内查找。图标按钮的无障碍名称可能没有对应正文，可直接等它的 ref"),
+		"view":             tools.Text("observe 选择 structure（默认，带 ref）、text（页面文字）、links（链接），可逗号组合。"),
+		"compare_to":       tools.Text("同标签同区域之前的 browser 记录 ID，默认只交付差异。原件可用 read_tool_result 按 /archive/字段名 读取。"),
+		"report":           tools.Text("比较时用 both 同时返回本次原文，默认 changes。"),
 		"key":              tools.Text("press 的按键或组合键"),
 		"dx":               map[string]any{"type": "number", "description": "滚动的水平像素，默认 0"},
 		"dy":               map[string]any{"type": "number", "description": "滚动的垂直像素，向下为正，默认一屏"},

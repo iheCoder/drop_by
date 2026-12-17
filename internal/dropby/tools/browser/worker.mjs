@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline';
 import { connect } from './session.mjs';
 import { trackTabs } from './tabs.mjs';
+import { observe } from './observation.mjs';
 import { inspectTarget } from './activity.mjs';
 
 // Playwright 会静默跳过匹配不到的遮罩。按原文档和节点编号逐项核对，
@@ -37,7 +38,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
     // 连接，无法声称 Chrome 里的网页被关闭，交给下一次连接重新观察。
     const changes = () => !stopping && browser?.isConnected() ? tabs?.changes(work) : undefined;
 
-    async function perform(input, state) {
+    async function perform({input, before}, state) {
       const { activity } = state;
       checkRunning();
       // 同时开放三种工具时，纯搜索任务无需连接 Chrome，也不应留下空白标签页。
@@ -67,7 +68,11 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       if (action === 'tabs') {
         state.execution = 'completed';
         // 使用者可将已打开的网页拖入这个组。这里只枚举扩展实际分配的标签页。
-        return { session: name, tabs: tabs.inventory(work) };
+        const inventory = tabs.inventory(work);
+        await Promise.all(inventory.map(async item => {
+          item.title = await tabs.get(item.tab)?.title().catch(() => undefined);
+        }));
+        return { session: name, tabs: inventory };
       }
       // 另一项工作首次访问网址时新建页，已有工作中的草稿和滚动位置保持不变。
       let id = tab;
@@ -101,7 +106,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         // 从进入 Playwright 到动作返回之间可能包括自动等待、实际输入和导航。
         // 仅凭中断异常无法确定点击是否已经发出。
         state.execution = 'unconfirmed';
-        result = await operate(input, id, page, locator, opts, view, state);
+        result = await operate(input, id, page, locator, opts, view, state, before);
         if (maskRefs) await screenshotMasks(tabs, page, maskRefs);
         state.execution = 'completed';
         if (action !== 'close') current = id;
@@ -130,7 +135,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       }
     }
 
-    async function operate(input, id, page, locator, opts, view, state) {
+    async function operate(input, id, page, locator, opts, view, state, before) {
       const { action, url, text, key, snapshot = action !== 'screenshot' } = input;
       let response, image;
       switch (action) {
@@ -222,7 +227,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       const result = { tab: id, url: page.url(), status: response?.status() };
       if (action === 'observe' || snapshot) {
         try {
-          result.snapshot = await tabs.snapshot(page, action === 'observe' && locator ? locator : page, view);
+          await observe(tabs, page, result, action === 'observe' ? input : {}, view, before);
         } catch (error) {
           if (action === 'observe') throw error;
           result.observation_error = error.message;
@@ -240,7 +245,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         const request = JSON.parse(line);
         current = request.current;
         work = request.work;
-        const result = await perform(request.input, state);
+        const result = await perform(request, state);
         reply({ result: { ...result, current: tabs.get(current) && current, ...changes(), ...state } });
       } catch (error) {
         const message = profile?.token ? error.message.replaceAll(profile.token, '[hidden]') : error.message;

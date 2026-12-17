@@ -44,14 +44,11 @@ func (u *toolUse) readResult(args records.ReadArgs) (any, error) {
 		}
 		return t.toolIndex(c.ID, m.ID, args.Query, args.Offset, args.Limit)
 	}
-	var run ToolRun
-	var originalArguments string
-	if err := t.Store.db.QueryRow(`SELECT member_id,name,result,arguments,created_at,reread_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, args.ID, m.ID, m.ID).Scan(&run.MemberID, &run.Name, &run.Result, &originalArguments, &run.CreatedAt, &run.RereadAt); err != nil {
-		return nil, fmt.Errorf("当前聊天没有这条可读取的行动记录")
+	run, err := t.Store.readableToolRun(m.ID, args.ID)
+	if err != nil {
+		return nil, err
 	}
-	if !toolResultVisibleTo(run, m.ID) {
-		return nil, fmt.Errorf("当前聊天没有这条可读取的行动记录")
-	}
+	originalArguments := string(run.Arguments)
 	// 原结果与入参字段共用字符坐标。按字段读取时只回传该页，
 	// 避免把数据库里的完整草稿再附在响应旁边。
 	body := run.Result
@@ -85,4 +82,16 @@ func (u *toolUse) readResult(args records.ReadArgs) (any, error) {
 		}
 	}
 	return args.Page(body, page)
+}
+
+// 读取历史与选择观察基准沿用同一来源范围，同群成员可以复用原件。
+func (s *Store) readableToolRun(member, id string) (ToolRun, error) {
+	var run ToolRun
+	var arguments string
+	err := s.db.QueryRow(`SELECT member_id,name,result,arguments,created_at,reread_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, id, member, member).Scan(&run.MemberID, &run.Name, &run.Result, &arguments, &run.CreatedAt, &run.RereadAt)
+	if err != nil || !toolResultVisibleTo(run, member) {
+		return ToolRun{}, fmt.Errorf("当前聊天没有这条可读取的行动记录")
+	}
+	run.ID, run.Arguments = id, json.RawMessage(arguments)
+	return run, nil
 }

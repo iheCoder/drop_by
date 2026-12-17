@@ -31,7 +31,17 @@ func newToolbox(store *Store, model Model, cfg Config, hub *Hub, activity func(A
 	if cfg.Browser.Enabled {
 		box.sessions = browser.New(cfg.Browser, store.path, store.lockRequest)
 		box.browser = func(ctx context.Context, run ToolRun) (json.RawMessage, error) {
-			return box.sessions.Execute(ctx, run.MemberID, run.WorkID, run.Arguments)
+			request := browser.Request{Work: run.WorkID, RunID: run.ID, Input: run.Arguments}
+			var args struct {
+				Compare string `json:"compare_to"`
+			}
+			// 缺少对照只影响观察，尤其不能把一次已成功的点击报告为失败。
+			if json.Unmarshal(run.Arguments, &args) == nil && args.Compare != "" {
+				if previous, err := store.readableToolRun(run.MemberID, args.Compare); err == nil && previous.Name == "browser" && json.Valid([]byte(previous.Result)) {
+					request.Before = json.RawMessage(previous.Result)
+				}
+			}
+			return box.sessions.Execute(ctx, run.MemberID, request)
 		}
 	}
 	return box
