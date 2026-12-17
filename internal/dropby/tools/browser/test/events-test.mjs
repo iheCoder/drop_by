@@ -1,0 +1,36 @@
+// 受控请求的响应头和结束时刻可以跨过多次观察。不能在请求还没结束时
+// 卡住去等正文，也不能把超出保留范围的历史当作“没有事件”。
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { eventJournal } from '../events.mjs';
+
+const page = Object.assign(new EventEmitter(), {
+  frames: () => [], exposeBinding: async () => {}, addInitScript: async () => {},
+});
+const tabs = { get: id => id === 'p' ? page : undefined };
+const journal = eventJournal(tabs, 3);
+await journal.begin(page, 'p', 'submit');
+const request = { url: () => '/task', method: () => 'POST', resourceType: () => 'fetch' };
+page.emit('request', request);
+const inspect = () => journal.list({ since: 'submit' });
+const [pending] = (await inspect()).events;
+assert.equal(pending.state, 'pending');
+let reads = 0;
+page.emit('response', {
+  request: () => request, status: () => 202, headers: () => ({}),
+  body() { reads++; return Buffer.from('{"task":"started"}'); },
+});
+assert.equal((await inspect()).events[0].state, 'response');
+assert.ok((await journal.inspectEvent({ event: pending.event, body: true })).body_error);
+assert.equal(reads, 0);
+page.emit('requestfinished', request);
+assert.equal((await journal.inspectEvent({ event: pending.event, body: true })).body, '{"task":"started"}');
+assert.equal(reads, 1);
+for (let i = 0; i < 3; ++i) page.emit('pageerror', new Error('error ' + i));
+const result = await inspect();
+assert.equal(result.coverage.incomplete, true);
+assert.equal(result.total, 3);
+assert.ok(!result.events[0].stack && result.archive.events[0].stack);
+await assert.rejects(journal.inspectEvent({ event: pending.event }), /不在/);
+await assert.rejects(eventJournal(tabs).list({ since: 'submit' }), /起点/);
+console.log('pending response, retained events and connection boundaries OK');

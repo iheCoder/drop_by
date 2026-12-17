@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -251,5 +252,130 @@ func TestBrowserInspectElement(t *testing.T) {
 	start := time.Now()
 	if body := check(); !strings.Contains(body, `"count":0`) || strings.Contains(body, "项目乙") || time.Since(start) > 5*time.Second {
 		t.Fatal(body)
+	}
+}
+
+// 两次登录的提示、HTTP 状态甚至旁路 503 都相同。事件必须从点击之前起算，
+// 即使在成员思考期间提示消失、后来又打开另一页，也应能沿原调用找回。
+func TestBrowserEventDelivery(t *testing.T) {
+	var posts atomic.Int32
+	url, run := browserScenario(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/metrics":
+			w.WriteHeader(503)
+		case "/session":
+			posts.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			code := "PASSWORD_INCORRECT"
+			if r.URL.Query().Get("case") == "render" {
+				code = "OK"
+			}
+			fmt.Fprintf(w, `{"code":%q,"data":{"detail":"响应细节","unused":"只留在原件"}}`, code)
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<title>登录</title><button>登录</button><aside>0</aside><section aria-label="提示">准备</section>
+			<script>
+			document.querySelector("button").onclick=async ()=>{
+				console.log("运行记录只在事件里")
+				const hint=document.querySelector("section")
+				hint.textContent="暂时提示"
+				document.querySelector('aside').textContent="无关变化"
+				const [,res]=await Promise.all([fetch('/metrics'),fetch('/session'+location.search,{method:'POST'})])
+				const data=await res.json()
+				hint.textContent="系统内部错误"
+				if(data.code==="OK")throw new Error("renderAccount: missing profile.name")
+			}
+			</script>`)
+		}
+	})
+	type item struct {
+		Event, Kind, URL, State, Message string
+		Status                           int
+	}
+	read := func(args map[string]any) ([]item, toolReceipt) {
+		t.Helper()
+		args["action"] = "events"
+		receipt := run("browser", args)
+		var page struct {
+			Events   []item
+			Coverage struct{ Incomplete bool }
+		}
+		if err := json.Unmarshal(receipt.Result, &page); err != nil || page.Coverage.Incomplete {
+			t.Fatal(err, string(receipt.Result))
+		}
+		return page.Events, receipt
+	}
+	for i, tc := range []struct{ mode, code string }{{"credentials", "PASSWORD_INCORRECT"}, {"render", "OK"}} {
+		opened := run("browser", map[string]string{"action": "goto", "url": url + "/?case=" + tc.mode})
+		var view struct{ Snapshot, Tab string }
+		if err := json.Unmarshal(opened.Result, &view); err != nil {
+			t.Fatal(err)
+		}
+		button := browserRef(t, view.Snapshot, `button "登录"`)
+		region := browserRef(t, view.Snapshot, `region "提示"`)
+		click := run("browser", map[string]any{"action": "click", "ref": button, "snapshot": false})
+		wait := run("browser", map[string]string{"action": "wait", "text": "系统内部错误", "options": `{"timeout":3000}`})
+		for _, rec := range []toolReceipt{click, wait} {
+			if strings.Contains(string(rec.Result), "运行记录只在事件里") || strings.Contains(string(rec.Result), "renderAccount") || strings.Contains(string(rec.Result), "只留在原件") {
+				t.Fatal("无关信息进入常规回执")
+			}
+		}
+		events, rec := read(map[string]any{"since": click.ID, "kind": []string{"change"}, "ref": region, "query": "暂时提示"})
+		if len(events) == 0 {
+			t.Fatal("缺少短暂提示", string(rec.Result))
+		}
+		change := run("browser", map[string]string{"action": "inspect", "event": events[0].Event})
+		if !strings.Contains(string(change.Result), "暂时提示") {
+			t.Fatal(string(change.Result))
+		}
+		batch, full := read(map[string]any{"since": click.ID, "kind": []string{"change"}, "ref": region, "detail": true})
+		if len(batch) == 0 || !strings.Contains(string(full.Result), "暂时提示") || strings.Contains(string(full.Result), "无关变化") {
+			t.Fatal(string(full.Result))
+		}
+		outside, _ := read(map[string]any{"since": click.ID, "ref": region, "query": "无关变化"})
+		if len(outside) != 0 {
+			t.Fatal(outside)
+		}
+		// 当前页面改变后，用原操作号查事件。读历史不能把下次操作送回登录页。
+		other := run("browser", map[string]string{"action": "new", "url": url + "/other"})
+		events, rec = read(map[string]any{"since": click.ID, "kind": []string{"network", "pageerror", "console"}, "limit": 100})
+		var session string
+		var metrics, log, script bool
+		for _, event := range events {
+			if strings.Contains(event.URL, "/session") && event.Status == 200 && event.State == "finished" {
+				session = event.Event
+			}
+			if strings.HasSuffix(event.URL, "/metrics") && event.Status == 503 && event.State == "finished" {
+				metrics = true
+			}
+			if event.Kind == "console" && event.Message == "运行记录只在事件里" {
+				log = true
+			}
+			if event.Kind == "pageerror" && strings.Contains(event.Message, "renderAccount") {
+				script = true
+			}
+		}
+		if session == "" || !metrics || !log || script != (i == 1) {
+			t.Fatal(string(rec.Result))
+		}
+		detail := run("browser", map[string]any{"action": "inspect", "event": session, "fields": []string{"code", "/data/detail", "absent"}})
+		if got := string(detail.Result); !strings.Contains(got, `"code":"`+tc.code+`"`) || !strings.Contains(got, "响应细节") || strings.Contains(got, "只留在原件") || !strings.Contains(got, `"missing":["absent"]`) {
+			t.Fatal(got)
+		}
+		original := run("read_tool_result", map[string]string{"id": detail.ID, "result_path": "/archive/body"})
+		if !strings.Contains(string(original.Result), "只留在原件") || posts.Load() != int32(i+1) {
+			t.Fatal(string(original.Result), posts.Load())
+		}
+		var selected struct{ Tab string }
+		if json.Unmarshal(other.Result, &selected) != nil || selected.Tab == "" || !strings.Contains(string(run("browser", map[string]string{"action": "observe"}).Result), selected.Tab) {
+			t.Fatal("查事件切换了当前标签")
+		}
+		// 同一时间段的分页顺序稳定，未被选中的类型不混入计数。
+		part, one := read(map[string]any{"since": click.ID, "kind": []string{"network"}, "limit": 1})
+		next, _ := read(map[string]any{"since": click.ID, "kind": []string{"network"}, "limit": 1, "offset": 1})
+		if len(part) != 1 || len(next) != 1 || part[0].Event == next[0].Event || !strings.Contains(string(one.Result), `"has_more":true`) {
+			t.Fatal(string(one.Result))
+		}
+		t.Logf("同一提示 → %s，脚本异常 %t，累计提交 %d", tc.code, script, posts.Load())
 	}
 }

@@ -96,6 +96,7 @@ export function trackTabs(context) {
   return {
     initial: pages.size === 1 ? pages.keys().next().value : undefined,
     get: (id) => pages.get(id),
+    id: page => ids.get(page),
     document: page => scopes.get(page).get('')?.prefix,
     // e2 之类的原生编号可在另一页、重连或导航后重复。工具的 ref 附带原页面标识，
     // 同一页多次 observe 仍可使用先前的引用。截图遮罩和局部查找走同一套转换。

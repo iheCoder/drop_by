@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -27,6 +28,7 @@ type Config struct {
 	Endpoint      string
 	TokenFile     string
 	ShutdownGrace time.Duration
+	EventCapacity int
 }
 
 // 工具只需要稳定的数据源标识和同成员互斥。它不持有业务数据库或调度器。
@@ -49,6 +51,7 @@ func (b *Manager) start(member string) (*Worker, error) {
 		"DROPBY_BROWSER_SESSION="+b.groupName(member),
 		"DROPBY_BROWSER_ENDPOINT="+cfg.Endpoint,
 		"DROPBY_BROWSER_TOKEN_FILE="+cfg.TokenFile,
+		"DROPBY_BROWSER_EVENT_CAPACITY="+strconv.Itoa(cfg.EventCapacity),
 	)
 	worker, err := StartWorker(cmd, cfg.ShutdownGrace, nil)
 	if err != nil {

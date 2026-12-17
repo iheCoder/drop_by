@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { connect } from './session.mjs';
 import { trackTabs } from './tabs.mjs';
+import { eventJournal } from './events.mjs';
 import { inspect } from './inspect.mjs';
 import { observe } from './observation.mjs';
 import { inspectTarget } from './activity.mjs';
@@ -35,7 +36,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
   }
   const reply = (data) => process.stdout.write(JSON.stringify(data) + '\n');
   try {
-    let tabs, current, work, initialSince;
+    let tabs, current, work, initialSince, journal;
     // 只记最后一次完整结构的指纹。工作或文档变化、显式要求原文时，
     // 即使页面看起来相同也重新交付。工具原件保留当时的完整快照。
     const delivered = new WeakMap();
@@ -70,10 +71,17 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         checkRunning();
         context = browser.contexts()[0];
         tabs = trackTabs(context);
+        journal = eventJournal(tabs);
         // 只有明确新建的一次性实验组可预选。恢复组即使只有 about:blank 也可能有网页草稿。
         if (!resume && !current) current = tabs.initial;
       }
       const { action, tab = current, ref } = input;
+      // 查询过去的事件不切换操作页。导航超时后即使没有默认页也能用 since 查看。
+      if (action === 'events' || (action === 'inspect' && input.event)) {
+        const result = action === 'events' ? await journal.list(input, current) : await journal.inspectEvent(input);
+        state.execution = 'completed';
+        return result;
+      }
       // 列表查询不占用页面。首次实际操作后不再隐式接管初始页，显式 new 始终新建。
       const since = initialSince;
       if (action !== 'tabs') initialSince = undefined;
@@ -106,6 +114,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       }
       const page = tabs.get(id);
       if (!page) throw new Error('标签页已关闭或未选择，请从 tabs 选择目标或 new 新建页面');
+      await journal.begin(page, id, run_id);
       const locator = ref ? await tabs.locator(page, ref) : undefined;
       const maskRefs = action === 'screenshot' && opts.mask;
       if (maskRefs) opts.mask = await screenshotMasks(tabs, page, maskRefs);
