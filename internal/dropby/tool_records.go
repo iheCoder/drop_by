@@ -39,8 +39,8 @@ func (u *toolUse) readResult(args records.ReadArgs) (any, error) {
 		return nil, err
 	}
 	if args.ID == "" {
-		if args.ArgumentsPath != nil {
-			return nil, fmt.Errorf("读取入参字段需要工具记录 ID")
+		if args.ArgumentsPath != nil || args.ResultPath != nil {
+			return nil, fmt.Errorf("读取字段需要工具记录 ID")
 		}
 		return t.toolIndex(c.ID, m.ID, args.Query, args.Offset, args.Limit)
 	}
@@ -59,19 +59,28 @@ func (u *toolUse) readResult(args records.ReadArgs) (any, error) {
 	if run.RereadAt != "" {
 		page["reread_at"] = run.RereadAt
 	}
+	if args.ArgumentsPath != nil && args.ResultPath != nil {
+		return nil, fmt.Errorf("请指定要读取的入参或结果路径")
+	}
 	if args.ArgumentsPath != nil {
-		body, err = records.ArgumentText(originalArguments, *args.ArgumentsPath)
+		body, err = records.FieldText(originalArguments, *args.ArgumentsPath)
 		if err != nil {
 			return nil, err
 		}
 		page["arguments_path"] = *args.ArgumentsPath
+	} else if args.ResultPath != nil {
+		body, err = records.FieldText(body, *args.ResultPath)
+		if err != nil {
+			return nil, err
+		}
+		page["result_path"] = *args.ResultPath
 	} else {
 		page["arguments"] = json.RawMessage(originalArguments)
 		if run.Name == "browser" {
-			summary := string(browser.Receipt(args.ID, json.RawMessage(body)))
-			if summary != body {
+			summary, image := browser.Original(args.ID, json.RawMessage(body))
+			if image {
 				page["browser_image_id"] = args.ID
-				body = summary
+				body = string(summary)
 			}
 		}
 	}

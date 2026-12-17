@@ -31,6 +31,7 @@ func Organize() model.ToolDefinition {
 type ReadArgs struct {
 	ConversationID        string  `json:"conversation_id"`
 	ArgumentsPath         *string `json:"arguments_path"`
+	ResultPath            *string `json:"result_path"`
 	ID, Query             string
 	Limit, Length, Offset int
 }
@@ -40,7 +41,8 @@ func Read() model.ToolDefinition {
 		"conversation_id": tools.Room(),
 		"limit":           tools.Limit(),
 		"query":           tools.Text("省略 id 时检索当前聊天可见工具的参数和结果；提供 id 时从 offset 起定位此文本"),
-		"arguments_path":  tools.Text("按 ID 读取入参中的 JSON 路径，如 /content 或 /messages/0。query、offset 和 length 作用于该字段，省略路径时沿用结果读取。"),
+		"arguments_path":  tools.Text("按 ID 只读入参字段，如 /messages/0。"),
+		"result_path":     tools.Text("按 ID 只读结果字段。路径按 JSON Pointer，query、offset、length 作用于选中内容。"),
 		"length":          map[string]any{"type": "integer", "minimum": 1, "description": "正文读取字符数；省略默认 5000"},
 	})
 }
@@ -57,7 +59,7 @@ func (a ReadArgs) Page(body string, page map[string]any) (any, error) {
 	if a.Offset < 0 || a.Offset > len(chars) {
 		return nil, fmt.Errorf("读取位置无效")
 	}
-	if a.ArgumentsPath != nil {
+	if a.ArgumentsPath != nil || a.ResultPath != nil {
 		page["total_chars"] = len(chars)
 	}
 	if a.Query != "" {
@@ -67,6 +69,8 @@ func (a ReadArgs) Page(body string, page map[string]any) (any, error) {
 			miss := map[string]any{"tool_run_id": a.ID, "found": false}
 			if a.ArgumentsPath != nil {
 				miss["arguments_path"], miss["total_chars"] = *a.ArgumentsPath, len(chars)
+			} else if a.ResultPath != nil {
+				miss["result_path"], miss["total_chars"] = *a.ResultPath, len(chars)
 			}
 			return miss, nil
 		}
@@ -79,14 +83,14 @@ func (a ReadArgs) Page(body string, page map[string]any) (any, error) {
 
 // 路径按 JSON Pointer 定位对象键或数组元素。保留非字符串节点的 JSON
 // 原貌（含大整数）；字符串则先解码，换行和中文都按正文本身分页。
-func ArgumentText(raw, path string) (string, error) {
+func FieldText(raw, path string) (string, error) {
 	value := json.RawMessage(raw)
 	if !json.Valid(value) {
-		return "", fmt.Errorf("原调用入参不是有效 JSON")
+		return "", fmt.Errorf("原件不是有效 JSON")
 	}
 	if path != "" {
 		if !strings.HasPrefix(path, "/") {
-			return "", fmt.Errorf("入参路径应以 / 开头")
+			return "", fmt.Errorf("字段路径应以 / 开头")
 		}
 		for _, token := range strings.Split(path[1:], "/") {
 			key := strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
@@ -104,14 +108,14 @@ func ArgumentText(raw, path string) (string, error) {
 				}
 				index, err := strconv.Atoi(key)
 				if err != nil || index < 0 || index >= len(items) || strconv.Itoa(index) != key {
-					return "", fmt.Errorf("入参数组下标无效：%s", token)
+					return "", fmt.Errorf("字段数组下标无效：%s", token)
 				}
 				value = items[index]
 			default:
-				return "", fmt.Errorf("该入参值没有子字段：%s", path)
+				return "", fmt.Errorf("该值没有子字段：%s", path)
 			}
 			if len(value) == 0 {
-				return "", fmt.Errorf("入参路径不存在：%s", path)
+				return "", fmt.Errorf("字段路径不存在：%s", path)
 			}
 		}
 	}
