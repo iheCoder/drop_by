@@ -280,7 +280,12 @@ func (e *Engine) dispatch(ctx context.Context) {
 						status = "superseded"
 					}
 				case resumeNetworkWork(w, err):
-					status, due = "pending", time.Now().Add(e.Config.ExploreInterval)
+					// 真人在等回复，聊天使用独立的等待时间。重领原工作和续接断点的流程不变。
+					interval := e.Config.ExploreInterval
+					if w.Kind == "chat" {
+						interval = e.Config.ChatRetryInterval
+					}
+					status, due = "pending", time.Now().Add(interval)
 				case errors.Is(err, ErrBudget):
 					var rejection *budgetRejection
 					if errors.As(err, &rejection) {

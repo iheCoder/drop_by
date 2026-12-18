@@ -36,10 +36,11 @@ func (m *modelCall) countResponseInput(ctx context.Context, raw []byte) (int, er
 	attempt := 0
 	err = retryRequest(ctx, func() error {
 		attempt++
-		previous = beginPreparationRequest(ctx, attempt, previous, "input_tokens", "输入计数", payload)
-		value, response, err := counter.Count(ctx, payload)
+		requestCtx, id, finish := m.beginPreparationRequest(ctx, attempt, previous, "input_tokens", "输入计数", payload)
+		previous = id
+		value, response, err := counter.Count(requestCtx, payload)
 		count = value
-		finishPreparationRequest(ctx, previous, response, err, m.apiKey)
+		finish(response, err)
 		return err
 	})
 	return count, classifyRouteFailure(upstream.BeforeGeneration(err), modelResult{})

@@ -56,6 +56,7 @@ type Config struct {
 	Search                 searchSettings
 	ModelRequestTimeout    time.Duration
 	AppActionTimeout       time.Duration
+	ChatRetryInterval      time.Duration
 	ExploreInterval        time.Duration
 	GroupAutoReplyLimit    int
 	GroupReplyWaitPercent  int
@@ -121,6 +122,7 @@ type configFile struct {
 	} `yaml:"budget"`
 	AppActionTimeout    *string `yaml:"app_action_timeout"`
 	ModelRequestTimeout *string `yaml:"model_request_timeout"`
+	ChatRetryInterval   *string `yaml:"chat_retry_interval"`
 	ExploreInterval     *string `yaml:"explore_interval"`
 }
 
@@ -280,6 +282,10 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		if c.UserMemoryBatchSize <= 0 {
 			return c, fmt.Errorf("user_memory.batch_size 须为正数")
 		}
+	}
+	c.ChatRetryInterval, err = time.ParseDuration(fileValue(raw.ChatRetryInterval, getenv("DROPBY_CHAT_RETRY_INTERVAL"), "3m"))
+	if err != nil || c.ChatRetryInterval <= 0 {
+		return c, fmt.Errorf("chat_retry_interval / DROPBY_CHAT_RETRY_INTERVAL 须为正时长，例如 3m")
 	}
 	c.ExploreInterval, err = time.ParseDuration(fileValue(raw.ExploreInterval, getenv("DROPBY_EXPLORE_INTERVAL"), "30m"))
 	if err != nil || c.ExploreInterval < time.Minute {

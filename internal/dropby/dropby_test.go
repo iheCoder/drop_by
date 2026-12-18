@@ -49,7 +49,7 @@ func testConfig() Config {
 	}
 	// 既有测试把探索比例设成整个周额度，总预算仍是唯一上限。
 	// 产品默认 0.4、8h、0.25 由配置加载和探索额度测试覆盖。
-	return Config{GroupAutoReplyLimit: 10, Address: "127.0.0.1:8090", Models: models, SearchKey: "test-only", ExploreInterval: time.Hour, WeeklyBudgetMicros: 1_000_000, ExplorationShare: 1, ExplorationWindow: 8 * time.Hour, ExplorationWindowShare: 1, ToolCostMicros: 750}
+	return Config{GroupAutoReplyLimit: 10, Address: "127.0.0.1:8090", Models: models, SearchKey: "test-only", ChatRetryInterval: 3 * time.Minute, ExploreInterval: time.Hour, WeeklyBudgetMicros: 1_000_000, ExplorationShare: 1, ExplorationWindow: 8 * time.Hour, ExplorationWindowShare: 1, ToolCostMicros: 750}
 }
 func fixture(t *testing.T) (*Store, Conversation, Member) {
 	t.Helper()

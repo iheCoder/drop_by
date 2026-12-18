@@ -14,7 +14,8 @@ var errActionStopped = fmt.Errorf("%w：该行动已停止", ErrStale)
 
 func resumeNetworkWork(w Work, err error) bool {
 	var disconnected *upstream.PreGenerationDisconnect
-	if w.Kind == "explore" && w.ConversationID == "" && errors.As(err, &disconnected) {
+	// 计数和握手断开时还没发送正式生成。聊天和个人探索都可以从原断点继续。
+	if (w.Kind == "chat" || (w.Kind == "explore" && w.ConversationID == "")) && errors.As(err, &disconnected) {
 		return true
 	}
 	return recoverableNetwork(err)

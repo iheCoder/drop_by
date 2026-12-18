@@ -164,7 +164,7 @@ type SteeringCall interface {
 
 type SteeringHooks struct {
 	Reserve         func(inputTokens int) (SteeringCall, error)
-	BeginConnection func(attempt int) func(error)
+	BeginConnection func(context.Context, int) (context.Context, func(error))
 	SendUpdate      func(body string, err error) string
 	FinishUpdate    func(id, status, detail string)
 }

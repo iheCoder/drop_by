@@ -26,10 +26,10 @@ func (m *Client) Steer(ctx context.Context, raw []byte, inputEstimate int, input
 	attempt := 0
 	err = upstream.Retry(ctx, func() error {
 		attempt++
-		finishConnection := hooks.BeginConnection(attempt)
+		dialCtx, finishConnection := hooks.BeginConnection(ctx, attempt)
 		var response *http.Response
 		var failure error
-		conn, response, failure = websocket.Dial(ctx, m.BaseURL+"/responses", &websocket.DialOptions{
+		conn, response, failure = websocket.Dial(dialCtx, m.BaseURL+"/responses", &websocket.DialOptions{
 			HTTPClient: m.HTTP, HTTPHeader: http.Header{"Authorization": []string{"Bearer " + m.APIKey}},
 		})
 		if failure != nil {

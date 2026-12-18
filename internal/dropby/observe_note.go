@@ -3,13 +3,19 @@ package dropby
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"net/http/httptrace"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"drop_by/internal/observe"
 )
 
-// 观测写入全部走内存队列。这里的函数在没有观测库时直接返回，不改变业务结果。
+// 观测写入全部走内存队列。没有观测库时仍在服务日志保留生成前的连接故障。
 
 func note(ctx context.Context, s observe.Step) {
 	if tr := observe.Current(ctx); tr != nil {
@@ -160,31 +166,82 @@ func beginCompact(ctx context.Context, input string) string {
 }
 
 // 每次真正发起计数或握手前先落开始步骤；退避时间属于两次步骤之间。
-func beginPreparationRequest(ctx context.Context, attempt int, retryOf, name, summary string, payload []byte) string {
-	tr := observe.Current(ctx)
-	if tr == nil {
-		return ""
+func (m *modelCall) beginPreparationRequest(ctx context.Context, attempt int, retryOf, name, summary string, payload []byte) (context.Context, string, func(string, error)) {
+	var id string
+	if tr := observe.Current(ctx); tr != nil {
+		id = tr.NewID("step")
+		tr.Write(observe.Step{
+			ID: id, CallID: tr.Call(), ParentID: tr.Compact(), RetryOf: retryOf, Kind: "request",
+			Name: name, Attempt: attempt, Status: "started", Input: modelTraceInput(payload), Summary: summary,
+		})
 	}
-	id := tr.NewID("step")
-	tr.Write(observe.Step{
-		ID: id, CallID: tr.Call(), ParentID: tr.Compact(), RetryOf: retryOf, Kind: "request",
-		Name: name, Attempt: attempt, Status: "started", Input: modelTraceInput(payload), Summary: summary,
-	})
-	return id
-}
 
-func finishPreparationRequest(ctx context.Context, id, output string, err error, secret string) {
-	if id == "" {
-		return
-	}
-	status := "succeeded"
-	if err != nil {
-		status = "failed"
-		if output == "" {
-			output = err.Error()
+	// 同一个 EOF 可能发生在代理建连、TLS 握手或发出请求之后。只记最后观察到的进度，
+	// 不据此推断谁断开连接，也不改变错误分类。HTTP 回调可能与请求返回并发。
+	start := time.Now()
+	var phase, peer atomic.Value
+	phase.Store("准备连接")
+	peer.Store("")
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn:      func(addr string) { peer.Store(addr); phase.Store("获取连接") },
+		DNSStart:     func(httptrace.DNSStartInfo) { phase.Store("解析域名") },
+		ConnectStart: func(_, addr string) { peer.Store(addr); phase.Store("建立连接") },
+		ConnectDone: func(_, _ string, err error) {
+			if err == nil {
+				phase.Store("已连接")
+			}
+		},
+		TLSHandshakeStart: func() { phase.Store("TLS 握手") },
+		GotConn: func(info httptrace.GotConnInfo) {
+			peer.Store(info.Conn.RemoteAddr().String())
+			if info.Reused {
+				phase.Store("复用连接")
+			} else {
+				phase.Store("取得连接")
+			}
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				phase.Store("已写出请求")
+			} else {
+				phase.Store("写请求失败")
+			}
+		},
+		GotFirstResponseByte: func() { phase.Store("收到响应首字节") },
+	})
+	return traced, id, func(output string, err error) {
+		status := "succeeded"
+		if err != nil {
+			status = "failed"
+			if output == "" {
+				output = err.Error()
+			}
+			var failure *requestFailure
+			var cause error
+			if errors.As(err, &failure) {
+				cause = failure.Cause
+			} else if errors.Is(err, context.DeadlineExceeded) {
+				// WebSocket 拨号超时可能直接返回上下文错误。
+				cause = err
+			}
+			if cause != nil {
+				// url.Error 会带出完整 URL，保留底层网络错误即可。请求头和正文不进入服务日志。
+				var u *url.Error
+				if errors.As(cause, &u) {
+					cause = u.Err
+				}
+				call, _ := ctx.Value(usageCallKey{}).(usageCall)
+				detail := scrub(fmt.Sprintf("连接端点=%s，最后进度=%s，原因=%v", peer.Load(), phase.Load(), cause), m.apiKey)
+				slog.Warn("生成前请求失败", "work", call.work, "member", call.member, "step", id,
+					"request", name, "provider", m.Provider, "model", m.Model,
+					"attempt", attempt, "elapsed", time.Since(start), "detail", detail)
+				output += "\n" + detail
+			}
+		}
+		if id != "" {
+			note(ctx, observe.Step{ID: id, Status: status, Output: scrub(output, m.apiKey)})
 		}
 	}
-	note(ctx, observe.Step{ID: id, Status: status, Output: scrub(output, secret)})
 }
 
 func finishCompact(ctx context.Context, id, output string, err error, settled bool, actual, reserved int64, call usageReservation, secret string) {

@@ -11,7 +11,7 @@ import (
 )
 
 // 此时失败的是容量计数或 WebSocket 握手，正式生成还没有发出。
-// 标记只供原探索稍后续接，不改变已经发出的请求如何结算或重试。
+// 标记供聊天和个人探索稍后续接，不改变已经发出的请求如何结算或重试。
 type PreGenerationDisconnect struct{ error }
 
 func (e *PreGenerationDisconnect) Unwrap() error { return e.error }
