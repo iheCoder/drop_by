@@ -150,9 +150,9 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
     await watch(page, tab);
   }
 
-  async function list(input, current) {
+  async function list(input, current, cursor) {
     const { since, kind, ref, query, offset = 0, limit = 30 } = input;
-    const anchor = calls.get(since);
+    const anchor = cursor ?? calls.get(since);
     if (since && !anchor) throw new Error('该操作的起点已不在本次连接的记录中');
     const tab = input.tab ?? anchor?.tab ?? current;
     const page = tabs.get(tab);
@@ -219,5 +219,7 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
     }
     return result;
   }
-  return { begin, list, inspectEvent };
+  // 用递增序号交接批次，判断在途时发生的变化留给下一批。独立游标不占用工具记录号。
+  const mark = tab => ({ tab, seq: sequence, at: Date.now() });
+  return { begin, list, inspectEvent, mark };
 }

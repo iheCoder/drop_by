@@ -20,7 +20,7 @@ function readPage(root, views) {
 
 // 逐项配对，重复文字按出现次数匹配。只剥离结构快照中的原生引用属性，
 // 正文、链接甚至按钮名称里恰好出现的 [ref=...] 都仍是内容。
-function difference(old, current, field) {
+export function difference(old, current, field) {
   const lines = value => Array.isArray(value) ? value : value === '' ? [] : value.split('\n');
   const before = lines(old), after = lines(current);
   const key = value => {

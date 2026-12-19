@@ -4,6 +4,7 @@ import { connect } from './session.mjs';
 import { trackTabs } from './tabs.mjs';
 import { eventJournal } from './events.mjs';
 import { inspect } from './inspect.mjs';
+import { waitOptions, waitFor } from './wait.mjs';
 import { observe } from './observation.mjs';
 import { inspectTarget } from './activity.mjs';
 
@@ -69,6 +70,18 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
     if (stopping) throw new Error('浏览器工作已停止');
   }
   const reply = (data) => process.stdout.write(JSON.stringify(data) + '\n');
+  // 等待时同一条管道只交换本次的变化与判断。由宿主选择模型和记账，
+  // 不把下一次成员操作当成当前判断，也不在浏览器里保存密钥。
+  const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+  async function judge(change, remaining) {
+    reply({ judge: change, remaining_ms: remaining });
+    const line = await lines.next();
+    if (line.done) throw new Error('等待判断已中断');
+    const decision = JSON.parse(line.value);
+    if (decision.error) throw new Error(decision.error);
+    if (typeof decision.wake !== 'boolean') throw new Error('未收到等待判断');
+    return decision.wake;
+  }
   try {
     let tabs, current, work, initialSince, journal;
     // 只记最后一次完整结构的指纹。工作或文档变化、显式要求原文时，
@@ -93,7 +106,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
     // 连接，无法声称 Chrome 里的网页被关闭，交给下一次连接重新观察。
     const changes = () => !stopping && browser?.isConnected() ? tabs?.changes(work) : undefined;
 
-    async function perform({input, before, run_id}, state) {
+    async function perform({input, before, wait_before, run_id}, state) {
       const { activity } = state;
       checkRunning();
       // 同时开放三种工具时，纯搜索任务无需连接 Chrome，也不应留下空白标签页。
@@ -123,9 +136,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       if (action === 'new' || (action !== 'tabs' && action !== 'close' && tab !== current)) current = undefined;
       const opts = JSON.parse(input.options ?? '{}');
       if (action === 'screenshot' && 'path' in opts) throw new Error('截图由本地工具记录保存，请省略 path。');
-      // time 是本工具独立的定时等待。若混进原生条件，Playwright 会忽略它并报告成功。
-      if (action === 'wait' && opts.time !== undefined && (input.text !== undefined || ref || Object.keys(opts).length !== 1))
-        throw new Error('time 单独指定等待毫秒数。等待文字、元素或页面加载时请用 timeout 指定上限。');
+      if (action === 'wait') waitOptions(input, opts);
       const view = { mode: 'ai', ...JSON.parse(input.snapshot_options ?? '{}') };
       if (action === 'tabs') {
         state.execution = 'completed';
@@ -169,8 +180,9 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         // 从进入 Playwright 到动作返回之间可能包括自动等待、实际输入和导航。
         // 仅凭中断异常无法确定点击是否已经发出。
         state.execution = 'unconfirmed';
-        result = await operate(input, id, page, locator, opts, view, state, before);
+        result = await operate(input, id, page, locator, opts, view, state, before, wait_before);
         if (maskRefs) await screenshotMasks(tabs, page, maskRefs);
+        if (state.archive && result.archive) Object.assign(state.archive, result.archive);
         rememberStructure(page, result, input, run_id);
         state.execution = 'completed';
         if (action !== 'close') current = id;
@@ -206,8 +218,8 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       }
     }
 
-    async function operate(input, id, page, locator, opts, view, state, before) {
-      const { action, url, text, key, snapshot = action !== 'screenshot' } = input;
+    async function operate(input, id, page, locator, opts, view, state, before, wait_before) {
+      const { action, url, text, key, snapshot = action !== 'screenshot' && !(action === 'wait' && (input.interest || input.change)) } = input;
       let response, image;
       switch (action) {
         case 'new':
@@ -268,27 +280,9 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         case 'press':
           await (locator ?? page.keyboard).press(key, opts);
           break;
-        case 'wait': {
-          // 文字和元素等待按实际条件结束。页面已经加载后，再等 load 会立刻返回。
-          // 只有单独给出 time 才等待指定的毫秒数，它不能证明动态内容已经完成。
-          const started = performance.now();
-          const type = text !== undefined ? 'text' : locator ? 'element' : opts.time !== undefined ? 'duration' : 'load';
-          try {
-            if (type === 'text') {
-              // 同名控件可以同时有隐藏版和可见版。等待显示只需有一项可见，
-              // 等待隐藏则要到最后一项不可见。挂载和移除仍按文档中的全部匹配判断。
-              let matches = (locator ?? page).getByText(text);
-              if (!opts.state || opts.state === 'visible' || opts.state === 'hidden')
-                matches = matches.filter({ visible: true });
-              await matches.first().waitFor(opts);
-            } else if (type === 'element') await locator.waitFor(opts);
-            else if (type === 'duration') await page.waitForTimeout(opts.time);
-            else await page.waitForLoadState(opts.state, opts);
-          } finally {
-            state.wait = { type, elapsed_ms: Math.round(performance.now() - started) };
-          }
+        case 'wait':
+          await waitFor({ input, page, id, locator, opts, state, tabs, before: wait_before, journal, judge });
           break;
-        }
         case 'scroll': {
           if (locator) await locator.hover(opts);
           const dy = input.dy ?? await defaultScrollDistance(page, locator);
@@ -313,7 +307,7 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
       return result;
     }
 
-    for await (const line of createInterface({ input: process.stdin })) {
+    for await (const line of lines) {
       current = undefined;
       work = undefined;
       const state = { activity: {}, execution: 'not_executed' };
