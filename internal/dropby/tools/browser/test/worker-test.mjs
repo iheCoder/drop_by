@@ -51,6 +51,26 @@ try {
   const mixed = await call('wait', { text: '甲卡', options: '{"time":400}' });
   assert.match(mixed.error, /timeout/);
   assert.equal(mixed.result.execution, 'not_executed');
+  // 参数错误直接返回给成员。下一次仍能用同一页、合法的零值和自定采样间隔。
+  for (const [action, params, field] of [
+    ['wait', { change: 'stable', stable_ms: -1 }, 'stable_ms'],
+    ['wait', { change: 'stable', interval_ms: 0, stable_ms: 0 }, 'interval_ms'],
+    ['wait', { interest: 'watch', limit: 0, timeout: 20 }, 'limit'],
+    ['wait', { time: -1 }, 'time'],
+    ['wait', { timeout: 0.5 }, 'timeout'],
+    ['wait', { options: '{"timeout":-1}' }, 'timeout'],
+    ['events', { offset: -1 }, 'offset'],
+    ['events', { limit: 0 }, 'limit'],
+    ['events', { limit: 1.5 }, 'limit'],
+  ]) {
+    const invalid = await call(action, params);
+    assert.ok(invalid.error?.includes(field), JSON.stringify(invalid));
+    assert.equal(invalid.result.execution, 'not_executed');
+  }
+  const stable = await run('wait', { change: 'stable', stable_ms: 0, timeout: 0, interval_ms: 1 });
+  assert.equal(stable.tab, gallery.tab);
+  assert.equal((await run('wait', { time: 0 })).wait.type, 'duration');
+  assert.ok((await run('events', { offset: 0, limit: 1 })).events.length <= 1);
   // 真实 target=_blank。扩展未接管新页时仍有链接目标可用，不能暗中再导航一次。
   const link = gallery.snapshot.match(/link "甲卡" [^\n]*?\[ref=(\w+)\]/)[1];
   const clicked = await run('click', { ref: link });

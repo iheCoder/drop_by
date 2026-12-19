@@ -174,7 +174,10 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
   }
 
   async function list(input, current, cursor) {
-    const { since, ref, query, offset = 0, limit = 30 } = input;
+    // 等待按游标一次取完当批事件，不能套用成员翻页的默认条数而漏掉后半批。
+    const { since, ref, query, offset = 0, limit = cursor ? Infinity : 30 } = input;
+    if (!Number.isInteger(offset) || offset < 0) throw new Error('offset 请填写大于或等于 0 的整数');
+    if (input.limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new Error('limit 请填写大于 0 的整数');
     // 只选区域时维持原有的局部查询。显式选择的其他事件来自整个标签页。
     const kind = input.kind ?? (ref ? ['change'] : undefined);
     const anchor = cursor ?? calls.get(since);

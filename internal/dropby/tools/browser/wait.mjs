@@ -7,6 +7,19 @@ export function waitOptions(input, opts) {
     if (opts[key] !== undefined && input[key] !== opts[key]) throw new Error(key + ' 和 options 里的值不同');
     opts[key] = input[key];
   }
+  // 直接参数遵循工具声明。旧 options 中原生的毫秒数仍可为小数，0 的含义不变。
+  for (const key of ['time', 'timeout']) {
+    const value = opts[key];
+    if (value === undefined) continue;
+    if (input[key] !== undefined && !Number.isInteger(value)) throw new Error(key + ' 请填写整数毫秒数');
+    if (!Number.isFinite(value) || value < 0) throw new Error(key + ' 请填写大于或等于 0 的毫秒数');
+  }
+  for (const key of ['interval_ms', 'limit']) {
+    const value = input[key];
+    if (value !== undefined && (!Number.isInteger(value) || value < 1)) throw new Error(key + ' 请填写大于 0 的整数');
+  }
+  if (input.stable_ms !== undefined && (!Number.isInteger(input.stable_ms) || input.stable_ms < 0))
+    throw new Error('stable_ms 请填写大于或等于 0 的整数');
   if (opts.time !== undefined && (input.text !== undefined || input.ref || input.change || input.interest || Object.keys(opts).length !== 1))
     throw new Error('time 单独指定等待毫秒数。要限制其他等待的时长请用 timeout。');
   if (input.interest !== undefined && !input.interest?.trim()) throw new Error('请说明想留意什么');
@@ -143,7 +156,7 @@ async function watchContent(args, wait, elapsed, remaining, delay) {
     const changed = Object.keys(changes).length > 0;
     let signals = [];
     if (interest) {
-      const batch = await journal.list({ ref, kind: input.kind ?? ['change'], detail: true, limit: Infinity }, id, cursor);
+      const batch = await journal.list({ ref, kind: input.kind ?? ['change'], detail: true }, id, cursor);
       cursor = journal.mark(id);
       if (batch.coverage.incomplete) wait.incomplete = true;
       signals = betweenSamples(batch.events, last?.text ?? '', current.text ?? '');

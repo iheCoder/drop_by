@@ -53,3 +53,17 @@ await noDOM.begin(unavailable, 'p', 'first');
 await noDOM.begin(unavailable, 'p', 'second');
 assert.equal((await noDOM.list({ since: 'second' })).coverage.change_error, 'binding failed');
 assert.equal((await noDOM.list({ since: 'second', kind: ['console'] })).coverage.incomplete, false);
+
+// 一批事件可能多于默认一页。成员查询仍然能翻页，等待游标不能丢掉第 31 条。
+const many = eventJournal(tabs);
+await many.begin(page, 'p', 'many');
+const cursor = many.mark('p');
+for (let i = 0; i < 31; i++) page.emit('pageerror', new Error('message ' + i));
+const firstPage = await many.list({ since: 'many' });
+assert.equal(firstPage.events.length, 30);
+assert.equal(firstPage.has_more, true);
+const lastPage = await many.list({ since: 'many', offset: firstPage.next_offset });
+assert.equal(lastPage.events[0].message, 'message 30');
+const all = await many.list({ detail: true }, 'p', cursor);
+assert.equal(all.events.length, 31);
+assert.equal(all.events.at(-1).event, lastPage.events[0].event);
