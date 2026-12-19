@@ -938,7 +938,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				messages = prepared
 				return nil
 			}))
-			if err := e.Store.refreshRecallReadings(modelCtx, m.ID, messages); err != nil {
+			if err := e.Store.refreshRecallReadings(modelCtx, messages); err != nil {
 				return Outcome{}, err
 			}
 			modelCtx = context.WithValue(modelCtx, windowPressureKey{}, &cp.Pressure)

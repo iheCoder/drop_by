@@ -65,12 +65,10 @@ func prepareMemoryMerges(changes []UserMemoryChange, index map[string]UserUnders
 			merged[id] = dst.ID
 			dst.SourceIDs = uniqueMemoryIDs(append(dst.SourceIDs, src.SourceIDs...))
 			dst.BasedOn = uniqueMemoryIDs(append(dst.BasedOn, src.BasedOn...))
-			// 私下告知的依据不能因并入另一条而扩大分享范围。
-			dst.OwnerOnly = dst.OwnerOnly || src.OwnerOnly
 			srcAt, _ := time.Parse(time.RFC3339, src.ObservedAt)
 			dstAt, _ := time.Parse(time.RFC3339, dst.ObservedAt)
-			// 本人直接填写的条目可能没有任何聊天出处，保留那次告知的时间。
-			if src.OwnerOnly && srcAt.After(dstAt) && !dst.Historical {
+			// 合并时保留较新的依据时间，个人中心的告知也可能没有聊天出处。
+			if srcAt.After(dstAt) && !dst.Historical {
 				dst.ObservedAt = src.ObservedAt
 			}
 			srcTime, _ := time.Parse(time.RFC3339, src.CorrectedAt)

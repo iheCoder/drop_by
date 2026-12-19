@@ -17,7 +17,7 @@ import (
 )
 
 func TestUserMemoryLongMessageReadsTailBeforeCommitAndCanRetry(t *testing.T) {
-	s, room, actor := fixture(t)
+	s, room, _ := fixture(t)
 	ctx := t.Context()
 	const tail = "🚲前面说的是我同事，我本人一直住在苏州。"
 	long := memoryStoreMessage(t, s, room, "我搬到了上海。"+strings.Repeat("通勤日记🚃，记录经过的路口。", 360)+tail, now())
@@ -113,7 +113,7 @@ func TestUserMemoryLongMessageReadsTailBeforeCommitAndCanRetry(t *testing.T) {
 	if ok, err := e.reviewUserMemory(ctx); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	items := memoryStoreRead(t, s, actor.ID, now())
+	items := memoryStoreRead(t, s, now())
 	if state := checkpoint(); state.Cursors[room.ID] != long.Seq || reads < 3 || finalReads != 3 || len(items) != 1 || !slices.Equal(items["本人仍在苏州"].SourceIDs, []string{long.ID}) {
 		t.Fatal(state, items, reads, finalReads)
 	}
@@ -128,7 +128,7 @@ func TestUserMemoryOversizeIndexReadsLaterPageAndSelectedSource(t *testing.T) {
 		changes = append(changes, UserMemoryChange{Action: "upsert", Body: target.Body, Kind: "stated", SourceIDs: []string{target.ID}, Reason: "记下材料的来历"})
 	}
 	memoryStoreApply(t, s, target, changes...)
-	old := memoryStoreRead(t, s, "", now())[target.Body]
+	old := memoryStoreRead(t, s, now())[target.Body]
 	fresh := memoryStoreMessage(t, s, room, "最后那种材料就是磁带。", now())
 	var offsets []int
 	gotDetails, gotSource := false, false
@@ -162,7 +162,7 @@ func TestUserMemoryOversizeIndexReadsLaterPageAndSelectedSource(t *testing.T) {
 	if ok, err := e.reviewUserMemory(t.Context()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	rows := memoryStoreRead(t, s, "", now())
+	rows := memoryStoreRead(t, s, now())
 	if !gotDetails || !gotSource || !slices.Equal(slices.Compact(offsets), []int{0, 2, 4, 6, 8}) || len(rows) != len(changes) || rows["最后那种材料是磁带"].ID != old.ID {
 		t.Fatal(offsets, gotDetails, gotSource, rows)
 	}
@@ -186,11 +186,11 @@ func TestUserMemoryCapacityRecognizesResponsesRejection(t *testing.T) {
 }
 
 func TestUserMemoryLongQuotedSourceAndSingleIndexEntry(t *testing.T) {
-	s, room, actor := fixture(t)
+	s, room, _ := fixture(t)
 	story := strings.Repeat("录音带侧标🎵，", 350) + "最末是甲面现场录音。"
 	seed := memoryStoreMessage(t, s, room, story, now())
 	memoryStoreApply(t, s, seed, UserMemoryChange{Action: "upsert", Body: story, Kind: "stated", SourceIDs: []string{seed.ID}, Reason: "第一盒录音的记录"})
-	old := memoryStoreRead(t, s, "", now())[story]
+	old := memoryStoreRead(t, s, now())[story]
 	memoryStoreApply(t, s, memoryStoreMessage(t, s, room, "先聊别的。", now()))
 	next := userMessage(room, "刚找到了另外一卷。")
 	next.ReplyTo = seed.ID
@@ -250,7 +250,7 @@ func TestUserMemoryLongQuotedSourceAndSingleIndexEntry(t *testing.T) {
 	if ok, err := e.reviewUserMemory(t.Context()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	got := memoryStoreRead(t, s, actor.ID, now())[story]
+	got := memoryStoreRead(t, s, now())[story]
 	if !slices.Equal(got.SourceIDs, []string{seed.ID, next.ID}) || finished["source_message"] != 1 || finished["entry_index"] != 1 || finished["recall_result"] != 1 {
 		t.Fatal(got.SourceIDs, finished)
 	}

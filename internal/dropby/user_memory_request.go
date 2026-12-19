@@ -28,22 +28,11 @@ func parseMemoryChanges(arguments string) ([]UserMemoryChange, error) {
 }
 
 // 模型只需列出处。存储时分开保存消息和记忆依赖，方便回读原话、合并和复查。
-// 拆分消息和记忆前先取出本人要求的原话。记住时它也是依据，遗忘时它不能被当作要整段撤出的旧消息。
-func resolveMemorySources(changes []UserMemoryChange, entries map[string]UserUnderstanding) error {
+func resolveMemorySources(changes []UserMemoryChange, entries map[string]UserUnderstanding) {
 	for i := range changes {
 		c := &changes[i]
 		if c.Action == "forget" {
-			if len(c.SourceIDs) == 0 || c.SourceIDs[0] == "" {
-				return fmt.Errorf("遗忘需要在 source_ids 首项提供本人要求遗忘的消息 ID")
-			}
-			c.RequestMessageID, c.SourceIDs = c.SourceIDs[0], c.SourceIDs[1:]
-			continue
-		}
-		if c.Action == "upsert" && c.Kind == "requested" && len(c.SourceIDs) > 0 {
-			c.RequestMessageID = c.SourceIDs[0]
-			if _, isEntry := entries[c.RequestMessageID]; isEntry || c.RequestMessageID == "" {
-				return fmt.Errorf("requested 的 source_ids 首项必须指向真人消息")
-			}
+			continue // 遗忘只接收原消息，首项与后面的撤回对象有不同含义。
 		}
 		sources := c.SourceIDs
 		c.SourceIDs = nil
@@ -55,7 +44,6 @@ func resolveMemorySources(changes []UserMemoryChange, entries map[string]UserUnd
 			}
 		}
 	}
-	return nil
 }
 
 type memoryReceiptItem struct {
@@ -124,14 +112,13 @@ func (s *Store) rememberUserRequest(ctx context.Context, room Conversation, memb
 		if status == "succeeded" {
 			return json.Unmarshal([]byte(raw), &receipt)
 		}
-		visible, err := visibleUserUnderstandings(ctx, tx, member, time.Now(), "")
+		all, err := loadUnderstandings(ctx, tx)
 		if err != nil {
 			return err
 		}
-		entries := understandingIndex(visible)
-		if err := resolveMemorySources(changes, entries); err != nil {
-			return err
-		}
+		entries := understandingIndex(all)
+		resolveMemorySources(changes, entries)
+		at := time.Now()
 		var versions map[string]int
 		for i := range changes {
 			c := &changes[i]
@@ -153,21 +140,17 @@ func (s *Store) rememberUserRequest(ctx context.Context, room Conversation, memb
 			}
 			// 同一句话中的另一件事仍可单独记录。完全相同的判断和出处不因多人同时回应而另建。
 			if c.Action == "upsert" && c.ID == "" && len(c.SourceIDs) > 0 {
-				for _, u := range visible {
-					if !u.Historical && u.Body == strings.TrimSpace(c.Body) && u.Kind == c.Kind && slices.Contains(u.SourceIDs, c.SourceIDs[0]) {
+				for _, u := range all {
+					if !userUnderstandingAt(u, at).Historical && u.Body == strings.TrimSpace(c.Body) && u.Kind == c.Kind && slices.Contains(u.SourceIDs, c.SourceIDs[0]) {
 						c.ID = u.ID
 						break
 					}
 				}
 			}
-			ids := c.SourceIDs
-			if c.Action == "forget" {
-				ids = append(slices.Clone(ids), c.RequestMessageID)
-			}
-			for _, id := range ids {
+			for _, id := range c.SourceIDs {
 				var exists int
-				err := tx.QueryRowContext(ctx, `SELECT 1 FROM user_memory_messages m JOIN participants p ON p.conversation_id=m.conversation_id
- WHERE m.id=? AND p.member_id=? AND NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id)`, id, member).Scan(&exists)
+				err := tx.QueryRowContext(ctx, `SELECT 1 FROM user_memory_messages m
+ WHERE m.id=? AND NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id)`, id).Scan(&exists)
 				if errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("找不到可引用的聊天依据 %s", id)
 				}
@@ -190,10 +173,6 @@ func (s *Store) rememberUserRequest(ctx context.Context, room Conversation, memb
 					return err
 				}
 			}
-		}
-		all, err := loadUnderstandings(ctx, tx)
-		if err != nil {
-			return err
 		}
 		if err := s.applyUnderstandingChanges(ctx, tx, changes, all); err != nil {
 			return err

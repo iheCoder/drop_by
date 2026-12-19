@@ -27,7 +27,7 @@ func TestRecallMixedRecordsAndCoordinates(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveTestExperience(t, e.Tools, c, m, w, memoryWrite{Body: "约定的标记叫" + token})
-	if _, err = s.AddUserUnderstanding(t.Context(), "我喜欢"+token, true, UserUnderstandingTiming{}); err != nil {
+	if _, err = s.AddUserUnderstanding(t.Context(), "我喜欢"+token, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
 	b := boardCall(t, e, c, m, w, map[string]any{"action": "create", "title": "共享计划", "content": "旧稿"})

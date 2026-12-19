@@ -42,7 +42,7 @@ func (s *Store) openRecall(ctx context.Context, member string, r recallRecord, p
 			u.Reason, u.TimeScope = "", ""
 			page[recallContextKind] = u
 			if q.SourceBodies {
-				raw, e := s.recallUnderstandingSources(ctx, member, u)
+				raw, e := understandingSources(ctx, s.db, u)
 				if e != nil {
 					return nil, e
 				}
@@ -58,7 +58,7 @@ func (s *Store) openRecall(ctx context.Context, member string, r recallRecord, p
 	} else {
 		switch r.Kind {
 		case recallContextKind:
-			return s.openRecallUnderstanding(ctx, member, r, q)
+			return s.openRecallUnderstanding(ctx, r, q)
 		case "memory":
 			raw, e := s.openRecallMemory(ctx, member, r, q)
 			if e != nil {

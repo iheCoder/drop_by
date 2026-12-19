@@ -182,7 +182,7 @@ func (s *Store) recallRows(ctx context.Context, member string, q recallRequest) 
 		}
 	}
 	if recallKind(q, recallContextKind) {
-		items, err := s.recallUnderstandingRows(ctx, member, q)
+		items, err := s.recallUnderstandingRows(ctx, q)
 		if err != nil {
 			return nil, err
 		}
@@ -235,11 +235,19 @@ func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any
 		if scope || work || page || version || q.Path != "" || q.Pattern != "" || q.Structure || len(q.Ranges) > 0 || q.Query != "" || q.ID != "" || len(q.Keyword) > 0 {
 			return nil, fmt.Errorf(recallSQLHint)
 		}
-		return s.queryRecallSQL(ctx, member, q.SQL)
+		return s.queryRecallSQL(ctx, q.SQL)
 	}
-	if q.Room != "" && !dreamingRecall(ctx, member) {
-		if _, err := s.accessibleConversation(member, q.Room); err != nil {
+	// 记忆按出处筛选聊天。混合查询仍按原范围检索其他记录。
+	if q.Room != "" && !dreamingRecall(ctx, member) && !(len(q.Types) == 1 && q.Types[0] == recallContextKind) {
+		room, err := s.Conversation(q.Room)
+		if err != nil {
 			return nil, err
+		}
+		if !contains(room.MemberIDs, member) {
+			if !recallKind(q, recallContextKind) {
+				return nil, fmt.Errorf("你不在这个聊天中")
+			}
+			q.Types = []string{recallContextKind}
 		}
 	}
 	plan, err := planRecall(q)

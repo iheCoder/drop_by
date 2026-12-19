@@ -78,7 +78,7 @@ func Remember() model.ToolDefinition {
 		"id":                tools.Text("要修改或移除的记忆条目 ID。新建时省略。"),
 		"body":              tools.Text("新增或改写时写完整的认识，保留适用对象、场景和时间。经过和依据留在原记录里。仅补充依据时省略。"),
 		"kind":              map[string]any{"type": "string", "enum": []string{"requested", "stated", "inferred"}, "description": "新建时填写，更新省略则沿用。requested 是本人明确要求记住或以后遵守的内容，stated 是本人直接陈述的情况，inferred 是从交流中推断的认识。"},
-		"source_ids":        ids("支持这项认识的聊天消息或记忆条目 ID，可混用，默认追加。保留理解原意所需的上下文。填 requested 时，首项放本人提出要求的消息 ID。forget 时，首项放本人要求遗忘的消息 ID，后续只列本人明确要求整段撤出记忆依据的旧消息 ID。只撤原话时可省略 id。"),
+		"source_ids":        ids("支持这项认识的聊天消息或记忆条目 ID，可混用，默认追加。保留理解原意所需的上下文。forget 时，首项放本人要求遗忘的消息 ID，后续只列本人明确要求整段撤出记忆依据的旧消息 ID。只撤原话时可省略 id。"),
 		"remove_source_ids": ids("修订时移除的不再适用的依据 ID，其他依据保留。"),
 		"merge_ids":         ids("用 upsert 把重复条目并入 id，合并依据并转移其他条目的引用。合并后如需改写，提供新正文，保留本人明确要求的原意和范围。"),
 		"valid_until":       tools.Text("能确定截止时刻时填带时区的 RFC 3339 时间。省略沿用，空字符串清除。"),

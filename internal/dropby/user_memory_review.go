@@ -106,7 +106,6 @@ func (s *Store) userMemoryRoom(ctx context.Context, id string) (userMemoryRoom, 
 // 每批先提供跨领域目录。保留当事人的措辞、时间和关联，出处与修改理由按需读取。
 // 模型可读取需要的完整条目，证据列表及旧修改理由不必每次重复传输。
 type userMemoryEntryIndex struct {
-	RequestedIn string   `json:"request_message_id,omitempty"`
 	ID          string   `json:"id"`
 	Body        string   `json:"body,omitempty"`
 	Kind        string   `json:"kind"`
@@ -116,7 +115,6 @@ type userMemoryEntryIndex struct {
 	ValidUntil  string   `json:"valid_until,omitempty"`
 	CorrectedAt string   `json:"corrected_at,omitempty"`
 	Historical  bool     `json:"historical,omitempty"`
-	OwnerOnly   bool     `json:"owner_only,omitempty"`
 }
 
 type userMemoryChat struct {
@@ -192,7 +190,7 @@ func (e *Engine) reviewUserMemory(ctx context.Context) (bool, error) {
 	for _, u := range snap.Entries {
 		input.Index = append(input.Index, userMemoryEntryIndex{ID: u.ID, Body: u.Body, Kind: u.Kind, At: u.ObservedAt,
 			Scope: u.TimeScope, ValidUntil: u.ValidUntil, CorrectedAt: u.CorrectedAt, Historical: u.Historical,
-			BasedOn: u.BasedOn, OwnerOnly: u.OwnerOnly, RequestedIn: u.RequestedIn})
+			BasedOn: u.BasedOn})
 	}
 
 	through := map[string]int64{}
@@ -206,8 +204,10 @@ func (e *Engine) reviewUserMemory(ctx context.Context) (bool, error) {
 		through[chat.Room.ID] = chat.New[len(chat.New)-1].Seq
 	}
 	for _, u := range snap.Entries {
-		if u.RequestedIn != "" {
-			known[u.RequestedIn] = true
+		if u.Kind == "requested" {
+			for _, id := range u.SourceIDs {
+				known[id] = true
+			}
 		}
 	}
 	call := usageCall{purpose: string(sceneUserMemory)}

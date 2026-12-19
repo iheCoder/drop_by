@@ -21,7 +21,7 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 		if scope || source || a.Pattern != "" || a.Structure || len(a.Ranges) > 0 || a.Length > 0 || a.Offset != 0 || a.Limit != 0 {
 			return nil, fmt.Errorf(recallSQLHint)
 		}
-		return s.queryRecallSQL(u.ctx, member, a.SQL)
+		return s.queryRecallSQL(u.ctx, a.SQL)
 	}
 	plan, err := planRecall(recallRequest{ID: a.ID, Path: a.Path, Pattern: a.Pattern, Keyword: a.Keyword, Structure: a.Structure, Ranges: a.Ranges, Offset: a.Offset, Length: a.Length, Limit: a.Limit})
 	if err != nil {

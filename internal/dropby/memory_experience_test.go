@@ -213,7 +213,7 @@ func TestCorrectionBeforeSilenceAndNoStaleToolReplay(t *testing.T) {
 	if raw, err := box.Execute(t.Context(), c, m, w, rememberCall(UserMemoryChange{Action: "upsert", Kind: "inferred", SourceIDs: []string{msg0.ID}, Body: "旧标签：用户永远拒绝动效"})); err != nil || !strings.Contains(raw, "succeeded") {
 		t.Fatal(raw, err)
 	}
-	old := memoryStoreRead(t, s, m.ID, now())["旧标签：用户永远拒绝动效"]
+	old := memoryStoreRead(t, s, now())["旧标签：用户永远拒绝动效"]
 	msg := userMessage(c, "我喜欢由自己点击触发的小动画；自动开场才是问题。")
 	s.Publish(msg, c.Revision)
 	w.SourceID = msg.ID

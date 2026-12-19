@@ -19,7 +19,7 @@ type recallTable struct {
 	ContextSnapshot string   `json:"user_context_snapshot,omitempty"`
 }
 
-func (s *Store) queryRecallSQL(ctx context.Context, member, query string) (recallTable, error) {
+func (s *Store) queryRecallSQL(ctx context.Context, query string) (recallTable, error) {
 	var table recallTable
 	// 独立只读连接直接查询业务库。成员给出的 SQL 不经过快捷筛选，也不复制或改写表。
 	path, err := filepath.Abs(s.path)
@@ -43,7 +43,7 @@ func (s *Store) queryRecallSQL(ctx context.Context, member, query string) (recal
 	}
 	defer tx.Rollback()
 	// 保持原有撤回语义。标记和读取的用户了解来自同一个数据库快照。
-	snapshot, err := recallContextSnapshot(ctx, tx, member)
+	snapshot, err := recallContextSnapshot(ctx, tx)
 	if err != nil {
 		return table, err
 	}
