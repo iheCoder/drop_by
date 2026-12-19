@@ -88,8 +88,10 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
     const item = requests.get(request);
     if (!item) return;
     item.seq = ++sequence;
-    if (entries.has(item.data.event)) return item;
-    dropped(item);
+    if (!entries.has(item.data.event)) return dropped(item);
+    // 判断和历史批次仍持有当时的 data。后续响应沿用事件号，只更新日志里的新副本。
+    item.data = { ...item.data };
+    return item;
   }
 
   // 在导航/点击之前接上监听。请求开始时即有记录，后续响应、结束或失败更新
@@ -151,7 +153,9 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
   }
 
   async function list(input, current, cursor) {
-    const { since, kind, ref, query, offset = 0, limit = 30 } = input;
+    const { since, ref, query, offset = 0, limit = 30 } = input;
+    // 只选区域时维持原有的局部查询。显式选择的其他事件来自整个标签页。
+    const kind = input.kind ?? (ref ? ['change'] : undefined);
     const anchor = cursor ?? calls.get(since);
     if (since && !anchor) throw new Error('该操作的起点已不在本次连接的记录中');
     const tab = input.tab ?? anchor?.tab ?? current;
@@ -160,7 +164,7 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
     if (!coverage && !anchor) throw new Error('该标签没有本次连接的观察记录');
     if (anchor && tab !== anchor.tab) throw new Error('操作起点与所选标签页不同');
     let scope, frame;
-    if (ref) {
+    if (ref && kind.includes('change')) {
       if (!page) throw new Error('无法在已关闭的标签页定位区域');
       const target = await tabs.locator(page, ref);
       const handles = await target.elementHandles();
@@ -179,7 +183,7 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
       if (data.tab !== tab || item.seq <= (anchor?.seq ?? 0)) continue;
       if (kind && !kind.includes(data.kind)) continue;
       // 区域只适用于能确认节点归属的 DOM 变化，不按时间把网络请求归给某个按钮。
-      if (scope && (frame !== item.frame || scope.doc !== item.doc || !item.path.includes(scope.id))) continue;
+      if (scope && data.kind === 'change' && (frame !== item.frame || scope.doc !== item.doc || !item.path.includes(scope.id))) continue;
       if (query && !JSON.stringify(data).includes(query)) continue;
       selected.push(data);
     }

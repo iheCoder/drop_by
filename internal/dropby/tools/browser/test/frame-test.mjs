@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { trackTabs } from '../tabs.mjs';
+import { eventJournal } from '../events.mjs';
+import { waitFor } from '../wait.mjs';
 import { observe } from '../observation.mjs';
 
 const browser = await chromium.launch({
@@ -76,6 +78,60 @@ try {
   assert.ok(references.some(item => item.value.includes('乙')));
   assert.equal(diff.archive.snapshot, await snapshot());
   console.log('iframe document changes, main-page controls and literal reference text OK');
+  // 让请求在判断期间才完成。判断输入、触发回执与历史批次应一致，
+  // 但同一个事件编号仍能查到最新响应。路由完全由本地接管。
+  await page.route('https://watch.test/**', route => route.fulfill({
+    contentType: 'text/html', body: '<section aria-label="comments">same</section><aside>outside</aside>',
+  }));
+  await page.goto('https://watch.test/');
+  const ref = (await snapshot()).match(/region "comments" \[ref=(\w+)\]/)[1];
+  const journal = eventJournal(tabs);
+  await journal.begin(page, tab, 'watch');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('https://watch.test/task', async route => {
+    await gate;
+    await route.fulfill({ status: 200, body: 'done' });
+  });
+  const state = {};
+  let sent;
+  const waiting = waitFor({ page, tabs, id: tab, journal, state, opts: { timeout: 4000 },
+    input: { ref, interest: 'watch task', kind: ['change', 'network'], interval_ms: 20 },
+    judge: async batch => {
+      sent = structuredClone(batch);
+      const finished = page.waitForEvent('requestfinished', req => req.url().endsWith('/task'));
+      release();
+      await finished;
+      return true;
+    },
+  });
+  await page.evaluate(() => {
+    document.querySelector('aside').textContent = 'noise';
+    console.warn('also outside');
+    void fetch('/task');
+  });
+  await waiting;
+  assert.deepEqual(sent.changes, {});
+  assert.deepEqual(sent.events.map(e => e.state), ['pending']);
+  assert.deepEqual(state.wait.trigger, sent);
+  assert.deepEqual(state.archive.wait_batches, [{ ...sent, wake: true }]);
+  const event = sent.events[0].event;
+  const latest = await journal.inspectEvent({ event, body: true });
+  assert.equal(latest.state, 'finished');
+  assert.equal(latest.body, 'done');
+
+  // 默认局部查询不扩大范围。显式选择时只增加所选的标签页事件，
+  // 区域外的 DOM 变化依然不能混入。
+  await page.evaluate(() => { document.querySelector('section').textContent = 'inside'; });
+  const scoped = async kind => (await journal.list({ since: 'watch', ref, kind, detail: true })).events;
+  const localEvents = await scoped();
+  assert.ok(localEvents.some(e => e.added?.includes('inside')));
+  assert.ok(localEvents.every(e => e.kind === 'change' && e.target.tag === 'section'));
+  const mixed = await scoped(['change', 'network', 'console']);
+  assert.deepEqual(mixed.filter(e => e.kind === 'change'), localEvents);
+  assert.ok(mixed.some(e => e.kind === 'console' && e.message === 'also outside'));
+  assert.deepEqual((await scoped(['network'])).map(e => e.event), [event]);
+  console.log('scoped changes, opt-in tab events and point-in-time wait records OK');
 } finally {
   await browser.close();
 }

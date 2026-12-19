@@ -147,7 +147,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 
 等待变化默认从此刻开始看正文。可选 `ref` 限定区域、`view` 选择结构、正文或链接。操作和等待之间可能已经有变化，传 `compare_to` 可从之前同一页同一区域的观察开始比较。`interval_ms` 调整采样间隔，程序比较默认 100 毫秒，轻量判断默认 500 毫秒。短于采样间隔的变化可能错过，`interest` 会从事件记录中补充期间移除的文字，也可用 `kind` 选择网络或控制台等事件。记录有缺口时标记 `incomplete`。
 
-这两种等待默认不附整页快照。`wait.trigger` 给出触发变化，`limit` 指定每批预览字符数，默认 4000。模型只看到预览，过长时可能遗漏后段。可通过 `read_tool_result` 在 `/archive/wait_batches` 回读各批原件，在 `/archive/wait_end` 看最后一次采样。失败回执路径前加 `/browser`。需要另一份观察时可传 `observe_after`，其基准和等待起点互相独立。
+这两种等待默认不附整页快照。`wait.trigger` 给出触发变化，`limit` 指定每批预览字符数，默认 4000。每批保留判断当时的请求状态，按事件号 `inspect` 仍能查看最新状态。模型只看到预览，过长时可能遗漏后段。可通过 `read_tool_result` 在 `/archive/wait_batches` 回读各批原件，在 `/archive/wait_end` 看最后一次采样。失败回执路径前加 `/browser`。需要另一份观察时可传 `observe_after`，其基准和等待起点互相独立。
 
 ### 浏览器观察与回读
 
@@ -158,7 +158,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 | 只读一个区域的文字和链接 | `observe` 传 `ref` 和 `view="text,links"`。默认的 `structure` 提供可操作的编号，三种视角可组合。 |
 | 翻页后哪些评论变了 | 点击时传 `observe_after={"ref":"区域编号","view":"text","compare_to":"上次观察的工具记录 ID"}`。同一标签、同一范围按实际内容比较，标出出现、缺少和次序变化。结构中仅编号变化的条目单列。默认交付差异，`report="both"` 同时交付当前原文。比较缺少基准或观察失败单独报告，保留原操作的执行状态。 |
 | 两个同名按钮分别属于谁，中心点命中了什么 | `find`、局部观察或 `inspect` 可传 `context={"ancestors":2,"siblings":true}`。`inspect` 可按 `include` 选择属性、状态、几何或滚动信息。命中测试只描述元素所在文档的中心点，当下匹配数为零也不推断原因。 |
-| 点击到现在发生过什么 | `events` 的 `since` 填操作的工具记录 ID。用 `kind`、`query` 筛选网络、控制台、页面异常、弹窗和 DOM 变化。给 `ref` 只查能定位到该区域的 DOM 变化。默认每页 30 条，按 `offset`、`limit` 翻页，`detail=true` 展开。时间接近的事件没有自动因果归属。 |
+| 点击到现在发生过什么 | `events` 的 `since` 填操作的工具记录 ID。用 `kind`、`query` 筛选网络、控制台、页面异常、弹窗和 DOM 变化。给 `ref` 默认只查该区域的 DOM 变化。对 `events` 和 `interest`，显式选择的网络、控制台等事件来自整个标签页。默认每页 30 条，按 `offset`、`limit` 翻页，`detail=true` 展开。时间接近的事件没有自动因果归属。 |
 | 接口实际返回了什么 | `inspect` 传 `event` 号查单条事件。只有显式传 `fields=["code","/data/detail"]` 或 `body=true` 才尝试读取已完成的响应。正文不可用会给出原因，不会重复请求。 |
 
 页面从本次连接首次操作时开始记录。每个成员的浏览器连接按 `browser.event_capacity` 分别保留最近的事件和操作起点，默认各 4096 条。查询区间有已知缺口会标 `coverage.incomplete`，起点过期会报错。连接结束后，尚未取出的事件不再可查。查事件不会改变当前操作页。
