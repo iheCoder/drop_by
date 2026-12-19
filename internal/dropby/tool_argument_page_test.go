@@ -31,17 +31,17 @@ func TestArgumentPagesSurviveFailedSaveAndOrganization(t *testing.T) {
 	draft := prefix + tail
 	original := call("save_artifact", map[string]any{"title": "草稿", "format": "invalid", "content": draft, "a/b~c": []any{map[string]string{"text": tail}}}, "failed")
 	read := func(path string, offset, length int, query string) receipt {
-		return call("read_tool_result", map[string]any{"id": original.ID, "arguments_path": path, "offset": offset, "length": length, "query": query}, "succeeded")
+		return call("external_recall", map[string]any{"id": original.ID, "path": "/arguments" + path, "offset": offset, "length": length, "keyword": query}, "succeeded")
 	}
 	page := read("/content", 30000, 3, "")
 	var part struct {
 		Content string
-		Path    string `json:"arguments_path"`
+		Path    string `json:"path"`
 		Next    int    `json:"next_offset"`
 		Total   int    `json:"total_chars"`
 		More    bool   `json:"has_more"`
 	}
-	if json.Unmarshal(page.Result, &part) != nil || part.Content != "末段\n" || part.Next != 30003 || part.Total != 30000+len([]rune(tail)) || part.Path != "/content" || !part.More || strings.Contains(string(page.Result), strings.Repeat("稿", 10)) {
+	if json.Unmarshal(page.Result, &part) != nil || part.Content != "末段\n" || part.Next != 30003 || part.Total != 30000+len([]rune(tail)) || part.Path != "/arguments/content" || !part.More || strings.Contains(string(page.Result), strings.Repeat("稿", 10)) {
 		t.Fatalf("入参页错误 %s", page.Result)
 	}
 	last := read("/content", part.Next, 500, "")
@@ -56,11 +56,11 @@ func TestArgumentPagesSurviveFailedSaveAndOrganization(t *testing.T) {
 	if !strings.Contains(string(miss.Result), `"found":false`) || strings.Contains(string(miss.Result), prefix) {
 		t.Fatal("搜索未命中却回显全文")
 	}
-	call("read_tool_result", map[string]any{"id": original.ID, "arguments_path": "/不存在"}, "failed")
-	// 老调用仍读结果并返回完整原始入参，失败记录不会被冒充成已保存作品。
-	legacy := call("read_tool_result", map[string]any{"id": original.ID, "length": 1}, "succeeded")
-	if !strings.Contains(string(legacy.Result), prefix) {
-		t.Fatal("原有读取丢失完整入参")
+	call("external_recall", map[string]any{"id": original.ID, "path": "/arguments/不存在"}, "failed")
+	// 仅取一个字符时不得额外带回整份草稿。
+	short := call("external_recall", map[string]any{"id": original.ID, "length": 1}, "succeeded")
+	if strings.Contains(string(short.Result), prefix) || !strings.Contains(string(short.Result), `"next_offset":1`) {
+		t.Fatal("单条读取越过指定长度")
 	}
 	selected, err := s.organizeContext(c, m, asJSON(map[string]any{"note": "", "keep_tool_run_ids": []string{original.ID, page.ID}}))
 	if err != nil || len(selected.ToolRuns) != 2 || selected.ToolRuns[0].Status != "failed" || !strings.Contains(string(selected.ToolRuns[0].Arguments), prefix) {

@@ -92,12 +92,12 @@ func TestArtifactDiscoveryDoesNotRequireKnownID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := s.recall(context.Background(), m.ID, recallRequest{SQL: fmt.Sprintf(`SELECT id,title FROM records WHERE kind='artifact' AND conversation_id='%s' AND title LIKE '%%星灯%%'`, c.ID)})
+	result, err := s.recall(context.Background(), m.ID, recallRequest{SQL: fmt.Sprintf(`SELECT id,title FROM artifacts WHERE conversation_id='%s' AND title LIKE '%%星灯%%'`, c.ID)})
 	if err != nil || !strings.Contains(asJSON(result), "artifact_0") || strings.Contains(asJSON(result), "原文不应进入索引") {
 		t.Fatalf("旧作品无法发现或正文挤占索引：%v %v", result, err)
 	}
 	private, _ := s.CreateConversation("私聊", "direct", []string{m.ID}, time.Hour)
-	result, err = s.recall(context.Background(), m.ID, recallRequest{SQL: fmt.Sprintf(`SELECT id,title FROM records WHERE kind='artifact' AND conversation_id='%s' AND title LIKE '%%星灯%%'`, private.ID)})
+	result, err = s.recall(context.Background(), m.ID, recallRequest{SQL: fmt.Sprintf(`SELECT id,title FROM artifacts WHERE conversation_id='%s' AND title LIKE '%%星灯%%'`, private.ID)})
 	if err != nil || strings.Contains(asJSON(result), "artifact_0") {
 		t.Fatal("作品发现越过会话范围")
 	}
@@ -149,7 +149,7 @@ func TestLongTermMemoryDiscoveryAndHistoryPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherRoom := saveTestExperience(t, box, private, m, addWork(t, s, private, m, "chat"), memoryWrite{Body: "星灯卡秘密"})
-	result, err := s.recall(context.Background(), m.ID, recallRequest{SQL: `SELECT id,body FROM records WHERE kind='memory' AND (body LIKE '%星灯%' OR body LIKE '%倒计时%')`})
+	result, err := s.recall(context.Background(), m.ID, recallRequest{Types: []string{"memory"}, Keyword: []string{"星灯", "倒计时"}, Length: -1, Limit: 100})
 	if err != nil || !strings.Contains(asJSON(result), firstNote) || strings.Contains(asJSON(result), otherPerson.ID) || !strings.Contains(asJSON(result), otherRoom.ID) {
 		t.Fatalf("记忆范围/发现出错：%v %v", result, err)
 	}
@@ -195,7 +195,7 @@ func TestMemberCanRecallBeforeChoosingSilence(t *testing.T) {
 		}
 
 		if calls == 1 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"sql": `SELECT id, body FROM records WHERE kind='memory' AND instr(body,'鲸鱼')>0`})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"sql": `SELECT id, body FROM memories WHERE instr(body,'鲸鱼')>0`})}}, nil
 		}
 		if !strings.Contains(messages[len(messages)-1].Content, "旧约定") {
 			t.Error("检索结果没有回到判断上下文")

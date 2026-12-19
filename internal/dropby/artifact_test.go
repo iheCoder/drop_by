@@ -155,7 +155,7 @@ func TestArtifactReceiptURLs(t *testing.T) {
 	if !strings.Contains(get(links.URL), "新版") || get(links.Download) != html || get(links.Preview) != html {
 		t.Fatalf("回执地址未正确指向作品和保存版本 %s", raw)
 	}
-	reread, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("read_tool_result", map[string]string{"id": saved.ID}))
+	reread, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("external_recall", map[string]string{"id": saved.ID}))
 	if err != nil || !strings.Contains(reread, links.Preview) {
 		t.Fatalf("回读作品入口失败 %v %s", err, reread)
 	}

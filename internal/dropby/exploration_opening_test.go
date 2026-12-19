@@ -62,12 +62,7 @@ func TestFreeExplorationDeliversChosenMemoriesOnce(t *testing.T) {
 	}
 	base := NewEngine(s, nil, testConfig())
 	write := func(actor Member, body string, selected bool) Memory {
-		out := openingTool(t, base, room, actor, chat, toolCall("remember", map[string]any{"body": body, "source_ids": []string{old.ID}, "next_exploration": selected}))
-		var r struct{ Memory Memory }
-		if err := json.Unmarshal(out, &r); err != nil {
-			t.Fatal(err)
-		}
-		return r.Memory
+		return saveTestExperience(t, base.Tools, room, actor, chat, memoryWrite{Body: body, SourceIDs: []string{old.ID}, NextExploration: &selected})
 	}
 	a := write(m, "我想看看剪纸折线", true)
 	b := write(m, "经验换个任务还能用吗", false)
@@ -140,7 +135,7 @@ func TestFreeExplorationDeliversChosenMemoriesOnce(t *testing.T) {
 		t.Fatal("没有模拟首次请求失败")
 	}
 	write(m, "后来才选的印象", true)
-	openingTool(t, base, room, m, chat, toolCall("remember", map[string]any{"id": a.ID, "revision": a.Revision, "body": "我想看看不同折法如何改变运动", "source_ids": []string{old.ID}}))
+	saveTestExperience(t, base.Tools, room, m, chat, memoryWrite{ID: a.ID, Revision: &a.Revision, Body: "我想看看不同折法如何改变运动", SourceIDs: []string{old.ID}})
 	if _, err := engine().memberAction(t.Context(), personal, m, first); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +215,7 @@ func TestWorkCarriesEvidenceAcrossOrganizationAndChange(t *testing.T) {
 			if strings.Contains(input, instruction) || !strings.Contains(input, "只看收款账龄") || !strings.Contains(input, "已找到新财报") {
 				t.Error("没有按最新交代从原进度接手")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"id": artifact, "version": 1, "full": true})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"id": artifact, "version": 1, "length": -1})}}, nil
 		case 4:
 			if !strings.Contains(ms[len(ms)-1].Content, "当时的表：应收账款增加。") {
 				t.Error("无法打开原件")
@@ -298,12 +293,12 @@ func TestSelectedMaterialsForFollowupAndResearch(t *testing.T) {
 	var ownerRead struct {
 		ID     string `json:"tool_run_id"`
 		Status string
-		Result Work
+		Result struct{ Work Work }
 	}
-	if err != nil || json.Unmarshal([]byte(raw), &ownerRead) != nil || ownerRead.Status != "succeeded" || ownerRead.Result.ID != personal.ID {
+	if err != nil || json.Unmarshal([]byte(raw), &ownerRead) != nil || ownerRead.Status != "succeeded" || ownerRead.Result.Work.ID != personal.ID {
 		t.Fatal("不能在群里查自己的个人事项", err)
 	}
-	raw, err = base.Tools.Execute(t.Context(), room, to, parent, toolCall("read_tool_result", map[string]string{"id": ownerRead.ID}))
+	raw, err = base.Tools.Execute(t.Context(), room, to, parent, toolCall("external_recall", map[string]string{"id": ownerRead.ID}))
 	if err != nil || !strings.Contains(raw, `"status":"failed"`) || strings.Contains(raw, personal.ID) {
 		t.Fatal("同伴能从群工具记录读到他人的个人事项", err)
 	}
@@ -412,14 +407,7 @@ func TestExplorationPicksCanBeWithdrawnOrReselected(t *testing.T) {
 		t.Fatal(err)
 	}
 	remember := func(id string, revision int, body string, pick bool) Memory {
-		result := openingTool(t, e, room, m, chat, toolCall("remember", map[string]any{
-			"id": id, "revision": revision, "body": body, "source_ids": []string{source.ID}, "next_exploration": pick,
-		}))
-		var r struct{ Memory Memory }
-		if err := json.Unmarshal(result, &r); err != nil {
-			t.Fatal(err)
-		}
-		return r.Memory
+		return saveTestExperience(t, e.Tools, room, m, chat, memoryWrite{ID: id, Revision: &revision, Body: body, SourceIDs: []string{source.ID}, NextExploration: &pick})
 	}
 	a := remember("", 0, "撤回后仍可自己查这条笔记", true)
 	b := remember("", 0, "删掉就不再送来的笔记", true)

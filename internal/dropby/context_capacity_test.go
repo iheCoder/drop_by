@@ -83,7 +83,7 @@ func TestCapacityContinuesWithNewBatchAfterOversizedCompaction(t *testing.T) {
 						if err := s.Publish(userMessage(room, "补充一下，只写标题和日期。"), room.Revision); err != nil {
 							t.Error(err)
 						}
-						io.WriteString(w, `{"status":"completed","output":[{"type":"function_call","name":"read_tool_result","call_id":"desk_read","arguments":"{\"id\":\"desk_source\",\"length\":18000}"},{"type":"function_call","name":"save_artifact","call_id":"desk_save","arguments":"{\"title\":\"桌面便笺\",\"content\":\"新便笺\",\"format\":\"markdown\"}"}],"usage":{"input_tokens":8000,"output_tokens":50}}`)
+						io.WriteString(w, `{"status":"completed","output":[{"type":"function_call","name":"external_recall","call_id":"desk_read","arguments":"{\"id\":\"desk_source\",\"length\":18000}"},{"type":"function_call","name":"save_artifact","call_id":"desk_save","arguments":"{\"title\":\"桌面便笺\",\"content\":\"新便笺\",\"format\":\"markdown\"}"}],"usage":{"input_tokens":8000,"output_tokens":50}}`)
 						return
 					}
 					if !has("资料尾部原文") || !has("只整理桌面便笺") || !has("只写标题和日期") || has("旧活动末尾") || has("deferred") ||
@@ -128,7 +128,7 @@ func TestCapacityContinuesWithNewBatchAfterOversizedCompaction(t *testing.T) {
 			if err := s.db.QueryRow("SELECT count(*) FROM artifacts").Scan(&writes); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.db.QueryRow("SELECT count(*) FROM tool_runs WHERE work_id=? AND name='read_tool_result'", work.ID).Scan(&reads); err != nil {
+			if err := s.db.QueryRow("SELECT count(*) FROM tool_runs WHERE work_id=? AND name='external_recall'", work.ID).Scan(&reads); err != nil {
 				t.Fatal(err)
 			}
 			wantPasses := int32(1)
@@ -170,15 +170,15 @@ func TestCapacityPagesOversizedOrganizeSiblingWithoutLosingSmallResult(t *testin
 		case "/responses":
 			switch generations.Add(1) {
 			case 1:
-				io.WriteString(w, `{"status":"completed","output":[{"type":"function_call","name":"organize_context","call_id":"empty_note","arguments":"{\"note\":\"\"}"},{"type":"function_call","name":"read_tool_result","call_id":"too_long","arguments":"{\"id\":\"large_source\",\"length\":150000}"},{"type":"function_call","name":"read_tool_result","call_id":"missing","arguments":"{\"id\":\"missing_source\"}"}],"usage":{"input_tokens":5000,"output_tokens":90}}`)
+				io.WriteString(w, `{"status":"completed","output":[{"type":"function_call","name":"organize_context","call_id":"empty_note","arguments":"{\"note\":\"\"}"},{"type":"function_call","name":"external_recall","call_id":"too_long","arguments":"{\"id\":\"large_source\",\"length\":150000}"},{"type":"function_call","name":"external_recall","call_id":"missing","arguments":"{\"id\":\"missing_source\"}"}],"usage":{"input_tokens":5000,"output_tokens":90}}`)
 			case 2:
 				var readID string
-				err := s.db.QueryRow("SELECT id FROM tool_runs WHERE work_id=? AND name='read_tool_result' AND status='succeeded'", work.ID).Scan(&readID)
-				if err != nil || !strings.Contains(body, readID) || !strings.Contains(body, "deferred") || !strings.Contains(body, "尚未交付") ||
-					!strings.Contains(body, "当前聊天没有这条可读取的行动记录") || strings.Contains(body, "要核对的尾注") {
+				err := s.db.QueryRow("SELECT id FROM tool_runs WHERE work_id=? AND name='external_recall' AND status='succeeded'", work.ID).Scan(&readID)
+				if err != nil || !strings.Contains(body, readID) || !strings.Contains(body, "deferred") || !strings.Contains(body, "尚未完整交付") ||
+					!strings.Contains(body, "找不到符合条件的工具调用") || strings.Contains(body, "要核对的尾注") {
 					t.Error("应明确延期一份过大结果，保留较小的失败回执", err)
 				}
-				json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{map[string]string{"type": "function_call", "name": "read_tool_result", "call_id": "page_tail", "arguments": asJSON(map[string]any{"id": readID, "query": "要核对的尾注", "length": 6})}}, "usage": map[string]int{"input_tokens": 5000, "output_tokens": 40}})
+				json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{map[string]string{"type": "function_call", "name": "external_recall", "call_id": "page_tail", "arguments": asJSON(map[string]any{"id": readID, "keyword": "要核对的尾注", "length": 6})}}, "usage": map[string]int{"input_tokens": 5000, "output_tokens": 40}})
 			case 3:
 				if !strings.Contains(body, "要核对的尾注") || strings.Contains(body, strings.Repeat("large_document ", 4)) {
 					t.Error("应按调用者给定的范围返回原文尾注")
@@ -256,7 +256,7 @@ func TestCapacityKeepsNativeStateWhenNewResultNeedsPaging(t *testing.T) {
 	cfg.setModelEndpoint(server.URL)
 	cfg.editScenes(modelScenes[:], func(s *modelSettings) { s.ContextTokenBudget = 16_000 })
 	model := &HTTPModel{Config: cfg, Store: s, Client: server.Client()}
-	defs := []ToolDefinition{tools.Define("read_tool_result", "分页读取", map[string]any{"id": tools.Text("来源")}, "id")}
+	defs := []ToolDefinition{tools.Define("external_recall", "分页读取", map[string]any{"id": tools.Text("来源")}, "id")}
 	if _, err := completeModel(context.Background(), model, &chain, defs, false); err != nil {
 		t.Fatal(err)
 	}

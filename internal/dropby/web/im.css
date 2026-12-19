@@ -166,4 +166,3 @@
 .memory-facts { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 14px; align-items:baseline; }
 .memory-facts dd { margin:0; font-size:13px; line-height:1.6; }
 .user-memory blockquote { margin:14px 0; padding-left:12px; border-left:2px solid var(--line); font-size:13px; line-height:1.7; }
-.memory-share { display:flex; align-items:center; gap:8px; margin:16px 0; font-size:13px; }

@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// 个人中心代表真人。成员须从自己的访问入口按消息来源读取，这里的本人视图不会进入聊天状态快照。
 func (a *API) userUnderstandingList(w http.ResponseWriter, r *http.Request) {
 	items, err := a.engine.Store.UserUnderstandings(r.Context(), "", time.Now())
 	if err != nil {
@@ -36,21 +35,11 @@ func (a *API) userUnderstandingSources(w http.ResponseWriter, r *http.Request) {
 	}
 	item = userUnderstandingAt(item, asOf)
 
-	// 当前结论、间接依据和聊天原文取自同一次快照。只在本人展开详情时读取，
-	// 即使本人分享了结论，成员的阅读工具仍沿其自己的可见范围取证。
-	sources := []Message{}
-	for _, id := range item.SourceIDs {
-		row := tx.QueryRowContext(ctx, `SELECT `+chatMessageColumns+` FROM user_memory_messages m
-			LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=? AND NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id)`, id)
-		msg, err := scanChatMessage(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		} // 本人已要求这段聊天退出记忆依据。
-		if err != nil {
-			a.fail(w, err)
-			return
-		}
-		sources = append(sources, msg)
+	// 直接和间接依据与当前结论来自同一次读取。
+	sources, err := understandingSources(ctx, tx, item)
+	if err != nil {
+		a.fail(w, err)
+		return
 	}
 	// 旧页面停留期间，间接依据可能已经改写或撤回。详情引用本次读取中的版本。
 	parents := []UserUnderstanding{}
@@ -72,7 +61,6 @@ func (a *API) userUnderstandingSources(w http.ResponseWriter, r *http.Request) {
 type userUnderstandingForm struct {
 	Revision   int    `json:"revision"`
 	Body       string `json:"body"`
-	Shared     bool   `json:"shared"`
 	TimeScope  string `json:"time_scope"`
 	ValidUntil string `json:"valid_until"`
 }
@@ -82,7 +70,7 @@ func (a *API) addUserUnderstanding(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &in) {
 		return
 	}
-	item, err := a.engine.Store.AddUserUnderstanding(r.Context(), in.Body, in.Shared, UserUnderstandingTiming{TimeScope: in.TimeScope, ValidUntil: in.ValidUntil})
+	item, err := a.engine.Store.AddUserUnderstanding(r.Context(), in.Body, UserUnderstandingTiming{TimeScope: in.TimeScope, ValidUntil: in.ValidUntil})
 	if err != nil {
 		a.userUnderstandingError(w, err)
 		return
@@ -94,7 +82,6 @@ func (a *API) editUserUnderstanding(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Revision   int     `json:"revision"`
 		Body       *string `json:"body"`
-		Shared     *bool   `json:"shared"`
 		TimeScope  *string `json:"time_scope"`
 		ValidUntil *string `json:"valid_until"`
 	}
@@ -112,16 +99,13 @@ func (a *API) editUserUnderstanding(w http.ResponseWriter, r *http.Request) {
 	if in.Body != nil {
 		current.Body = *in.Body
 	}
-	if in.Shared != nil {
-		current.Shared = *in.Shared
-	}
 	if in.TimeScope != nil {
 		timing.TimeScope = *in.TimeScope
 	}
 	if in.ValidUntil != nil {
 		timing.ValidUntil = *in.ValidUntil
 	}
-	err = store.EditUserUnderstanding(ctx, current.ID, in.Revision, current.Body, current.Shared, timing)
+	err = store.EditUserUnderstanding(ctx, current.ID, in.Revision, current.Body, timing)
 	if err != nil {
 		a.userUnderstandingError(w, err)
 		return

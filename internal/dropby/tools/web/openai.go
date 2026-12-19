@@ -53,7 +53,7 @@ func OpenAIRequest(input map[string]any, name string, options, defaults map[stri
 	return body, nil
 }
 
-// 搜索原件保存在工具记录，供 read_tool_result 完整回读。
+// 搜索原件保存在工具记录，供 external_recall 完整回读。
 // 常规工具回执只去掉重复的原包，搜索结果、查询和来源均直接交付。
 func OpenAIReceipt(raw string) string {
 	var fields map[string]json.RawMessage
@@ -61,7 +61,7 @@ func OpenAIReceipt(raw string) string {
 		return raw
 	}
 	delete(fields, "response")
-	fields["originals"], _ = json.Marshal("完整供应商响应保存在本条工具记录的 response 字段，可用 read_tool_result 回读")
+	fields["originals"], _ = json.Marshal("完整供应商响应已保存。用 external_recall 按此 ID 读取，path 填 /result/response。")
 	b, _ := json.Marshal(fields)
 	return string(b)
 }

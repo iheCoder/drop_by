@@ -58,7 +58,7 @@ func (m *modelCall) routeWebSearch(defs []ToolDefinition) ([]ToolDefinition, err
 
 // 托管搜索已经在生成时执行并随该响应结算。只登记实际发生的动作，
 // 不能走 Execute 再次联网，也不能伪造 function_call_output。完整协议项
-// 继续留在原生历史，工具记录让动态和 read_tool_result 也能找到同一份材料。
+// 继续留在原生历史，工具记录让动态和 external_recall 也能找到同一份材料。
 func (m *modelCall) recordNativeWeb(ctx context.Context, response modelResult, bill usageReservation) error {
 	if m.webReserve == 0 {
 		return nil

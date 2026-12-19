@@ -19,11 +19,15 @@ type recallTable struct {
 	ContextSnapshot string   `json:"user_context_snapshot,omitempty"`
 }
 
-func (s *Store) queryRecallSQL(ctx context.Context, member, query string, history bool) (recallTable, error) {
+func (s *Store) queryRecallSQL(ctx context.Context, query string) (recallTable, error) {
 	var table recallTable
-	// 每次查询独占一个内存连接。在同一读事务里从业务库取出此刻可见的记录和分享；
-	// 在执行成员的 SQL 前解除连接。即使成员自定义子查询或同名 CTE，也只可能读到自己的副本。
-	db, err := sql.Open("sqlite", ":memory:")
+	// 独立只读连接直接查询业务库。成员给出的 SQL 不经过快捷筛选，也不复制或改写表。
+	path, err := filepath.Abs(s.path)
+	if err != nil {
+		return table, err
+	}
+	source := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", source.String())
 	if err != nil {
 		return table, err
 	}
@@ -33,52 +37,20 @@ func (s *Store) queryRecallSQL(ctx context.Context, member, query string, histor
 		return table, err
 	}
 	defer conn.Close()
-	path, err := filepath.Abs(s.path)
-	if err != nil {
-		return table, err
-	}
-	source := &url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
-	if _, err = conn.ExecContext(ctx, "ATTACH DATABASE ? AS source", source.String()); err != nil {
-		return table, err
-	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return table, err
 	}
 	defer tx.Rollback()
-
-	var selects []string
-	for _, src := range recallSources {
-		selects = append(selects, "SELECT '"+src.kind+"' AS kind,* FROM ("+src.sql+")")
-	}
-	_, err = tx.ExecContext(ctx, `CREATE TABLE records AS WITH scoped(kind,id,num,author_id,conversation_id,created_at,title,body,seq,save_run_id) AS (`+strings.Join(selects, " UNION ALL ")+`)
-	SELECT kind,id, CASE WHEN kind='artifact' THEN num END version, CASE WHEN kind='memory' THEN num END revision,
-	seq,title,body,author_id,author_id=?1 mine,conversation_id,created_at,datetime(created_at,'localtime') local_time,save_run_id FROM scoped`, member, "")
+	// 保持原有撤回语义。标记和读取的用户了解来自同一个数据库快照。
+	snapshot, err := recallContextSnapshot(ctx, tx)
 	if err != nil {
 		return table, err
 	}
-	_, err = tx.ExecContext(ctx, `CREATE TABLE shares AS `+recallShareCTE+`SELECT s.message_id,s.conversation_id,c.name conversation_name,s.aid artifact_id,s.ver version,s.save_run_id
-	FROM visible_shares s JOIN conversations c ON c.id=s.conversation_id`, member, "")
-	if err != nil {
-		return table, err
-	}
-	snapshot, err := createRecallContextTable(ctx, tx, member, history)
-	if err != nil {
-		return table, err
-	}
-	if err = tx.Commit(); err != nil {
-		return table, err
-	}
-	if _, err = conn.ExecContext(ctx, "DETACH DATABASE source"); err != nil {
-		return table, err
-	}
-
-	// SQLite 自己检查语句要执行的操作，允许查询、递归和普通表达式。成员的 SQL
-	// 不能写回、连接文件或加载扩展。权限绑定此物理连接，连接关闭后副本随之释放。
 	readsContext := false
 	err = conn.Raw(func(driverConn any) error {
 		return driverConn.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, name, col, schema, trigger string) sqlite.AuthorizerReturnCode {
-			if action == sqlite.AuthRead && name == recallContextKind {
+			if action == sqlite.AuthRead && (name == "user_understandings" || strings.HasPrefix(name, "user_memory_")) {
 				readsContext = true
 			}
 			return recallSQLAccess(action, name, col, schema, trigger)
@@ -87,7 +59,11 @@ func (s *Store) queryRecallSQL(ctx context.Context, member, query string, histor
 	if err != nil {
 		return table, err
 	}
-	rows, err := conn.QueryContext(ctx, query)
+	// 查询结束后先移除本次回调，避免把宿主自己的事务回滚也当成成员 SQL。
+	defer conn.Raw(func(driverConn any) error {
+		return driverConn.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(nil)
+	})
+	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return table, fmt.Errorf("recall SQL 查询失败：%w", err)
 	}
@@ -121,10 +97,15 @@ func (s *Store) queryRecallSQL(ctx context.Context, member, query string, histor
 
 func recallSQLAccess(action sqlite.AuthorizerActionCode, table, function, schema, _ string) sqlite.AuthorizerReturnCode {
 	switch action {
-	case sqlite.AuthSelect, sqlite.AuthRecursive:
+	case sqlite.AuthSelect, sqlite.AuthRecursive, sqlite.AuthRead:
 		return sqlite.AuthorizerOK
-	case sqlite.AuthRead:
-		if (schema == "main" || schema == "") && (table == "records" || table == "shares" || table == recallContextKind || table == "json_each" || table == "json_tree") {
+	case sqlite.AuthPragma:
+		// 允许查看数据库结构，包括带表名或索引名的 PRAGMA。
+		switch strings.ToLower(table) {
+		case "table_info", "table_xinfo", "table_list", "index_info", "index_list", "index_xinfo", "foreign_key_list", "foreign_key_check", "integrity_check", "quick_check":
+			return sqlite.AuthorizerOK
+		}
+		if function == "" {
 			return sqlite.AuthorizerOK
 		}
 	case sqlite.AuthFunction:
@@ -134,3 +115,5 @@ func recallSQLAccess(action sqlite.AuthorizerActionCode, table, function, schema
 	}
 	return sqlite.AuthorizerDeny
 }
+
+const recallSQLHint = "查询范围、筛选和分页由 SQL 决定。要读全这次查询结果，填 length=-1。"

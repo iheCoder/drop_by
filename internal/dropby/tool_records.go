@@ -4,9 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-
-	"drop_by/internal/dropby/tools/browser"
-	"drop_by/internal/dropby/tools/records"
 )
 
 func (u *toolUse) organize() (any, error) {
@@ -27,65 +24,6 @@ func (u *toolUse) organize() (any, error) {
 	})
 	u.receiptSaved = err == nil
 	return organized, err
-}
-
-func (u *toolUse) readResult(args records.ReadArgs) (any, error) {
-	t, m := u.box, u.member
-	if args.Length < 0 || args.Limit < 0 {
-		return nil, fmt.Errorf("读取数量不能为负数")
-	}
-	c, err := u.targetRoom(args.ConversationID)
-	if err != nil {
-		return nil, err
-	}
-	if args.ID == "" {
-		if args.ArgumentsPath != nil || args.ResultPath != nil {
-			return nil, fmt.Errorf("读取字段需要工具记录 ID")
-		}
-		return t.toolIndex(c.ID, m.ID, args.Query, args.Offset, args.Limit)
-	}
-	run, err := t.Store.readableToolRun(m.ID, args.ID)
-	if err != nil {
-		return nil, err
-	}
-	originalArguments := string(run.Arguments)
-	// 原结果与入参字段共用字符坐标。按字段读取时只回传该页，
-	// 避免把数据库里的完整草稿再附在响应旁边。
-	body := run.Result
-	page := map[string]any{"tool_run_id": args.ID, "name": run.Name, "created_at": run.CreatedAt}
-	// 同伴回读到的是同一份现场，保留最初观察者，避免把回读当成第二次独立访问。
-	if run.Name == "browser" && run.MemberID != m.ID {
-		page["member_id"] = run.MemberID
-	}
-	if run.RereadAt != "" {
-		page["reread_at"] = run.RereadAt
-	}
-	if args.ArgumentsPath != nil && args.ResultPath != nil {
-		return nil, fmt.Errorf("请指定要读取的入参或结果路径")
-	}
-	if args.ArgumentsPath != nil {
-		body, err = records.FieldText(originalArguments, *args.ArgumentsPath)
-		if err != nil {
-			return nil, err
-		}
-		page["arguments_path"] = *args.ArgumentsPath
-	} else if args.ResultPath != nil {
-		body, err = records.FieldText(body, *args.ResultPath)
-		if err != nil {
-			return nil, err
-		}
-		page["result_path"] = *args.ResultPath
-	} else {
-		page["arguments"] = json.RawMessage(originalArguments)
-		if run.Name == "browser" {
-			summary, image := browser.Original(args.ID, json.RawMessage(body))
-			if image {
-				page["browser_image_id"] = args.ID
-				body = string(summary)
-			}
-		}
-	}
-	return args.Page(body, page)
 }
 
 // 读取历史与选择观察基准沿用同一来源范围，同群成员可以复用原件。

@@ -53,7 +53,7 @@
 
 人格简化后的上下文会核对 `send_message` 的调用正文和成功回执。消息 ID 与正文一致时，模型窗口保留一次发送原文，回执不再回显同一正文，群聊自动交付也不重复灌入；原始调用参数、完整工具结果及聊天消息仍全部落盘、可回读。失败、未确认和不同 ID 不视为同一来源；不修改原生调用参数、不拆改不透明协议项目，也不删去同伴的相似意见。
 
-验收检查连续行动中的实际下一次输入、成功/失败的区别、协议配对、扩展字段与原始结果回读；主动 `read_tool_result` 的实际读取范围仍完整返回。
+验收检查连续行动中的实际下一次输入、成功/失败的区别、协议配对、扩展字段与原始结果回读；主动 `external_recall` 的实际读取范围仍完整返回。
 
 ## 2026-11-28：Hydrogen 中转的模拟工具请求返回 400
 
@@ -63,7 +63,7 @@
 
 ## 成员工具的渐进式加载
 
-[成员工具目录](../internal/dropby/tool_catalog.go) 以当前聊天、成员、工作和配置决定可用能力。个人中心展示全目录。普通聊天的直接工具包括 `send_message`、`read_conversation`、`web`、`recall`、`remember`、`organize_context`、`read_tool_result`、`read_domain_profile`、`set_personal_focus` 和 `whiteboard`。网页需要原有授权和搜索配置。研究和个人探索仍直接提供保存作品。
+[成员工具目录](../internal/dropby/tool_catalog.go) 以当前聊天、成员、工作和配置决定可用能力。个人中心展示全目录。普通聊天的直接工具包括 `send_message`、`read_conversation`、`web`、`recall`、`remember`、`organize_context`、`external_recall`、`read_domain_profile`、`set_personal_focus` 和 `whiteboard`。网页需要原有授权和搜索配置。研究和个人探索仍直接提供保存作品。
 
 - `send_message` 用 `messages` 发送多条独立消息，`target=private` 从群内找到或新建真人私聊。单独用 `reaction` 指定 `message_id`、`emoji`、`present` 添加或撤回回应，不生成气泡。群聊说明原文随群聊接话的系统消息交付。
 - `chat_card` 的 `kind=question` 发布可自由回答的选择题。投票、接龙、揭晓和参与已有卡片保持原行为。
@@ -81,7 +81,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 `search.provider` 选择搜索服务，`search.fetch_provider` 选择单独读页。旧配置仍用 DeepSeek。暂停研究、成员搜索和读页权限按原规则判断，模型切换不增加权限。浏览器独立配置。
 
 - 原生路径按本次实际使用的 Responses 接入点决定。生成请求直接提供 `web_search`，不再声明本地 `web(query)`。如果允许单独读页，则保留 `web(url)` 和 `web(urls)`。Responses 会拒绝 `web_search` 与 `json_object` 同用，因此这类行动沿用系统消息约定结束 JSON。HTTP 与 WebSocket 走相同的构造与结算流程。
-- 独立路径使用 `web(query)`。查询原样作为独立模型的输入，配置中的 `web_search` 参数可由当次查询覆盖。独立请求只提供搜索工具并要求使用，未带入聊天历史、成员资料和其他工具。保留实际检索词、结果片段、来源、引用和原始响应。普通回执省去重复的响应原包，凭记录号用 `read_tool_result` 读回 `response`。DeepSeek 的 `count` 和 `need_content` 仅在对应服务可用。
+- 独立路径使用 `web(query)`。查询原样作为独立模型的输入，配置中的 `web_search` 参数可由当次查询覆盖。独立请求只提供搜索工具并要求使用，未带入聊天历史、成员资料和其他工具。保留实际检索词、结果片段、来源、引用和原始响应。普通回执省去重复的响应原包，凭记录号用 `external_recall` 读回 `response`。DeepSeek 的 `count` 和 `need_content` 仅在对应服务可用。
 - 原生动作按实际 `web_search_call` 记录，`response` 保存该原始项目。服务没有返回检索词时保留动作和来源，不猜测查了什么。旧记录回放不会触发本地执行。原生 `open_page` 和 `find_in_page` 是托管搜索的一部分，不能承诺返回网页全文。
 - 独立搜索和单独读页按同一聊天、地址、账户、最终请求体复用五分钟，`refresh: true` 可重新请求。主模型的托管动作由供应商执行，不经过本地结果缓存。[计价和预留](model-pricing.md#网页费用)按实际请求区分。
 
@@ -89,7 +89,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 
 普通消息由成员决定是否查技能。`recall` 检索记忆和聊天等记录，`search_capabilities` 可以独立查已安装的技能。用户用 `/` 点名时直接交付指定技能，跳过排序。查技能只读包声明，保留作者写的依赖，避免启动无关的 MCP 服务或猜测本机缺少什么。
 
-本机候选放在 `items`。只有成员明确给出的 `online` 查询发往公开目录。每条查询独立计时，按输入顺序在 `sources` 里返回候选、续页位置和错误。验收要检查下一次模型请求中能同时看到成功条目和失败原因，还要用该次搜索的 `tool_run_id` 通过 `read_tool_result` 读回响应头、上游扩展字段和错误页。
+本机候选放在 `items`。只有成员明确给出的 `online` 查询发往公开目录。每条查询独立计时，按输入顺序在 `sources` 里返回候选、续页位置和错误。验收要检查下一次模型请求中能同时看到成功条目和失败原因，还要用该次搜索的 `tool_run_id` 通过 `external_recall` 读回响应头、上游扩展字段和错误页。
 
 `workspace` 的 `run` 可以独立使用。执行失败时保留退出码和原始输出，由成员决定如何修正。安装本机 MCP 时用空的工作和个人目录试启动，调用时再切换到当前成员的工作区。跨任务验收要清理原工作区，换成员调用，并检查失败更新后旧版本仍可使用。目录、版本和操作示例见[工具与技能](tool-skills.md)。
 
@@ -103,7 +103,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 | `member` | 真人指令、作息、近期关注、领域画像 | `tool_member.go` |
 | `work` | 安排、查询和取消回访及研究制作 | `tool_work.go` |
 | `whiteboard` | 多人维护群里的协作内容，选择参与和关注 | `whiteboard.go` |
-| `memory` | 回忆、记录经历与真人托付的记忆 | `tool_memory.go` |
+| `memory` | 回忆、维护对真人的了解 | `tool_memory.go` |
 | `artifact` | 保存和修改作品 | `tool_artifact.go` |
 | `records` | 整理上下文、按字段或位置回读工具记录 | `tool_records.go` |
 | `web` | 公开搜索和读页、请求参数和缓存 | `tool_web.go` |
@@ -147,7 +147,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 
 等待变化默认从此刻开始看正文。可选 `ref` 限定区域、`view` 选择结构、正文或链接。操作和等待之间可能已经有变化，传 `compare_to` 可从之前同一页同一区域的观察开始比较。`interval_ms` 调整采样间隔，程序比较默认 100 毫秒，轻量判断默认 500 毫秒。短于采样间隔的变化可能错过，`interest` 会从事件记录中补充期间移除的文字，也可用 `kind` 选择网络或控制台等事件。记录有缺口时标记 `incomplete`。
 
-这两种等待默认不附整页快照。`wait.trigger` 给出触发变化，`limit` 指定每批预览字符数，默认 4000。每批保留判断当时的请求状态，按事件号 `inspect` 仍能查看最新状态。模型只看到预览，过长时可能遗漏后段。可通过 `read_tool_result` 在 `/archive/wait_batches` 回读各批原件，在 `/archive/wait_end` 看最后一次采样。失败回执路径前加 `/browser`。需要另一份观察时可传 `observe_after`，其基准和等待起点互相独立。
+这两种等待默认不附整页快照。`wait.trigger` 给出触发变化，`limit` 指定每批预览字符数，默认 4000。每批保留判断当时的请求状态，按事件号 `inspect` 仍能查看最新状态。模型只看到预览，过长时可能遗漏后段。可通过 `external_recall` 在 `/result/archive/wait_batches` 回读各批原件，在 `/result/archive/wait_end` 看最后一次采样。失败回执在 `/result` 后加 `/browser`。需要另一份观察时可传 `observe_after`，其基准和等待起点互相独立。
 
 ### 浏览器观察与回读
 
@@ -163,7 +163,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 
 页面从本次连接首次操作时开始记录。每个成员的浏览器连接按 `browser.event_capacity` 分别保留最近的事件和操作起点，默认各 4096 条。查询区间有已知缺口会标 `coverage.incomplete`，起点过期会报错。首次接入时某个框架未能记录网页变化，确认它已移除或恢复后，新操作不再继承旧错误，跨过缺口的历史查询仍会标明。连接结束后，尚未取出的事件不再可查。查事件不会改变当前操作页。
 
-完整工具结果保存在本地。`archived_fields` 列出本次未展开的字段，同群成员可用 `read_tool_result` 查找和回读。给原工具记录 `id` 和 `result_path`，例如普通正文用 `/text`，差异观察的正文用 `/archive/text`，按字段查看过的网络响应原文用 `/archive/body`。失败回执内的浏览器现场要加 `/browser` 前缀。可继续用 `query`、`offset`、`length` 摘读。同伴回读保留最初观察者、时间和记录 ID。
+完整工具结果保存在本地。`archived_fields` 列出本次未展开的字段，同群成员可用 `external_recall` 查找和回读。给原工具记录 `id` 和 `path`，例如普通正文用 `/result/text`，差异观察的正文用 `/result/archive/text`，按字段查看过的网络响应原文用 `/result/archive/body`。失败回执内的浏览器现场在 `/result` 后加 `/browser`。可继续用 `keyword`、`offset`、`length` 摘读。同伴回读保留最初观察者、时间和记录 ID。
 
 同一工作、同一文档内，点击、悬停、输入、按键和滚动默认附带的结构与已交付快照完全相同时，用 `snapshot_same_as` 指回原记录。显式 `snapshot=true` 取完整快照，`snapshot=false` 关闭自动附加，`observe_after` 指定的观察仍执行。新工作开场和群聊接话判断按工作 ID 收起上一项工作中已交付、可回读的浏览器长回执。同一工作、断点恢复、待交付内容、便笺和明确选留的原文保持原样。
 
@@ -202,7 +202,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 | `schedule_work(action=create)` | `kind=followup` 按相对延时或带时区的绝对时刻预约回访，`kind=exploration` 也允许立即研究或制作。保留 `instruction`、`reason` 和 `context_sources` |
 | `schedule_work(action=list)` | 查尚未结束的安排。可选 `member_id`、`offset`、`limit`。省略 `conversation_id` 沿用当前场景，显式空串查本人个人活动及安排。普通聊天中正在做的事情未必有预约 |
 | `schedule_work(action=cancel,id=…)` | 仅撤销本人当前场景的安排。在途工作如实返回尚未取消，已经结束的工作保留原结果。暂停研究时仍可查询和取消 |
-| `recall(id=…)` | 按真实工作 ID 回读本人可见的工作，包括普通聊天、个人活动和已结束的安排。长结果可以加 `full=true`。工作不进入默认的语义检索。原始工具回执继续用 `read_tool_result` 读取 |
+| `recall(id=…)` | 按真实工作 ID 回读本人可见的工作，包括普通聊天、个人活动和已结束的安排。工作和白板都参与默认语义检索。按编号默认读取 3000 个字符，`length=-1` 读到末尾。原始工具回执继续用 `external_recall` 读取 |
 
 `schedule_work` 的 `context_sources` 可附上白板。仅传 `{"id":"board_example"}` 时，开工时读取最新进度。传 `{"id":"board_example","version":3}` 则引用第 3 版。工作材料提供所在群、版本、编辑者、标题、阶段、进度及回读工具，可用 `whiteboard(action=read,id=…,version=…)` 读取该版全文。沿用群成员的可见范围，引用不改变参与或关注关系。作品仍默认固定在安排时的版本。
 

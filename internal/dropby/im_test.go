@@ -163,7 +163,7 @@ func TestResumedContextKeepsSavedArtifactAndExcludesPortraitBytes(t *testing.T) 
 		t.Fatal(err)
 	}
 	raw := asJSON(input)
-	result, readErr := engine.Tools.perform(context.Background(), c, m, job, toolCall("read_tool_result", map[string]string{"query": "saved_artifact"}))
+	result, readErr := engine.Tools.perform(context.Background(), c, m, job, toolCall("external_recall", map[string]string{"keyword": "saved_artifact"}))
 	if readErr != nil || !strings.Contains(asJSON(result), "saved_before_pause") || strings.Contains(raw, "saved_before_pause") || strings.Contains(raw, "data:image/") {
 		t.Fatal("续接遗漏已存成果或把图片塞进文字上下文")
 	}

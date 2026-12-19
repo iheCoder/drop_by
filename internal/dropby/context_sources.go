@@ -41,7 +41,7 @@ func (receipt toolReceipt) referenceFields(delivery string) map[string]string {
 		}
 	}
 	if delivery == "deferred" {
-		ref["detail"] = "本次全文超出可用窗口，尚未交付。用 read_tool_result 按此 ID 选择 query、offset 和较小的 length 分段读。"
+		ref["detail"] = "本次结果超过可用窗口，尚未完整交付。用 external_recall 按此 ID 读取 /result，可用 keyword 定位，用 offset 和 length 分段读。"
 	}
 	return ref
 }
@@ -132,7 +132,7 @@ func deferLargestSource(window []ChatMessage, canReadHistory, canReadResults, ca
 						commit()
 					})
 					// 保存失败时，大草稿可能只在入参中。按原调用 ID 和路径仍能精确回读。
-					args := json.RawMessage(asJSON(map[string]string{"tool_run_id": run.ID, "delivery": "deferred", "detail": "入参全文尚未交付。用 read_tool_result 指定 arguments_path 和读取范围。"}))
+					args := json.RawMessage(asJSON(map[string]string{"tool_run_id": run.ID, "delivery": "deferred", "detail": "本次提交的参数还没有完整交付。用 external_recall，id 填本次 tool_run_id，path 填 /arguments 或其中的字段路径。"}))
 					consider(len(run.Arguments)-len(args), func() {
 						org.ToolRuns[j].Arguments = args
 						commit()

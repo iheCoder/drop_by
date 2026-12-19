@@ -33,15 +33,7 @@ func TestMemberMemoryProfile(t *testing.T) {
 	work := addWork(t, s, room, member, "chat")
 	write := func(args memoryWrite) Memory {
 		t.Helper()
-		raw, err := e.Tools.Execute(t.Context(), room, member, work, toolCall("remember", args))
-		var saved struct {
-			Status string
-			Result struct{ Memory Memory }
-		}
-		if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Status != "succeeded" || saved.Result.Memory.ID == "" {
-			t.Fatalf("remember 写入失败：%s，%v", raw, err)
-		}
-		return saved.Result.Memory
+		return saveTestExperience(t, e.Tools, room, member, work, args)
 	}
 	one := write(memoryWrite{Body: "约在河边碰头", SourceIDs: []string{groupMessage.ID}})
 	two := write(memoryWrite{Body: "留意路边的松针", SourceIDs: []string{firstMessage.ID}})

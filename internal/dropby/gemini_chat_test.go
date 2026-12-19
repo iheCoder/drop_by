@@ -175,7 +175,7 @@ func TestGeminiChatAndObservation(t *testing.T) {
 			}
 			const human = "Hydrogen 请核对这条原话"
 			const reply = "已读回聊天原话"
-			const modelTurn = `{"role":"model","parts":[{"text":"仅供观测的思考摘要","thought":true},{"functionCall":{"id":"gemini-history-id","name":"recall","args":{"sql":"SELECT body FROM records WHERE instr(body,'Hydrogen')"}},"thoughtSignature":"c2lnbmF0dXJl"}]}`
+			const modelTurn = `{"role":"model","parts":[{"text":"仅供观测的思考摘要","thought":true},{"functionCall":{"id":"gemini-history-id","name":"recall","args":{"sql":"SELECT body FROM messages WHERE instr(body,'Hydrogen')"}},"thoughtSignature":"c2lnbmF0dXJl"}]}`
 			const usage = `"usageMetadata":{"promptTokenCount":5000,"cachedContentTokenCount":4000,"candidatesTokenCount":40,"toolUsePromptTokenCount":10,"thoughtsTokenCount":60,"totalTokenCount":5110}`
 			const eachCost = 2565 // 1,010 普通输入 + 4,000 缓存命中 + 100 输出（含思考）。
 			var requests int
@@ -287,7 +287,7 @@ func TestGeminiChatAndObservation(t *testing.T) {
 				t.Fatalf("聊天未提交最终正文，或展示了思考摘要: %d %s", w.Code, w.Body)
 			}
 			tools, err := s.ToolRuns(room.ID, "")
-			if err != nil || len(tools) != 1 || tools[0].Name != "recall" || tools[0].Status != "succeeded" || string(tools[0].Arguments) != `{"sql":"SELECT body FROM records WHERE instr(body,'Hydrogen')"}` {
+			if err != nil || len(tools) != 1 || tools[0].Name != "recall" || tools[0].Status != "succeeded" || string(tools[0].Arguments) != `{"sql":"SELECT body FROM messages WHERE instr(body,'Hydrogen')"}` {
 				t.Fatalf("原生参数应原样用于真实本地工具，且只执行一次: %+v %v", tools, err)
 			}
 			ledger, err := s.Usage()
@@ -472,7 +472,7 @@ func TestGeminiLocalEstimateKeepsSearchReceiptUntilItNeedsSegmenting(t *testing.
 					"tool_run_id": receiptID, "status": "succeeded", "result": map[string]string{"body": strings.Repeat(excerpt, tc.repeats)},
 				})},
 			}
-			defs := []ToolDefinition{tools.Define("read_tool_result", "回读搜索结果", map[string]any{"id": tools.Text("结果 ID")})}
+			defs := []ToolDefinition{tools.Define("external_recall", "回读搜索结果", map[string]any{"id": tools.Text("结果 ID")})}
 			_, err := completeModel(ctx, client, &chain, defs, false)
 			wantRequests := int32(1)
 			if tc.rejection != "" && tc.wantDeferred {

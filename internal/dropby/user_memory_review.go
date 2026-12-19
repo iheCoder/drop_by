@@ -2,27 +2,37 @@ package dropby
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 )
 
-const defaultUserMemoryBatchSize = 36
+const defaultUserMemoryInterval = 8 * time.Hour
 
-// 每次只归纳一个聊天的一批新互动。系统整理一次群聊，所有人共用来源；
-// 是否允许成员读某一条，由存储层依据来源处理，与本次后台工作的身份分开。
-const userMemoryReviewPrompt = `你维护真人可查看、纠正和遗忘的「关于我」。user 是本人。以本批新发言决定改动。结合上下文区分自述、转述、角色扮演、计划与事实。孤立话题、已完成的一次委托和成员猜测无需记。对某个成员的要求只说明那段关系。值得下次接起的近况、偏好或约定，独立记下当事人的叫法、做法和适用场景。
-跨领域归纳时保留局部观察，用 based_on 关联。来源包括理解原话所需的上下文。结合目录里的已有理解、发言和本人修订时间复查。request_message_id 指向当场已记的告知。本人限定了只记哪些事，后台同样遵守；未作限定时，同一句的其他事实可以另记。需查证可返回 {"read_entry_ids":["条目ID"]} 或 {"read_source_ids":["消息ID"]}。
+const userMemoryReviewPrompt = `你负责整理和维护对真人用户的记忆。消息中 author_id 为 user 的是本人。
 
-输出 JSON {"changes":[...]}，无变化用空数组。每项用 action 和简短的 reason：
-• upsert 新条目写 body、kind（stated 或 inferred）及依据。已有条目带 id，只写改动。source_ids 和 based_on 默认追加；原依据有误时用 replace_evidence:true，列出要替换的完整列表，省略的列表沿用。新条目可用 local_id 供同批引用。time_scope 用原话，能确定截止时才写 RFC3339 的 valid_until。空字符串清期限或时间范围，省略沿用。模糊近况保留告知时间。
-• archive 将已经结束的情况留作历史，附新依据。补述旧事仍属历史；本人重新确认的现况另记。同一次事件订正截止日用 upsert。判断过宽可收窄；原判断不成立用 retire，附原因和纠正原话的 source_ids。重用旧依据时参考 prior_corrections。
-• forget 只用于本批真人的遗忘要求。id 指向旧条目，仅当本人要求整段原话不再作依据时，才在 source_ids 列旧消息。forget_request_id 指向本次要求，forget_request_quote 只摘遗忘要求及其对象。同句的新事实可引用同一消息 ID 另建条目。`
+记忆的目的是通过长期相处，逐渐了解本人，让今后的交流、建议和行动更符合本人的实际情况和心意。
+
+具体事情及其经过已有原始记录。判断是否值得记忆时，想一想，这些交流让你更加了解了本人，还是仅仅更加了解了他正在处理或谈论的事情？日常交流大多围绕具体事情展开，即使有大量交流，也可能没有值得记忆的新认识。记忆正文只写对本人的认识，具体事例留作依据。
+
+本人明确告知的重要信息、偏好和约定，一次就可能值得记住。结合语境区分本人自述、转述、假设、角色扮演以及他人的猜测。特定情境下的要求，即使反复表达，也不一定代表本人的一贯偏好。
+
+有些信息单独看并不起眼，却可能在多次交流中逐渐显现。留意本人如何表达、选择、取舍、否决和纠正，从中了解本人的习惯、喜好与反感、在意的事情，以及希望别人如何与自己相处。
+
+使用 recall 主动召回相关的历史记录及其上下文，寻找过去可能未被记下的相似或相反表现。也要回查已有记忆及其依据，看看新的信息能否印证、补充、修正甚至推翻过去的认识。按大意搜索时，每次围绕一件事，避免无关话题干扰匹配。
+
+不同话题下的表现可能反映出相同的偏好或判断标准。尝试理解这些表现背后的共同点，以及它们在什么情况下成立、什么情况下例外。保留影响判断的必要条件，别把个别事例中的细节当成固定标准，也不要用笼统的性格标签代替具体的了解。
+
+已有的局部认识能够支持更深一层的判断时，可以引用这些记忆作为依据。局部认识本身仍有独立价值的，予以保留。
+
+结合新的了解，使用 remember 维护记忆。尊重本人明确提出的记忆、订正和遗忘要求。复查已有改动对其他认识的影响，让记忆随着了解的深入而更加准确、精炼。
+
+chats 按聊天分组，new_messages 是新交流，earlier_context 是前文，source_messages 是被引用的原话。entry_changes 是本人或成员已做的改动，affected_ids 是受影响的条目。
+compact_entry_index 是记忆目录。observed_at 是依据时间，corrected_at 是本人订正时间，historical 表示已属历史。重读旧材料时留意 prior_corrections 中已纠正的误解。
+
+整理完成后返回 JSON {"done":true}。`
 
 // 此处仅打包用户理解所需的原话、作者和时间。不把成员内部活动、系统日志或
 // 无关附件正文误当作真人证据；回复指向较早的一句话时，额外按引用取其原话。
@@ -102,7 +112,6 @@ func (s *Store) userMemoryRoom(ctx context.Context, id string) (userMemoryRoom, 
 // 每批先提供跨领域目录。保留当事人的措辞、时间和关联，出处与修改理由按需读取。
 // 模型可读取需要的完整条目，证据列表及旧修改理由不必每次重复传输。
 type userMemoryEntryIndex struct {
-	RequestedIn string   `json:"request_message_id,omitempty"`
 	ID          string   `json:"id"`
 	Body        string   `json:"body,omitempty"`
 	Kind        string   `json:"kind"`
@@ -112,258 +121,164 @@ type userMemoryEntryIndex struct {
 	ValidUntil  string   `json:"valid_until,omitempty"`
 	CorrectedAt string   `json:"corrected_at,omitempty"`
 	Historical  bool     `json:"historical,omitempty"`
-	OwnerOnly   bool     `json:"owner_only,omitempty"`
+}
+
+type userMemoryChat struct {
+	Room    userMemoryRoom      `json:"room"`
+	Before  []userMemoryMessage `json:"earlier_context,omitempty"`
+	New     []userMemoryMessage `json:"new_messages"`
+	Sources []userMemoryMessage `json:"source_messages,omitempty"`
 }
 
 type userMemoryReviewInput struct {
-	Room        userMemoryRoom         `json:"room"`
 	AsOf        string                 `json:"as_of"`
-	Entries     []UserUnderstanding    `json:"existing_understanding,omitempty"`
+	Chats       []userMemoryChat       `json:"chats,omitempty"`
+	Events      []userMemoryEvent      `json:"entry_changes,omitempty"`
 	Index       []userMemoryEntryIndex `json:"compact_entry_index,omitempty"`
-	Before      []userMemoryMessage    `json:"earlier_context,omitempty"`
-	New         []userMemoryMessage    `json:"new_messages"`
-	Sources     []userMemoryMessage    `json:"source_messages,omitempty"`
 	Corrections []userMemoryCorrection `json:"prior_corrections,omitempty"`
 	IndexPage   *userMemoryIndexPage   `json:"index_page,omitempty"`
 	PageNote    string                 `json:"page_note,omitempty"`
 	SourceNote  string                 `json:"source_note,omitempty"`
-	Excerpt     *memoryReadingPart     `json:"source_excerpt,omitempty"`
 }
 
-// 不依赖正文相似度。把已有理解跨领域交给整理者，原话则在需要检查时按引用读取。
-// 同一批的新用户回复始终带上前文，即使两次消息之间服务重启或隔了其他聊天。
-func (e *Engine) reviewUserMemory(ctx context.Context, room string) (bool, error) {
-	s := e.Store
-	snap, err := s.UserMemorySnapshot(ctx, room)
+// 查找所有尚未处理的真人互动。八小时只是唤醒间隔，不作为查询的起点。
+// 分组保留每段对话中的“你”和回复关系，所有组一起交给同一整理者。
+func (s *Store) reviewChats(ctx context.Context, snap UserMemorySnapshot) ([]userMemoryChat, error) {
+	var chats []userMemoryChat
+	for _, id := range snap.Rooms {
+		room, err := s.userMemoryRoom(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		// 跨轮带上上一次真人发言和随后的回应，避免只看到“第二个”。
+		end := snap.Cursors[id]
+		messages, err := s.userMemoryMessages(ctx, `m.conversation_id=? AND m.seq<=? AND m.seq>=
+  coalesce((SELECT max(seq) FROM messages WHERE conversation_id=? AND author_id='user' AND seq<=?),0) ORDER BY m.seq`, id, snap.ThroughSeq, id, end)
+		if err != nil {
+			return nil, err
+		}
+		start := slices.IndexFunc(messages, func(m userMemoryMessage) bool { return m.Seq > end && m.Author == "user" })
+		if start < 0 {
+			continue
+		}
+		chat := userMemoryChat{Room: room, Before: messages[:start], New: messages[start:]}
+		seen := map[string]bool{}
+		for _, m := range messages {
+			seen[m.ID] = true
+		}
+		var missing []string
+		for _, m := range chat.New {
+			if m.Reply != "" && !seen[m.Reply] {
+				missing = append(missing, m.Reply)
+			}
+		}
+		if len(missing) > 0 {
+			chat.Sources, err = s.userMemoryMessages(ctx, "m.conversation_id=? AND m.id IN (SELECT value FROM json_each(?)) ORDER BY m.seq", id, asJSON(missing))
+			if err != nil {
+				return nil, err
+			}
+		}
+		chats = append(chats, chat)
+	}
+	return chats, nil
+}
+
+func (e *Engine) reviewUserMemory(ctx context.Context) (bool, error) {
+	snap, err := e.Store.UserMemorySnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
-	batch := e.Config.UserMemoryBatchSize
-	if batch <= 0 {
-		batch = defaultUserMemoryBatchSize
-	}
-	// 群成员相互聊天可能有数千条。只在确有真人新互动时发出整理请求，并从
-	// 第一条未处理的真人消息开始，前面的同伴发言作为语境进入同一批。
-	first, err := s.userMemoryMessages(ctx, `m.conversation_id=? AND m.author_id='user' AND m.seq>? ORDER BY m.seq LIMIT 1`, room, snap.Cursor)
-	if err != nil || len(first) == 0 {
+	chats, err := e.Store.reviewChats(ctx, snap)
+	if err != nil || len(chats) == 0 && len(snap.Pending) == 0 {
 		return false, err
 	}
-	input := userMemoryReviewInput{AsOf: time.Now().Format(time.RFC3339)}
+	input := userMemoryReviewInput{AsOf: time.Now().Format(time.RFC3339), Chats: chats, Events: snap.Pending}
 	for _, u := range snap.Entries {
 		input.Index = append(input.Index, userMemoryEntryIndex{ID: u.ID, Body: u.Body, Kind: u.Kind, At: u.ObservedAt,
 			Scope: u.TimeScope, ValidUntil: u.ValidUntil, CorrectedAt: u.CorrectedAt, Historical: u.Historical,
-			BasedOn: u.BasedOn, OwnerOnly: u.OwnerOnly, RequestedIn: u.RequestedIn})
+			BasedOn: u.BasedOn})
 	}
-	input.Room, err = s.userMemoryRoom(ctx, room)
-	if err != nil {
-		return false, err
-	}
-	input.New, err = s.userMemoryMessages(ctx, `m.conversation_id=? AND m.seq>=? ORDER BY m.seq LIMIT ?`, room, first[0].Seq, batch)
-	if err != nil || len(input.New) == 0 {
-		return false, err
-	}
-	input.Before, err = s.userMemoryMessages(ctx, `m.conversation_id=? AND m.seq<? ORDER BY m.seq DESC LIMIT ?`, room, first[0].Seq, batch)
-	if err != nil {
-		return false, err
-	}
-	slices.Reverse(input.Before)
 
-	// 大量历史积压或长消息只影响这一批的窗口。按模型真实上限缩短前文和
-	// 待处理前缀，只有实际成功交付的前缀能推进游标，余下消息仍排在原位置。
-	for {
-		delivered, reviewErr := e.reviewUserMemoryBatch(ctx, room, snap, input)
-		if !memoryCapacity(reviewErr) {
-			return delivered, reviewErr
-		}
-		if len(input.New) > 1 || len(input.Before) > 0 {
-			input.New = input.New[:(len(input.New)+1)/2]
-			input.Before = input.Before[(len(input.Before)+1)/2:]
-			continue
-		}
-		return false, reviewErr
-	}
-}
-
-func (e *Engine) reviewUserMemoryBatch(ctx context.Context, room string, snap UserMemorySnapshot, input userMemoryReviewInput) (bool, error) {
-	s := e.Store
+	through := map[string]int64{}
 	known := map[string]bool{}
-	for _, m := range input.Before {
-		known[m.ID] = true
-	}
-	human := map[string]string{}
-	for _, m := range input.New {
-		known[m.ID] = true
-		if m.Author == "user" {
-			human[m.ID] = m.Text
+	for _, chat := range chats {
+		for _, group := range [][]userMemoryMessage{chat.Before, chat.New, chat.Sources} {
+			for _, m := range group {
+				known[m.ID] = true
+			}
 		}
+		through[chat.Room.ID] = chat.New[len(chat.New)-1].Seq
 	}
-	var missingReplies []string
-	for _, m := range input.New {
-		if m.Reply != "" && !known[m.Reply] {
-			missingReplies = append(missingReplies, m.Reply)
-		}
-	}
-	if len(missingReplies) > 0 {
-		var err error
-		input.Sources, err = s.userMemoryMessages(ctx, `m.conversation_id=? AND m.id IN (SELECT value FROM json_each(?)) ORDER BY m.seq`, room, asJSON(missingReplies))
-		if err != nil {
-			return false, err
-		}
-		for _, m := range input.Sources {
-			known[m.ID] = true
-		}
-	}
-	// 旧条目列出的依据可以在修订里沿用，不让模型猜一个本轮完全没看到的来源号。
-	entries := understandingIndex(snap.Entries)
-	oldSources := map[string]bool{}
-	blocked := map[string]bool{}
-	for _, id := range snap.BlockedSourceIDs {
-		blocked[id] = true
-	}
-	offerSources := func(ids []string) {
-		for _, id := range ids {
-			if !blocked[id] {
-				oldSources[id] = true
+	for _, u := range snap.Entries {
+		if u.Kind == "requested" {
+			for _, id := range u.SourceIDs {
+				known[id] = true
 			}
 		}
 	}
-	for _, entry := range input.Index {
-		if entry.RequestedIn != "" {
-			offerSources([]string{entry.RequestedIn})
-		}
+	call := usageCall{purpose: string(sceneUserMemory)}
+	if len(chats) == 1 {
+		call.room = chats[0].Room.ID
 	}
-
-	ctx = context.WithValue(ctx, modelSceneKey{}, sceneUserMemory)
-	ctx = withUsageCall(ctx, usageCall{purpose: string(sceneUserMemory), room: room})
-	// 原样送达优先。缩到单条消息和最简目录仍超限时，才由同一个整理模型分段读。
-	canPage := len(input.New) == 1 && len(input.Before) == 0
-	var window userMemoryReviewWindow
+	ctx = withUsageCall(context.WithValue(ctx, modelSceneKey{}, sceneUserMemory), call)
+	window := userMemoryReviewWindow{engine: e, epoch: snap.Epoch, notes: snap.Corrections}
+	input.Corrections = relatedCorrections(snap.Corrections, known)
 	for {
 		var answer struct {
-			Changes     *[]UserMemoryChange `json:"changes"`
-			Read        []string            `json:"read_source_ids"`
-			ReadEntries []string            `json:"read_entry_ids"`
-			ReadIndex   *int                `json:"read_index_offset"`
-			PageNote    string              `json:"page_note"`
-			ReadRange   *memorySourceRange  `json:"read_source_range"`
+			Done      bool   `json:"done"`
+			ReadIndex *int   `json:"read_index_offset"`
+			PageNote  string `json:"page_note"`
 		}
-		reply, err := window.complete(ctx, e.Model, input, snap.Corrections, canPage)
+		reply, err := window.complete(ctx, e.Model, input)
 		if err != nil {
 			return false, err
 		}
 		if err = parseJSON(reply.Content, &answer); err != nil {
 			return false, err
 		}
-		for _, note := range window.corrections {
-			offerSources(note.OriginalSources)
-			offerSources(note.SourceIDs)
-		}
-		if answer.PageNote != "" {
-			window.pageNote = answer.PageNote
-		}
 		if answer.ReadIndex != nil {
 			if !window.paged || *answer.ReadIndex < 0 || *answer.ReadIndex >= len(input.Index) {
 				return false, fmt.Errorf("档案目录没有这个位置 %d", *answer.ReadIndex)
 			}
-			window.offset = *answer.ReadIndex
-		}
-		if r := answer.ReadRange; r != nil {
-			if !known[r.ID] && !oldSources[r.ID] {
-				return false, fmt.Errorf("用户理解整理请求了档案之外的来源 %s", r.ID)
-			}
-			input.Excerpt, err = s.memorySourceExcerpt(ctx, *r)
-			if err != nil {
-				return false, err
-			}
-		}
-		if (answer.ReadIndex != nil || answer.ReadRange != nil) && len(answer.ReadEntries)+len(answer.Read) == 0 {
+			window.offset, window.pageNote = *answer.ReadIndex, answer.PageNote
 			continue
 		}
-		if len(answer.ReadEntries) > 0 {
-			sent := understandingIndex(input.Entries)
-			added := false
-			for _, id := range answer.ReadEntries {
-				u, ok := entries[id]
-				if !ok {
-					return false, fmt.Errorf("用户理解整理请求了档案之外的条目 %s", id)
-				}
-				if _, ok := sent[id]; !ok {
-					input.Entries = append(input.Entries, u)
-					offerSources(u.SourceIDs)
-					sent[id] = u
-					added = true
-				}
-			}
-			if !added && len(answer.Read) == 0 {
-				return false, fmt.Errorf("用户理解整理重复索取已交付条目")
-			}
-			if len(answer.Read) == 0 {
-				continue
-			}
+		if !answer.Done {
+			return false, fmt.Errorf("整理未确认完成，未移动游标")
 		}
-		if len(answer.Read) > 0 {
-			var ids []string
-			for _, id := range answer.Read {
-				if !oldSources[id] {
-					return false, fmt.Errorf("用户理解整理请求了档案之外的来源 %s", id)
-				}
-				if !known[id] {
-					ids = append(ids, id)
-				}
-			}
-			if len(ids) == 0 {
-				return false, fmt.Errorf("用户理解整理重复索取已交付来源")
-			}
-			sources, err := s.userMemoryMessages(ctx, `m.id IN (SELECT value FROM json_each(?)) ORDER BY m.seq`, asJSON(ids))
-			if err != nil {
-				return false, err
-			}
-			if len(sources) == 0 {
-				return false, ErrUserMemoryConflict
-			}
-			input.Sources = append(input.Sources, sources...)
-			for _, m := range sources {
-				known[m.ID] = true
-			}
-			continue
-		}
-		if answer.Changes == nil {
-			return false, fmt.Errorf("用户理解整理缺少 changes，未移动游标")
-		}
-		changes := *answer.Changes
-		for i := range changes {
-			change := &changes[i]
-			for _, id := range change.SourceIDs {
-				if !known[id] && !oldSources[id] && !slices.Contains(entries[change.ID].SourceIDs, id) {
-					return false, fmt.Errorf("用户理解整理引用了未提供的消息 %s", id)
-				}
-			}
-			if change.Action == "forget" {
-				change.ForgetRequestQuote = strings.TrimSpace(change.ForgetRequestQuote)
-				if change.ForgetRequestQuote == "" || !strings.Contains(human[change.ForgetRequestID], change.ForgetRequestQuote) {
-					return false, fmt.Errorf("遗忘需要本批真人明确提出要求的原话")
-				}
-			}
-		}
-		through := input.New[len(input.New)-1].Seq
-		if err := s.ApplyUserMemory(ctx, room, snap, through, changes); err != nil {
+		if err := e.Store.ApplyUserMemory(ctx, snap, through, nil); err != nil {
 			return false, err
-		}
-		if len(changes) > 0 {
-			e.Hub.Publish("")
 		}
 		return true, nil
 	}
 }
 
-// 模型请求在调度间隔之后才开始，串行消费；空库和只含成员对话的库不会发请求。
-// 失败只延后这个聊天，其他聊天继续。已确认的整理与游标由 Store 一起提交。
+// 调度时钟与各聊天的消息进度独立。首次安装从启动开始计时，已有进度则沿用
+// 上次整理时间。错过多个周期只补一轮，失败保留全部未处理内容到下次重试。
+func (s *Store) userMemoryDelay(ctx context.Context, interval time.Duration) (time.Duration, error) {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO user_memory_schedule(singleton,last_run)
+        SELECT 1,coalesce(nullif(max(last_reviewed_at),0),?) FROM user_memory_cursors`, time.Now().UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	var last int64
+	if err = s.db.QueryRowContext(ctx, "SELECT last_run FROM user_memory_schedule WHERE singleton=1").Scan(&last); err != nil {
+		return 0, err
+	}
+	return max(0, time.Until(time.Unix(0, last).Add(interval))), nil
+}
+
 func (e *Engine) runUserMemory(ctx context.Context) {
 	interval := e.Config.UserMemoryInterval
 	if interval <= 0 {
-		interval = 5 * time.Minute
+		interval = defaultUserMemoryInterval
 	}
-	timer := time.NewTimer(interval)
+	delay, err := e.Store.userMemoryDelay(ctx, interval)
+	if err != nil {
+		slog.Warn("读取上次记忆整理时间失败", "error", err)
+		delay = interval
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for {
 		select {
@@ -371,46 +286,15 @@ func (e *Engine) runUserMemory(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
-		if err := e.dispatchUserMemory(ctx, interval); err != nil && ctx.Err() == nil {
-			slog.Warn("整理用户理解失败", "error", err)
+		if _, err := e.reviewUserMemory(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("整理用户理解失败，保留未处理内容", "error", err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := e.Store.db.ExecContext(ctx, "INSERT OR REPLACE INTO user_memory_schedule(singleton,last_run) VALUES(1,?)", time.Now().UnixNano()); err != nil {
+			slog.Warn("记录记忆整理时间失败", "error", err)
 		}
 		timer.Reset(interval)
 	}
-}
-
-func (e *Engine) dispatchUserMemory(ctx context.Context, interval time.Duration) error {
-	var room string
-	var attempts int
-	// 各房间从最早未整理的真人互动顺次前进。先安排最久没轮到的房间，
-	// 初次接入的多个积压房间里先选最近有真人发言的，不让一个大群占完所有批次。
-	err := e.Store.db.QueryRowContext(ctx, `SELECT m.conversation_id,coalesce(f.attempts,0)
- FROM messages m LEFT JOIN user_memory_cursors c ON c.room_id=m.conversation_id
- LEFT JOIN user_memory_review_failures f ON f.room_id=m.conversation_id
- WHERE m.author_id='user' AND m.seq>coalesce(c.through_seq,0) AND coalesce(f.next_attempt_at,0)<=?
- AND NOT EXISTS (SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id)
- GROUP BY m.conversation_id ORDER BY coalesce(c.last_reviewed_at,0),max(m.seq) DESC LIMIT 1`, time.Now().UnixMilli()).Scan(&room, &attempts)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	_, err = e.reviewUserMemory(ctx, room)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err == nil || errors.Is(err, ErrUserMemoryConflict) {
-		_, clearErr := e.Store.db.ExecContext(ctx, `DELETE FROM user_memory_review_failures WHERE room_id=?`, room)
-		return errors.Join(err, clearErr)
-	}
-	// 供应商出错、解析失败或余额不足都保留原游标。等待随连续失败增长，
-	// 以日为上限再检查；重启沿用等待位置，手动调高预算后也有机会继续。
-	wait := interval
-	for n := 0; n < attempts && wait < 24*time.Hour; n++ {
-		wait *= 2
-	}
-	retry := time.Now().Add(min(wait, 24*time.Hour))
-	_, saveErr := e.Store.db.ExecContext(ctx, `INSERT INTO user_memory_review_failures(room_id,attempts,next_attempt_at,failure) VALUES(?,?,?,?)
- ON CONFLICT(room_id) DO UPDATE SET attempts=excluded.attempts,next_attempt_at=excluded.next_attempt_at,failure=excluded.failure`, room, attempts+1, retry.UnixMilli(), err.Error())
-	return fmt.Errorf("会话 %s：%w", room, errors.Join(err, saveErr))
 }

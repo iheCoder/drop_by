@@ -22,7 +22,7 @@ func TestToolCatalogMatchesExecutableTools(t *testing.T) {
 	defer box.Close()
 	want := []string{
 		"apply_instruction", "set_wakeup_rhythm", "set_personal_focus", "read_domain_profile", "organize_context",
-		"send_message", "read_tool_result", "recall", "remember", "whiteboard", "artifact_app", "save_artifact",
+		"send_message", "external_recall", "recall", "remember", "whiteboard", "artifact_app", "save_artifact",
 		"schedule_work",
 		"chat_card", "web", "browser", "read_conversation", "search_capabilities", "load_skill", "install_capability",
 	}

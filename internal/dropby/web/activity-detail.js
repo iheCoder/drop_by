@@ -72,7 +72,7 @@ const toolNamesForDetail = {
   whiteboard:'群白板', schedule_work:'管理后续', schedule_exploration:'安排后续', schedule_followup:'安排后续', cancel_work:'取消后续',
   apply_instruction:'更新约定', delegate_work:'安排协作', close_responsibility:'结束分工',
   set_wakeup_rhythm:'调整自主活动', read_domain_profile:'查看领域画像', switch_mode:'切换模式', read_conversation:'查看聊天',
-  organize_context:'整理思路', read_work:'查看进展', recall:'回顾', read_tool_result:'核对材料'
+  organize_context:'整理思路', read_work:'查看进展', recall:'回顾', external_recall:'核对材料'
 };
 function stepFailure(tool) {
   if (tool.status !== 'failed') return '';

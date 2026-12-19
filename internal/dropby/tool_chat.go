@@ -38,6 +38,35 @@ func (u *toolUse) readConversation(args chat.ReadArgs) (any, error) {
 	if args.Limit < 0 {
 		return nil, fmt.Errorf("读取数量不能为负数")
 	}
+	// 只在主动查询目录时取名称和编号，不装入每个聊天的消息或成员画像。
+	if args.ConversationID == "" {
+		rows, err := t.Store.db.QueryContext(ctx, `SELECT c.id,c.name,m.id,json_extract(m.data,'$.name')
+ FROM participants mine JOIN conversations c ON c.id=mine.conversation_id
+ JOIN participants p ON p.conversation_id=c.id JOIN members m ON m.id=p.member_id
+ WHERE mine.member_id=? ORDER BY c.updated_at DESC,c.id,m.id`, m.ID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		type entry struct {
+			ID      string              `json:"id"`
+			Name    string              `json:"name"`
+			Members []map[string]string `json:"members"`
+		}
+		rooms := []entry{}
+		for rows.Next() {
+			var id, name, person, label string
+			if err := rows.Scan(&id, &name, &person, &label); err != nil {
+				return nil, err
+			}
+			if len(rooms) == 0 || rooms[len(rooms)-1].ID != id {
+				rooms = append(rooms, entry{ID: id, Name: name})
+			}
+			room := &rooms[len(rooms)-1]
+			room.Members = append(room.Members, map[string]string{"id": person, "name": label})
+		}
+		return map[string]any{"conversations": rooms}, rows.Err()
+	}
 	room, err := t.Store.accessibleConversation(m.ID, args.ConversationID)
 	if err != nil {
 		return nil, err

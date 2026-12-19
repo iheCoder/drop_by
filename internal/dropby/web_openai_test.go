@@ -125,7 +125,7 @@ func TestOpenAIWebStandalone(t *testing.T) {
 	delete(params, "refresh")
 	delete(params, "search_context_size")
 	exec("web", params)
-	if tail := exec("read_tool_result", map[string]any{"id": r.ID, "query": "原件尾部"}); !strings.Contains(string(tail.Result), "原件尾部") {
+	if tail := exec("external_recall", map[string]any{"id": r.ID, "keyword": "原件尾部"}); !strings.Contains(string(tail.Result), "原件尾部") {
 		t.Fatal(string(tail.Result))
 	}
 	if got := exec("web", map[string]any{"urls": []string{"https://example.org/a", "https://example.org/a"}}); !strings.Contains(string(got.Result), "读页原文") {
@@ -380,7 +380,7 @@ func TestOpenAIWebNative(t *testing.T) {
 					t.Error(run)
 				}
 				if strings.Contains(string(run.Arguments), "改写二") {
-					saved, err := engine.Tools.Execute(t.Context(), c, m, work, toolCall("read_tool_result", map[string]string{"id": run.ID}))
+					saved, err := engine.Tools.Execute(t.Context(), c, m, work, toolCall("external_recall", map[string]string{"id": run.ID}))
 					if err != nil || !strings.Contains(saved, "9007199254740993") || !strings.Contains(saved, "https://example.org/source") {
 						t.Fatal(err, saved)
 					}

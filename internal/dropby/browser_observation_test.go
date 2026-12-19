@@ -83,7 +83,7 @@ func TestBrowserObservationDelivery(t *testing.T) {
 			if !strings.Contains(body, "comparison_error") || strings.Contains(body, "旁边的推荐") {
 				t.Fatal(body)
 			}
-			return call("read_tool_result", map[string]string{"id": diff, "result_path": "/archive/links/1/text"})
+			return call("external_recall", map[string]string{"id": diff, "path": "/result/archive/links/1/text"})
 		default:
 			if !strings.Contains(body, "内容不变") || strings.Contains(body, "多试几次成本高") {
 				t.Fatal(body)
@@ -139,7 +139,7 @@ func TestBrowserObserveAfter(t *testing.T) {
 	if strings.Contains(string(same.Result), "范围外内容") || !strings.Contains(string(same.Result), page.ID) {
 		t.Fatal(string(same.Result))
 	}
-	raw := run("read_tool_result", map[string]string{"id": same.ID, "result_path": "/archive/snapshot"})
+	raw := run("external_recall", map[string]string{"id": same.ID, "path": "/result/archive/snapshot"})
 	forced := run("browser", map[string]any{"action": "press", "key": "Shift", "snapshot": true})
 	if !strings.Contains(string(raw.Result), "范围外内容") || !strings.Contains(string(forced.Result), "范围外内容") {
 		t.Fatal("丢失快照")
@@ -363,7 +363,7 @@ func TestBrowserEventDelivery(t *testing.T) {
 		if got := string(detail.Result); !strings.Contains(got, `"code":"`+tc.code+`"`) || !strings.Contains(got, "响应细节") || strings.Contains(got, "只留在原件") || !strings.Contains(got, `"missing":["absent"]`) {
 			t.Fatal(got)
 		}
-		original := run("read_tool_result", map[string]string{"id": detail.ID, "result_path": "/archive/body"})
+		original := run("external_recall", map[string]string{"id": detail.ID, "path": "/result/archive/body"})
 		if !strings.Contains(string(original.Result), "只留在原件") || posts.Load() != int32(i+1) {
 			t.Fatal(string(original.Result), posts.Load())
 		}

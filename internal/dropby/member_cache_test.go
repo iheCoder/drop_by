@@ -35,6 +35,11 @@ func TestPersonalExplorationKeepsLongCacheAtRepeatedHistory(t *testing.T) {
 	}
 	requests := make(chan modelRequest, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 工具声明较长时，模型调用前会单独核对输入容量。计数请求不生成回复或缓存标记。
+		if r.URL.Path == "/responses/input_tokens" {
+			_ = json.NewEncoder(w).Encode(map[string]int{"input_tokens": 12000})
+			return
+		}
 		var request modelRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)

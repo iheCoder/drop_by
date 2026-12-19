@@ -190,7 +190,7 @@ func TestLiveResponsesCountCompactAndContinue(t *testing.T) {
 	chain[1].Content = "已有作品无需再做。请在 JSON 中写出已保存的 artifact_id、version，以及刚读回的 tail。"
 	// 旧作品需要原生压缩，刚回来的页尾则应在下一次真实生成里原样可见。
 	chain = append(chain,
-		ChatMessage{Role: "assistant", ResponseItems: []json.RawMessage{json.RawMessage(`{"type":"function_call","call_id":"latest_read","name":"read_tool_result","arguments":"{\"id\":\"latest\"}"}`)}},
+		ChatMessage{Role: "assistant", ResponseItems: []json.RawMessage{json.RawMessage(`{"type":"function_call","call_id":"latest_read","name":"external_recall","arguments":"{\"id\":\"latest\"}"}`)}},
 		ChatMessage{Role: "tool", ToolCallID: "latest_read", Content: `{"tool_run_id":"latest","status":"succeeded","result":{"tail":"版次核对完毕-39"}}`, PendingDelivery: true})
 	defer func() {
 		u, _ := s.Usage()

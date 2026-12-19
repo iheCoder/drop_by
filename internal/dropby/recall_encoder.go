@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 //go:embed recall_encoder.py
@@ -94,7 +95,22 @@ func (p *recallEncoderProcess) rank(ctx context.Context, query string, records [
 	stop := context.AfterFunc(ctx, func() { proc.Kill(); close(done) })
 	docs := make([][2]string, len(records))
 	for i, r := range records {
-		docs[i] = [2]string{r.Title, r.body}
+		title := r.Title
+		// 搜索进度时也能命中工作缘由和白板状态，交付时仍显示原来的标题。
+		if r.Kind == "work" {
+			title = strings.TrimSpace(title + "\n" + r.Reason)
+		}
+		if r.Kind == "whiteboard" {
+			title = strings.TrimSpace(title + "\n" + r.Phase + " " + r.Status)
+		}
+		if r.Path != "" {
+			title = ""
+		} else if r.Context != nil {
+			title = strings.TrimSpace(title + " " + r.Context.Reason)
+		} else if r.Kind == "message" {
+			title = strings.TrimSpace(r.question + " " + r.card)
+		}
+		docs[i] = [2]string{title, r.body}
 	}
 	err := p.in.Encode(map[string]any{"query": query, "documents": docs})
 	var response struct {

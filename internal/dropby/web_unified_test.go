@@ -107,7 +107,7 @@ func TestWebBatchAndMemberAccess(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	// 原件可回读，空页免费，重复地址命中缓存，不产生第三笔请求。
-	saved, err := box.perform(t.Context(), c, m, w, toolCall("read_tool_result", map[string]string{"id": receipt.ID}))
+	saved, err := box.perform(t.Context(), c, m, w, toolCall("external_recall", map[string]string{"id": receipt.ID}))
 	if err != nil || !strings.Contains(asJSON(saved), "原件") {
 		t.Fatal(saved, err)
 	}

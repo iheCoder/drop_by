@@ -18,15 +18,15 @@ func TestRecallWithoutEncoder(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := recallRequest{Query: "蓝色邮筒", Types: []string{"message"}}
-	if _, err := s.recall(context.Background(), m.ID, q); err == nil || !strings.Contains(err.Error(), "sql") {
+	if _, err := s.recall(context.Background(), m.ID, q); err == nil || !strings.Contains(err.Error(), "keyword") {
 		t.Fatal("缺少依赖时应说明语义检索失败", err)
 	}
-	q = recallRequest{SQL: "SELECT id FROM records WHERE body LIKE '%蓝色邮筒%'"}
+	q = recallRequest{SQL: "SELECT id FROM messages WHERE body LIKE '%蓝色邮筒%'"}
 	raw, err := s.recall(context.Background(), m.ID, q)
 	if err != nil || !strings.Contains(asJSON(raw), "sighting") {
 		t.Fatal("原词查找无法独立工作", raw, err)
 	}
-	q.SQL = "SELECT id FROM records WHERE body LIKE '%没写过的原话%'"
+	q.SQL = "SELECT id FROM messages WHERE body LIKE '%没写过的原话%'"
 	raw, err = s.recall(context.Background(), m.ID, q)
 	if err != nil || len(raw.(recallTable).Rows) != 0 {
 		t.Fatal("空结果应正常返回", raw, err)

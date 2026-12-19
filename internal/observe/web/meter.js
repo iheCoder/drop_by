@@ -78,14 +78,14 @@ const works = [
           { k: "系统身份", tokens: 980, text: systemText("阿澄", chengProfile, "结合当前情况继续自己的这项行动。") },
           { k: "已有窗口", tokens: 1420, text: "便笺还在：雨是干的、铁皮屋顶先留着。老周说的平灰先别并成同一个游戏。" },
           { k: "不可读", tokens: 2400, opaque: true, text: "原生压缩项目。内容不可读。\n服务商把这段算进这次压缩的输出。这里没有保留、摘要、丢弃三份对照。" },
-          { k: "回读入口", tokens: 180, text: "长网页已不在窗口里。read_tool_result tool_roof 第 1 页。" },
+          { k: "回读入口", tokens: 180, text: "长网页已不在窗口里。external_recall tool_roof 第 1 页。" },
           { k: "工具结果", tokens: 4120, text: "头部：铁皮屋顶把雨收成一种很密的声音。房间里只有一种灰，窗户是关着的。\n……样例省略中部。真实记录里，工具结果保存全文。\n尾部：颜色是平的，而且不动。文末没有那个游戏的名字。" }
         ]
       },
       {
         id: "r_cap", sec: 482, ms: 40, kind: "capacity", title: "仍超限，换成回读入口",
         beforeText: "长网页正文还整段躺在即将送出的输入里，约 39,000 tokens。",
-        afterText: "read_tool_result tool_roof 第 1 页\n这是可定位的入口，不是一份摘要。",
+        afterText: "external_recall tool_roof 第 1 页\n这是可定位的入口，不是一份摘要。",
         original: "铁皮屋顶把雨收成一种很密的声音。房间里只有一种灰，窗户是关着的，雨不打在玻璃上。作者写，那不是风暴，是一个人待着。\n\n中间把两种灰并排：左边看起来更暖，仪器测出来的亮度几乎一样。\n\n后半列举玩家记得的名字，又一个个否掉。文末没有给出那个游戏的名字，只留了一句：颜色是平的，而且不动。"
       },
       {
@@ -98,7 +98,7 @@ const works = [
           { k: "系统身份", tokens: 980, cache: true, text: systemText("阿澄", chengProfile, "结合当前情况继续自己的这项行动。") },
           { k: "已有窗口", tokens: 1420, cache: true, text: "便笺还在。平灰先别并成同一个游戏。" },
           { k: "不可读", tokens: 2400, opaque: true, text: "原生压缩项目。内容不可读。" },
-          { k: "回读入口", tokens: 180, text: "read_tool_result tool_roof 第 1 页。" },
+          { k: "回读入口", tokens: 180, text: "external_recall tool_roof 第 1 页。" },
           { k: "工具结果", tokens: 4120, text: "网页的头部和尾部还在这次输入里。中部要按入口回去读。" }
         ]
       },

@@ -43,11 +43,11 @@ func (s *Store) referencePreviousWebResults(ctx context.Context, w Work, history
 
 func (s *Store) previousWebReference(ctx context.Context, w Work, name, body string) string {
 	switch name {
-	case "web", "read_page", "search", "browser", "read_tool_result":
+	case "web", "read_page", "search", "browser", "external_recall":
 	default:
 		return body
 	}
-	if w.ConversationID != "" && name != "browser" && name != "read_tool_result" {
+	if w.ConversationID != "" && name != "browser" && name != "external_recall" {
 		return body
 	}
 	var receipt toolReceipt
@@ -65,13 +65,13 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 		coalesce(json_extract(src.arguments,'$.query'),''),
 		CASE WHEN src.name='browser' THEN src.arguments END
 		FROM tool_runs r JOIN work w ON w.id=r.work_id
-		JOIN tool_runs src ON src.id=CASE WHEN r.name='read_tool_result' THEN json_extract(r.result,'$.tool_run_id') ELSE r.id END
+		JOIN tool_runs src ON src.id=CASE WHEN r.name='external_recall' THEN json_extract(r.result,'$.tool_run_id') ELSE r.id END
 		WHERE r.id=? AND r.name=? AND r.member_id=? AND w.id<>?
 		AND r.conversation_id=? AND ((w.kind='explore' AND w.conversation_id IS NULL)
 			OR (w.conversation_id IS NOT NULL AND src.name='browser'))
 		AND r.status='succeeded'
-		AND ((src.status='succeeded' AND (src.id=r.id OR json_extract(r.result,'$.content')=src.result))
-			OR (src.name='browser' AND r.name='read_tool_result' AND json_extract(r.result,'$.browser_image_id')=src.id))
+		AND ((src.status='succeeded' AND (src.id=r.id OR json_extract(r.result,'$.content') IN (src.result,src.arguments||char(10)||src.result)))
+			OR (src.name='browser' AND r.name='external_recall' AND json_extract(r.result,'$.browser_image_id')=src.id))
 		AND (src.name='browser' OR (src.name IN ('web','read_page') AND length(json_extract(src.result,'$.content'))>0)
 			OR (src.name='web' AND json_array_length(src.result,'$.pages')>0) OR (src.name IN ('web','search') AND json_array_length(src.result,'$.results')>0))`,
 		receipt.ID, name, w.MemberID, w.ID, w.ConversationID).Scan(&sourceID, &sourceStatus, &title, &url, &query, &browserArgs)
@@ -82,7 +82,7 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 		return body
 	}
 	ref := receipt.referenceFields("archived")
-	ref["read_with"] = "read_tool_result"
+	ref["read_with"] = "external_recall"
 	if sourceID != receipt.ID {
 		ref["source_tool_run_id"] = sourceID
 	}
@@ -92,14 +92,13 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 		result := string(receipt.Result)
 		if sourceID != receipt.ID {
 			var page struct {
-				Content       string
-				NextOffset    int     `json:"next_offset"`
-				HasMore       bool    `json:"has_more"`
-				ArgumentsPath *string `json:"arguments_path"`
-				ResultPath    *string `json:"result_path"`
-				ImageID       string  `json:"browser_image_id"`
+				Content    string
+				NextOffset int    `json:"next_offset"`
+				HasMore    bool   `json:"has_more"`
+				Path       string `json:"path"`
+				ImageID    string `json:"browser_image_id"`
 			}
-			if json.Unmarshal(receipt.Result, &page) != nil || page.ArgumentsPath != nil || page.ResultPath != nil {
+			if json.Unmarshal(receipt.Result, &page) != nil || (page.Path != "" && page.Path != "/result") {
 				return body
 			}
 			// 截图完成与工作取消可能同时发生。回读成功不代表原操作成功，
@@ -117,6 +116,9 @@ func (s *Store) previousWebReference(ctx context.Context, w Work, name, body str
 				return asJSON(receipt)
 			}
 			result = page.Content
+			if page.Path == "" {
+				result = strings.TrimPrefix(result, string(browserArgs)+"\n")
+			}
 		}
 		// 和最近行动使用相同的页面、目标与反馈。引用不带快照、查找列表或
 		// browser_image_id，组装下一次模型请求时也就不会重新装入原图。

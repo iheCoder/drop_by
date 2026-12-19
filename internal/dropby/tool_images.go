@@ -26,7 +26,7 @@ func (run ToolRun) contextResult() string {
 				delete(page, "raw")
 			}
 			fields["sources"] = json.RawMessage(asJSON(pages))
-			fields["originals"] = json.RawMessage(asJSON("read_tool_result 可查各来源的原始响应、完整结果列表和响应头"))
+			fields["originals"] = json.RawMessage(asJSON("各来源的原始响应、完整结果列表和响应头已保存。用 external_recall 按此 ID 读取，path 填 /result/sources。"))
 			return asJSON(fields)
 		}
 	}
@@ -57,7 +57,7 @@ func browserImageSources(msg ChatMessage) []browserImageSource {
 		if json.Unmarshal(receipt.Result, &result) != nil || result.ID == "" {
 			return
 		}
-		// 原始操作引用自身，read_tool_result 则引用已获准回读的那次 browser 操作。
+		// 原始操作引用自身，external_recall 则引用已获准回读的那次 browser 操作。
 		if result.ID == receipt.ID || (result.Name == "browser" && result.ID == result.Source) {
 			sources = append(sources, browserImageSource{receipt.ID, result.ID})
 		}
@@ -74,14 +74,14 @@ func browserImageSources(msg ChatMessage) []browserImageSource {
 		var org organizedContext
 		if json.Unmarshal([]byte(body), &org) == nil {
 			for _, run := range org.ToolRuns {
-				if run.Name == "browser" || run.Name == "read_tool_result" {
+				if run.Name == "browser" || run.Name == "external_recall" {
 					add(run.receipt())
 				}
 			}
 		}
 	} else {
 		for _, item := range readOrganizedReceipts(msg) {
-			if item.Name == "browser" || item.Name == "read_tool_result" {
+			if item.Name == "browser" || item.Name == "external_recall" {
 				read(item.Result)
 			}
 		}
@@ -105,12 +105,12 @@ func (s *Store) attachBrowserImages(history []ChatMessage) ([]ChatMessage, error
 		for _, source := range sources {
 			id := source.imageID
 			// 搜索等外部工具也能返回同名字段。以数据库中的实际调用和回读目标为准，
-			// 只有 browser 自己或已成功回读该图的 read_tool_result 才是图片来源。
+			// 只有 browser 自己或已成功回读该图的 external_recall 才是图片来源。
 			var raw string
 			err := s.db.QueryRow(`SELECT CASE WHEN image.status='succeeded' THEN image.result ELSE json_extract(image.result,'$.browser') END
 				FROM tool_runs receipt LEFT JOIN tool_runs image ON image.id=?1 AND image.name='browser'
 				WHERE receipt.id=?2 AND ((receipt.name='browser' AND receipt.id=?1)
-				OR (receipt.name='read_tool_result' AND receipt.status='succeeded' AND json_extract(receipt.result,'$.browser_image_id')=?1))`,
+				OR (receipt.name='external_recall' AND receipt.status='succeeded' AND json_extract(receipt.result,'$.browser_image_id')=?1))`,
 				id, source.receiptID).Scan(&raw)
 			if err == sql.ErrNoRows {
 				continue

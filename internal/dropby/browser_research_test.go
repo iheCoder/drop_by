@@ -46,12 +46,12 @@ func TestBrowserSharedEventArchive(t *testing.T) {
 		return rec
 	}
 	original := run(a, "browser", map[string]any{"action": "inspect", "event": "evt", "fields": []string{"code"}})
-	index := run(b, "read_tool_result", map[string]string{"query": "原始诊断"})
+	index := run(b, "external_recall", map[string]any{"keyword": "原始诊断", "length": 4})
 	if !strings.Contains(string(index.Result), original.ID) || strings.Contains(string(index.Result), "原始诊断记录") ||
 		strings.Contains(string(original.Result), "原始诊断记录") {
 		t.Fatal(string(original.Result), string(index.Result))
 	}
-	page := run(b, "read_tool_result", map[string]string{"id": original.ID, "result_path": "/archive/body"})
+	page := run(b, "external_recall", map[string]string{"id": original.ID, "path": "/result/archive/body"})
 	var read struct {
 		Owner   string `json:"member_id"`
 		Source  string `json:"tool_run_id"`
@@ -177,11 +177,11 @@ func TestBrowserResearchHandoff(t *testing.T) {
 		case n == pages+4:
 			check("价格材料", false)
 			check(note, false)
-			out = call("read_tool_result", map[string]string{"query": "方案/plan/01"})
+			out = call("external_recall", map[string]string{"keyword": "方案/plan/01"})
 		case n == pages+5:
 			check(source, true)
 			check("尾注/plan/01", false)
-			out = call("read_tool_result", map[string]any{"id": source, "result_path": "/text", "offset": 2000})
+			out = call("external_recall", map[string]any{"id": source, "path": "/result/text", "offset": 2000})
 		case n == pages+6:
 			check("尾注/plan/01", true)
 			check(a.ID, true)
@@ -227,7 +227,7 @@ func TestBrowserResearchHandoff(t *testing.T) {
 	}
 	var owner, tail string
 	if err := s.db.QueryRow(`SELECT json_extract(result,'$.member_id'),json_extract(result,'$.content') FROM tool_runs
-		WHERE name='read_tool_result' AND member_id=? AND json_extract(arguments,'$.id')=?`, b.ID, source).Scan(&owner, &tail); err != nil || owner != a.ID || !strings.Contains(tail, "尾注/plan/01") {
+		WHERE name='external_recall' AND member_id=? AND json_extract(arguments,'$.id')=?`, b.ID, source).Scan(&owner, &tail); err != nil || owner != a.ID || !strings.Contains(tail, "尾注/plan/01") {
 		t.Fatal("原件来源或尾注不符", err, owner, tail)
 	}
 	if visits.Load() != pages || turn.Load() != pages+6 || after.Tools.sessions.Worker(b.ID) != nil {

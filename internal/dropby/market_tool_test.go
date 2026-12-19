@@ -137,7 +137,7 @@ func TestMarketPagesIndependent(t *testing.T) {
 	if len(pages[0].Items) != 10 || pages[0].Items[9].ID != "org/repo/pptx9" || len(pages[1].Items) != 1 || pages[1].Items[0].ID != "report" || !pages[1].HasMore || strings.Contains(raw, "future-value") || strings.Contains(raw, "upstream") {
 		t.Fatal(raw)
 	}
-	saved, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("read_tool_result", map[string]any{"id": r.ID, "length": 50000}))
+	saved, err := e.Tools.Execute(t.Context(), c, m, w, toolCall("external_recall", map[string]any{"id": r.ID, "length": 50000}))
 	if err != nil || !strings.Contains(saved, "future-value") || !strings.Contains(saved, "upstream") {
 		t.Fatal(saved, err)
 	}

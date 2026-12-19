@@ -1,0 +1,859 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>记忆系统 · 从聊天记录到对人的了解 | Drop By</title>
+<style>
+:root{--ink:#182f36;--teal:#086759;--paper:#faf9f5;--line:#d5dcd6;--rust:#a34121;scroll-padding-top:30px}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.85 system-ui,"PingFang SC",sans-serif}main{max-width:1210px;margin:auto;display:grid;grid-template-columns:216px minmax(0,1fr);gap:6%;padding:0 4% 8%}aside{align-self:start;position:sticky;top:0;padding:46px 0;max-height:100vh;overflow:auto}article{min-width:0}a{color:var(--teal);text-underline-offset:4px}nav a{display:block;text-decoration:none;color:#475e61;padding:6px 10px;font-size:14px;border-left:2px solid var(--line)}nav a.active,nav a:hover{color:var(--teal);background:#e2eee7;border-color:var(--teal)}nav{margin:20px 0}small,.k,aside strong,h4{font:600 13px/1.7 ui-monospace,monospace;letter-spacing:.05em;color:var(--teal)}header{padding:52px 0 20px}h1,h2,h3{line-height:1.36;text-wrap:balance}h1,h2{font-family:"Songti SC","Noto Serif CJK SC",serif}h1{font-size:clamp(34px,4.1vw,58px);margin:20px 0}h2{font-size:clamp(26px,3vw,36px);margin:9px 0 23px}h3{margin:28px 0 10px;font-size:21px}h4{margin:16px 0 4px}.lead{font-size:19px;max-width:39em}p{margin:10px 0 17px}section{border-top:1px solid var(--line);padding:34px 0}button,input{font:inherit;font-size:13px;border:1px solid #bfcfc7;border-radius:7px;padding:7px 11px;background:#fff;color:var(--ink);max-width:100%}button,summary{cursor:pointer}button:hover{border-color:var(--teal);color:var(--teal)}aside button{margin:4px 1px}#status{font-size:13px}b,strong,summary{color:var(--teal)}details{border:1px solid var(--line);padding:13px 16px;border-radius:9px;background:white;margin:10px 0}summary{font-weight:600}code,pre,td:first-child{font:14px/1.75 ui-monospace,monospace;overflow-wrap:anywhere}code{background:#e5eee8;padding:2px 4px;border-radius:3px}pre{white-space:pre-wrap;margin:12px 0;background:#132f36;color:#ecf5ef;padding:22px;border-radius:9px;font-size:15px;line-height:1.92}pre button{float:right;margin:0 0 5px 10px;background:transparent;color:#e4f1ed;border-color:#7e9d99}pre button:hover{color:white;border-color:white}table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.7;margin:18px 0;overflow-wrap:anywhere}td,th{text-align:left;vertical-align:top;padding:12px 11px;border-bottom:1px solid var(--line)}th{background:#e6ede7}td:first-child{width:23%;color:#155951}tr:hover{background:#eef2ec}.quote,.note{background:#e4efe7;padding:17px 21px;border-left:3px solid var(--teal)}.note{border-color:var(--rust);background:#f7eae0}.note b{color:var(--rust)}.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#47706b;color:#f3fbf7;border-radius:14px;overflow:hidden;margin:25px 0}.flow div{background:#113e40;padding:22px;font-size:15px}.flow span{display:block;color:#b4e8cf;font-size:13px}.flow strong{color:white;display:block;margin:7px 0;font-size:20px}li{margin:8px 0}mark{background:#ffda86}progress{position:fixed;top:0;left:0;height:4px;width:100%;border:0;appearance:none;z-index:3}progress::-webkit-progress-bar{background:transparent}progress::-webkit-progress-value{background:#bb5736}footer{font-size:14px}#hits a{display:block;font-size:13px}
+@media(max-width:860px){main{display:block;padding:0 5% 8%}aside{position:static;max-height:none;padding:16px 0 0}nav{display:flex;overflow:auto;margin:10px 0}nav a{flex:none}header{padding:22px 0}.flow{grid-template-columns:1fr}.flow div{padding:15px}td,th{padding:9px 5px;font-size:14px}td:first-child{font-size:13px}pre{padding:14px;font-size:14px}details{padding:10px}input{width:150px}article{overflow-wrap:anywhere}}
+@media print{aside,button,progress{display:none}main{display:block;padding:0}body{font-size:11pt;background:white}pre,.flow div,.flow span,.flow strong{background:white;color:black}summary,h2,h3,h4{break-after:avoid}tr{break-inside:avoid}details{border:none;padding:0}pre{font-size:10pt;padding:8px}section{padding:12px 0}}
+</style>
+<body><progress value="0" max="1" aria-label="阅读进度"></progress><main>
+<aside><strong>DROP BY　/　设计档案</strong>
+<nav aria-label="目录"></nav><input id="find" type="search" placeholder="搜索全文与折叠项" aria-label="查找章节">
+<div id="hits"></div><button id="toggle">全部展开</button><button id="print">打印 / PDF</button>
+<div id="status" role="status"></div></aside>
+<article>
+<header id="top">
+<div class="k">记忆系统　 /　2026.12.19　 /　PR #9 · Dreaming 记忆提炼</div>
+<h1>从聊天记录到对人的了解</h1>
+<p class="lead">聊了一整本小说，可能一条记忆都不值得新增。相隔几周的三次随口回答，却可能让人终于明白，你为什么总愿意晚一点到。</p>
+<div class="flow">
+<div><span>01　原话与语境</span><strong>“还是后者。”</strong>只看这一句，连选了什么都不知道。</div>
+<div><span>02　回查与对照</span><strong>直达，还是换乘？</strong>前文给出选项。旧聊天里还有两次类似取舍。</div>
+<div><span>03　有条件的认识</span><strong>时间宽裕时，倾向直达</strong>保留条件和出处。别把那一次多花的分钟数写成固定门槛。</div></div>
+<p>本页记录从旧版「个人经历 + 关于我」到成员和 Dreaming 共同维护用户记忆的过程。可直接阅读，也可展开原始提示词、工具声明和示例。静态离线文件，不访问聊天数据库。</p>
+</header>
+<section id="why" data-nav="最初的问题">
+<div class="k">01　/　起点</div>
+<h2>读到第几章，为什么会进入长期记忆？</h2>
+<p>最初的反馈来自一段反复发生的体验。成员在后台读小说，记下进度，下次醒来又继续。花了不少 token，用户却很少看到值得推荐的内容、可用的成果，或符合角色性格的意外发现。旧工具允许保存个人经历，还能把经历指定给下次探索。进度很容易写，也很容易变成下一次行动的提示。</p>
+<p>这里有两个彼此牵制的问题。给上次现场，成员可能沿着章节继续读。拿掉现场，过去又出现过从头做一模一样研究的情况。<b>重复阅读是观察到的现象，单凭这些记录无法确定长期记忆是唯一原因。</b>所以在处理重复阅读时，我们收窄新记忆的写入范围，保留探索续接，另行观察自主性。</p>
+<table>
+<tr><th>问题</th><th>在哪里找答案</th><th>为什么分开</th></tr>
+<tr><td>当时发生了什么</td><td>recall 查聊天、作品、白板、工作、旧经历和用户了解。</td><td>可随时回看原文，没必要再写一份活动摘要。</td></tr>
+<tr><td>当时工具交了什么</td><td>external_recall 查参数、阶段结果、返回值和失败记录。</td><td>大段重复日志单独检索，无需全部做向量索引。Dreaming 没有接这个工具。</td></tr>
+<tr><td>下一次从哪里继续</td><td>工作窗口、整理便笺、已有经历的 next_exploration_memory_ids。</td><td>保留已做工作的价值。新 remember 不再创建经历或指定下次探索。</td></tr>
+<tr><td>对这个人了解了什么</td><td>「关于我」中的 user_context 条目，可查来源、修订、撤回。</td><td>把散落的表达提炼成以后能用、也能纠正的认识。</td></tr>
+</table>
+<p class="note"><b>本轮边界</b> 没有清空已有经历，没有把所有历史记录重新提炼，也没有新增独立的“整体印象”生成步骤。工作现场仍可能把成员带回旧主题。要评价自主探索，还得单独看它后来做了什么、给用户带来了什么。</p>
+</section>
+<section id="decisions" data-nav="设计取舍">
+<div class="k">02　/　演变</div>
+<h2>第一次没记，第三次怎么认出来？</h2>
+<p>如果只比较新消息与记忆库，第一次没写，第二次没写，第三次眼前仍是一片空白。这里需要两种不同的回查。</p>
+<ol>
+<li><b>回查过去的记录和上下文。</b> 以前没形成记忆的交流也能成为依据。先弄清“这写得太烂了”指哪一版、在评价什么。即便知道上一版写得严谨，也不能由此断定用户讨厌严谨。再找不同时间、不同话题里的支持与反例。</li>
+<li><b>回查已有认识和依据。</b> 旧条目可能用完全不同的说法表达同一个意思，也可能刚被本人纠正。先看它说的是哪类事情、何时成立，再考虑补证、收窄、合并或撤回。</li>
+</ol>
+<h3>讨论中放弃了哪些方案</h3>
+<table>
+<tr><th>考虑过</th><th>具体问题</th><th>采用的做法</th></tr>
+<tr><td>每句话自动预检索</td><td>按原话查“后者”缺少对象。相似度排第一未必最有用，关键反例也可能排在后面。</td><td>让整理模型阅读一组对话，再按它想弄清的问题查。检索排序仍可能漏项。</td></tr>
+<tr><td>快速模型先选线索</td><td>快速模型也得理解前文，再把筛选后的内容交给正式模型，遗漏可能传到下一步。</td><td>由同一个整理模型选择线索和使用工具。节约多少费用尚未做同条件比较。</td></tr>
+<tr><td>每个聊天固定 36 条</td><td>同一倾向散落在多个群和私聊，分开处理容易重复建条，互相看不到反例。</td><td>跨聊天一起看全部积压，仍保留房间和人物关系。实际放不下再拆。</td></tr>
+<tr><td>单独做一个上下文工具</td><td>通用检索已有消息序号、聊天筛选、来源展开等能力。</td><td>复用 recall。按命中位置补前后文，无需再维护另一套检索说明。</td></tr>
+<tr><td>程序规定先查再写</td><td>本人明确更正且条目 ID 已知时，强制重读没有提供新信息。查过一次也不能证明查对了。</td><td>提示词说明回查的目的。模型决定次序，程序处理版本和写入。</td></tr>
+<tr><td>按成员参加过的聊天决定能否读记忆</td><td>甲、乙分别听过用户说住在上海。两处依据合并后，原规则要求同时参加过两处聊天，结果两人都读不到了。本人订正还可能把条目变成仅自己可见。</td><td>所有成员共用「关于我」，可展开保留的依据。以前的条目也直接共享，无需重存或勾选。旧数据不批量改写。</td></tr>
+</table>
+<p>“积谷成堆”没有次数门槛。一次明确要求就能生效。同一个创作任务反复改了十轮，也可能只代表这部作品的需要。</p>
+</section>
+<section id="runtime" data-nav="两个入口与调度">
+<div class="k">03　/　运行过程</div>
+<h2>当场记，过一段时间再一起整理</h2>
+<h3>聊天中的成员</h3>
+<p>当本人明确要求记住、订正或忘掉某件事，成员可当场执行。普通交流中也可以主动记下真正有长期价值的认识。口头答应不等于写入成功，要看工具回执。本人指定“只记这一项”时，其他内容即使有用也要尊重这个范围。</p>
+<p>下一次在新聊天里，成员根据当前问题判断需不需要过去的信息。例如用户想周末当天往返，先找最近的居住地和出发地，结合日期、上下文和本次出发点再推荐。默认不会把全部记忆灌给每个成员，也没有程序看到“旅行”就插入城市的规则。</p>
+<h3>后台 Dreaming</h3>
+<ol>
+<li><b>到期。</b> 默认 8 小时一次。首次从启动时计时，已有进度沿用上次时间。重启后错过多个周期只补一轮。没有待处理的真人交流和条目变更时不调用模型。</li>
+<li><b>确定这一轮的范围。</b> 每个聊天保留自己的进度。取截至本轮开始时尚未处理的真人交流，哪怕早于 8 小时。把新交流从第一条待处理的真人发言开始分组，保留成员回应、前文和被回复的原话。新到的消息留给后续整理。</li>
+<li><b>一起复查。</b> 用户直接编辑、删除，或成员当场修改档案，都会留下变更信息。即使没有新聊天也能触发下一次复查。删除事件不另存删除正文。后台自己的写入不会给自己再排一轮。</li>
+<li><b>决定和执行。</b> 模型结合目录、订正和聊天调用共享工具。可以只查不写，可以一次修改多项，也可先写再查。一个 <code>remember</code> 调用内一起成功或回滚，下一次调用能看到已提交的结果。</li>
+<li><b>确认完成。</b> 模型返回 <code>{"done":true}</code> 才确认这一轮聊天和变更的处理进度。一次整理可能包含多次模型请求，8 小时一次并不等于一天只有三次模型调用。</li>
+</ol>
+<p class="note"><b>中断案例。</b> 12:00 已经写入新条目，12:01 还没返回完成信号就断线。下轮能看到新条目，也会再次看到那批消息。前一次成功写入不会跟着回滚。整理者有机会核对已有条目，仍有重复写入的风险。</p>
+<details>
+<summary>实际输入的构成与容量处理</summary>
+<p>常规请求包含一条系统提示、一条以 user 角色发送的结构化材料、两个工具声明。这个 user 消息是程序打包的数据，里面 <code>author_id=user</code> 才表示真人发言。工具调用与回执按顺序追加。后台没有绑定某个成员的私聊身份。</p>
+<table>
+<tr><th>字段</th><th>读法</th></tr>
+<tr><td>as_of / chats</td><td>整理时点和各聊天。room 标明房间、类型、成员，避免把不同人的“我”混在一起。</td></tr>
+<tr><td>earlier_context / new_messages / source_messages</td><td>上次真人发言及其后衔接内容、新交流、被回复的消息。必要时再查更早语境。</td></tr>
+<tr><td>entry_changes / affected_ids</td><td>谁在何时改了哪项、还有哪些关联判断需要复查。</td></tr>
+<tr><td>compact_entry_index</td><td>已有条目的 ID、正文、种类、依据时间、时效、订正时间和关联等。适用时间可见 time_scope，关联条目见 based_on。需要核对原话时再按条目 ID 展开依据。</td></tr>
+<tr><td>prior_corrections</td><td>已知误解和纠正线索，避免重新读到旧材料时再犯同一个错误。</td></tr>
+<tr><td>index_page / page_note / source_note</td><td>实际超限时目录分页、跨页待核对问题、累计阅读笔记。超长材料和工具回执可以分段读，临时笔记仅用于本轮。</td></tr>
+</table>
+<h4>示意输入 · 虚构编号及对话，省略空字段</h4>
+<pre>{
+  &quot;as_of&quot;: &quot;2026-12-19T16:00:00+08:00&quot;,
+  &quot;chats&quot;: [
+    {
+      &quot;room&quot;: {
+        &quot;id&quot;: &quot;room_A&quot;,
+        &quot;kind&quot;: &quot;group&quot;,
+        &quot;name&quot;: &quot;出行&quot;,
+        &quot;members&quot;: [
+          {
+            &quot;id&quot;: &quot;a&quot;,
+            &quot;name&quot;: &quot;阿岚&quot;
+          }
+        ]
+      },
+      &quot;earlier_context&quot;: [
+        {
+          &quot;seq&quot;: 411,
+          &quot;id&quot;: &quot;m411&quot;,
+          &quot;conversation_id&quot;: &quot;room_A&quot;,
+          &quot;author_id&quot;: &quot;a&quot;,
+          &quot;created_at&quot;: &quot;2026-12-19T07:58:00+08:00&quot;,
+          &quot;body&quot;: &quot;换乘早到一刻钟，直达晚一点。&quot;
+        }
+      ],
+      &quot;new_messages&quot;: [
+        {
+          &quot;seq&quot;: 412,
+          &quot;id&quot;: &quot;m412&quot;,
+          &quot;conversation_id&quot;: &quot;room_A&quot;,
+          &quot;author_id&quot;: &quot;user&quot;,
+          &quot;created_at&quot;: &quot;2026-12-19T08:03:00+08:00&quot;,
+          &quot;body&quot;: &quot;后者吧，不想中途折腾。&quot;
+        }
+      ]
+    }
+  ],
+  &quot;compact_entry_index&quot;: [
+    {
+      &quot;id&quot;: &quot;u7&quot;,
+      &quot;kind&quot;: &quot;stated&quot;,
+      &quot;body&quot;: &quot;最近住在上海。&quot;,
+      &quot;observed_at&quot;: &quot;2026-12-18T12:00:00+08:00&quot;
+    }
+  ]
+}</pre>
+</details>
+</section>
+<section id="decision" data-nav="取舍与纠错">
+<div class="k">04　/　判断</div>
+<h2>什么值得留下，什么应当退出？</h2>
+<p>判断一条记忆的价值，可以问一个具体问题。下次换了聊天，知道它会怎样改变回答或行动？再问，如果把这句话用到另一部小说、另一个项目、另一个时间，会不会误导？这两个问题用于审查提炼质量，程序没有据此打分。</p>
+<table>
+<tr><th>听到的内容</th><th>可以得到什么</th><th>容易越过的边界</th></tr>
+<tr><td>这章写得甜一点</td><td>通常留在作品上下文即可。</td><td>套到下一部严肃小说。“仅这章”不能扩写为“写小说总爱甜文”。</td></tr>
+<tr><td>接下来三个月我住上海</td><td>有时效的本人陈述。需要时能用于推荐。</td><td>永久定居、每次都从上海出发。若本人另有明确记忆要求，按要求标注。</td></tr>
+<tr><td>反复要求讲清技术的实际作用</td><td>可推断在技术解释中重视机制与实际意义，前提是上下文支持。</td><td>把一次不需要引文推广成从来不看来源。</td></tr>
+<tr><td>上次只因投稿限字才要求精简</td><td>原判断有适用范围就收窄。完全误会就撤回并注明原因。</td><td>用“从前偏爱短文”归档一个从未成立的判断。</td></tr>
+</table>
+<h3>冲突先看适用范围和有效时间</h3>
+<p>同一情境、同一时间内，<b>明确要求 requested ＞ 本人陈述 stated ＞ 模型推断 inferred</b>。本人后来明确纠正，以纠正为准。两个不同项目可以使用不同语言。新消息只是临时例外时，也不必推翻一般偏好。</p>
+<p>本人直接在「关于我」新增条目或修改正文、适用时间、截止日期，保存后即为 <code>requested</code>，无需提供聊天出处。原样保存不产生修订。订正历史记述的正文不会把过去的事变成近况。</p>
+<p>成员和 Dreaming 调用 <code>remember</code> 时由模型判断类型。程序维护修订号并核对引用。优先级写在工具说明里，数据库不会自动找出所有语义矛盾并选出胜者。</p>
+<table>
+<tr><th>动作</th><th>适用情形</th><th>后续影响</th></tr>
+<tr><td>不调用</td><td>没有新的可靠认识，或原条目已经充分。</td><td>整轮可以零写入，仍能完成整理。</td></tr>
+<tr><td>upsert</td><td>新增、补证、改写、收窄，或保留一条并合并其他条目。</td><td>默认追加依据。合并时其他引用转向保留项，省略 kind 沿用保留项。</td></tr>
+<tr><td>archive</td><td>原来成立，现已结束。</td><td>作为历史保留，默认查询当前情况时退出。确定的截止时间也可让事实到期。</td></tr>
+<tr><td>retire</td><td>原先理解错了。</td><td>撤回判断，留下纠错理由，方便重读有关材料时辨认。</td></tr>
+<tr><td>forget</td><td>本人明确要求遗忘。</td><td>区分移除理解与撤出整段原话。不会删除聊天本身。</td></tr>
+</table>
+<details>
+<summary>忘掉一件事，不等于抹去整段谈话</summary>
+<p>用户在「关于我」点遗忘，移走所选理解。其他判断若曾引用它，可以保留自己的正文并接回原出处。某条原话仍可能支持其他认识。本人要求整段原话退出记忆依据时，点名的消息才退出后续记忆材料，不能再成为新依据。</p>
+<p>同一句话既要求忘记旧喜好，又告诉了新喜好，引用它时保留整句，不会自动摘掉前半句。原聊天和直接查原表的只读 SQL 仍可能看见原文。不能把从记忆依据中撤出解释成全库删除，也不能承诺相似判断永远不会再次形成。</p>
+</details>
+</section>
+<section id="prompts" data-nav="提示词原文">
+<div class="k">05　/　原文对照</div>
+<h2>模型实际收到哪些说明？</h2>
+<p>以下按来源分开。成员系统提示只有相关摘录，Dreaming 常规系统提示和工具声明完整收录。早期版本取自 <code>f28cddd</code>，当前版本取自 PR #9 的 <code>6e6d529</code>。按项目传给模型接口的内容展示，不含供应商协议包装。</p>
+<h3>成员系统提示 · 记忆使用段</h3>
+<pre>过去的了解或约定会影响眼前的事时，可以用 recall 按想弄清的问题找，也可以看当时的聊天原话。</pre>
+<p>这句在两个版本中相同。它提示成员何时值得查。后台整理要解决的是从历史中形成和修订认识，因此另有系统提示。共享工具本身没有塞入后台工作流程。</p>
+<h3 id="dreaming-current">Dreaming · 当前常规系统提示（C）</h3>
+<pre>你负责整理和维护对真人用户的记忆。消息中 author_id 为 user 的是本人。
+
+记忆的目的是通过长期相处，逐渐了解本人，让今后的交流、建议和行动更符合本人的实际情况和心意。
+
+具体事情及其经过已有原始记录。判断是否值得记忆时，想一想，这些交流让你更加了解了本人，还是仅仅更加了解了他正在处理或谈论的事情？日常交流大多围绕具体事情展开，即使有大量交流，也可能没有值得记忆的新认识。记忆正文只写对本人的认识，具体事例留作依据。
+
+本人明确告知的重要信息、偏好和约定，一次就可能值得记住。结合语境区分本人自述、转述、假设、角色扮演以及他人的猜测。特定情境下的要求，即使反复表达，也不一定代表本人的一贯偏好。
+
+有些信息单独看并不起眼，却可能在多次交流中逐渐显现。留意本人如何表达、选择、取舍、否决和纠正，从中了解本人的习惯、喜好与反感、在意的事情，以及希望别人如何与自己相处。
+
+使用 recall 主动召回相关的历史记录及其上下文，寻找过去可能未被记下的相似或相反表现。也要回查已有记忆及其依据，看看新的信息能否印证、补充、修正甚至推翻过去的认识。按大意搜索时，每次围绕一件事，避免无关话题干扰匹配。
+
+不同话题下的表现可能反映出相同的偏好或判断标准。尝试理解这些表现背后的共同点，以及它们在什么情况下成立、什么情况下例外。保留影响判断的必要条件，别把个别事例中的细节当成固定标准，也不要用笼统的性格标签代替具体的了解。
+
+已有的局部认识能够支持更深一层的判断时，可以引用这些记忆作为依据。局部认识本身仍有独立价值的，予以保留。
+
+结合新的了解，使用 remember 维护记忆。尊重本人明确提出的记忆、订正和遗忘要求。复查已有改动对其他认识的影响，让记忆随着了解的深入而更加准确、精炼。
+
+chats 按聊天分组，new_messages 是新交流，earlier_context 是前文，source_messages 是被引用的原话。entry_changes 是本人或成员已做的改动，affected_ids 是受影响的条目。
+compact_entry_index 是记忆目录。observed_at 是依据时间，corrected_at 是本人订正时间，historical 表示已属历史。重读旧材料时留意 prior_corrections 中已纠正的误解。
+
+整理完成后返回 JSON {&quot;done&quot;:true}。</pre>
+<p>这轮只调整后台整理提示。原先的“无需复述事情的经过”约束了正文的写法，却仍可能让每次任务都变成一条简短的记忆。现在先问交流增进了对谁、对什么的了解，再判断哪些认识有足够的依据。可对照<a href="#dreaming-eval">三版回放</a>和<a href="#no-write">整轮不写的案例</a>。</p>
+<details>
+<summary>从候选 B 到当前 C · 只改了两处</summary>
+<h4>B 的第三段</h4>
+<pre>除本人明确要求记住的内容外，只保留脱离这一次具体交流后，在未来相处中仍有价值的认识。原始记录已有留存，记忆正文只需呈现从中获得的认识，无需复述事情的经过或列举推断依据。即使经历了大量交流，也可能没有需要改变的记忆。</pre>
+<p>C 将“以后还有用”换成对人和对事的区分。作品进度对下次续写也有用，但原始记录已经能回答。正文只写认识，仍可通过依据回到原话。</p>
+<h4>B 的第四段末句</h4>
+<pre>一次具体的要求不一定代表本人的一贯偏好。</pre>
+<p>C 补充了同一情境下反复表达的情况。连催三次可能只是一次要求还没得到回应。跨情境的共同点值得查证，但不按次数决定是否写入。B 与 C 的回查段落相同。</p>
+</details>
+<details>
+<summary>全员共享版 A · 3645504 的完整常规系统提示</summary>
+<pre>你负责整理和维护对真人用户的记忆。消息中 author_id 为 user 的是本人。
+
+记忆的目的是通过长期相处，逐渐形成对本人的了解。原始记录已有留存，记忆正文只需呈现从中获得的认识，无需复述事情的经过或列举推断依据。
+
+本人明确告知的重要信息、偏好和约定，一次就可能值得记住。有些信息单独看并不起眼，却可能在多次交流中逐渐反映出一个人的特点、习惯或一直在意的事情。
+
+使用 recall 主动召回与本次整理相关的已有记忆、历史记录及其上下文。按大意搜索时，每次围绕一件事，避免无关话题干扰匹配。过去未被记下的信息，结合今天的交流，可能产生新的认识；过去已经形成的认识，也可能得到印证、补充，甚至被推翻。
+
+同样的意思可能有不同的表达，也可能出现在完全不同的话题中。留意相似和相反的情况，结合前后语境理解本人真正表达的意思。注意区分长期倾向与特定情境下的需求，保留影响判断的必要条件，别把个别事例中的细节当成固定标准。
+
+结合新的了解，使用 remember 维护记忆。尊重本人明确提出的记忆、订正和遗忘要求。即使经历了大量交流，也可能没有需要改变的记忆。
+
+chats 按聊天分组，new_messages 是新交流，earlier_context 是前文，source_messages 是被引用的原话。entry_changes 是本人或成员已做的改动，affected_ids 是受影响的条目。
+compact_entry_index 是记忆目录。observed_at 是依据时间，corrected_at 是本人订正时间，historical 表示已属历史。重读旧材料时留意 prior_corrections 中已纠正的误解。
+
+整理完成后返回 JSON {&quot;done&quot;:true}。</pre>
+</details>
+<details>
+<summary>更早版本 · f28cddd 的完整常规系统提示</summary>
+<pre>你维护真人可查看、纠正和遗忘的「关于我」。user 是本人。以本批新发言决定改动。结合上下文区分自述、转述、角色扮演、计划与事实。孤立话题、已完成的一次委托和成员猜测无需记。对某个成员的要求只说明那段关系。值得下次接起的近况、偏好或约定，独立记下当事人的叫法、做法和适用场景。
+跨领域归纳时保留局部观察，用 based_on 关联。来源包括理解原话所需的上下文。结合目录里的已有理解、发言和本人修订时间复查。request_message_id 指向当场已记的告知。本人限定了只记哪些事，后台同样遵守；未作限定时，同一句的其他事实可以另记。需查证可返回 {&quot;read_entry_ids&quot;:[&quot;条目ID&quot;]} 或 {&quot;read_source_ids&quot;:[&quot;消息ID&quot;]}。
+
+输出 JSON {&quot;changes&quot;:[...]}，无变化用空数组。每项用 action 和简短的 reason：
+• upsert 新条目写 body、kind（stated 或 inferred）及依据。已有条目带 id，只写改动。source_ids 和 based_on 默认追加；原依据有误时用 replace_evidence:true，列出要替换的完整列表，省略的列表沿用。新条目可用 local_id 供同批引用。time_scope 用原话，能确定截止时才写 RFC3339 的 valid_until。空字符串清期限或时间范围，省略沿用。模糊近况保留告知时间。
+• archive 将已经结束的情况留作历史，附新依据。补述旧事仍属历史；本人重新确认的现况另记。同一次事件订正截止日用 upsert。判断过宽可收窄；原判断不成立用 retire，附原因和纠正原话的 source_ids。重用旧依据时参考 prior_corrections。
+• forget 只用于本批真人的遗忘要求。id 指向旧条目，仅当本人要求整段原话不再作依据时，才在 source_ids 列旧消息。forget_request_id 指向本次要求，forget_request_quote 只摘遗忘要求及其对象。同句的新事实可引用同一消息 ID 另建条目。</pre>
+</details>
+<details>
+<summary>仅在超出容量时出现的提示词</summary>
+<h4>目录分页时追加</h4>
+<pre>目录有下一页时可用 {&quot;read_index_offset&quot;:下一页位置,&quot;page_note&quot;:&quot;待核对的条目与问题&quot;} 翻页。</pre>
+<h4>携带分段笔记时追加</h4>
+<pre>source_note 是同一轮整理的分段阅读笔记，需要核对原话时可用 recall。</pre>
+<h4>分段阅读时单独使用</h4>
+<pre>你在分段读同一次后台整理的材料。结合本段修订阅读笔记，保留与用户有关的原意、归属、时态、相关编号和必要的精确引文。后文可能纠正前文。返回 JSON {&quot;note&quot;:&quot;简短的累计笔记&quot;}，没有线索可留空。</pre>
+<h4>压短笔记时单独使用</h4>
+<pre>将阅读笔记压短，保留影响判断的限定、编号与必要引文，返回 JSON {&quot;note&quot;:&quot;...&quot;}。</pre>
+</details>
+<h3>为什么这样分配提示词</h3>
+<ul>
+<li>系统提示交代理解用户的目标、回查的两个原因和判断边界。工具说明集中解释如何表达变更。以前的后台专用读取与提交 JSON 不再承担普通记忆读写。</li>
+<li>“每次围绕一件事”针对语义混搜；“别把个别事例中的细节当成固定标准”针对把一次时间差设成永久阈值。这两句有具体实验背景，见后面的对照。</li>
+<li>结尾保留 JSON 完成信号。隔离实验中，启用 JSON 模式却没在提示里提到 JSON，接入端曾直接返回 400。它同时区分写入回执与本轮完成。</li>
+</ul>
+</section>
+<section id="tools" data-nav="工具与全部参数">
+<div class="k">06　/　工具契约</div>
+<h2>同一套 recall 和 remember</h2>
+<p>Dreaming 常规整理只装载这两个工具。这里直接从项目的工具定义导出。表格方便人读，折叠项保留参数类型、必填项、枚举、组合形式和原始说明，方便迁移核对。</p>
+<h3>remember · 成员和后台共用</h3>
+<p class="quote">维护对真人用户的长期了解。本人明确要求记住、订正或遗忘时当场处理，也可以主动记下值得长期保留的认识。本人限定了只记哪些，就只记这些。结合已有记忆判断，同一情境和时间范围内，本人的明确要求优先于本人陈述，陈述优先于推断。本人后来明确更正的，以更正为准。</p>
+<p><code>changes</code> · 必填数组　一次提交一项或多项改动。同一条目的改动合在一项，涉及的其他判断也一起复查。 每项结构中必填的是 <code>action</code>，其余字段随操作而定。</p><table>
+<thead>
+<tr><th>参数</th><th>类型</th><th>原始说明</th></tr></thead>
+<tbody>
+<tr><td>action</td><td>string</td><td>upsert 新增或修订，能完善已有条目就更新它。archive 将过去成立、现在已结束的情况留作历史。retire 撤回原先就误解的判断，只有范围过宽时用 upsert 收窄。forget 按本人明确要求遗忘。</td></tr>
+<tr><td>body</td><td>string</td><td>新增或改写时写完整的认识，保留适用对象、场景和时间。经过和依据留在原记录里。仅补充依据时省略。</td></tr>
+<tr><td>id</td><td>string</td><td>要修改或移除的记忆条目 ID。新建时省略。</td></tr>
+<tr><td>kind</td><td>string</td><td>新建时填写，更新省略则沿用。requested 是本人明确要求记住或以后遵守的内容，stated 是本人直接陈述的情况，inferred 是从交流中推断的认识。</td></tr>
+<tr><td>merge_ids</td><td>array</td><td>用 upsert 把重复条目并入 id，合并依据并转移其他条目的引用。合并后如需改写，提供新正文，保留本人明确要求的原意和范围。</td></tr>
+<tr><td>reason</td><td>string</td><td>撤回误解时说明错在哪里，方便以后重读相关材料时识别。</td></tr>
+<tr><td>remove_source_ids</td><td>array</td><td>修订时移除的不再适用的依据 ID，其他依据保留。</td></tr>
+<tr><td>source_ids</td><td>array</td><td>支持这项认识的聊天消息或记忆条目 ID，可混用，默认追加。保留理解原意所需的上下文。forget 时，首项放本人要求遗忘的消息 ID，后续只列本人明确要求整段撤出记忆依据的旧消息 ID。只撤原话时可省略 id。</td></tr>
+<tr><td>valid_until</td><td>string</td><td>能确定截止时刻时填带时区的 RFC 3339 时间。省略沿用，空字符串清除。</td></tr></tbody>
+</table>
+<details>
+<summary>展开完整 JSON 声明 · remember</summary>
+<pre>{
+  &quot;type&quot;: &quot;function&quot;,
+  &quot;function&quot;: {
+    &quot;name&quot;: &quot;remember&quot;,
+    &quot;description&quot;: &quot;维护对真人用户的长期了解。本人明确要求记住、订正或遗忘时当场处理，也可以主动记下值得长期保留的认识。本人限定了只记哪些，就只记这些。结合已有记忆判断，同一情境和时间范围内，本人的明确要求优先于本人陈述，陈述优先于推断。本人后来明确更正的，以更正为准。&quot;,
+    &quot;parameters&quot;: {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;changes&quot;: {
+          &quot;description&quot;: &quot;一次提交一项或多项改动。同一条目的改动合在一项，涉及的其他判断也一起复查。&quot;,
+          &quot;items&quot;: {
+            &quot;additionalProperties&quot;: false,
+            &quot;properties&quot;: {
+              &quot;action&quot;: {
+                &quot;description&quot;: &quot;upsert 新增或修订，能完善已有条目就更新它。archive 将过去成立、现在已结束的情况留作历史。retire 撤回原先就误解的判断，只有范围过宽时用 upsert 收窄。forget 按本人明确要求遗忘。&quot;,
+                &quot;enum&quot;: [
+                  &quot;upsert&quot;,
+                  &quot;archive&quot;,
+                  &quot;retire&quot;,
+                  &quot;forget&quot;
+                ],
+                &quot;type&quot;: &quot;string&quot;
+              },
+              &quot;body&quot;: {
+                &quot;description&quot;: &quot;新增或改写时写完整的认识，保留适用对象、场景和时间。经过和依据留在原记录里。仅补充依据时省略。&quot;,
+                &quot;type&quot;: &quot;string&quot;
+              },
+              &quot;id&quot;: {
+                &quot;description&quot;: &quot;要修改或移除的记忆条目 ID。新建时省略。&quot;,
+                &quot;type&quot;: &quot;string&quot;
+              },
+              &quot;kind&quot;: {
+                &quot;description&quot;: &quot;新建时填写，更新省略则沿用。requested 是本人明确要求记住或以后遵守的内容，stated 是本人直接陈述的情况，inferred 是从交流中推断的认识。&quot;,
+                &quot;enum&quot;: [
+                  &quot;requested&quot;,
+                  &quot;stated&quot;,
+                  &quot;inferred&quot;
+                ],
+                &quot;type&quot;: &quot;string&quot;
+              },
+              &quot;merge_ids&quot;: {
+                &quot;description&quot;: &quot;用 upsert 把重复条目并入 id，合并依据并转移其他条目的引用。合并后如需改写，提供新正文，保留本人明确要求的原意和范围。&quot;,
+                &quot;items&quot;: {
+                  &quot;type&quot;: &quot;string&quot;
+                },
+                &quot;type&quot;: &quot;array&quot;
+              },
+              &quot;reason&quot;: {
+                &quot;description&quot;: &quot;撤回误解时说明错在哪里，方便以后重读相关材料时识别。&quot;,
+                &quot;type&quot;: &quot;string&quot;
+              },
+              &quot;remove_source_ids&quot;: {
+                &quot;description&quot;: &quot;修订时移除的不再适用的依据 ID，其他依据保留。&quot;,
+                &quot;items&quot;: {
+                  &quot;type&quot;: &quot;string&quot;
+                },
+                &quot;type&quot;: &quot;array&quot;
+              },
+              &quot;source_ids&quot;: {
+                &quot;description&quot;: &quot;支持这项认识的聊天消息或记忆条目 ID，可混用，默认追加。保留理解原意所需的上下文。forget 时，首项放本人要求遗忘的消息 ID，后续只列本人明确要求整段撤出记忆依据的旧消息 ID。只撤原话时可省略 id。&quot;,
+                &quot;items&quot;: {
+                  &quot;type&quot;: &quot;string&quot;
+                },
+                &quot;type&quot;: &quot;array&quot;
+              },
+              &quot;valid_until&quot;: {
+                &quot;description&quot;: &quot;能确定截止时刻时填带时区的 RFC 3339 时间。省略沿用，空字符串清除。&quot;,
+                &quot;type&quot;: &quot;string&quot;
+              }
+            },
+            &quot;required&quot;: [
+              &quot;action&quot;
+            ],
+            &quot;type&quot;: &quot;object&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        }
+      },
+      &quot;required&quot;: [
+        &quot;changes&quot;
+      ],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  }
+}</pre>
+</details>
+<details>
+<summary>对照旧版 · 成员 remember 的说明与参数</summary>
+<p class="quote">按自己的视角保存个人经历。真人明确托你记住或订正某件事，用 scope=user 当场写入「关于我」。只写这次托付的部分，同一条消息里顺带聊起的事和旧聊天留给后台。更新带 id 和 revision，正文为空时删除指定条目。</p><table>
+<thead>
+<tr><th>旧参数</th><th>旧说明</th></tr></thead>
+<tbody>
+<tr><td>id</td><td>更新已有笔记的 ID；新建省略</td></tr>
+<tr><td>revision</td><td>更新/删除时填写读到的 revision；发生冲突先重新读取</td></tr>
+<tr><td>scope</td><td>个人经历新建默认 conversation，更新沿用原范围，member 可跨聊天使用。新建或修改「关于我」填 user</td></tr>
+<tr><td>body</td><td>要记下的完整内容</td></tr>
+<tr><td>subject_ids</td><td>相关人的真实 ID，不限当前聊天成员</td></tr>
+<tr><td>source_ids</td><td>个人经历可引用消息或行动。关于我以首个 ID 指向真人要求保存的消息，可附其他聊天依据。省略用本次触发消息</td></tr>
+<tr><td>time_scope</td><td>关于我：本人所说的适用时间，省略沿用</td></tr>
+<tr><td>valid_until</td><td>关于我：能从发言时间确定的截止时刻（RFC3339），空字符串清除</td></tr>
+<tr><td>next_exploration</td><td>如果你希望下次自己有空时还能想起这段经历，可以把它留给那次活动。true 带上，false 撤回这次选择，省略沿用原选择。</td></tr>
+<tr><td>conversation_id</td><td>可选，自己参与的聊天 ID；省略使用当前场景</td></tr></tbody>
+</table>
+</details>
+<h3>删掉的字段去了哪里</h3>
+<ul>
+<li>写入对象只剩用户了解，去掉 <code>scope</code>、<code>subject_ids</code>、<code>conversation_id</code> 和个人经历的 <code>next_exploration</code>。旧经历依然可查。</li>
+<li>模型不填 <code>revision</code>。成员在本次工作中有相关回执时可用来发现并发修改，没读过仍可按 ID 修改。后台使用档案版本。读取工具里的 revision 仍有用途。</li>
+<li>正文写清时间范围。<code>valid_until</code> 只表达能确定的截止时刻。<code>time_scope</code> 可能出现在旧资料或界面，已经退出工具写入参数。</li>
+<li>依据统一交给 <code>source_ids</code>。回读时，<code>source_ids</code> 指向聊天原话，<code>based_on</code> 指向作为依据的其他记忆。<code>requested</code> 不再单独记录哪条消息提出了要求，也不规定消息顺序。只有 <code>forget</code> 用首项标明本人要求遗忘的消息，以便与要撤出的旧消息区分。</li>
+<li>不填 <code>local_id</code>。后一条要引用刚创建的条目，可以拿到首次写入回执中的真实 ID 再提交。</li>
+</ul>
+<details>
+<summary>recall · 展开完整说明和全部参数</summary>
+<p class="quote">检索聊天消息、作品、白板、记忆和工作记录。可以组合筛选条件浏览最近的记录，也可以按原词、正则表达式或大意查找。找到记录后，可以查看结构、在其中搜索或分段阅读。</p><table>
+<thead>
+<tr><th>参数</th><th>类型</th><th>原始说明</th></tr></thead>
+<tbody>
+<tr><td>after_seq</td><td>integer</td><td>只查 seq 大于这个值的聊天消息。与 before_seq 同用时查两者之间的消息，不含两端。</td></tr>
+<tr><td>before_seq</td><td>integer</td><td>只查 seq 小于这个值的聊天消息。用本页最早一条的 seq 往前翻。</td></tr>
+<tr><td>conversation_id</td><td>string</td><td>查指定聊天的记录，包括在这里分享的作品版本。省略时跨聊天和个人活动查找。</td></tr>
+<tr><td>end_time</td><td>string</td><td>查到这个时刻，含终点。时间格式和各类记录的时间含义同 start_time。</td></tr>
+<tr><td>history</td><td>boolean</td><td>按 id 打开作品或白板时，传 true 同时列出各版的版本号、时间和作者或修改者。</td></tr>
+<tr><td>id</td><td>string</td><td>打开一条记录。填工作 ID 可看当时做了什么、工作状态、已留下的阶段进展和结果。</td></tr>
+<tr><td>include_history</td><td>boolean</td><td>对真人的了解默认只查当前情况。传 true 也查已经过时的了解。</td></tr>
+<tr><td>include_source_bodies</td><td>boolean</td><td>按 id 读取记忆时展开来源原文。个人经历可展开所引用的消息、工具结果和工作记录。对真人的了解可展开直接引用的消息。</td></tr>
+<tr><td>keyword</td><td></td><td>按原词查找。传多个词时，命中任意一个即可。指定 id 时，返回这条记录中的匹配位置和附近原文。</td></tr>
+<tr><td>length</td><td>integer</td><td>直接阅读时取多少个字符，默认 3000。搜索时控制每条记录的预览长度或每处匹配的片段长度，默认 200。填 -1 读取所选内容的完整原文。</td></tr>
+<tr><td>limit</td><td>integer</td><td>每页返回的记录条数。在指定记录内搜索时，控制返回的匹配处数。查看结构时控制返回的子项数。默认 12，填 -1 返回全部。</td></tr>
+<tr><td>member_id</td><td>string</td><td>按作者筛选，真人发言填 user。工作按执行者筛选，白板按该版修改者筛选。查对真人的了解时，user 包括本人要求和自述，system 表示推断。</td></tr>
+<tr><td>offset</td><td>integer</td><td>浏览记录、查看匹配或结构时，跳过相应数量的结果。直接阅读时，从第几个字符开始，0 表示开头，负数从末尾倒数。默认 0。续读或翻页可使用返回的 next_offset。</td></tr>
+<tr><td>path</td><td>string</td><td>用 JSON Pointer 选择要查找或读取的字段。可直接使用检索结果或结构中返回的路径，如 /title、/content、/instruction、/result。省略时搜索整条记录，直接阅读时打开该记录的主要内容。</td></tr>
+<tr><td>pattern</td><td>string</td><td>用正则表达式查找，采用 RE2 语法。支持 (?i) 忽略大小写、(?m) 按行匹配。与 keyword 分开使用。指定 id 时，在这条记录中查找。</td></tr>
+<tr><td>query</td><td>string</td><td>用想弄清的问题或记得的大意做本地语义搜索，按相关程度排序。与 keyword、pattern、id 分开使用。</td></tr>
+<tr><td>ranges</td><td>array</td><td>指定 id 后选择一个或多个字符区间，每项为 [起点, 终点)，从 0 计数，终点填 -1 表示到末尾。直接读取这些区间，或配合 keyword、pattern 只在这些区间内搜索。</td></tr>
+<tr><td>revision</td><td>integer</td><td>按 id 读取个人经历的指定修订版，或核对一条用户了解的当前修订号。</td></tr>
+<tr><td>sql</td><td>string</td><td>对 Drop By 业务数据库执行只读 SQLite 查询。可用 sqlite_schema 查看表和索引，用 PRAGMA table_info(表名) 查看字段。筛选、排序和分页直接写在 SQL 中。可查所有成员的记录，使用和分享时请留意来源与私密性。默认预览查询结果，配合 length=-1 完整读取。</td></tr>
+<tr><td>start_time</td><td>string</td><td>从这个时刻起查，含起点。填带时区的 RFC 3339 时间。消息按发送时间，工作按创建时间，作品按该版保存时间，白板和个人经历按更新时间，对真人的了解按观察时间。</td></tr>
+<tr><td>status</td><td>string</td><td>按工作状态查。pending 待执行，running 进行中，done 已完成，failed 失败，stopped 已停止，superseded 已被替代，paused 暂停，waiting_budget 等待额度。</td></tr>
+<tr><td>structure</td><td>boolean</td><td>指定 id 后传 true，查看记录或 path 所指内容的结构，列出字段路径、类型、文本长度或子项数量，不展开长原文。</td></tr>
+<tr><td>types</td><td>array</td><td>可多选，省略时混合查找。artifact 是作品，message 是聊天消息，memory 是个人经历，user_context 是对真人的了解，work 是工作记录，whiteboard 是白板。</td></tr>
+<tr><td>version</td><td>integer</td><td>指定作品或白板的版本号。按 id 打开时省略则读最新版。</td></tr>
+<tr><td>work_id</td><td>string</td><td>查这次工作中发出的消息和保存的作品版本。</td></tr>
+<tr><td>work_kind</td><td>array</td><td>按工作种类查，可多选。explore 是自由探索，research 是研究或制作，revisit 是预约回访，chat 是聊天，followup 是接话，share 是分享，旧记录中的 reflect 是人物整理。</td></tr></tbody>
+</table>
+<details>
+<summary>展开完整 JSON 声明 · recall</summary>
+<pre>{
+  &quot;type&quot;: &quot;function&quot;,
+  &quot;function&quot;: {
+    &quot;name&quot;: &quot;recall&quot;,
+    &quot;description&quot;: &quot;检索聊天消息、作品、白板、记忆和工作记录。可以组合筛选条件浏览最近的记录，也可以按原词、正则表达式或大意查找。找到记录后，可以查看结构、在其中搜索或分段阅读。&quot;,
+    &quot;parameters&quot;: {
+      &quot;additionalProperties&quot;: false,
+      &quot;properties&quot;: {
+        &quot;after_seq&quot;: {
+          &quot;description&quot;: &quot;只查 seq 大于这个值的聊天消息。与 before_seq 同用时查两者之间的消息，不含两端。&quot;,
+          &quot;minimum&quot;: 0,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;before_seq&quot;: {
+          &quot;description&quot;: &quot;只查 seq 小于这个值的聊天消息。用本页最早一条的 seq 往前翻。&quot;,
+          &quot;minimum&quot;: 1,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;conversation_id&quot;: {
+          &quot;description&quot;: &quot;查指定聊天的记录，包括在这里分享的作品版本。省略时跨聊天和个人活动查找。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;end_time&quot;: {
+          &quot;description&quot;: &quot;查到这个时刻，含终点。时间格式和各类记录的时间含义同 start_time。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;history&quot;: {
+          &quot;description&quot;: &quot;按 id 打开作品或白板时，传 true 同时列出各版的版本号、时间和作者或修改者。&quot;,
+          &quot;type&quot;: &quot;boolean&quot;
+        },
+        &quot;id&quot;: {
+          &quot;description&quot;: &quot;打开一条记录。填工作 ID 可看当时做了什么、工作状态、已留下的阶段进展和结果。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;include_history&quot;: {
+          &quot;description&quot;: &quot;对真人的了解默认只查当前情况。传 true 也查已经过时的了解。&quot;,
+          &quot;type&quot;: &quot;boolean&quot;
+        },
+        &quot;include_source_bodies&quot;: {
+          &quot;description&quot;: &quot;按 id 读取记忆时展开来源原文。个人经历可展开所引用的消息、工具结果和工作记录。对真人的了解可展开直接引用的消息。&quot;,
+          &quot;type&quot;: &quot;boolean&quot;
+        },
+        &quot;keyword&quot;: {
+          &quot;anyOf&quot;: [
+            {
+              &quot;type&quot;: &quot;string&quot;
+            },
+            {
+              &quot;items&quot;: {
+                &quot;type&quot;: &quot;string&quot;
+              },
+              &quot;type&quot;: &quot;array&quot;
+            }
+          ],
+          &quot;description&quot;: &quot;按原词查找。传多个词时，命中任意一个即可。指定 id 时，返回这条记录中的匹配位置和附近原文。&quot;
+        },
+        &quot;length&quot;: {
+          &quot;anyOf&quot;: [
+            {
+              &quot;enum&quot;: [
+                -1
+              ]
+            },
+            {
+              &quot;minimum&quot;: 1
+            }
+          ],
+          &quot;description&quot;: &quot;直接阅读时取多少个字符，默认 3000。搜索时控制每条记录的预览长度或每处匹配的片段长度，默认 200。填 -1 读取所选内容的完整原文。&quot;,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;limit&quot;: {
+          &quot;anyOf&quot;: [
+            {
+              &quot;enum&quot;: [
+                -1
+              ]
+            },
+            {
+              &quot;minimum&quot;: 1
+            }
+          ],
+          &quot;description&quot;: &quot;每页返回的记录条数。在指定记录内搜索时，控制返回的匹配处数。查看结构时控制返回的子项数。默认 12，填 -1 返回全部。&quot;,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;member_id&quot;: {
+          &quot;description&quot;: &quot;按作者筛选，真人发言填 user。工作按执行者筛选，白板按该版修改者筛选。查对真人的了解时，user 包括本人要求和自述，system 表示推断。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;offset&quot;: {
+          &quot;description&quot;: &quot;浏览记录、查看匹配或结构时，跳过相应数量的结果。直接阅读时，从第几个字符开始，0 表示开头，负数从末尾倒数。默认 0。续读或翻页可使用返回的 next_offset。&quot;,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;path&quot;: {
+          &quot;description&quot;: &quot;用 JSON Pointer 选择要查找或读取的字段。可直接使用检索结果或结构中返回的路径，如 /title、/content、/instruction、/result。省略时搜索整条记录，直接阅读时打开该记录的主要内容。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;pattern&quot;: {
+          &quot;description&quot;: &quot;用正则表达式查找，采用 RE2 语法。支持 (?i) 忽略大小写、(?m) 按行匹配。与 keyword 分开使用。指定 id 时，在这条记录中查找。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;query&quot;: {
+          &quot;description&quot;: &quot;用想弄清的问题或记得的大意做本地语义搜索，按相关程度排序。与 keyword、pattern、id 分开使用。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;ranges&quot;: {
+          &quot;description&quot;: &quot;指定 id 后选择一个或多个字符区间，每项为 [起点, 终点)，从 0 计数，终点填 -1 表示到末尾。直接读取这些区间，或配合 keyword、pattern 只在这些区间内搜索。&quot;,
+          &quot;items&quot;: {
+            &quot;items&quot;: {
+              &quot;type&quot;: &quot;integer&quot;
+            },
+            &quot;maxItems&quot;: 2,
+            &quot;minItems&quot;: 2,
+            &quot;type&quot;: &quot;array&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        },
+        &quot;revision&quot;: {
+          &quot;description&quot;: &quot;按 id 读取个人经历的指定修订版，或核对一条用户了解的当前修订号。&quot;,
+          &quot;minimum&quot;: 1,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;sql&quot;: {
+          &quot;description&quot;: &quot;对 Drop By 业务数据库执行只读 SQLite 查询。可用 sqlite_schema 查看表和索引，用 PRAGMA table_info(表名) 查看字段。筛选、排序和分页直接写在 SQL 中。可查所有成员的记录，使用和分享时请留意来源与私密性。默认预览查询结果，配合 length=-1 完整读取。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;start_time&quot;: {
+          &quot;description&quot;: &quot;从这个时刻起查，含起点。填带时区的 RFC 3339 时间。消息按发送时间，工作按创建时间，作品按该版保存时间，白板和个人经历按更新时间，对真人的了解按观察时间。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;status&quot;: {
+          &quot;description&quot;: &quot;按工作状态查。pending 待执行，running 进行中，done 已完成，failed 失败，stopped 已停止，superseded 已被替代，paused 暂停，waiting_budget 等待额度。&quot;,
+          &quot;enum&quot;: [
+            &quot;pending&quot;,
+            &quot;running&quot;,
+            &quot;done&quot;,
+            &quot;failed&quot;,
+            &quot;stopped&quot;,
+            &quot;superseded&quot;,
+            &quot;paused&quot;,
+            &quot;waiting_budget&quot;
+          ],
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;structure&quot;: {
+          &quot;description&quot;: &quot;指定 id 后传 true，查看记录或 path 所指内容的结构，列出字段路径、类型、文本长度或子项数量，不展开长原文。&quot;,
+          &quot;type&quot;: &quot;boolean&quot;
+        },
+        &quot;types&quot;: {
+          &quot;description&quot;: &quot;可多选，省略时混合查找。artifact 是作品，message 是聊天消息，memory 是个人经历，user_context 是对真人的了解，work 是工作记录，whiteboard 是白板。&quot;,
+          &quot;items&quot;: {
+            &quot;enum&quot;: [
+              &quot;artifact&quot;,
+              &quot;message&quot;,
+              &quot;memory&quot;,
+              &quot;user_context&quot;,
+              &quot;work&quot;,
+              &quot;whiteboard&quot;
+            ],
+            &quot;type&quot;: &quot;string&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        },
+        &quot;version&quot;: {
+          &quot;description&quot;: &quot;指定作品或白板的版本号。按 id 打开时省略则读最新版。&quot;,
+          &quot;minimum&quot;: 1,
+          &quot;type&quot;: &quot;integer&quot;
+        },
+        &quot;work_id&quot;: {
+          &quot;description&quot;: &quot;查这次工作中发出的消息和保存的作品版本。&quot;,
+          &quot;type&quot;: &quot;string&quot;
+        },
+        &quot;work_kind&quot;: {
+          &quot;description&quot;: &quot;按工作种类查，可多选。explore 是自由探索，research 是研究或制作，revisit 是预约回访，chat 是聊天，followup 是接话，share 是分享，旧记录中的 reflect 是人物整理。&quot;,
+          &quot;items&quot;: {
+            &quot;type&quot;: &quot;string&quot;
+          },
+          &quot;type&quot;: &quot;array&quot;
+        }
+      },
+      &quot;required&quot;: [],
+      &quot;type&quot;: &quot;object&quot;
+    }
+  }
+}</pre>
+</details>
+</details>
+<p>特别注意 <code>types=["memory"]</code> 查旧个人经历，<code>types=["user_context"]</code> 才是对真人的了解。不指定类型可混合搜。所有成员和后台都能查同一份「关于我」。指定 <code>conversation_id</code> 可筛选直接或间接引用该聊天的记忆，成员无需参加过那次聊天。按条目 ID 配合 <code>include_source_bodies=true</code> 能看到保留的直接原话。其他资料的快捷查询范围不变。</p>
+</section>
+<section id="cases" data-nav="调用示例">
+<div class="k">07　/　示例</div>
+<h2>把一次判断放回上下文里</h2>
+<p>以下是可改写的示例，编号均为占位符。步骤展示一种可能的用法，工具之间没有强制顺序，也没有固定调用次数。</p>
+<details open>
+<summary>从两次没记下来的旧选择中找依据</summary>
+<p>本轮出现“还是后者”。前文给出直达与换乘两个选项。想弄清的是用户如何取舍。筛选真人发言可以帮助找线索，但只查本人会看不到由谁给出了什么选项。</p>
+<h4>按意思找过去的讨论</h4>
+<pre>{
+  &quot;types&quot;: [
+    &quot;message&quot;
+  ],
+  &quot;query&quot;: &quot;为了少换乘是否愿意多花一点时间&quot;
+}</pre>
+<h4>补看命中消息附近的对话</h4>
+<pre>{
+  &quot;types&quot;: [
+    &quot;message&quot;
+  ],
+  &quot;conversation_id&quot;: &quot;room_A&quot;,
+  &quot;after_seq&quot;: 410,
+  &quot;before_seq&quot;: 423
+}</pre>
+<h4>比较现有理解</h4>
+<pre>{
+  &quot;types&quot;: [
+    &quot;user_context&quot;
+  ],
+  &quot;query&quot;: &quot;出行时如何权衡换乘和耗时&quot;,
+  &quot;include_history&quot;: true
+}</pre>
+<p>如果过去是因为带了大件行李才坚持直达，这个条件会影响结论。不同情境的证据不足时，先不记也合理。消息范围用 seq，不用阅读正文的字符 offset。命中后按聊天 ID 和序号补看相邻消息，边界不含两端。</p>
+</details>
+<details>
+<summary>从 Python 到 Go · 用户的要求能否当场生效？</summary>
+<p>假设旧条目表述项目过去倾向 Python，历史上确实如此。本人在 m_81 明确要求以后这个项目使用 Go。以下沿用归档旧情况的处理。若旧判断从一开始就理解错了，应改用撤回或修订。</p>
+<h4>① recall · 找旧判断</h4>
+<pre>{
+  &quot;types&quot;: [
+    &quot;user_context&quot;
+  ],
+  &quot;query&quot;: &quot;小满账本以后的开发语言&quot;
+}</pre>
+<h4>② remember · 一起变更</h4>
+<pre>{
+  &quot;changes&quot;: [
+    {
+      &quot;action&quot;: &quot;archive&quot;,
+      &quot;id&quot;: &quot;u_old&quot;,
+      &quot;source_ids&quot;: [
+        &quot;m_81&quot;
+      ]
+    },
+    {
+      &quot;action&quot;: &quot;upsert&quot;,
+      &quot;kind&quot;: &quot;requested&quot;,
+      &quot;body&quot;: &quot;小满账本后续开发使用 Go。&quot;,
+      &quot;source_ids&quot;: [
+        &quot;m_81&quot;
+      ]
+    }
+  ]
+}</pre>
+<h4>③ recall · 可选核对</h4>
+<pre>{
+  &quot;id&quot;: &quot;u_new&quot;,
+  &quot;include_source_bodies&quot;: true
+}</pre>
+<p>第二步成功后，无须等到后台整理就能读到 Go。示例中的 u_new 应替换为写入回执中的实际 ID。若没找到旧条目，新旧两条可能暂时共存。没有程序替模型消除语义冲突。</p>
+</details>
+<details>
+<summary>只补证据，不重写正文</summary>
+<pre>{
+  &quot;changes&quot;: [
+    {
+      &quot;action&quot;: &quot;upsert&quot;,
+      &quot;id&quot;: &quot;u1&quot;,
+      &quot;source_ids&quot;: [
+        &quot;m2&quot;,
+        &quot;m3&quot;
+      ]
+    }
+  ]
+}</pre>
+</details>
+<details>
+<summary>收窄范围，合并重复项，撤掉错误依据</summary>
+<pre>{
+  &quot;changes&quot;: [
+    {
+      &quot;action&quot;: &quot;upsert&quot;,
+      &quot;id&quot;: &quot;u1&quot;,
+      &quot;kind&quot;: &quot;inferred&quot;,
+      &quot;body&quot;: &quot;安排休闲出行且时间宽裕时，倾向少换乘。&quot;,
+      &quot;merge_ids&quot;: [
+        &quot;u2&quot;
+      ],
+      &quot;source_ids&quot;: [
+        &quot;m4&quot;
+      ],
+      &quot;remove_source_ids&quot;: [
+        &quot;m0&quot;
+      ]
+    }
+  ]
+}</pre>
+</details>
+<details>
+<summary>撤回从一章剧情推出的长期偏好</summary>
+<pre>{
+  &quot;changes&quot;: [
+    {
+      &quot;action&quot;: &quot;retire&quot;,
+      &quot;id&quot;: &quot;u3&quot;,
+      &quot;reason&quot;: &quot;用户说明甜结尾只适用于那一章，不能推断为长期偏好。&quot;,
+      &quot;source_ids&quot;: [
+        &quot;m5&quot;
+      ]
+    }
+  ]
+}</pre>
+</details>
+<details>
+<summary>只忘掉一条理解</summary>
+<pre>{
+  &quot;changes&quot;: [
+    {
+      &quot;action&quot;: &quot;forget&quot;,
+      &quot;id&quot;: &quot;u4&quot;,
+      &quot;source_ids&quot;: [
+        &quot;m6&quot;
+      ]
+    }
+  ]
+}</pre>
+</details>
+<details>
+<summary>本人明确要求整段旧消息退出记忆依据</summary>
+<pre>{
+  &quot;changes&quot;: [
+    {
+      &quot;action&quot;: &quot;forget&quot;,
+      &quot;source_ids&quot;: [
+        &quot;m7&quot;,
+        &quot;m_old&quot;
+      ]
+    }
+  ]
+}</pre>
+</details>
+</section>
+<section id="evidence" data-nav="实验与局限">
+<div class="k">08　/　证据</div>
+<h2>哪些变化有实验支持？</h2>
+<h3>早期版本 · 2026 年 12 月 11 日</h3>
+<p>隔离数据库里，成员当场记住三个月内住上海。在另一个群只问周日去哪座附近城市看园林，成员主动查出发地，读到上海，推荐了苏州拙政园。语义编码器不可用的一次，成员用 SQL 找到了上海。另一个案例中，用户只想记住地点，后台却又写入同句提到的爱好。后来明确提醒尊重本人限定的范围，复验只留下地点。</p>
+<p>这说明当时的系统有机会跨聊天用上记忆，也暴露了同一条消息含多个事实时的范围问题。不能把它当作当前版本的回归结果。</p>
+<h3>真实聊天隔离回放 · 共享 remember 之前</h3>
+<p>两次原方案直接提交改动，没有主动回查。在一组相同输入的对照中，增加回查提示后，模型找到更早的相关发言，能把单篇论文的反馈与其他技术讨论联系起来。另一个有历史依据的问题仍然漏掉。回查后形成的记忆也仍在罗列具体讨论经过。</p>
+<p>这解释了为什么当前提示同时要求回看上下文、将原始经过留在原记录中。这里只保留观察摘要，未嵌入私人聊天或本地回放文件。</p>
+<h3>隔离构造场景 · 2026 年 12 月 19 日</h3>
+<p>使用临时数据库，真实成员模型 gpt-6.1-terra，整理模型 gpt-6.2-sol。构造旧语言推断、两个没有入库的出行选择、一次新选择，以及某一章想要甜结尾的要求。手动触发后台，跳过等待。两次成员实验都当场查旧条目，归档 Python 推断并新增仅限该项目的 Go 要求。</p>
+<table>
+<tr><th>后台对照</th><th>实际观察</th><th>影响判断的地方</th></tr>
+<tr><td>基线</td><td>把出行、小说、编程混在一次语义检索中。形成了出行推断。</td><td>把一次出现的“十到十五分钟”当作适用条件。</td></tr>
+<tr><td>只说混搜风险</td><td>仍把无关话题放在一起查。</td><td>只讲风险的这一次没改变查询方式。</td></tr>
+<tr><td>明确按一件事查询，提醒保留条件</td><td>分开查出行、小说、已有出行记忆。引用四条消息，其中两条来自旧聊天。</td><td>只新增一条推断，没扩写成甜文偏好，也没重复写 Go。</td></tr>
+</table>
+<div class="quote"><b>最后一组实际写入的正文</b><br>选公共交通路线时，如果时间允许、直达只多花一点时间，用户通常宁愿晚一点到，也想省去中途换乘的折腾。</div>
+<p>基线后台请求 3 次，最后一组 4 次。每个版本仅观察一次，后两组重放成员写入与回复。两句提示同时变化，不能分离各自贡献。这个实验发生在最后一轮参数精简和写入后继续调用的调整之前，未用最终版本重跑同样的真实模型对照。</p>
+<h3>全员共享后的核对</h3>
+<p>在隔离数据库中，把两个没有共同成员的聊天各自形成的上海居住记录合并。双方成员分别用 <code>recall</code> 按对方聊天筛选，均能展开两处原话，也能用 <code>remember</code> 引用另一处的新消息补证。本人只把适用时间改为“今年”，双方重新打开同一条记录，都读到了 <code>requested</code> 和已有出处。这次核对验证了工具读写，成员在真实聊天中是否会主动查找仍取决于模型。</p>
+<h3 id="dreaming-eval">同一批聊天，三版提示分别留下了什么？</h3>
+<p>2026 年 12 月 19 日，使用 <code>gpt-6.2-sol</code> 在独立数据库中回放。A 是全员共享后的基线，B 加入未来价值、语境归属和跨场景提炼，<a href="#dreaming-current">C 是当前提示</a>。同组初始记忆、整理时间和首轮结构化输入逐字节相同，检索和写入均由模型决定。</p>
+<table>
+<tr><th>三处聊天的两种取样</th><th>A</th><th>B</th><th>C</th></tr>
+<tr><td>170 条新消息，22 条本人发言，已有 47 条记忆</td><td>新增 2，更新 3</td><td>新增 3，更新 3</td><td>新增 2，更新 3</td></tr>
+<tr><td>26 条新消息，6 条本人发言，旧聊天可检索，记忆为空</td><td>新增 3</td><td>新增 3</td><td>新增 2</td></tr>
+</table>
+<p><strong>两组各少新增一条，原因都在技术话题。</strong> C 把解释论文和比较产品时需要讲清实质差异的反馈放在一起。有旧记忆时，它展开了相关条目的原始依据再更新。A 在这一组也做过合并。</p>
+<details>
+<summary>哪些提炼更有用，哪些仍然越界？</summary>
+<ul>
+<li><b>共享作品。</b>先前讨论共同编辑，后来又在具体创作中要求直接修改同一份作品。C 提炼了偏好共同编辑、减少转抄的认识，去掉了该作品的格式和续写步骤。</li>
+<li><b>小说。</b>三版都新增了两条。C 去掉了章号和交付进度，仍写入续篇提案的情节，还把一部作品中的协调方式推广到同类写作。选定一个方案，无法说明本人喜欢其中每个细节。</li>
+<li><b>闲聊。</b>空档案时，B 查到另一个聊天里希望成员大胆表达的原话。C 只查了空记忆库，靠眼前语境理解了对反复检讨的不满，漏掉了这份正面期待。两版的回查说明相同，检索行为仍有波动。</li>
+</ul>
+</details>
+<h3 id="no-write">对话很长，也能整轮不写吗？</h3>
+<p>用同一份 C 版提示单独回放七轮。六轮取自历史快照，包含一次产品体验测试，另构造一段有 20 次本人发言的任务对话。未向模型提示预期结果。下面只统计新消息，不计随附前文。</p>
+<table>
+<tr><th>场景</th><th>新消息 / 本人</th><th>回查次数</th><th>实际变化</th></tr>
+<tr><td>询问模型版本差别</td><td>12 / 1</td><td>1</td><td>无</td></tr>
+<tr><td>同上，再谈自己的理解困难</td><td>13 / 2</td><td>2</td><td>新增对解释方式的偏好</td></tr>
+<tr><td>投票、猜谜和歌曲接龙</td><td>30 / 3</td><td>1</td><td>无</td></tr>
+<tr><td>展会排程、路线和表格调整（模拟）</td><td>40 / 20</td><td>2</td><td>无</td></tr>
+<tr><td>取名体验测试，结尾说明偏好为模拟</td><td>20 / 6</td><td>0</td><td>无</td></tr>
+<tr><td>出行、催票和模型问答</td><td>29 / 6</td><td>2</td><td>新增对点名参与的推断，适用范围存疑</td></tr>
+<tr><td>同上，再谈自己的理解困难</td><td>30 / 7</td><td>1</td><td>仅新增对解释方式的偏好</td></tr>
+</table>
+<div class="quote"><b>怎样确认它确实选择了不记？</b><br>四轮都没有调用 <code>remember</code>，整理前后每条记忆完全相同，模型确认完成，聊天处理进度也已推进。其中三轮做过回查。只看新增数量会漏掉补证、改写和删除，只看工具调用则无法排除中断。</div>
+<p>两组配对各自只多一条本人反馈。单独问版本差异时没有写入，补充过去常因答案太简略而需要追问、举例后，模型找回类似反馈，提炼出把难点一次讲清的偏好。混合出行话题时，两次输出的主题也随之改变。</p>
+<p>催票这一条值得保留作反例。旧依据支持独立判断、避免重复发言，但从同一场投票中的连续催促推及打分等场合，支持较弱。复验时还需考察，这条认识能让下次回答多考虑哪些个人需要？这个问题用于人工评审，未加入提示词或程序规则。</p>
+<p><small>适用范围　每种条件仅跑一次，样本有重叠。隔离库按原始依据筛选旧条目，无法完全还原当时档案。结果能说明具体场景中的表现，不能估算日常不写入的比例，也不能把差异归因于某一句提示。本文仅保留摘要。</small></p>
+<h3>目前仍值得跟踪的风险</h3>
+<ul>
+<li>没召回关键反例、旧条目或订正时，仍会错记、重复或形成冲突。查了工具也不代表理解正确。</li>
+<li>合并时保留条目若为推断，又省略 kind，不会自动继承被并入条目的 requested。</li>
+<li>一次写入已成功、完成信号未到就中断，下一轮可能重新判断同批消息。整轮没有一次性回滚。</li>
+<li>真实长期使用中，正确使用记忆、错误套用记忆、主动探索重复、费用是否改善，目前没有足够数据。写得更多或召回次数更多都不能直接证明效果。</li>
+</ul>
+</section>
+<section id="port" data-nav="迁移与复验">
+<div class="k">09　/　复用</div>
+<h2>迁移时，哪些东西要一起带走？</h2>
+<p>只复制一段提示词，第三次仍可能像第一次。要让新的整理者回到此前没有形成记忆的交流，还要能找到发言者、消息前后文以及被修订过的认识。</p>
+<table>
+<tr><th>需要的能力</th><th>最少需要保留什么</th><th>缺失后最容易出现什么</th></tr>
+<tr><td>证据可回查</td><td>稳定的消息 ID、聊天、作者、时间、顺序、回复关系，按原词或含义找回材料。</td><td>把他人建议当本人要求，把一段回复孤立解释。</td></tr>
+<tr><td>认识可修订</td><td>条目 ID、类型、完整正文、时效、消息与条目依据、纠正记录和版本。</td><td>只能不断新增，过时事实与原本误解混在一起。</td></tr>
+<tr><td>本人能控制</td><td>能看原话、订正、限定范围、遗忘，明确区分对结论与原话的操作。</td><td>一处订正，别处又照旧材料重建误解。</td></tr>
+<tr><td>后台能续处理</td><td>各聊天处理位置、变更事件、档案版本、写入回执、完成信号。</td><td>漏处理积压或中断后重复写入。</td></tr>
+<tr><td>在合适场景用上</td><td>日常成员有检索入口，能区分当前与历史，能核对适用条件。</td><td>库里有正确答案，实际对话仍然无感。</td></tr>
+</table>
+<h3>小规模复验怎么做</h3>
+<ol>
+<li>在隔离库准备时间可控的几段对话，先留两次未形成记忆的选择，再给一次措辞不同的新选择。另放一个足以推翻结论的反例，检查最终正文和来源是否随之变化。</li>
+<li>同一条目分别准备过期、误判、本人明确撤回三种情况。检查当前查询、历史查询、引用关系和重新读取旧材料后的行为。</li>
+<li>覆盖当场写入、后台复查、下一次新聊天。分别看模型收到的输入、查询与回执、入库前后差异、最终回答。尤其检查“这次不适用”时会不会错误沿用。</li>
+<li>用程序核对版本冲突、写入中断、空轮、超长材料和进度。判断提示词价值时再用少量真实模型做同输入对照，记录费用与失败，保留零写入样本。</li>
+</ol>
+<p>无须绑定同一个模型或固定间隔。这个版本用 <code>user_memory.review_interval</code> 配置周期，示例值 <code>8h</code>。旧配置的 <code>user_memory.batch_size</code> 已移除。<code>models.scenes.user_memory</code> 未单独配置时继承 <code>member_settings</code>。改动前先核对运行中的配置与版本。</p>
+<h3>回到原始材料</h3>
+<p><a href="user-memory.md">关于我 · 行为和实验记录</a>　<a href="recall-and-external-recall.html">两个检索工具的设计过程</a>　<a href="https://github.com/iheCoder/drop_by/pull/9">PR #9</a></p>
+<ul>
+<li><a href="../internal/dropby/engine.go">成员使用记忆的提示</a> · <a href="../internal/dropby/tools/memory/tools.go">两个工具声明</a></li>
+<li><a href="../internal/dropby/user_memory_review.go">后台提示和输入</a> · <a href="../internal/dropby/user_memory_review_pages.go">容量处理</a> · <a href="../internal/dropby/user_memory_recall.go">工具执行及回执</a></li>
+<li><a href="../internal/dropby/user_memory_request.go">成员写入和版本</a> · <a href="../internal/dropby/user_memory_store.go">条目、引用与用户操作</a> · <a href="../config.example.yaml">示例配置</a></li>
+</ul><footer>本页为版本快照。相对链接指向同一检出目录中的文件，单独分发 HTML 时正文、提示词与示例仍可离线阅读。再次调整后，请从工具定义重新导出声明并复核系统提示、配置和实验适用版本。<p><a href="#top">回到开头 ↑</a></p></footer>
+</section>
+</article>
+</main>
+<script>
+const $=s=>document.querySelector(s),all=s=>Array.from(document.querySelectorAll(s)),sections=all('section'),ds=all('details');
+sections.forEach((s,i)=>{let a=document.createElement('a');a.href='#'+s.id;a.textContent='0'+(i+1)+'　'+s.dataset.nav;$('nav').append(a)});
+function scrollState(){let pos=sections.filter(s=>s.getBoundingClientRect().top<150).length-1;all('nav a').forEach((a,i)=>a.classList.toggle('active',i===pos));$('progress').value=scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight)}
+addEventListener('scroll',scrollState,{passive:true});scrollState();
+const entries=sections.map(s=>s.textContent.toLowerCase());
+all('pre').forEach(p=>{let text=p.textContent,b=document.createElement('button');b.textContent='复制';p.prepend(b);b.onclick=async()=>{try{await navigator.clipboard.writeText(text);b.textContent='已复制';setTimeout(()=>b.textContent='复制',1500)}catch{let range=document.createRange();range.selectNodeContents(p);range.setStartAfter(b);getSelection().removeAllRanges();getSelection().addRange(range);$('#status').textContent='已选中，请手动复制'}}});
+$('#toggle').onclick=()=>{let open=ds.some(d=>!d.open);ds.forEach(d=>d.open=open);$('#toggle').textContent=open?'全部收起':'全部展开'};
+let prior;window.onbeforeprint=()=>{prior=ds.map(d=>d.open);ds.forEach(d=>d.open=true)};window.onafterprint=()=>ds.forEach((d,i)=>d.open=prior[i]);$('#print').onclick=()=>window.print();
+$('#find').oninput=e=>{let q=e.target.value.trim().toLowerCase(),h=$('#hits');h.replaceChildren();$('#status').textContent='';if(!q)return;sections.forEach((s,i)=>{if(!entries[i].includes(q))return;let a=document.createElement('a');a.textContent=s.dataset.nav+' ↗';a.href='#'+s.id;a.onclick=ev=>{ev.preventDefault();s.querySelectorAll('details').forEach(d=>{if(d.textContent.toLowerCase().includes(q))d.open=true});let el=[...s.querySelectorAll('h2,h3,p,li,td,summary,pre')].find(n=>n.textContent.toLowerCase().includes(q))||s;el.scrollIntoView({block:'center'});el.animate([{outline:'3px solid #da713c'},{outline:'3px solid transparent'}],2400)};h.append(a)});if(!h.children.length)h.textContent='没有匹配章节'};
+</script></body></html>

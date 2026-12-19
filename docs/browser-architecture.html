@@ -614,7 +614,7 @@ WHERE t.name = 'browser' ORDER BY t.rowid;</pre>
  <h3 class="sub">今天看过一页长评论，明天还要全带上吗？</h3>
  <div class="tablist" id="memoryChoices" aria-label="切换上下文场景"></div>
  <div class="diagnostic" style="margin-top:12px"><div id="memView" aria-live="polite"></div><div id="printMemory" class="printOnly"></div></div>
- <p class="note" style="margin-top:16px">原图和详细结果随 <code>tool_runs</code> 保留。模型文字里只传图片引用，到组装请求时再按原调用或真实回读关系恢复图像。网页正文里写一段长得像图片 ID 的文字不会让服务附图。已归档的回执保留页面标题、网址、动作和记录编号等已有线索，可以用 <code>read_tool_result</code> 取回。</p>
+ <p class="note" style="margin-top:16px">原图和详细结果随 <code>tool_runs</code> 保留。模型文字里只传图片引用，到组装请求时再按原调用或真实回读关系恢复图像。网页正文里写一段长得像图片 ID 的文字不会让服务附图。已归档的回执保留页面标题、网址、动作和记录编号等已有线索，可以用 <code>external_recall</code> 取回。</p>
  <p class="small" style="margin-top:14px">对应实现　<a class="src" data-path="tools/browser/activity.go">页面反馈识别</a>　<a class="src" data-path="tool_images.go">图片交付</a>　<a class="src" data-path="exploration_web.go">新探索的历史处理</a></p>
 </div></section>
 <section id="history"><div class="wrap">
@@ -754,7 +754,7 @@ DROPBY_BROWSER_ACTIVITY_TEST=1 go test -race -count=1 -run '^TestBrowser' ./inte
  <tr><td>为什么翻页后没前进？</td><td>事件分页从 0 开始，每页条数和采样间隔至少为 1。错误参数会指出要改的字段。</td><td>31 条事件分两页可读，等待判断取到整批。判断预览仍受字符数限制。</td></tr>
  </tbody></table></div>
  <div class="diagnostic"><h4>同伴可以接着读，长网页不用跟着每次对话走</h4>
- <p>比较页面时默认交付差异和原件字段名。同群成员用 <code>read_tool_result</code> 加记录号，按 <code>result_path</code> 读回所需部分。第一批完整变化在 <code>/archive/wait_batches/0</code>，末次采样在 <code>/archive/wait_end</code>。失败回执的路径前加 <code>/browser</code>。</p>
+ <p>比较页面时默认交付差异和原件字段名。同群成员用 <code>external_recall</code> 加记录号，按 <code>path</code> 读回所需部分。第一批完整变化在 <code>/result/archive/wait_batches/0</code>，末次采样在 <code>/result/archive/wait_end</code>。失败回执在 <code>/result</code> 后加 <code>/browser</code>。</p>
  <p style="margin-top:10px">轻量模型只收到关注点和当批预览，默认最多 4000 字符，过长可能漏掉后段。程序比较默认每 100 毫秒采样，按关注点等待默认每 500 毫秒采样。短暂变化仍可能错过。</p></div>
  <div class="sources"><a class="source" href="https://github.com/iheCoder/drop_by/pull/8">MR #8 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/observation.mjs">局部观察 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/events.mjs">事件记录 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/worker.mjs">滚动 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/wait.mjs">等待 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/test/frame-test.mjs">浏览器验收 ↗</a></div>
 </div></section>
@@ -999,7 +999,7 @@ const modules=[
  ['chat','聊天','group_chat send_message send_private ask_question react_to_message chat_card read_conversation'],
  ['member','成员','apply_instruction set_wakeup_rhythm set_personal_focus read_domain_profile'],
  ['work','工作','schedule_followup schedule_exploration read_work cancel_work delegate_work close_responsibility'],
- ['memory','记忆','recall remember'],['artifact','作品','save_artifact'],['records','记录','organize_context read_tool_result'],['web','公开网页','search read_page'],['browser','浏览器','browser']
+ ['memory','记忆','recall remember'],['artifact','作品','save_artifact'],['records','记录','organize_context external_recall'],['web','公开网页','search read_page'],['browser','浏览器','browser']
 ];
 $('modules').innerHTML=modules.map(([id,n,list])=>`<article class="mod ${id}"><h4>${n}<span>${id} / ${list.split(' ').length}</span></h4><p>${list.split(' ').join('<br>')}</p></article>`).join('');
 // 只回放三轮保存的判断，不在阅读手记时发起真实请求。
@@ -1116,7 +1116,7 @@ const memories=[
  ['新一场自由探索',[0,1],'对本人上一场个人探索中，已成功交付且能核实来源的旧浏览器回执，改为可回读的引用。不会把整页和整图自动重新送入下一场。'],
  ['主动保留原件',[0,1,2,3],'成员明确选留在整理便笺里的原始工具记录，照原选择保留。未交付的新结果也不会被当成已经读完的旧材料。'],
  ['局部摘读',[0,1,4],'如果上一轮只读了一小段，摘读文字保留。随截图回读附带的整张图不必自动进入下一场。'],
- ['按编号回读',[0,1,2,3],'成员发起新的 read_tool_result。可分页读回完整的网页结果，若来源是截图则按原件交付图像。回读不重新访问网站，看到的是当时的证据。']
+ ['按编号回读',[0,1,2,3],'成员发起新的 external_recall。可分页读回完整的网页结果，若来源是截图则按原件交付图像。回读不重新访问网站，看到的是当时的证据。']
 ];
 btns('memoryChoices',memories.map(m=>m[0]));
 function displayMem(i){

@@ -79,7 +79,7 @@ func (s *Store) workMaterial(ctx context.Context, member string, ref workSourceR
 				return item, sql.ErrNoRows
 			}
 			item.Kind, item.Room, item.Author, item.Status = "tool", run.ConversationID, run.MemberID, run.Status
-			item.Title, item.Preview, item.ReadWith = run.Name, clip(sharedToolResult(run.contextResult()), recallPreviewChars), "read_tool_result"
+			item.Title, item.Preview, item.ReadWith = run.Name, clip(sharedToolResult(run.contextResult()), recallPreviewChars), "external_recall"
 			return item, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {

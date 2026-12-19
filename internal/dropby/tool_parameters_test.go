@@ -104,11 +104,11 @@ func TestWebParametersFullResultsRefreshAndBilling(t *testing.T) {
 		ID string `json:"tool_run_id"`
 	}
 	json.Unmarshal([]byte(page), &result)
-	tail := execute("read_tool_result", map[string]any{"id": result.ID, "query": "尾部风险", "length": 20000})
+	tail := execute("external_recall", map[string]any{"id": result.ID, "keyword": "尾部风险", "length": 20000})
 	if !strings.Contains(tail, "尾部风险") {
 		t.Fatal("cannot locate original tail")
 	}
-	index := execute("read_tool_result", map[string]any{"query": "example.invalid", "limit": 100})
+	index := execute("external_recall", map[string]any{"keyword": "example.invalid", "limit": 100})
 	if !strings.Contains(index, result.ID) {
 		t.Fatal("saved source undiscoverable")
 	}
@@ -142,7 +142,7 @@ func TestReadControlsAndLongWrites(t *testing.T) {
 		t.Fatalf("old version lost: %v", err)
 	}
 	// 旧版正文末尾也参与 SQL 的真实筛选。
-	hits, err := s.recall(context.Background(), m.ID, recallRequest{SQL: `SELECT id FROM records WHERE body LIKE '%tail%'`})
+	hits, err := s.recall(context.Background(), m.ID, recallRequest{SQL: `SELECT id FROM artifacts WHERE content LIKE '%tail%'`})
 	if err != nil || !strings.Contains(asJSON(hits), saved.Result.ID) {
 		t.Fatal("query silently shortened")
 	}

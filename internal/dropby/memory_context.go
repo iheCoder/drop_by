@@ -49,19 +49,26 @@ func (s *Store) rememberContextStart(c Conversation, member string, seen int64, 
 
 // 已按参与关系定位原消息，再读取指定字符区间和实时表情。
 func (s *Store) readMessage(room, id string, offset, length int) (any, error) {
-	m, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM messages m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.conversation_id=? AND m.id=?`, room, id))
+	return s.readMessageForRecall(room, id, offset, length, false)
+}
+
+func (s *Store) readMessageForRecall(room, id string, offset, length int, dreaming bool) (any, error) {
+	source := "messages"
+	if dreaming {
+		source = "(SELECT * FROM user_memory_messages WHERE id NOT IN (SELECT message_id FROM user_memory_blocked_sources))"
+	}
+	m, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM `+source+` m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.conversation_id=? AND m.id=?`, room, id))
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("当前聊天没有这条消息")
 	}
 	if err != nil {
 		return nil, err
 	}
-	chars := []rune(m.Body)
-	if offset < 0 || offset > len(chars) {
-		return nil, fmt.Errorf("读取位置无效")
+	page := map[string]any{}
+	m.Body, err = readRecallText(m.Body, offset, length, page)
+	if err != nil {
+		return nil, err
 	}
-	end := offset + min(readDefault([]int{length}, 0, 5000), len(chars)-offset)
-	m.Body = string(chars[offset:end])
 	messages := []Message{m}
 	if err := s.attachMessageArtifacts(messages); err != nil {
 		return nil, err
@@ -69,7 +76,8 @@ func (s *Store) readMessage(room, id string, offset, length int) (any, error) {
 	if err := s.attachMessageReactions(messages); err != nil {
 		return nil, err
 	}
-	return map[string]any{"message": messages[0], "next_offset": end, "has_more": end < len(chars)}, nil
+	page["message"] = messages[0]
+	return page, nil
 }
 
 func observationLabel(c Conversation, w Work) string {

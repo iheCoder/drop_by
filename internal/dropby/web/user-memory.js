@@ -9,6 +9,7 @@ function memoryDate(value) {
 
 function memoryHeading(item) {
   if (item.historical) return '过去的情况';
+  if (item.kind === 'requested') return '你明确要求记住或遵守';
   if (item.kind === 'inferred') return '从交流中推测';
   return '你说过';
 }
@@ -62,14 +63,12 @@ async function showUserMemory(id) {
     const {item, messages, parents} = await api(`${userMemoryPath}/${encodeURIComponent(id)}/sources`);
     if (!view.isConnected) return;
     const manual = !item.source_ids?.length && !item.based_on?.length;
-    const visible = item.shared ? '所有朋友都能读到这段理解。' : item.owner_only || manual ? '仅自己可见。' : '了解相关来源的朋友可以读到这段理解。';
     detail.innerHTML = `<small>${memoryHeading(item)}</small><p class="memory-body">${escapeHTML(item.body)}</p>
       <dl class="memory-facts">
       ${item.observed_at ? `<dt>依据时间</dt><dd>${escapeHTML(memoryDate(item.observed_at))}</dd>` : ''}
       ${item.time_scope ? `<dt>适用时间</dt><dd>${escapeHTML(item.time_scope)}</dd>` : ''}
       ${item.valid_until ? `<dt>到期时间</dt><dd>${escapeHTML(memoryDate(item.valid_until))}</dd>` : ''}
-      ${item.reason ? `<dt>最近修改的原因</dt><dd>${escapeHTML(item.reason)}</dd>` : ''}
-      <dt>谁能读到</dt><dd>${visible}</dd></dl>
+      ${item.reason ? `<dt>最近修改的原因</dt><dd>${escapeHTML(item.reason)}</dd>` : ''}</dl>
       <h2>依据</h2>${manual ? '<p>你在个人中心写下的说明。</p>' : ''}
       ${memorySources(messages)}
       ${(item.source_ids?.length || 0) > messages.length ? '<p>部分原话已按你的要求退出记忆依据。</p>' : ''}
@@ -102,7 +101,6 @@ function editUserMemory(item) {
       <label class="field"><span>时间范围</span><input name="time_scope" placeholder="例如，这次出差期间" value="${escapeHTML(item?.time_scope)}"></label>
       <label class="field"><span>已知的截止时间</span><input name="valid_until" type="datetime-local" value="${escapeHTML(localUntil)}"></label>
     </details>
-    <label class="memory-share"><input type="checkbox" name="shared" ${item?.shared ? 'checked' : ''}>让所有朋友都能读到这段理解</label>
     <div class="form-error" hidden role="alert"></div>
     <div class="workspace-footer"><button class="secondary" type="button" data-cancel>取消</button><button class="primary" type="submit">保存</button></div>
   </form>`, '返回关于我', openUserMemory);
@@ -111,10 +109,10 @@ function editUserMemory(item) {
   form.onsubmit = async event => {
     event.preventDefault();
     const data = new FormData(form);
-    // 只切换分享或编辑其他字段时，逐字保留原时刻，避免分钟精度的控件把它当成一次人工修正。
+    // 编辑其他字段时，逐字保留原时刻，避免分钟精度的控件把它当成一次人工修正。
     const until = data.get('valid_until');
     const validUntil = until === localUntil ? item?.valid_until || '' : until ? new Date(until).toISOString() : '';
-    const values = {body: data.get('body').trim(), revision: item?.revision || 0, shared: data.has('shared'),
+    const values = {body: data.get('body').trim(), revision: item?.revision || 0,
       time_scope: data.get('time_scope').trim(), valid_until: validUntil};
     const reset = pending(form, '正在保存…');
     try {

@@ -6,14 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// 没有聊天、待办或浏览器时，成员也能真实调用外部接口、留下个人经历、制作并分享。
+// 没有聊天、待办或浏览器时，成员也能真实调用外部接口、制作并分享。
 // 故障在消息发布之后注入：原行动恢复后只接着做，消息和唤醒都不能重复。
 func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 	s, room, people := groupWithMembers(t, 2)
@@ -119,8 +119,8 @@ func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 		t.Fatal("个人关注未保留")
 	}
 	notes, _ := s.Memories(m.ID, "")
-	if len(notes) != 1 || !slices.Equal(notes[0].SourceIDs, []string{source}) {
-		t.Fatalf("探索没有形成可追溯个人经历: %+v", notes)
+	if len(notes) != 0 {
+		t.Fatalf("旧经历参数仍能写入个人笔记: %+v", notes)
 	}
 	// 个人行动的实际来源可以用于本人在分享目的地写下的经历。
 	if _, err := resumed.Tools.remember(context.Background(), room, m, work, memoryWrite{Body: "把自己的纸结构发现分享到了这里。", SourceIDs: []string{source}}); err != nil {
@@ -163,7 +163,7 @@ func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 	if err != nil || len(visible) != 1 || visible[0].Version != 1 {
 		t.Fatalf("聊天成果列表丢失已分享的个人作品或展示未发布版: %v %v", visible, err)
 	}
-	index, err := s.recall(context.Background(), people[1].ID, recallRequest{SQL: `SELECT r.id,r.title FROM records r JOIN shares s ON r.id=s.artifact_id AND r.version=s.version WHERE r.title LIKE '%纸%'`})
+	index, err := s.recall(context.Background(), people[1].ID, recallRequest{Types: []string{"artifact"}, Keyword: []string{"纸"}})
 	if err != nil || !strings.Contains(asJSON(index), saved.ID) {
 		t.Fatalf("不能发现已分享的个人作品: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestReadConversationDeliversChatAndLeavesMemoryAvailableAcrossRooms(t *test
 	})
 	readDirect := toolCall("read_conversation", map[string]any{"conversation_id": direct.ID, "limit": 1})
 	readGroup := toolCall("read_conversation", map[string]any{"conversation_id": group.ID, "limit": 1})
-	lookup := toolCall("recall", map[string]any{"sql": `SELECT id, body FROM records WHERE kind='memory' AND instr(body,'提示音')>0`})
+	lookup := toolCall("recall", map[string]any{"sql": `SELECT id, body FROM memories WHERE instr(body,'提示音')>0`})
 	calls := 0
 	e := NewEngine(s, modelFunc(func(_ context.Context, messages []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		calls++
@@ -261,7 +261,7 @@ func TestPersonalRelationshipRecallUsesCorrection(t *testing.T) {
 	}
 	json.Unmarshal([]byte(asJSON(raw)), &first)
 	input, err := e.personalContext(m, Work{})
-	found, readErr := s.recall(context.Background(), m.ID, recallRequest{SQL: `SELECT id, body FROM records WHERE kind='memory' AND instr(body,'选择题')>0`})
+	found, readErr := s.recall(context.Background(), m.ID, recallRequest{SQL: `SELECT id, body FROM memories WHERE instr(body,'选择题')>0`})
 	if err != nil || readErr != nil || input["relationships"] != nil || !strings.Contains(asJSON(found), first.Memory.ID) {
 		t.Fatalf("自己对人的认识没有被召回: %v", err)
 	}

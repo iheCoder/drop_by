@@ -3,32 +3,20 @@ package dropby
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"database/sql"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"drop_by/internal/dropby/tools/memory"
 )
 
 const recallContextKind = memory.UserContext
 
-// 用户档案有独立的所有者，也可能综合多个房间。先投影为该成员可见的版本，
-// 再和聊天原文一起排序。嵌套信息保留判断的性质、时态与出处，正文只展示一次。
-func (s *Store) recallUnderstandingRows(ctx context.Context, member string, q recallRequest) ([]recallRecord, error) {
-	if member == "" {
-		return nil, fmt.Errorf("查阅用户了解需要成员身份")
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	entries, err := visibleUserUnderstandings(ctx, tx, member, time.Now(), q.Room)
+// 与个人中心共用档案。嵌套信息保留判断的性质、时态与出处，正文只展示一次。
+func (s *Store) recallUnderstandingRows(ctx context.Context, q recallRequest) ([]recallRecord, error) {
+	entries, err := s.UserUnderstandings(ctx, q.Room, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -38,38 +26,42 @@ func (s *Store) recallUnderstandingRows(ctx context.Context, member string, q re
 			continue
 		}
 		author := "system"
-		if item.Kind == "stated" {
+		if item.Kind == "stated" || item.Kind == "requested" {
 			author = "user"
 		}
 		if q.Author != "" && q.Author != author {
 			continue
 		}
 		body := item.Body
+		n := utf8.RuneCountInString(body)
 		item.Body = ""
 		records = append(records, recallRecord{Kind: recallContextKind, ID: item.ID, Revision: &item.Revision,
-			Author: author, Date: item.ObservedAt, Title: item.TimeScope, body: body, Context: &item})
+			Author: author, Date: item.ObservedAt, Title: item.TimeScope, body: body, TotalChars: &n, Context: &item})
 	}
 	return records, nil
 }
 
-func (s *Store) openRecallUnderstanding(ctx context.Context, member string, r recallRecord, q recallRequest) (any, error) {
+func (s *Store) openRecallUnderstanding(ctx context.Context, r recallRecord, q recallRequest) (any, error) {
 	u := *r.Context
-	chars := []rune(r.body)
-	if q.Offset > len(chars) {
-		return nil, fmt.Errorf("读取位置无效")
+	view := map[string]any{}
+	body, err := readRecallText(r.body, q.Offset, q.Length, view)
+	if err != nil {
+		return nil, err
 	}
-	end := q.Offset + min(readDefault([]int{q.Length}, 0, len(chars)), len(chars)-q.Offset)
-	u.Body = string(chars[q.Offset:end])
-	view := map[string]any{recallContextKind: u, "next_offset": end, "has_more": end < len(chars)}
-	if !q.SourceBodies {
-		return view, nil
+	u.Body = body
+	view[recallContextKind] = u
+	if q.SourceBodies {
+		view["messages"], err = understandingSources(ctx, s.db, u)
 	}
-	// 结论单独共享时，来源已从成员版本中移除。展开只查该版本实际带来的编号，
-	// 并在取原话时再次按聊天参与关系约束。间接依据可按 based_on 中的 ID 继续打开。
+	return view, err
+}
+
+// 个人中心和 recall 按相同顺序展开原话，跳过本人已撤出的消息。
+func understandingSources(ctx context.Context, db userMemoryRowReader, u UserUnderstanding) ([]Message, error) {
 	messages := []Message{}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+chatMessageColumns+` FROM json_each(?) j
-		JOIN user_memory_messages m ON m.id=j.value JOIN participants p ON p.conversation_id=m.conversation_id AND p.member_id=?
-		LEFT JOIN message_questions q ON q.message_id=m.id WHERE NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id) ORDER BY j.key`, asJSON(u.SourceIDs), member)
+	rows, err := db.QueryContext(ctx, `SELECT `+chatMessageColumns+` FROM json_each(?) j
+		JOIN user_memory_messages m ON m.id=j.value
+		LEFT JOIN message_questions q ON q.message_id=m.id WHERE NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id) ORDER BY j.key`, asJSON(u.SourceIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -81,44 +73,15 @@ func (s *Store) openRecallUnderstanding(ctx context.Context, member string, r re
 		}
 		messages = append(messages, msg)
 	}
-	view["messages"] = messages
-	return view, rows.Err()
+	return messages, rows.Err()
 }
 
 // SQL 可以把多条判断拼为任意文本，投影以后无法逐条撤回。只有确实读过
 // user_context 的 SQL 才附撤回标记。编辑正文、补证和到期都不追改已经读过的结果。
-func recallContextSnapshot(ctx context.Context, db userMemoryRowReader, member string) (string, error) {
-	// SQL 能任意聚合，无法从结果倒推出它读了哪些条目。仅跟踪用户撤回和成员的来源房间。
-	var scope string
-	err := db.QueryRowContext(ctx, `SELECT withdrawals || '/' || COALESCE((
- SELECT group_concat(conversation_id) FROM (SELECT conversation_id FROM participants WHERE member_id=? ORDER BY conversation_id)
- ),'') FROM user_memory_epoch WHERE singleton=1`, member).Scan(&scope)
-	if err != nil {
-		return "", err
-	}
-	hash := sha256.Sum256([]byte(scope))
-	return hex.EncodeToString(hash[:]), nil
-}
-
-func createRecallContextTable(ctx context.Context, tx *sql.Tx, member string, history bool) (string, error) {
-	if member == "" {
-		return "", fmt.Errorf("查阅用户了解需要成员身份")
-	}
-	// 此 tx 同时持有业务库快照与只读查询用的内存副本。跨表联查的依据与原文
-	// 因此属于同一时刻；成员看见的私聊编号、修改原因与按 ID 查阅完全相同。
-	all, err := visibleUserUnderstandings(ctx, tx, member, time.Now(), "")
-	if err != nil {
-		return "", err
-	}
-	_, err = tx.ExecContext(ctx, `CREATE TABLE user_context AS SELECT
-		value->>'id' id, value->>'body' body, value->>'kind' kind, value->>'observed_at' observed_at,
-		value->>'time_scope' time_scope, value->>'valid_until' valid_until, coalesce(value->>'historical',0) historical,
-		value->>'revision' revision, value->>'reason' reason, value->>'source_ids' source_ids, value->>'based_on' based_on
-		FROM json_each(?) WHERE ? OR NOT coalesce(value->>'historical',0)`, asJSON(all), history)
-	if err != nil {
-		return "", err
-	}
-	return recallContextSnapshot(ctx, tx, member)
+func recallContextSnapshot(ctx context.Context, db userMemoryRowReader) (string, error) {
+	var stamp string
+	err := db.QueryRowContext(ctx, "SELECT withdrawals FROM user_memory_epoch WHERE singleton=1").Scan(&stamp)
+	return stamp, err
 }
 
 const userUnderstandingChanged = "原先读到的部分内容已有变化，已移出这次旧结果。需要了解现状时可重新查看。"
@@ -131,7 +94,7 @@ func recallUnderstandingExcerpt(u UserUnderstanding, body string, budget int) Us
 
 func staleRecallUnderstanding(old UserUnderstanding, current map[string]UserUnderstanding) bool {
 	live, ok := current[old.ID]
-	// 已截成正文预览的条目没有暴露出处。含出处的完整读取还要核对当前的来源权限。
+	// 已截成正文预览的条目没有暴露出处。含出处的完整读取还要核对来源是否已移除。
 	return !ok || slices.ContainsFunc(old.SourceIDs, func(id string) bool { return !slices.Contains(live.SourceIDs, id) }) ||
 		slices.ContainsFunc(old.BasedOn, func(id string) bool { return !slices.Contains(live.BasedOn, id) })
 }
@@ -181,10 +144,10 @@ func refreshRecallUnderstanding(raw json.RawMessage, current map[string]UserUnde
 
 // 续接成员的工作窗口时，只核对他通过 recall 读过的用户记忆。普通编辑保留当时的快照，
 // 本人遗忘或撤回后，相关内容从再次交给模型的结果中移除。
-func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, messages []ChatMessage) error {
+func (s *Store) refreshRecallReadings(ctx context.Context, messages []ChatMessage) error {
 	var current map[string]UserUnderstanding
 	var snapshot string
-	// 同一批的工具回执、整理后留下的回执和成员选中的原始工具记录，共用一次可见性读取。
+	// 同一批的工具回执、整理后留下的回执和成员选中的原始工具记录，共用一次档案读取。
 	// 返回 nil 表示无需改动，保留旧回执的全部原始字段。
 	refresh := func(raw json.RawMessage) (json.RawMessage, error) {
 		if !bytes.Contains(raw, []byte(`"user_context`)) {
@@ -193,13 +156,13 @@ func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, mess
 		if bytes.Contains(raw, []byte(`"user_context_snapshot"`)) {
 			if snapshot == "" {
 				var err error
-				snapshot, err = recallContextSnapshot(ctx, s.db, memberID)
+				snapshot, err = recallContextSnapshot(ctx, s.db)
 				if err != nil {
 					return nil, err
 				}
 			}
 		} else if current == nil {
-			entries, err := s.UserUnderstandings(ctx, memberID, time.Now())
+			entries, err := s.UserUnderstandings(ctx, "", time.Now())
 			if err != nil {
 				return nil, err
 			}
@@ -230,7 +193,7 @@ func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, mess
 	for i := range messages {
 		msg := &messages[i]
 		for _, call := range msg.ToolCalls {
-			if call.Function.Name == "recall" {
+			if call.Function.Name == "recall" || call.Function.Name == "external_recall" {
 				recallCalls[call.ID] = true
 			}
 		}
@@ -247,7 +210,7 @@ func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, mess
 			changed := false
 			for j := range org.ToolRuns {
 				run := &org.ToolRuns[j]
-				if run.Name != "recall" || run.Status != "succeeded" {
+				if (run.Name != "recall" && run.Name != "external_recall") || run.Status != "succeeded" {
 					continue
 				}
 				value, err := refresh(json.RawMessage(run.Result))
@@ -267,7 +230,7 @@ func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, mess
 			changed := false
 			for j := range receipts {
 				r := &receipts[j]
-				if r.Name != "recall" {
+				if r.Name != "recall" && r.Name != "external_recall" {
 					continue
 				}
 				updated, err := refreshReceipt(&r.Result)

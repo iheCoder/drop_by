@@ -24,7 +24,7 @@ type storedMemoryCorrection struct {
 
 func saveMemoryCorrection(ctx context.Context, tx *sql.Tx, old UserUnderstanding, change UserMemoryChange, index map[string]UserUnderstanding) error {
 	note := userMemoryCorrection{ID: old.ID, Rejected: old.Body, Reason: change.Reason,
-		OriginalSources: old.SourceIDs, BasedOn: old.BasedOn, SourceIDs: change.SourceIDs}
+		OriginalSources: old.SourceIDs, BasedOn: old.BasedOn, SourceIDs: uniqueMemoryIDs(append(slices.Clone(change.SourceIDs), change.BasedOn...))}
 	_, err := tx.ExecContext(ctx, "INSERT INTO user_memory_corrections(id,data) VALUES(?,?)",
 		old.ID, asJSON(storedMemoryCorrection{note, evidenceLeaves(old, index)}))
 	return err
@@ -45,31 +45,7 @@ func forgetMemoryCorrectionLinks(ctx context.Context, tx *sql.Tx, ids []string) 
 }
 
 // 只在本次送达了有关条目或原话时，附带当时为何撤销。目录浏览不会带出旧纠正；按 ID 回读详情时再匹配，不做关键词匹配或语义裁决。
-func (in userMemoryReviewInput) relatedCorrections(notes []storedMemoryCorrection) []userMemoryCorrection {
-	if len(notes) == 0 {
-		return nil
-	}
-	seen := map[string]bool{}
-	if in.Excerpt != nil {
-		seen[in.Excerpt.ID] = true
-	}
-	for _, group := range [][]userMemoryMessage{in.New, in.Before, in.Sources} {
-		for _, m := range group {
-			seen[m.ID] = true
-		}
-	}
-	markEntry := func(u UserUnderstanding) {
-		seen[u.ID] = true
-		for _, id := range u.SourceIDs {
-			seen[id] = true
-		}
-		for _, id := range u.BasedOn {
-			seen[id] = true
-		}
-	}
-	for _, u := range in.Entries {
-		markEntry(u)
-	}
+func relatedCorrections(notes []storedMemoryCorrection, seen map[string]bool) []userMemoryCorrection {
 	var relevant []userMemoryCorrection
 	visible := func(id string) bool { return seen[id] }
 	for _, note := range notes {

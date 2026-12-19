@@ -57,7 +57,7 @@ func Send() model.ToolDefinition {
 		"messages":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "按发送顺序排列的消息。" + messageMediaGuide},
 		"reply_to":        tools.Text("平常接话直接发，默认不填。需要让读者知道你特指哪一条消息时，再填那条消息的 ID。"),
 		"whiteboards":     map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "引用目标群里的白板，按顺序填白板 ID。多条消息时附在最后一条，也可以只发白板。"},
-		"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "分享成果时填 save_artifact 返回的 tool_run_id"},
+		"evidence":        map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "分享作品时，填写保存该版本时返回的 tool_run_id，或查找已有作品时得到的 save_run_id。"},
 		"inline":          map[string]any{"type": "boolean", "description": "适合在聊天中直接操作时，设为 true 内嵌 evidence 中的 HTML。默认显示普通卡片，多条消息仅最后一条内嵌。"},
 		"notify":          map[string]any{"type": "boolean", "description": "额外系统通知，默认 false"},
 	})
@@ -71,11 +71,11 @@ type ReadArgs struct {
 }
 
 func Read() model.ToolDefinition {
-	return tools.Define("read_conversation", "查看自己所在聊天的信息和最近消息。", map[string]any{"conversation_id": tools.Text("conversations 中的聊天 ID"),
-		"limit":            tools.Limit(),
+	return tools.Define("read_conversation", "查看聊天和成员目录，或读取指定聊天的信息与消息。", map[string]any{"conversation_id": tools.Text("填写聊天 ID 读取该聊天。省略时只列出聊天和成员的名称、ID 及对应关系。"),
+		"limit":            map[string]any{"type": "integer", "minimum": 1, "description": "读取的消息条数，默认 16。"},
 		"include_members":  map[string]any{"type": "boolean", "description": "同时查看群成员的公开人物设定和工具，方便商量分工"},
 		"after_message_id": tools.Text("只看这个聊天里某条消息之后的新发言。用上次看到的最后一条消息 ID 接着读；省略则看最近消息。"),
-	}, "conversation_id")
+	})
 }
 
 const ReactionName = "react_to_message"

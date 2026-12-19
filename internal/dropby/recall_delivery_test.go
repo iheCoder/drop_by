@@ -17,8 +17,8 @@ func TestRecallBatchDeliveryAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	box := NewEngine(s, nil, testConfig()).Tools
-	query := map[string]any{"sql": "SELECT body FROM records WHERE id='recall_long_message'"}
-	calls := []ToolCall{toolCall("recall", query), toolCall("recall", query), toolCall("recall", map[string]any{"id": "recall_long_message", "full": true})}
+	query := map[string]any{"sql": "SELECT body FROM messages WHERE id='recall_long_message'"}
+	calls := []ToolCall{toolCall("recall", query), toolCall("recall", query), toolCall("recall", map[string]any{"id": "recall_long_message", "length": -1})}
 	var outputs []ChatMessage
 	for _, call := range calls {
 		raw, err := box.Execute(t.Context(), room, member, work, call)
@@ -43,8 +43,8 @@ func TestRecallBatchDeliveryAndRecovery(t *testing.T) {
 		if !response.Result.Preview || len(rows) != 1 || len(rows[0]) != 1 || len([]rune(rows[0][0])) > recallPreviewChars/2 || !strings.HasPrefix(body, rows[0][0]) || strings.Contains(message.Content, "终稿尾注") {
 			t.Fatal("同批长单元格预览错误")
 		}
-		got, err := box.perform(t.Context(), room, member, work, toolCall("read_tool_result", map[string]any{"id": response.ID, "query": "终稿尾注", "length": 4}))
-		if err != nil || got.(map[string]any)["content"] != "终稿尾注" {
+		got, err := box.perform(t.Context(), room, member, work, toolCall("external_recall", map[string]any{"id": response.ID, "keyword": "终稿尾注", "length": 4}))
+		if err != nil || !strings.Contains(asJSON(got), `"content":"终稿尾注"`) {
 			t.Fatal("预览遗漏部分无法定位", err)
 		}
 	}
@@ -63,11 +63,11 @@ func TestRecallBatchDeliveryAndRecovery(t *testing.T) {
 	}
 }
 
-// SQL 只能读调用者这一刻的资料。分享关系连到具体版次；自定义关联、聚合和 LIKE
+// SQL 可跨成员读取原表。分享关系连到具体版次；自定义关联、聚合和 LIKE
 // 都由 SQLite 执行，失败查询不会改变后续调用者的数据或权限。
 func TestRecallSQLScopeAndShares(t *testing.T) {
 	s, room, people := groupWithMembers(t, 2)
-	author, peer := people[0], people[1]
+	author := people[0]
 	personal, err := s.personalConversation(author.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -93,21 +93,19 @@ func TestRecallSQLScopeAndShares(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveTestExperience(t, box, personal, author, work, memoryWrite{Scope: "member", Body: "私有笔记"})
-	for _, bad := range []string{"SELECT * FROM tool_runs", "UPDATE records SET title='改名'", "ATTACH DATABASE ':memory:' AS another"} {
-		if _, err := s.queryRecallSQL(t.Context(), peer.ID, bad, false); err == nil {
+	for _, bad := range []string{"UPDATE artifacts SET title='改名'", "ATTACH DATABASE ':memory:' AS another"} {
+		if _, err := s.queryRecallSQL(t.Context(), bad); err == nil {
 			t.Fatal("非只读成员查询成功", bad)
 		}
 	}
-	table, err := s.queryRecallSQL(t.Context(), peer.ID, `WITH birds AS (SELECT * FROM records WHERE body LIKE '%飞%起来%')
-	SELECT b.id,sh.version,sh.conversation_name,sh.save_run_id FROM birds b JOIN shares sh ON sh.artifact_id=b.id AND b.version=sh.version`, false)
+	table, err := s.queryRecallSQL(t.Context(), `SELECT a.id,a.version,c.name,t.id FROM messages m
+ JOIN conversations c ON c.id=m.conversation_id JOIN json_each(m.evidence) e
+ JOIN tool_runs t ON t.id=e.value JOIN artifacts a ON a.id=t.result->>'artifact_id' AND a.version=t.result->>'version'
+ WHERE a.content LIKE '%飞%起来%'`)
 	if err != nil || len(table.Rows) != 1 || table.Rows[0][0] != saved.Result.ID || table.Rows[0][1] != int64(1) || table.Rows[0][2] != room.Name || table.Rows[0][3] != saved.ID {
 		t.Fatal(table, err)
 	}
-	table, err = s.queryRecallSQL(t.Context(), peer.ID, "SELECT count(*) FROM records WHERE body IN ('私下更新的第二版','私有笔记')", false)
-	if err != nil || table.Rows[0][0] != int64(0) {
-		t.Fatal(table, err)
-	}
-	table, err = s.queryRecallSQL(t.Context(), author.ID, "SELECT count(*) FROM records WHERE mine AND body IN ('私下更新的第二版','私有笔记')", false)
+	table, err = s.queryRecallSQL(t.Context(), `SELECT (SELECT count(*) FROM artifacts WHERE content='私下更新的第二版')+(SELECT count(*) FROM memories WHERE body='私有笔记')`)
 	if err != nil || table.Rows[0][0] != int64(2) {
 		t.Fatal(table, err)
 	}

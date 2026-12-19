@@ -53,7 +53,7 @@
 
 这里假设前文正在讨论把图片嵌入聊天。成员可按语境给出一条或多条假想能力描述，也可只传原话。每条独立做关键词 BM25 和本机 BGE-M3 检索，按倒数排名融合（RRF）合并。名称、别名和完整 ID 的精确匹配优先。各条查询轮流取候选并去重。语义服务不可用时返回词法结果和提示，`semantic: false` 可单独查词。没有额外的模型重排请求。成员可继续查、读取、使用或不选。
 
-`load_skill` 用 `name` 读取已启用的技能全文。可传 `file` 读取包内相对路径，传 `.` 看目录。文件按字符、目录按条目分页。二进制文件以 Base64 交付。工具回执保留原件，已读取过的版本可通过 `read_tool_result` 查回。
+`load_skill` 用 `name` 读取已启用的技能全文。可传 `file` 读取包内相对路径，传 `.` 看目录。文件按字符、目录按条目分页。二进制文件以 Base64 交付。工具回执保留原件，已读取过的版本可通过 `external_recall` 查回。
 
 ### 从公开目录补充候选
 
@@ -73,7 +73,7 @@
 支持 `skills.sh`、`github`、`mcp`、`npm` 和 `pypi`。PyPI 按完整包名查找，额外原生 URL 参数放入对应的 `params`。
 
 - `items` 为本机候选，外层的 `kind`、`query`、`hints`、`offset` 和 `limit` 只用于本机。设 `online_only: true` 可跳过本机检索。
-- `sources` 按 `online` 的查询顺序排列，各自保留上游的候选顺序、错误和续页位置。需要继续查某个来源时，只发该条查询，使用该组的 `next_offset` 或 `next_cursor`。成员可单独指定每组的 `limit`、`offset` 或 `cursor`，也能用 `read_tool_result` 核对原始响应和响应头。
+- `sources` 按 `online` 的查询顺序排列，各自保留上游的候选顺序、错误和续页位置。需要继续查某个来源时，只发该条查询，使用该组的 `next_offset` 或 `next_cursor`。成员可单独指定每组的 `limit`、`offset` 或 `cursor`，也能用 `external_recall` 核对原始响应和响应头。
 - 各次查询并行执行。`capabilities.market.timeout` 默认为 10 秒，工具中心搜索和说明预览也使用此设置。每个 `online` 条目可用 `timeout_seconds` 覆盖，0 表示跟随上层取消。个别来源失败或超时不影响其余结果。
 
 ### 安装与复用

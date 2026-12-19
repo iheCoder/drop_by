@@ -97,12 +97,12 @@ func TestMemberOrganizesBeforeCapacityAndRetainsOriginals(t *testing.T) {
 		calls++
 		switch calls {
 		case 1:
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_tool_result", map[string]any{"id": "old_page", "length": 100000})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("external_recall", map[string]any{"id": "old_page", "length": 100000})}}, nil
 		case 2:
 			if !strings.Contains(asJSON(ms), "原文尾部") {
 				t.Error("主动读取正文被提前截断")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("read_tool_result", map[string]any{"id": "new_page", "length": 100000}), toolCall("organize_context", map[string]any{"note": note, "keep_message_ids": []string{source.ID}}), toolCall("send_message", map[string]any{"messages": []string{"那就随便聊聊。"}})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("external_recall", map[string]any{"id": "new_page", "length": 100000}), toolCall("organize_context", map[string]any{"note": note, "keep_message_ids": []string{source.ID}}), toolCall("send_message", map[string]any{"messages": []string{"那就随便聊聊。"}})}}, nil
 		default:
 			if strings.Contains(asJSON(ms), strings.Repeat("旧节目资料", 50)) {
 				t.Error("主动整理后旧正文仍在请求里")
@@ -137,7 +137,7 @@ func TestMemberOrganizesBeforeCapacityAndRetainsOriginals(t *testing.T) {
 	if !strings.Contains(asJSON(saved.Messages), note) || strings.Contains(asJSON(saved.Messages), strings.Repeat("旧节目资料", 50)) {
 		t.Fatal("整理结果未持久保存")
 	}
-	reread, err := e.Tools.perform(context.Background(), c, m, w, toolCall("read_tool_result", map[string]any{"id": "old_page", "length": 100000}))
+	reread, err := e.Tools.perform(context.Background(), c, m, w, toolCall("external_recall", map[string]any{"id": "old_page", "length": 100000}))
 	if err != nil || !strings.Contains(asJSON(reread), "原文尾部") {
 		t.Fatalf("整理删除了原始资料：%v", err)
 	}

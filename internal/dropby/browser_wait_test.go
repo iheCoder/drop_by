@@ -57,7 +57,7 @@ func TestBrowserWaitConditions(t *testing.T) {
 	if body := string(small.Result); !strings.Contains(body, `"truncated":true`) || !strings.Contains(body, `"appeared":[]`) || strings.Contains(body, "新的评论") {
 		t.Fatal(body)
 	}
-	raw := run("read_tool_result", map[string]string{"id": small.ID, "result_path": "/archive/wait_batches/0/changes/text/appeared/0/value"})
+	raw := run("external_recall", map[string]string{"id": small.ID, "path": "/result/archive/wait_batches/0/changes/text/appeared/0/value"})
 	if !strings.Contains(string(raw.Result), "新的评论") {
 		t.Fatal(string(raw.Result))
 	}
@@ -164,7 +164,7 @@ func TestBrowserWaitDecision(t *testing.T) {
 	if !strings.Contains(body, `"decisions":2`) || !strings.Contains(body, "XML") || strings.Contains(body, "第一条") || strings.Contains(body, "无关推荐") {
 		t.Fatal(body)
 	}
-	raw := run(toolCall("read_tool_result", map[string]string{"id": wake.ID, "result_path": "/archive/wait_batches/0"}), "succeeded")
+	raw := run(toolCall("external_recall", map[string]string{"id": wake.ID, "path": "/result/archive/wait_batches/0"}), "succeeded")
 	var content struct{ Content string }
 	if json.Unmarshal(raw.Result, &content) != nil || !strings.Contains(content.Content, "第一条") || !strings.Contains(content.Content, `"wake":false`) {
 		t.Fatal(string(raw.Result))
