@@ -277,7 +277,7 @@ func TestWhiteboardMembershipAndRecall(t *testing.T) {
 		t.Fatal(raw, err)
 	}
 	// 在群内查询或创建别处的白板，不让回执或列表把个人关注、外群内容泄露给同伴。
-	for _, call := range []ToolCall{toolCall("read_tool_result", map[string]any{"id": receipt.ID}), toolCall("whiteboard", map[string]any{"id": receipt.Result.ID, "action": "read"}), toolCall("whiteboard", map[string]any{"id": receipt.Result.ID, "action": "edit", "version": 1, "title": "尝试改名"})} {
+	for _, call := range []ToolCall{toolCall("external_recall", map[string]any{"id": receipt.ID}), toolCall("whiteboard", map[string]any{"id": receipt.Result.ID, "action": "read"}), toolCall("whiteboard", map[string]any{"id": receipt.Result.ID, "action": "edit", "version": 1, "title": "尝试改名"})} {
 		result, err := e.Tools.Execute(t.Context(), c, b, w, call)
 		if err != nil || !strings.Contains(result, `"status":"failed"`) || strings.Contains(result, "外群项目") {
 			t.Fatal(result, err)
@@ -320,9 +320,9 @@ func TestScheduleWorkManagementAndRecall(t *testing.T) {
 	}
 	openingTool(t, e, c, a, parent, toolCall("schedule_work", cancel))
 	for _, id := range []string{job.ID, parent.ID} {
-		var actual Work
+		var actual struct{ Work Work }
 		raw := openingTool(t, e, c, b, parent, toolCall("recall", map[string]any{"id": id}))
-		if json.Unmarshal(raw, &actual) != nil || actual.ID != id || id == job.ID && actual.Status != "stopped" {
+		if json.Unmarshal(raw, &actual) != nil || actual.Work.ID != id || id == job.ID && actual.Work.Status != "stopped" {
 			t.Fatal(string(raw))
 		}
 	}

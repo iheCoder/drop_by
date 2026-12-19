@@ -220,7 +220,7 @@ func TestWorkCarriesEvidenceAcrossOrganizationAndChange(t *testing.T) {
 			if strings.Contains(input, instruction) || !strings.Contains(input, "只看收款账龄") || !strings.Contains(input, "已找到新财报") {
 				t.Error("没有按最新交代从原进度接手")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"id": artifact, "version": 1, "full": true})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"id": artifact, "version": 1, "length": -1})}}, nil
 		case 4:
 			if !strings.Contains(ms[len(ms)-1].Content, "当时的表：应收账款增加。") {
 				t.Error("无法打开原件")
@@ -298,12 +298,12 @@ func TestSelectedMaterialsForFollowupAndResearch(t *testing.T) {
 	var ownerRead struct {
 		ID     string `json:"tool_run_id"`
 		Status string
-		Result Work
+		Result struct{ Work Work }
 	}
-	if err != nil || json.Unmarshal([]byte(raw), &ownerRead) != nil || ownerRead.Status != "succeeded" || ownerRead.Result.ID != personal.ID {
+	if err != nil || json.Unmarshal([]byte(raw), &ownerRead) != nil || ownerRead.Status != "succeeded" || ownerRead.Result.Work.ID != personal.ID {
 		t.Fatal("不能在群里查自己的个人事项", err)
 	}
-	raw, err = base.Tools.Execute(t.Context(), room, to, parent, toolCall("read_tool_result", map[string]string{"id": ownerRead.ID}))
+	raw, err = base.Tools.Execute(t.Context(), room, to, parent, toolCall("external_recall", map[string]string{"id": ownerRead.ID}))
 	if err != nil || !strings.Contains(raw, `"status":"failed"`) || strings.Contains(raw, personal.ID) {
 		t.Fatal("同伴能从群工具记录读到他人的个人事项", err)
 	}

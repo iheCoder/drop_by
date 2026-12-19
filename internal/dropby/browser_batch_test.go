@@ -368,7 +368,7 @@ func TestBrowserScopedFindDelivery(t *testing.T) {
 				!strings.Contains(string(rec.Result), `"execution":"not_executed"`) || strings.Contains(string(rec.Result), `"matches"`) {
 				t.Fatalf("无效区域没有交付明确的失败 %s %s", rec.Status, rec.Result)
 			}
-			return call("read_tool_result", map[string]string{"id": rec.ID}), nil
+			return call("external_recall", map[string]string{"id": rec.ID}), nil
 		default:
 			if !strings.Contains(string(rec.Result), "未执行区域内文字查找") {
 				t.Fatalf("无法回读区域定位失败原因 %s", rec.Result)

@@ -77,7 +77,7 @@ func TestSkillDiscoveryOnWire(t *testing.T) {
 				t.Error("没有可回读的搜索记录号", err)
 				return
 			}
-			call("read_tool_result", asJSON(map[string]any{"id": runs[0].ID, "length": 50000}))
+			call("external_recall", asJSON(map[string]any{"id": runs[0].ID, "length": 50000}))
 		case 3:
 			for _, want := range []string{"extra-field", "upstream-id", "error-page"} {
 				if !strings.Contains(input, want) {

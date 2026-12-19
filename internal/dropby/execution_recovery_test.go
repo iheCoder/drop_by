@@ -122,7 +122,7 @@ func TestToolCallReplayUsesRecordedResult(t *testing.T) {
 	}
 }
 
-// 费用与连接错误留在运行详情，而非角色默认上下文和 recall 的事项视图。
+// 自动上下文不带运行诊断。主动查询能核对等待原因，错误不能变成工作成果。
 func TestRoleContextExcludesExecutionDiagnostics(t *testing.T) {
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "followup")
@@ -138,8 +138,14 @@ func TestRoleContextExcludesExecutionDiagnostics(t *testing.T) {
 		t.Fatal("执行错误混入角色上下文")
 	}
 	result, err := e.Tools.Execute(context.Background(), c, m, w, toolCall("recall", map[string]string{"id": w.ID}))
-	if err != nil || strings.Contains(result, secret) {
-		t.Fatalf("recall 泄漏诊断: %s %v", result, err)
+	var receipt struct {
+		Result struct {
+			Work  Work
+			Error string
+		}
+	}
+	if err != nil || json.Unmarshal([]byte(result), &receipt) != nil || receipt.Result.Error != secret || receipt.Result.Work.Result != "" || receipt.Result.Work.Status != "waiting_budget" || receipt.Result.Work.Attempts != 0 {
+		t.Fatalf("主动核对时错误、状态和工作成果未区分: %s %v", result, err)
 	}
 }
 
@@ -226,15 +232,15 @@ func TestRepeatedFailureDoesNotBlockChangedParameters(t *testing.T) {
 	w := addWork(t, s, c, m, "research")
 	box := Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
 	for i := 0; i < 3; i++ {
-		result, err := box.Execute(context.Background(), c, m, w, toolCall("read_tool_result", map[string]any{"id": "missing", "offset": 0}))
+		result, err := box.Execute(context.Background(), c, m, w, toolCall("external_recall", map[string]any{"id": "missing", "offset": 0}))
 		if err != nil || !strings.Contains(result, "failed") {
 			t.Fatalf("应先反馈实际参数错误: %s %v", result, err)
 		}
 	}
-	if _, err := box.Execute(context.Background(), c, m, w, toolCall("read_tool_result", map[string]any{"offset": 0, "id": "missing"})); err != nil {
+	if _, err := box.Execute(context.Background(), c, m, w, toolCall("external_recall", map[string]any{"offset": 0, "id": "missing"})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := box.Execute(context.Background(), c, m, w, toolCall("read_tool_result", map[string]any{"offset": 1, "id": "missing"})); err != nil {
+	if _, err := box.Execute(context.Background(), c, m, w, toolCall("external_recall", map[string]any{"offset": 1, "id": "missing"})); err != nil {
 		t.Fatalf("参数已变化仍被次数阻止: %v", err)
 	}
 }

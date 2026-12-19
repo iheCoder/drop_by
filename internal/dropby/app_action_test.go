@@ -114,7 +114,7 @@ func TestAppMemberActions(t *testing.T) {
 
 	// 回读完整参数和结果，包含调用方自选的颜色、坐标、旋转及原始作者。
 	placed := invoke(1, studio, "place", map[string]any{"x": 2, "y": 5, "tile": "arc", "color": "green", "rotation": 3})
-	read := call(1, toolCall("read_tool_result", map[string]any{"id": placed.ID}), "succeeded")
+	read := call(1, toolCall("external_recall", map[string]any{"id": placed.ID}), "succeeded")
 	if !strings.Contains(string(read.Result), "green") || !strings.Contains(string(read.Result), "B5") {
 		t.Fatal(string(read.Result))
 	}
@@ -127,7 +127,7 @@ func TestAppMemberActions(t *testing.T) {
 		t.Fatal(v)
 	}
 	if len(chat) != 1 {
-		t.Fatalf("仅普通 read_tool_result 会发聊天通知，实际 %d", len(chat))
+		t.Fatalf("仅普通 external_recall 会发聊天通知，实际 %d", len(chat))
 	}
 }
 

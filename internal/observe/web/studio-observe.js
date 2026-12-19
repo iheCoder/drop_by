@@ -295,7 +295,7 @@ export async function observeSource() {
     search: "搜索网页", read_page: "读网页", read_conversation: "看了聊天近况",
     recall: "回顾了记录", organize_context: "整理了思路", remember: "整理了经历",
     schedule_followup: "记下之后想继续的事", schedule_exploration: "安排了探索",
-    read_work: "看了进展", read_tool_result: "核对了材料"
+    read_work: "看了进展", external_recall: "核对了材料"
   };
   function nextNote(work, step) {
     const index = work.steps.findIndex(one => one.id === step.id);

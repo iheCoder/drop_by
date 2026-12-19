@@ -232,7 +232,7 @@ func TestLivePersonalExperienceContinuity(t *testing.T) {
 			round(room, "合作反馈与个人理解", feedback)
 		}
 		for _, member := range members {
-			result, err := s.recall(context.Background(), member.ID, recallRequest{SQL: `SELECT id,body FROM records WHERE kind='memory' AND (body LIKE '%同伴%' OR body LIKE '%合作%' OR body LIKE '%配合%')`})
+			result, err := s.recall(context.Background(), member.ID, recallRequest{SQL: `SELECT id,body FROM memories WHERE (body LIKE '%同伴%' OR body LIKE '%合作%' OR body LIKE '%配合%')`})
 			if err != nil {
 				t.Fatal(err)
 			}

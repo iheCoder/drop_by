@@ -613,7 +613,7 @@ WHERE t.name = 'browser' ORDER BY t.rowid;</pre>
  <h3 class="sub">今天看过一页长评论，明天还要全带上吗？</h3>
  <div class="tablist" id="memoryChoices" aria-label="切换上下文场景"></div>
  <div class="diagnostic" style="margin-top:12px"><div id="memView" aria-live="polite"></div><div id="printMemory" class="printOnly"></div></div>
- <p class="note" style="margin-top:16px">原图和详细结果随 <code>tool_runs</code> 保留。模型文字里只传图片引用，到组装请求时再按原调用或真实回读关系恢复图像。网页正文里写一段长得像图片 ID 的文字不会让服务附图。已归档的回执保留页面标题、网址、动作和记录编号等已有线索，可以用 <code>read_tool_result</code> 取回。</p>
+ <p class="note" style="margin-top:16px">原图和详细结果随 <code>tool_runs</code> 保留。模型文字里只传图片引用，到组装请求时再按原调用或真实回读关系恢复图像。网页正文里写一段长得像图片 ID 的文字不会让服务附图。已归档的回执保留页面标题、网址、动作和记录编号等已有线索，可以用 <code>external_recall</code> 取回。</p>
  <p class="small" style="margin-top:14px">对应实现　<a class="src" data-path="tools/browser/activity.go">页面反馈识别</a>　<a class="src" data-path="tool_images.go">图片交付</a>　<a class="src" data-path="exploration_web.go">新探索的历史处理</a></p>
 </div></section>
 <section id="history"><div class="wrap">
@@ -967,7 +967,7 @@ const modules=[
  ['chat','聊天','group_chat send_message send_private ask_question react_to_message chat_card read_conversation'],
  ['member','成员','apply_instruction set_wakeup_rhythm set_personal_focus read_domain_profile'],
  ['work','工作','schedule_followup schedule_exploration read_work cancel_work delegate_work close_responsibility'],
- ['memory','记忆','recall remember'],['artifact','作品','save_artifact'],['records','记录','organize_context read_tool_result'],['web','公开网页','search read_page'],['browser','浏览器','browser']
+ ['memory','记忆','recall remember'],['artifact','作品','save_artifact'],['records','记录','organize_context external_recall'],['web','公开网页','search read_page'],['browser','浏览器','browser']
 ];
 $('modules').innerHTML=modules.map(([id,n,list])=>`<article class="mod ${id}"><h4>${n}<span>${id} / ${list.split(' ').length}</span></h4><p>${list.split(' ').join('<br>')}</p></article>`).join('');
 const cmds=[
@@ -1068,7 +1068,7 @@ const memories=[
  ['新一场自由探索',[0,1],'对本人上一场个人探索中，已成功交付且能核实来源的旧浏览器回执，改为可回读的引用。不会把整页和整图自动重新送入下一场。'],
  ['主动保留原件',[0,1,2,3],'成员明确选留在整理便笺里的原始工具记录，照原选择保留。未交付的新结果也不会被当成已经读完的旧材料。'],
  ['局部摘读',[0,1,4],'如果上一轮只读了一小段，摘读文字保留。随截图回读附带的整张图不必自动进入下一场。'],
- ['按编号回读',[0,1,2,3],'成员发起新的 read_tool_result。可分页读回完整的网页结果，若来源是截图则按原件交付图像。回读不重新访问网站，看到的是当时的证据。']
+ ['按编号回读',[0,1,2,3],'成员发起新的 external_recall。可分页读回完整的网页结果，若来源是截图则按原件交付图像。回读不重新访问网站，看到的是当时的证据。']
 ];
 btns('memoryChoices',memories.map(m=>m[0]));
 function displayMem(i){

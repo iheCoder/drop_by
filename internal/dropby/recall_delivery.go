@@ -7,7 +7,7 @@ import (
 )
 
 // 这是一次普通搜索愿意主动展示的原文量（字符），独立于模型的硬窗口。
-// full、指定正文区间或主动展开记忆来源，都表示成员已经选择要读的材料。
+// length=-1 或按编号选取的内容，都表示成员已经选择要读的材料。
 const recallPreviewChars = 3200
 
 // 执行与恢复都走这一步。tool_runs 保存完整快照，只在产生下一次模型输入时做预览。
@@ -20,11 +20,11 @@ func presentRecallBatch(calls []ToolCall, messages []ChatMessage) {
 	}
 	var items []pending
 	for i, call := range calls {
-		if call.Function.Name != "recall" {
+		if call.Function.Name != "recall" && call.Function.Name != "external_recall" {
 			continue
 		}
 		var q recallRequest
-		if json.Unmarshal([]byte(call.Function.Arguments), &q) != nil || q.Full || (q.ID != "" && (q.Length > 0 || q.SourceBodies)) {
+		if json.Unmarshal([]byte(call.Function.Arguments), &q) != nil || q.Length != 0 || q.Limit == -1 || q.ID != "" {
 			continue
 		}
 		var receipt toolReceipt
@@ -45,7 +45,7 @@ func presentRecallBatch(calls []ToolCall, messages []ChatMessage) {
 		page := recallPreview(item.receipt.Result, share)
 		page["preview"] = true
 		page["result_chars"] = item.size
-		page["note"] = "仅展示部分原文。可按 tool_run_id 用 read_tool_result 定位或分段读取此次完整结果。"
+		page["note"] = "这里只显示了部分内容。要读全当时的查询结果，用 external_recall，id 填本次 tool_run_id，path 填 /result，length 填 -1。"
 		item.receipt.Result = json.RawMessage(asJSON(page))
 		messages[item.index].Content = asJSON(item.receipt)
 	}
@@ -57,6 +57,9 @@ func recallPreview(raw json.RawMessage, budget int) map[string]any {
 	var result map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &result)
 	page := map[string]any{}
+	if cutoff := result["end_time"]; cutoff != nil {
+		page["end_time"] = cutoff
+	}
 	if stamp := result["user_context_snapshot"]; stamp != nil {
 		page["user_context_snapshot"] = stamp
 	}
@@ -84,9 +87,20 @@ func recallPreview(raw json.RawMessage, budget int) map[string]any {
 							// 保留版本与时态才能在下一次行动撤出过期的命中。
 							// 只截正文片段，避免把截了一半的私聊来源放进无归属的摘录。
 							data := recallUnderstandingExcerpt(*r.Context, r.Match, budget)
-							shown = append(shown, json.RawMessage(asJSON(recallRecord{Kind: recallContextKind, ID: r.ID, Revision: r.Revision, Context: &data})))
+							shown = append(shown, json.RawMessage(asJSON(recallRecord{Kind: recallContextKind, ID: r.ID, Revision: r.Revision, Path: r.Path, Position: r.Position, TotalChars: r.TotalChars, Context: &data})))
 						} else {
-							page["row_excerpt"] = recallTextExcerpt(row, budget)
+							// 超长的首条记录也要留下可继续打开的编号，避免 next_offset 停在原处。
+							var fields map[string]json.RawMessage
+							if json.Unmarshal(row, &fields) == nil {
+								brief := map[string]json.RawMessage{}
+								for _, key := range []string{"type", "id", "tool_run_id", "name", "version", "revision", "status", "work_id", "path", "position", "total_chars"} {
+									if v := fields[key]; v != nil {
+										brief[key] = v
+									}
+								}
+								brief["match"] = json.RawMessage(asJSON(recallTextExcerpt(fields["match"], budget)))
+								shown = append(shown, json.RawMessage(asJSON(brief)))
+							}
 						}
 					} else {
 						page["row_excerpt"] = recallTextExcerpt(row, budget)
@@ -99,6 +113,9 @@ func recallPreview(raw json.RawMessage, budget int) map[string]any {
 		}
 		page[key] = shown
 		page["total_rows"] = len(rows)
+		if key == "records" {
+			page["count"] = len(shown)
+		}
 		// 原 next_offset 指向原始整页的末尾，预览只交付了其中几条。
 		if key == "records" && len(rows) > 0 {
 			var next int
@@ -108,32 +125,6 @@ func recallPreview(raw json.RawMessage, budget int) map[string]any {
 			page["has_more"] = len(shown) < len(rows) || string(result["has_more"]) == "true"
 		}
 		return page
-	}
-	if raw := result[recallContextKind]; raw != nil {
-		var u UserUnderstanding
-		if json.Unmarshal(raw, &u) == nil {
-			page[recallContextKind] = recallUnderstandingExcerpt(u, u.Body, budget)
-			return page
-		}
-	}
-	// 对单篇作品、消息或记忆优先展示正文。其余元信息、记忆来源保留在原快照。
-	for _, key := range []string{"artifact", "message", "memory"} {
-		var record map[string]json.RawMessage
-		if json.Unmarshal(result[key], &record) != nil {
-			continue
-		}
-		for _, field := range []string{"id", "version", "revision", "title"} {
-			if v := record[field]; v != nil && utf8.RuneCount(v) <= budget/2 {
-				page[field] = v
-				budget -= utf8.RuneCount(v)
-			}
-		}
-		for _, field := range []string{"content", "body"} {
-			if v := record[field]; v != nil {
-				page["excerpt"] = recallTextExcerpt(v, budget)
-				return page
-			}
-		}
 	}
 	page["excerpt"] = recallTextExcerpt(raw, budget)
 	return page

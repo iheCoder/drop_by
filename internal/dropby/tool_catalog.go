@@ -140,7 +140,7 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		{member.Domain(), withArgs((*toolUse).domain), "正在使用工具", reread},
 		{records.Organize(), inCurrentRoom((*toolUse).organize), "正在整理思路", reread},
 		{chat.Send(), withArgs((*toolUse).send), "", idempotent},
-		{records.Read(), withArgs((*toolUse).readResult), "正在核对已有材料", reread},
+		{records.ExternalRecall(), withArgs((*toolUse).externalRecall), "正在核对已有材料", reread},
 		{memory.Recall(), inCurrentRoom((*toolUse).recall), "正在回顾", reread},
 		{memory.Remember(), inCurrentRoom((*toolUse).remember), "正在整理经历", noReplay},
 		{whiteboard.Definition(), withArgs((*toolUse).board), "正在维护白板", idempotent},

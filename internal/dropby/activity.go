@@ -20,7 +20,7 @@ type ActivitySummary struct {
 
 // 内部调用与引用不直接充当用户文案。遇到此类执行指令时使用真实来源原话，
 // 不尝试删掉几个单词后拼出一段可能改变原意的“摘要”。
-var internalActivityText = regexp.MustCompile(`\b(?:work|member|msg|tool|responsibility|coordination)_[a-zA-Z0-9_]+\b|\b(?:read_work|delegate_work|close_responsibility|cancel_work|schedule_followup|schedule_exploration|read_tool_result|save_artifact)\b`)
+var internalActivityText = regexp.MustCompile(`\b(?:work|member|msg|tool|responsibility|coordination)_[a-zA-Z0-9_]+\b|\b(?:read_work|delegate_work|close_responsibility|cancel_work|schedule_followup|schedule_exploration|external_recall|save_artifact)\b`)
 
 func activityExcerpt(text string) string {
 	text = strings.TrimSpace(text)
@@ -126,7 +126,7 @@ var actionTitles = map[string]string{
 	"web": "搜索与阅读网页", "search": "搜索网页", "read_page": "阅读网页", "save_artifact": "保存成果", "remember": "整理记忆",
 	"schedule_work": "管理后续安排", "schedule_exploration": "安排探索", "schedule_followup": "留个后续", personalFocusTool: "更新近期关注", "set_wakeup_rhythm": "调整自主活动", "ask_question": "提出问题",
 	"send_message": "发送消息", "read_conversation": "看看聊天近况", "send_private": "发起私聊", "recall": "回顾",
-	"whiteboard": "群白板", "read_work": "查看进展", "read_tool_result": "核对材料",
+	"whiteboard": "群白板", "read_work": "查看进展", "external_recall": "核对材料",
 	"read_domain_profile": "查看领域画像",
 	"switch_mode":         "切换模式",
 }

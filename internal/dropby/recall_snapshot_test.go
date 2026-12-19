@@ -224,7 +224,7 @@ func verifyLiangRecallRequests(t *testing.T, s *Store, scene Conversation, m Mem
 	ledger, _, _ := fixture(t) // 模拟供应商只使用空的测试账本，成员库中的历史费用不参与。
 	var expectedRows int
 	var expectedBody string
-	if err := s.db.QueryRow("SELECT count(*) FROM messages WHERE conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)", m.ID).Scan(&expectedRows); err != nil {
+	if err := s.db.QueryRow("SELECT count(*) FROM messages").Scan(&expectedRows); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRow("SELECT content FROM artifacts WHERE id=? AND version=?", target.ID, target.Version).Scan(&expectedBody); err != nil {
@@ -234,11 +234,11 @@ func verifyLiangRecallRequests(t *testing.T, s *Store, scene Conversation, m Mem
 		name string
 		args map[string]any
 	}{
-		{"short", map[string]any{"sql": `SELECT title,version,substr(body,instr(body,'单纯胖到飞不起来'),8) FROM records WHERE mine AND kind='artifact' AND created_at BETWEEN '2026-11-16T00:00' AND '2026-11-16T04:00' AND instr(body,'飞不起来')`}},
-		{"wide", map[string]any{"sql": "SELECT body FROM records WHERE kind='message' ORDER BY seq"}},
-		{"wide_full", map[string]any{"sql": "SELECT body FROM records WHERE kind='message' ORDER BY seq", "full": true}},
-		{"one_long_cell", map[string]any{"sql": "SELECT group_concat(body,char(10)) FROM records WHERE kind='message'"}},
-		{"artifact_full", map[string]any{"id": target.ID, "version": target.Version, "full": true}},
+		{"short", map[string]any{"sql": `SELECT title,version,substr(content,instr(content,'单纯胖到飞不起来'),8) FROM artifacts WHERE created_at BETWEEN '2026-11-16T00:00' AND '2026-11-16T04:00' AND instr(content,'飞不起来')`}},
+		{"wide", map[string]any{"sql": "SELECT body FROM messages ORDER BY seq"}},
+		{"wide_full", map[string]any{"sql": "SELECT body FROM messages ORDER BY seq", "length": -1}},
+		{"one_long_cell", map[string]any{"sql": "SELECT group_concat(body,char(10)) FROM messages"}},
+		{"artifact_full", map[string]any{"id": target.ID, "version": target.Version, "length": -1}},
 		{"semantic", map[string]any{"query": description, "limit": 1}},
 	} {
 		t.Run("wire_"+tc.name, func(t *testing.T) {

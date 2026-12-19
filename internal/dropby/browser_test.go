@@ -59,7 +59,7 @@ func TestBrowserExperimentReceipts(t *testing.T) {
 	if err = json.Unmarshal([]byte(first), &receipt); err != nil {
 		t.Fatal(err)
 	}
-	read, err := execute(toolCall("read_tool_result", map[string]any{"id": receipt.ID, "query": "原文尾部"}))
+	read, err := execute(toolCall("external_recall", map[string]any{"id": receipt.ID, "keyword": "原文尾部"}))
 	if err != nil || !strings.Contains(read, "原文尾部") {
 		t.Fatal("尾部回读失败", err)
 	}
@@ -90,7 +90,7 @@ func TestBrowserImageDelivery(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(result), &receipt) != nil || receipt.ID == "" {
 		t.Fatal(result, err)
 	}
-	for _, request := range []ToolCall{call, toolCall("read_tool_result", map[string]any{"id": receipt.ID})} {
+	for _, request := range []ToolCall{call, toolCall("external_recall", map[string]any{"id": receipt.ID})} {
 		reply, err := box.Execute(t.Context(), c, m, w, request)
 		if err != nil || strings.Contains(reply, encoded) {
 			t.Fatal("工作窗口混入二进制", err)
@@ -114,7 +114,7 @@ func TestBrowserImageDelivery(t *testing.T) {
 			}
 		}
 	}
-	index, err := box.Execute(t.Context(), c, m, w, toolCall("read_tool_result", map[string]any{}))
+	index, err := box.Execute(t.Context(), c, m, w, toolCall("external_recall", map[string]any{}))
 	if err != nil || strings.Contains(index, encoded) {
 		t.Fatal("索引混入二进制", err)
 	}
@@ -161,7 +161,7 @@ func TestBrowserImageOnCancellation(t *testing.T) {
 	if strings.Contains(runs[0].contextResult(), encoded) {
 		t.Fatal("取消回执的文字里出现了原图编码")
 	}
-	read := toolCall("read_tool_result", map[string]any{"id": runs[0].ID})
+	read := toolCall("external_recall", map[string]any{"id": runs[0].ID})
 	body, err := box.Execute(t.Context(), c, m, w, read)
 	if err != nil || strings.Contains(body, encoded) || !strings.Contains(body, "context canceled") {
 		t.Fatal("回读丢失错误或混入原图编码", err)
@@ -300,7 +300,7 @@ func TestBrowserImagesAlongsideOrganization(t *testing.T) {
 		case 1:
 			output = `{"type":"function_call","name":"browser","call_id":"shot","arguments":"{\"action\":\"screenshot\"}"},
  {"type":"function_call","name":"organize_context","call_id":"arrange","arguments":"{\"note\":\"cards\"}"},
- {"type":"function_call","name":"read_tool_result","call_id":"old","arguments":"{\"id\":\"old_browser_shot\"}"}`
+ {"type":"function_call","name":"external_recall","call_id":"old","arguments":"{\"id\":\"old_browser_shot\"}"}`
 		case 2:
 			if visionInputCount(raw) != 2 || !bytes.Contains(raw, []byte(pixel("new shot"))) || bytes.Index(raw, []byte(pixel("old shot"))) <= bytes.Index(raw, []byte(pixel("new shot"))) {
 				t.Errorf("同批交付图片数量或顺序错误：%d", visionInputCount(raw))

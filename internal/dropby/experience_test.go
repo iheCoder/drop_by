@@ -176,7 +176,7 @@ func TestToolExcerptKeepsRecoverableResults(t *testing.T) {
 		t.Fatal("正文没有按新旧收缩")
 	}
 	tb := Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
-	result, err := tb.perform(context.Background(), c, m, w, toolCall("read_tool_result", map[string]any{"id": id, "offset": 5000}))
+	result, err := tb.perform(context.Background(), c, m, w, toolCall("external_recall", map[string]any{"id": id, "path": "/result", "offset": 5000, "length": 5000}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestToolExcerptKeepsRecoverableResults(t *testing.T) {
 		t.Fatal("无法找回完整原文的后续部分")
 	}
 	other, _ := s.CreateConversation("其他群", "group", []string{m.ID}, time.Hour)
-	if _, err := tb.perform(context.Background(), other, m, w, toolCall("read_tool_result", map[string]any{"id": id})); err != nil {
+	if _, err := tb.perform(context.Background(), other, m, w, toolCall("external_recall", map[string]any{"id": id})); err != nil {
 		t.Fatalf("本人已知的工具结果不能跨群回读: %v", err)
 	}
 }

@@ -45,8 +45,8 @@ func TestPouringWaterMemoryReplayReadsSourcesOnDemand(t *testing.T) {
 	if err != nil || !strings.Contains(full, search) || !strings.Contains(full, page) {
 		t.Fatalf("显式展开丢失了某条原始来源: %v", err)
 	}
-	segment, err := box.Execute(context.Background(), room, member, work, toolCall("read_tool_result", map[string]any{
-		"id": "sound_page", "offset": len([]rune(page)) - len([]rune("原文区分现象和解释")), "length": 80,
+	segment, err := box.Execute(context.Background(), room, member, work, toolCall("external_recall", map[string]any{
+		"id": "sound_page", "path": "/result", "offset": len([]rune(page)) - len([]rune("原文区分现象和解释")), "length": 80,
 	}))
 	if err != nil || !strings.Contains(segment, `"content":"原文区分现象和解释"`) || !strings.Contains(segment, `"has_more":false`) {
 		t.Fatalf("来源原文尾部不能按需定位: %s, %v", segment, err)
@@ -98,7 +98,7 @@ func TestPersonalExperienceRevisionAndEvidence(t *testing.T) {
 	if err != nil || old.(map[string]any)["historical"] != true || !strings.Contains(asJSON(old), ma.Body) {
 		t.Fatalf("不能明确回查旧版本：%v %v", old, err)
 	}
-	latest, err := s.recall(context.Background(), a.ID, recallRequest{SQL: `SELECT id, body FROM records WHERE kind='memory' AND instr(body,'动画')>0`})
+	latest, err := s.recall(context.Background(), a.ID, recallRequest{SQL: `SELECT id, body FROM memories WHERE instr(body,'动画')>0`})
 	if err != nil || strings.Contains(asJSON(latest), ma.Body) || !strings.Contains(asJSON(latest), updated.Body) {
 		t.Fatalf("普通检索仍返回旧结论：%v %v", latest, err)
 	}
@@ -195,7 +195,7 @@ func TestRelevantMemoryDoesNotCrowdOutCurrentWork(t *testing.T) {
 		t.Fatal("首次现场仍自动注入记忆，或丢失身份/当前消息")
 	}
 	// 旧经历仍可按需检索，无需先知道 ID；无需默认灌入全部匹配项。
-	found, err := box.perform(context.Background(), c, m, w, toolCall("recall", map[string]any{"sql": `SELECT id, body FROM records WHERE kind='memory' AND instr(body,'关闭入口')>0`}))
+	found, err := box.perform(context.Background(), c, m, w, toolCall("recall", map[string]any{"sql": `SELECT id, body FROM memories WHERE instr(body,'关闭入口')>0`}))
 	if err != nil || !strings.Contains(asJSON(found), useful.ID) {
 		t.Fatalf("主动检索找不到经历：%v", err)
 	}

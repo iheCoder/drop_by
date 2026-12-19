@@ -104,7 +104,7 @@ func TestToolReceiptTimesReachModelOnResume(t *testing.T) {
 			t.Errorf("第 %d 次模型请求的实际时间信息不完整：旧回执=%v 新回执=%v", turn, oldSeen, freshSeen)
 		}
 		if turn == 1 {
-			fmt.Fprint(w, `{"status":"completed","output":[{"type":"function_call","name":"read_tool_result","call_id":"fresh_read","arguments":"{\"id\":\"missing\"}"}],"usage":{"input_tokens":800,"output_tokens":20}}`)
+			fmt.Fprint(w, `{"status":"completed","output":[{"type":"function_call","name":"external_recall","call_id":"fresh_read","arguments":"{\"id\":\"missing\"}"}],"usage":{"input_tokens":800,"output_tokens":20}}`)
 			return
 		}
 		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"已看完\"}"}]}],"usage":{"input_tokens":800,"output_tokens":10}}`)
@@ -122,7 +122,7 @@ func TestToolReceiptTimesReachModelOnResume(t *testing.T) {
 	if err != nil || !strings.Contains(replayed, old.CreatedAt) || strings.Contains(replayed, "重新决定") {
 		t.Fatalf("重放改变了历史回执：%s %v", replayed, err)
 	}
-	page, err := engine.Tools.perform(t.Context(), room, member, work, toolCall("read_tool_result", map[string]any{"id": old.ID}))
+	page, err := engine.Tools.perform(t.Context(), room, member, work, toolCall("external_recall", map[string]any{"id": old.ID, "path": "/result"}))
 	if err != nil || page.(map[string]any)["created_at"] != old.CreatedAt || page.(map[string]any)["content"] != old.Result {
 		t.Fatalf("原件回读改变了操作时间或内容：%v %v", page, err)
 	}
@@ -215,7 +215,7 @@ func TestInterruptedReadKeepsObservationTime(t *testing.T) {
 	if err != nil || replay != fresh {
 		t.Fatalf("已保存的回执发生变化: %s %v", replay, err)
 	}
-	original, err := e.Tools.perform(t.Context(), room, m, work, toolCall("read_tool_result", map[string]string{"id": old.ID}))
+	original, err := e.Tools.perform(t.Context(), room, m, work, toolCall("external_recall", map[string]string{"id": old.ID}))
 	if err != nil || original.(map[string]any)["reread_at"] != receipt.RereadAt {
 		t.Fatal("原件缺少重新读取的时刻", err)
 	}

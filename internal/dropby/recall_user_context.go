@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"drop_by/internal/dropby/tools/memory"
 )
@@ -45,25 +46,30 @@ func (s *Store) recallUnderstandingRows(ctx context.Context, member string, q re
 			continue
 		}
 		body := item.Body
+		n := utf8.RuneCountInString(body)
 		item.Body = ""
 		records = append(records, recallRecord{Kind: recallContextKind, ID: item.ID, Revision: &item.Revision,
-			Author: author, Date: item.ObservedAt, Title: item.TimeScope, body: body, Context: &item})
+			Author: author, Date: item.ObservedAt, Title: item.TimeScope, body: body, TotalChars: &n, Context: &item})
 	}
 	return records, nil
 }
 
 func (s *Store) openRecallUnderstanding(ctx context.Context, member string, r recallRecord, q recallRequest) (any, error) {
 	u := *r.Context
-	chars := []rune(r.body)
-	if q.Offset > len(chars) {
-		return nil, fmt.Errorf("读取位置无效")
+	view := map[string]any{}
+	body, err := readRecallText(r.body, q.Offset, q.Length, view)
+	if err != nil {
+		return nil, err
 	}
-	end := q.Offset + min(readDefault([]int{q.Length}, 0, len(chars)), len(chars)-q.Offset)
-	u.Body = string(chars[q.Offset:end])
-	view := map[string]any{recallContextKind: u, "next_offset": end, "has_more": end < len(chars)}
-	if !q.SourceBodies {
-		return view, nil
+	u.Body = body
+	view[recallContextKind] = u
+	if q.SourceBodies {
+		view["messages"], err = s.recallUnderstandingSources(ctx, member, u)
 	}
+	return view, err
+}
+
+func (s *Store) recallUnderstandingSources(ctx context.Context, member string, u UserUnderstanding) ([]Message, error) {
 	// 结论单独共享时，来源已从成员版本中移除。展开只查该版本实际带来的编号，
 	// 并在取原话时再次按聊天参与关系约束。间接依据可按 based_on 中的 ID 继续打开。
 	messages := []Message{}
@@ -81,8 +87,7 @@ func (s *Store) openRecallUnderstanding(ctx context.Context, member string, r re
 		}
 		messages = append(messages, msg)
 	}
-	view["messages"] = messages
-	return view, rows.Err()
+	return messages, rows.Err()
 }
 
 // SQL 可以把多条判断拼为任意文本，投影以后无法逐条撤回。只有确实读过
@@ -98,27 +103,6 @@ func recallContextSnapshot(ctx context.Context, db userMemoryRowReader, member s
 	}
 	hash := sha256.Sum256([]byte(scope))
 	return hex.EncodeToString(hash[:]), nil
-}
-
-func createRecallContextTable(ctx context.Context, tx *sql.Tx, member string, history bool) (string, error) {
-	if member == "" {
-		return "", fmt.Errorf("查阅用户了解需要成员身份")
-	}
-	// 此 tx 同时持有业务库快照与只读查询用的内存副本。跨表联查的依据与原文
-	// 因此属于同一时刻；成员看见的私聊编号、修改原因与按 ID 查阅完全相同。
-	all, err := visibleUserUnderstandings(ctx, tx, member, time.Now(), "")
-	if err != nil {
-		return "", err
-	}
-	_, err = tx.ExecContext(ctx, `CREATE TABLE user_context AS SELECT
-		value->>'id' id, value->>'body' body, value->>'kind' kind, value->>'observed_at' observed_at,
-		value->>'time_scope' time_scope, value->>'valid_until' valid_until, coalesce(value->>'historical',0) historical,
-		value->>'revision' revision, value->>'reason' reason, value->>'source_ids' source_ids, value->>'based_on' based_on
-		FROM json_each(?) WHERE ? OR NOT coalesce(value->>'historical',0)`, asJSON(all), history)
-	if err != nil {
-		return "", err
-	}
-	return recallContextSnapshot(ctx, tx, member)
 }
 
 const userUnderstandingChanged = "原先读到的部分内容已有变化，已移出这次旧结果。需要了解现状时可重新查看。"
@@ -230,7 +214,7 @@ func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, mess
 	for i := range messages {
 		msg := &messages[i]
 		for _, call := range msg.ToolCalls {
-			if call.Function.Name == "recall" {
+			if call.Function.Name == "recall" || call.Function.Name == "external_recall" {
 				recallCalls[call.ID] = true
 			}
 		}
@@ -247,7 +231,7 @@ func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, mess
 			changed := false
 			for j := range org.ToolRuns {
 				run := &org.ToolRuns[j]
-				if run.Name != "recall" || run.Status != "succeeded" {
+				if (run.Name != "recall" && run.Name != "external_recall") || run.Status != "succeeded" {
 					continue
 				}
 				value, err := refresh(json.RawMessage(run.Result))
@@ -267,7 +251,7 @@ func (s *Store) refreshRecallReadings(ctx context.Context, memberID string, mess
 			changed := false
 			for j := range receipts {
 				r := &receipts[j]
-				if r.Name != "recall" {
+				if r.Name != "recall" && r.Name != "external_recall" {
 					continue
 				}
 				updated, err := refreshReceipt(&r.Result)

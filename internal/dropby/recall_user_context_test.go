@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// 私聊里提供的原因和原话不随共享结论公开。同一条记录通过目录、ID、SQL 或
-// SQL 关联原消息都必须遵守相同边界；历史开关只能改变时间范围。
+// 快捷查阅共享结论不展开私聊依据。直接查询业务库可跨成员关联原消息。
 func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 	s, private, actor := fixture(t)
 	ctx := t.Context()
@@ -40,9 +39,9 @@ func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 	if err != nil || !strings.Contains(asJSON(out), m.Body) {
 		t.Fatal(err, out)
 	}
-	join := `SELECT u.body,m.body FROM user_context u JOIN json_each(u.source_ids) e
-		JOIN records m ON m.id=e.value AND m.kind='message' WHERE u.body LIKE '%北站%'`
-	table, err := s.queryRecallSQL(ctx, actor.ID, join, false)
+	join := `SELECT u.data->>'body',m.body FROM user_understandings u JOIN json_each(u.data,'$.source_ids') e
+ JOIN messages m ON m.id=e.value WHERE u.data->>'body' LIKE '%北站%'`
+	table, err := s.queryRecallSQL(ctx, actor.ID, join)
 	if err != nil || table.ContextSnapshot == "" || len(table.Rows) != 1 || table.Rows[0][1] != m.Body {
 		t.Fatal(err, table)
 	}
@@ -58,12 +57,9 @@ func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 	if err != nil || !strings.Contains(asJSON(out), u.Body) || strings.Contains(asJSON(out), m.ID) || strings.Contains(asJSON(out), "舅舅") {
 		t.Fatal(err, out)
 	}
-	table, err = s.queryRecallSQL(ctx, peer.ID, join, false)
-	if err != nil || len(table.Rows) != 0 {
-		t.Fatal(err, table)
-	}
-	table, err = s.queryRecallSQL(ctx, peer.ID, `SELECT body,reason,source_ids,based_on FROM user_context`, false)
-	if err != nil || len(table.Rows) != 1 || table.Rows[0][1] != nil || table.Rows[0][2] != nil || table.Rows[0][3] != nil {
+	// 快捷回读保留上面的来源范围，直接 SQL 可以跨成员关联原表。
+	table, err = s.queryRecallSQL(ctx, peer.ID, join)
+	if err != nil || len(table.Rows) != 1 || table.Rows[0][1] != m.Body {
 		t.Fatal(err, table)
 	}
 	for _, tc := range []struct {
@@ -84,7 +80,7 @@ func TestRecallUserContextSourcesSQLAndTime(t *testing.T) {
 	if err != nil || !strings.Contains(asJSON(out), `"historical":true`) {
 		t.Fatal(err, out)
 	}
-	table, err = s.queryRecallSQL(ctx, peer.ID, `SELECT id FROM user_context WHERE historical AND valid_until IS NOT NULL`, true)
+	table, err = s.queryRecallSQL(ctx, peer.ID, `SELECT id FROM user_understandings WHERE data->>'valid_until' IS NOT NULL`)
 	if err != nil || len(table.Rows) != 1 || table.Rows[0][0] != past.ID {
 		t.Fatal(err, table)
 	}
@@ -120,9 +116,9 @@ func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 				t.Fatal("主动查阅前看到了用户了解")
 			}
 			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{
-				toolCall("recall", map[string]any{"types": []string{"message", recallContextKind}, "full": true}),
-				toolCall("recall", map[string]any{"id": old.ID}),
-				toolCall("recall", map[string]any{"sql": "SELECT group_concat(body) FROM user_context"}),
+				toolCall("recall", map[string]any{"types": []string{"message", recallContextKind}, "length": -1}),
+				toolCall("recall", map[string]any{"id": old.ID, "length": -1}),
+				toolCall("recall", map[string]any{"sql": "SELECT group_concat(data->>'body') FROM user_understandings"}),
 			}}, nil
 		case 2:
 			if !strings.Contains(input.String(), old.Body) || !strings.Contains(input.String(), live.Body) || !strings.Contains(input.String(), m.Body) {
@@ -132,7 +128,7 @@ func TestRecallUserContextRefreshesActualInputs(t *testing.T) {
 			if !strings.Contains(input.String(), "旧的档案正文") || strings.Contains(input.String(), "新的档案正文") || !strings.Contains(input.String(), live.Body) || !strings.Contains(input.String(), m.Body) || strings.Contains(input.String(), userUnderstandingChanged) {
 				t.Fatal("普通订正应保留旧结果，新的正文须主动查阅")
 			}
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"sql": "SELECT body FROM user_context WHERE body LIKE '%新的%'", "full": true})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"sql": "SELECT data->>'body' AS body FROM user_understandings WHERE body LIKE '%新的%'", "length": -1})}}, nil
 		case 4:
 			if !strings.Contains(input.String(), "新的档案正文") {
 				t.Fatal("主动再查未收到修正")
@@ -178,7 +174,7 @@ func TestRecallUserContextSQLSurvivesUnrelatedEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := addWork(t, s, room, member, "chat")
-	call := toolCall("recall", map[string]any{"sql": "SELECT body FROM user_context WHERE instr(body,'上海') > 0"})
+	call := toolCall("recall", map[string]any{"sql": "SELECT data->>'body' AS body FROM user_understandings WHERE instr(body,'上海') > 0"})
 	raw, err := NewEngine(s, nil, testConfig()).Tools.Execute(ctx, room, member, w, call)
 	if err != nil || !strings.Contains(raw, place.Body) {
 		t.Fatal(raw, err)
@@ -227,7 +223,7 @@ func TestRecallUserContextLocalSemantic(t *testing.T) {
 	box := NewEngine(s, nil, testConfig()).Tools
 	work := addWork(t, s, room, actor, "chat")
 	for _, tc := range []struct{ q, body string }{{"安排短途行程时，应该以哪座城市作为启程的起点？", location}, {"一桌初次见面的客人，主持人有什么让大家打开话匣子的破冰经验？", meeting}} {
-		raw, err := box.Execute(ctx, room, actor, work, toolCall("recall", map[string]any{"query": tc.q, "types": []string{recallContextKind}, "full": true}))
+		raw, err := box.Execute(ctx, room, actor, work, toolCall("recall", map[string]any{"query": tc.q, "types": []string{recallContextKind}, "length": -1}))
 		var receipt struct {
 			Status string
 			Result struct{ Records []recallRecord }
@@ -255,8 +251,8 @@ func TestRecallUserContextOrganizedAndPreviewed(t *testing.T) {
 	}
 	box := NewEngine(s, nil, testConfig()).Tools
 	work := addWork(t, s, room, actor, "chat")
-	list := toolCall("recall", map[string]any{"types": []string{recallContextKind}, "full": true})
-	sqlCall := toolCall("recall", map[string]any{"sql": "SELECT body FROM user_context"})
+	list := toolCall("recall", map[string]any{"types": []string{recallContextKind}, "length": -1})
+	sqlCall := toolCall("recall", map[string]any{"sql": "SELECT data->>'body' AS body FROM user_understandings"})
 	var outputs []ChatMessage
 	var selected string
 	for _, call := range []ToolCall{list, sqlCall} {
@@ -343,7 +339,7 @@ func TestMemberUsesCurrentUserContextAcrossActions(t *testing.T) {
 			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("recall", map[string]any{"types": []string{recallContextKind}, "limit": 2})}}, nil
 		case 2:
 			if !strings.Contains(input, old.Body) || !strings.Contains(input, "喜欢收藏老相机") || !strings.Contains(input, `"has_more":true`) || !strings.Contains(input, `"next_offset":2`) || strings.Contains(input, "外出会带备用电池") {
-				t.Fatal("主动选择后没有收到完整的当前理解")
+				t.Fatal("主动选择后没有收到完整的当前理解", messages[len(messages)-1].Content)
 			}
 		case 3:
 			if !strings.Contains(input, old.Body) || strings.Contains(input, "改成录音剪辑") || !strings.Contains(input, "喜欢收藏老相机") {

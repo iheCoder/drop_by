@@ -747,7 +747,7 @@ func TestFirstReplyAllowsToolsAndRespectsPause(t *testing.T) {
 	for _, d := range e.Tools.Definitions(m, c, first) {
 		names[d.Function.Name] = true
 	}
-	for _, name := range []string{"web", "save_artifact", "read_tool_result"} {
+	for _, name := range []string{"web", "save_artifact", "external_recall"} {
 		if !names[name] {
 			t.Fatalf("missing %s", name)
 		}

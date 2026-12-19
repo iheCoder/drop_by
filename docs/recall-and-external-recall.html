@@ -1,0 +1,1227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Drop By 召回工具设计档案。对照主分支 7433424 和本轮定稿，含内部记录与工具日志的检索场景、快捷操作、完整模型提示词和参数、只读 SQL 及历史依据。">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f8f7f1">
+<title>一次探索，两种召回 · recall 与 external_recall 设计档案 | Drop By</title>
+<style>*{box-sizing:border-box}
+:root{
+ --page:#f8f7f1;--card:#fffef9;--ink:#182f30;--muted:#526564;--light:#ccd3cb;--fine:#e1e4db;--forest:#0a5853;--green:#0b665d;--mint:#e2f1e9;--mint2:#edf4ef;--ember:#ad4329;--apricot:#fae8dc;--blue:#305b88;--wash:#e6eff7;--gold:#81601a;--sand:#f6edcf;
+ --serif:"Songti SC","STSong","SimSun","Noto Serif SC",Georgia,serif;--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;
+ --max:1320px;--side:220px;--top:66px;--pad:clamp(20px,4vw,72px);font-size:16px;color-scheme:light
+}
+html{scroll-padding-top:calc(var(--top) + 20px);background:var(--page)}
+body{margin:0;color:var(--ink);font:400 1rem/1.86 var(--sans);letter-spacing:.012em;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
+[hidden]{display:none!important}::selection{background:#ffe0ae;color:#1d3836}
+a{color:var(--forest);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{color:var(--ember)}
+button,input,select{font:inherit;color:inherit}button,select,summary{cursor:pointer}
+button{background:none;border:0;padding:0}button:disabled{cursor:default;opacity:.5}a,button{-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid #bd6528;outline-offset:4px;border-radius:3px}
+h1,h2,h3,h4,p,ul,ol,dl,figure,blockquote,pre{margin:0}p+p{margin-top:.78rem}p{max-width:78ch}
+h1,h2,h3,h4{line-height:1.33;letter-spacing:-.02em;text-wrap:balance}
+h1,h2{font-family:var(--serif)}h2{font-size:clamp(1.75rem,2.6vw,2.25rem);font-weight:750}
+h3{font-size:1.22rem;font-weight:650;margin:2rem 0 .7rem}h4{font-size:1.04rem}
+strong,b{font-weight:650}small,.quiet,.cap,figcaption{color:var(--muted);font-size:.865rem;line-height:1.72}
+.mono,code,kbd,pre,.eyebrow,.num,.folio{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:0}
+code{font-size:.88em;color:#164d4b;background:rgba(11,94,85,.066);border-radius:4px;padding:.1em .29em;overflow-wrap:anywhere;word-break:break-word}
+pre{font-size:.84rem;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;word-break:break-word}
+ul,ol{padding-inline-start:1.4em}li+li{margin-top:.44em}li::marker{color:var(--forest)}
+.wrap{max-width:var(--max);width:calc(100% - var(--pad) * 2);margin-inline:auto}
+.flex,.actions,.brand,.title-line,.badge,.key,.locator,.eyebrow,.jump,.btn,.section-kicker,.pair-head{display:flex;align-items:center;gap:.62rem}
+.spread{justify-content:space-between;flex-wrap:wrap}.actions{gap:.5rem;flex-wrap:wrap}
+.ico{width:18px;height:18px;display:inline-block;vertical-align:middle;flex-shrink:0;stroke-linejoin:round;stroke-linecap:round}
+.skip{position:absolute;left:1rem;top:-8rem;background:var(--card);padding:10px 18px;z-index:200}
+.skip:focus{top:10px}
+.mast{background:rgba(248,247,241,.97);position:sticky;top:0;z-index:20;border-bottom:1px solid var(--light);backdrop-filter:blur(16px)}
+.mast .wrap{height:var(--top);display:flex;align-items:center;justify-content:space-between;gap:.45rem}
+.brand{font-weight:650;text-decoration:none;color:var(--ink);line-height:1.2;gap:.74rem}
+.brand b{font-family:Georgia,serif;font-size:1.38rem;letter-spacing:-.055em}
+.brand span{font-size:.88rem;font-weight:540;border-left:1px solid var(--light);padding-left:.84rem;letter-spacing:.11em}
+.brand .seal{width:34px;height:34px}
+.mast progress{appearance:none;position:absolute;inset:auto 0 -1px;width:100%;height:2px;border:0;background:none;color:var(--ember)}
+.mast progress::-webkit-progress-bar{background:transparent}.mast progress::-webkit-progress-value{background:var(--ember)}.mast progress::-moz-progress-bar{background:var(--ember)}
+.btn{display:inline-flex;justify-content:center;gap:.45rem;min-height:36px;padding:6px 13px;line-height:1.35;border:1px solid var(--light);border-radius:7px;font-size:.855rem;font-weight:520;text-decoration:none;background:var(--card);transition:color .15s,background .15s,border-color .15s}
+.btn:hover,.switch button:hover,.trace-key button:hover{background:var(--mint2);border-color:#8dada1;color:var(--forest)}
+.btn.primary,.btn[aria-pressed=true]{background:var(--forest);border-color:var(--forest);color:#fff}
+.btn.primary:hover{background:#123e3b}.btn.flat{background:none;border-color:transparent}.btn.flat:hover{background:var(--fine)}
+.btn kbd{color:var(--muted);font-size:.77rem;line-height:1.32;border:1px solid var(--light);padding:0 .35rem;border-radius:3px;margin-left:1rem}
+.btn .ico{width:16px;height:16px}.mobileonly{display:none}
+.cover{position:relative;display:grid;grid-template-columns:1.02fr 1fr;align-items:center;gap:clamp(18px,3vw,50px);padding:clamp(44px,5vw,82px) 0 clamp(40px,5vw,70px);border-bottom:1.5px solid var(--ink)}
+.cover-copy{position:relative;z-index:1}
+.eyebrow,.folio{font-weight:560;letter-spacing:.105em;font-size:.73rem;text-transform:uppercase;color:var(--muted)}
+.eyebrow{gap:12px}.eyebrow::before{content:"";width:28px;height:2px;background:var(--ember)}
+h1{font-size:clamp(2.9rem,5.2vw,4.9rem);letter-spacing:-.048em;font-weight:800;line-height:1.19;margin:1.2rem 0 1.25rem}
+h1 .second{color:var(--forest)}
+.tools-title{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;font-weight:540;font-size:clamp(.95rem,1.44vw,1.28rem);margin-bottom:.99rem;color:var(--green)}
+.tools-title i{color:#81928e;font-weight:300;font-style:normal}.ext{color:var(--ember)}
+.cover-copy>p{color:#394f4d;font-size:clamp(.98rem,1.35vw,1.11rem);max-width:33em;line-height:1.82}
+.cover-stamp{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:1.55rem;font-size:.8rem;color:var(--muted)}
+.cover-stamp>span:not(.badge){display:inline-flex;align-items:center;gap:7px}
+.badge{display:inline-flex;line-height:1.4;gap:6px;padding:4px 8px;font:550 .75rem/1.35 var(--sans);letter-spacing:.015em;border-radius:4px;vertical-align:middle;max-width:100%;background:var(--fine);color:var(--muted)}
+.badge.in{background:var(--mint);color:var(--forest)}.badge.out{background:var(--apricot);color:var(--ember)}.badge.spec{background:var(--wash);color:var(--blue)}.badge.ask{background:var(--sand);color:var(--gold)}
+.cover-chart{position:relative;min-width:0}
+.cover-chart svg{width:100%;display:block;height:auto;overflow:visible}
+.cover-chart figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.76rem;margin-top:8px}
+.cover-chart figcaption a{text-decoration:none;display:inline-flex;align-items:center;gap:.35rem;white-space:nowrap}
+.cover-chart .ico{width:15px;height:15px}
+.jump{justify-content:space-between;color:var(--forest);font-size:.88rem;text-decoration:none;flex-wrap:wrap}
+.jump:hover{color:var(--ember)}
+.layout{display:grid;grid-template-columns:var(--side) minmax(0,1fr);gap:clamp(40px,5.2vw,90px);align-items:start}
+aside{position:sticky;top:var(--top);padding:2.75rem 0 1rem;max-height:calc(100vh - var(--top));overflow:auto;scrollbar-width:thin}
+.navhead{display:flex;justify-content:space-between;align-items:center;padding:0 0 .92rem;font-size:.77rem;line-height:1.4;color:var(--muted);letter-spacing:.15em}
+.toc a{display:flex;align-items:baseline;gap:12px;text-decoration:none;padding:10px 6px 10px 12px;color:var(--muted);font-size:.91rem;line-height:1.5;border-left:2px solid var(--fine)}
+.toc a:hover{color:var(--forest);background:var(--mint2)}.toc a[aria-current]{border-color:var(--forest);background:var(--mint);color:var(--forest);font-weight:630}
+.toc a span{font:500 .75rem var(--mono);letter-spacing:.01em}.toc a[aria-current] span{font-weight:700}
+.side-notes{border-top:1px solid var(--light);margin-top:1.3rem;padding:1.1rem .25rem 0}
+.side-notes .jump{font-size:.8rem;margin-bottom:.65rem}
+.ledger{min-width:0}
+.chapter{padding:3.75rem 0 4rem;border-bottom:1px solid var(--light);min-width:0}
+.chapter:first-child{padding-top:2.8rem}.section-kicker{color:var(--green);font-size:.8rem;line-height:1.25;font-weight:580;letter-spacing:.06em;margin-bottom:.8rem}
+.section-kicker .num{color:var(--ember);font-size:.81rem;letter-spacing:.06em}
+.section-kicker:after{content:"";width:44px;height:1px;background:#a1b6ab}
+.section-kicker a{text-decoration:none;color:inherit;display:flex;align-items:center;gap:8px}
+.section-kicker .ico{opacity:.56;width:14px;height:14px}
+.lead{color:#344c49;font-size:1.05rem;line-height:1.86;margin:1rem 0 1.65rem;max-width:49em}
+.quote{border-left:3px solid var(--ember);margin:1.65rem 0 1.85rem;padding:.2rem 0 .2rem 1.32rem}
+.quote p{font-size:clamp(1.18rem,2vw,1.46rem);font-family:var(--serif);font-weight:650;line-height:1.65;max-width:35em}
+.quote footer{font-size:.81rem;color:var(--muted);margin-top:.45rem}
+.duo,.triptych,.flow,.rule-grid{display:grid;gap:1.4rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.triptych{grid-template-columns:repeat(3,minmax(0,1fr));gap:1.3rem;margin:1.7rem 0}
+.triptych>div,.duo>.plain{border-top:1.5px solid #9cb2a6;padding-top:1.18rem}
+.triptych .num{color:var(--green);font-size:.75rem;letter-spacing:.09em;margin-bottom:.6rem;display:block}
+.triptych h3,.duo h3,.rule-grid h3,.flow h3{margin:0 0 .6rem;font-size:1.08rem}
+.triptych p,.duo p,.rule-grid p,.flow p{font-size:.94rem;line-height:1.84}
+.note{margin:1.55rem 0 0;background:var(--mint2);border-left:3px solid var(--forest);padding:1.05rem 1.3rem;color:#264542;font-size:.94rem}
+.note.warm{background:#f6efe3;border-color:#bb7137;color:#573c26}
+.note h4,.note .badge{margin-bottom:.4rem}.note p{max-width:none}.note p+p{margin-top:.42rem}
+.note a{color:inherit}
+.rules{padding:0;list-style:none;counter-reset:r}
+.rules li{display:grid;grid-template-columns:minmax(120px,.72fr) minmax(0,2.5fr);gap:1.2rem;padding:1.05rem 0;line-height:1.8;border-top:1px solid var(--fine);margin:0}
+.rules li:last-child{border-bottom:1px solid var(--fine)}.rules p{color:#354d4c;font-size:.94rem}
+.rules strong{line-height:1.65}.rules .mono{font-size:.82rem}
+.fig,.slab,.prompt-pair{background:var(--card);border:1px solid var(--light);border-radius:10px;margin:1.3rem 0;min-width:0}
+.fig{padding:clamp(18px,2.5vw,32px)}.fig h3{margin:0 0 .6rem}.fig h4{margin-bottom:.4rem}
+.fig figcaption{margin-top:1rem;font-size:.82rem}
+.folios{display:flex;gap:.5rem;align-items:center}
+.folios .badge{white-space:normal}
+.data-line{display:grid;grid-template-columns:9rem minmax(0,1fr) 7.2rem;gap:1rem;align-items:center;margin-top:1.2rem;font-size:.9rem}
+.data-line b{font:550 1rem/1.4 var(--mono);text-align:right}
+.track{height:18px;background:#edf0ea;display:flex;align-items:stretch;overflow:hidden;border-radius:3px}
+.track>span{height:100%;background:var(--green)}
+.track .a{background:var(--ember)}.track .b{background:#79a699}
+.data-caption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.4rem;align-items:baseline}
+.data-caption strong{font-size:1.1rem}.ruler{font:500 .72rem var(--mono);color:var(--muted)}
+.switch{display:inline-flex;align-items:stretch;flex-wrap:wrap;gap:3px;padding:3px;background:#e9ede6;border-radius:7px;max-width:100%}
+.switch button{display:flex;justify-content:center;align-items:center;gap:6px;background:transparent;color:var(--muted);padding:6px 11px;border-radius:5px;line-height:1.45;font-size:.84rem;min-height:33px;position:relative;overflow-wrap:anywhere}
+.switch button[aria-pressed=true]{background:var(--card);color:var(--forest);box-shadow:0 1px 3px #233b3222;font-weight:630}
+.switch button[aria-pressed=true]::before{content:"";width:5px;height:5px;background:var(--green);border-radius:50%}
+.ring-row{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin:1rem 0}
+.ring-row>div{border-top:1px solid var(--light);padding:.7rem 0}
+.ring-row span{display:block;color:var(--muted);font-size:.835rem;line-height:1.6}
+.ring-row b{display:flex;align-items:center;justify-content:space-between;color:var(--green);font:500 clamp(1.65rem,3.15vw,2.42rem)/1.35 Georgia,serif;font-variant-numeric:tabular-nums;margin-bottom:.25rem}
+.ring-row .ico{width:15px;color:#92a69f}
+.ring-row>div:last-child b{color:var(--ember)}
+details{border-top:1px solid var(--light);font-size:.94rem}
+details+details{margin-top:0}
+summary{list-style:none;display:flex;align-items:center;gap:1rem;justify-content:space-between;line-height:1.62;padding:1rem .1rem;font-weight:580}
+summary::-webkit-details-marker{display:none}summary::after{content:"+";font:400 1.18rem var(--mono);color:var(--forest)}
+details[open]>summary::after{content:"−"}details>div{padding:0 .1rem 1.24rem}details p+ul{margin-top:.4rem}
+.fig details{margin-top:1rem}.fig details:last-child>div{padding-bottom:0}
+.tablebox{max-width:100%;margin:1.25rem 0}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:.905rem;line-height:1.72;table-layout:fixed}
+table caption{text-align:left;font-weight:630;padding-bottom:10px;font-size:1rem}
+th,td{vertical-align:top;border-bottom:1px solid var(--light);padding:13px 14px;overflow-wrap:anywhere}
+th{font-weight:585}thead th{background:#e8ede6;border-top:1px solid #abbbae;color:#254441;font-size:.84rem}
+tbody th{font-weight:580}tbody td{color:#344947}tbody tr:hover{background:#eff4ed}
+td small,th small{display:block;font-size:.79rem;padding-top:.23rem}
+.timeline{list-style:none;padding:0;margin-top:1.1rem}
+.timeline li{padding:.05rem 0 1.4rem 1.7rem;border-left:1px solid #c3d2c9;position:relative;margin:0 0 0 .4rem}
+.timeline li:last-child{border:0;padding-bottom:0}
+.timeline li::before{content:"";position:absolute;top:.54rem;left:-6px;width:9px;height:9px;background:var(--page);border:1.7px solid #60867e;border-radius:50%}
+.timeline li:last-child::before{background:var(--forest);border-color:var(--forest)}
+.timeline p{color:#354947;font-size:.94rem;margin-top:.28rem}
+.timeline .badge{margin-right:9px;vertical-align:1px}
+
+.pane{background:var(--mint2);border-top:3px solid var(--green);padding:1.24rem 1.35rem}
+.pane.other{background:#faf0e6;border-color:var(--ember)}
+.pane h3{color:var(--green);font:600 1.27rem var(--mono);letter-spacing:-.03em}.other h3{color:var(--ember)}
+.pane em{font-size:1.03rem;font-style:normal;display:block;font-weight:620;margin-bottom:.55rem}
+.pane p{color:#344947}
+.trace-key{display:flex;flex-wrap:wrap;gap:6px;margin:.85rem 0 1.35rem}
+.trace-key button{border:1px solid var(--light);border-radius:6px;font-size:.88rem;line-height:1.4;padding:9px 15px}
+.trace-key button[aria-pressed=true]{color:#fff;background:var(--forest);border-color:var(--forest)}
+.trace-strand{display:grid;grid-template-columns:1fr 3.65rem 1fr;align-items:stretch;margin:1.18rem 0}
+.strand{position:relative;min-width:0;background:var(--mint2);border-radius:6px;padding:1.12rem 1.16rem}
+.strand.outside{background:#fcf0e7}
+.strand .idline{color:var(--green);font:600 .82rem var(--mono);letter-spacing:.015em;margin-bottom:.78rem}
+.outside .idline{color:var(--ember)}.strand h4{font-size:1rem}
+.strand p{font-size:.92rem;line-height:1.77}
+.joint{align-self:center;text-align:center;font:600 .73rem/1.5 var(--mono);color:var(--muted)}
+.joint svg{display:block;width:100%;height:12px}
+.piece{font-size:.89rem;color:var(--muted);padding-top:.9rem;border-top:1px dashed var(--light)}
+.track-case+.track-case{margin-top:1rem}
+.cases{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.5rem;margin-top:1.4rem}
+.case{border-top:1px solid #9aafa4;padding-top:1.1rem}
+.case h3{margin:0 0 .65rem;font-size:1.05rem;line-height:1.5}
+.case .folio{display:block;margin-bottom:.62rem;color:var(--green)}
+.case p{font-size:.92rem;line-height:1.77}.case p+p{margin-top:.65rem}
+.call{font-size:.8rem;background:#eeefe8;border-radius:5px;padding:.77rem .85rem;margin:.65rem 0;display:block}
+.call .ico{width:14px;height:14px}
+.prompt-pair{overflow:clip;margin-top:1.35rem}
+.pair-head{padding:16px 18px;justify-content:space-between;flex-wrap:wrap;gap:.7rem;background:#f1f3ed}
+.pair-head .title-line{font-size:1.02rem;letter-spacing:0;display:flex;margin:0;line-height:1.5;flex-wrap:wrap}
+.pair-head .title-line .ico{width:16px;height:16px}
+.prompt-pair .tools-bar{padding:.7rem 1rem}
+.prompt-pair .tools-bar .btn{font-size:.79rem;padding:4px 8px;min-height:29px}
+.prompt-pair .tools-bar .ico{width:14px;height:14px}
+.prompt-pair table{font-size:.875rem;border-collapse:separate;border-spacing:0}
+.prompt-pair thead th{background:#e9eee6;padding:11px 16px}
+.prompt-pair thead th:last-child{background:#dbece4}
+.prompt-pair th:nth-child(1){width:21%}
+.prompt-pair thead th:first-child{background:#f1f3ed}
+.prompt-pair tbody th{font-family:var(--mono);font-size:.825rem;line-height:1.55;letter-spacing:-.025em;font-weight:550;color:#1d4441;word-break:break-word}
+.prompt-pair td,.prompt-pair th{padding:14px 16px;vertical-align:top;border-bottom-color:#dbe2d9}
+.prompt-pair td{line-height:1.72;color:#253e3d}.prompt-pair td.before{background:#f8f8f3;color:#42534f}
+.prompt-pair td.after{background:#f5faf6}
+.prompt-pair tr[data-param=sql] td{font-size:.84rem}
+.prompt-pair td span.typename{display:block;font:480 .74rem/1.6 var(--mono);color:#456965;margin:0 0 6px}
+.prompt-pair .absent{font:400 .81rem/1.6 var(--sans);color:#66736f}
+.prompt-pair tbody tr:last-child>*{border-bottom:0}
+.prompt-pair .badge{font-size:.7rem;display:table;margin:7px 0 0;padding:3px 6px;font-family:var(--sans);font-weight:520}
+.prompt-pair td strong{font-family:var(--serif);font-size:1rem;line-height:1.8}
+.prompt-pair tbody tr:hover td{box-shadow:inset 0 0 0 1000px #547f6b0c}
+.prompt-pair .pnotes{font-size:.83rem;padding:1rem 1.12rem;margin:0;color:var(--muted);border-bottom:1px solid var(--light)}
+.prompt-pair .prompt-cap{font-size:.84rem;line-height:1.65;color:var(--muted)}
+.prompt-pair .description th,.prompt-pair .description td{border-bottom-color:#a5b8a5}
+.prompt-pair .description th{font-family:var(--sans);font-size:.9rem}
+.prompt-pair .prompt-headcol{display:flex;flex-wrap:wrap;align-items:center;gap:5px;justify-content:space-between}
+.prompt-headcol button{font-weight:450;padding:4px 6px;font-size:.75rem;border:1px solid #afc2b9;border-radius:5px}
+.prompt-headcol button:hover{background:var(--card)}
+.prompt-pair[data-view=before] .after,.prompt-pair[data-view=after] .before,.prompt-pair[data-view=before] tr[data-added=yes],.prompt-pair[data-view=after] tr[data-removed=yes]{display:none}
+.prompt-pair .after-only,.prompt-pair .before-only{display:none}
+.prompt-pair[data-view=before] .before-only,.prompt-pair[data-view=after] .after-only{display:inline}
+.prompt-pair[data-view=after] .bidir,.prompt-pair[data-view=before] .bidir{display:none}
+.code-line{display:block;padding:1rem 1.1rem;border-radius:4px;background:#e9ede6;color:#244c4b;margin-top:.78rem;font:.83rem/1.68 var(--mono)}
+.sampler label{font-size:.85rem;font-weight:540;display:flex;flex-direction:column;gap:.3rem}
+.fields{display:grid;grid-template-columns:1fr .85fr 1.5fr;gap:.8rem;margin:1rem 0}
+.fields input,.fields select,#find-input{background:#fff;border:1px solid #b9c9be;padding:.64rem .76rem;border-radius:6px;line-height:1.4;min-width:0;width:100%;font-size:1rem}
+.snippet{font-family:var(--serif);font-weight:600;line-height:2.18;letter-spacing:.05em;background:#f5f4eb;padding:1rem 1.25rem;border-radius:5px;font-size:1.09rem;user-select:text}
+mark{background:#fbd5a6;color:#433221;border-radius:2px}
+.sample-result{margin:.8rem 0;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:space-between}
+#snippet-output{padding:.62rem .9rem;background:var(--mint2);font-size:.98rem;min-height:3rem;margin-bottom:.5rem}
+.sample-result .mono{font-size:.84rem;color:var(--forest)}
+.rule-grid{margin-top:1.2rem;gap:1rem}
+.rule-grid article{border-top:1px solid #abc1b3;padding-top:1rem}
+.copyarea{position:relative;background:#113f3e;color:#fcfcf4;padding:1.65rem 1.65rem;border-radius:9px;margin:1.45rem 0}
+.copyarea p{line-height:1.92;font-size:.94rem}.copyarea .folio{color:#d1e7d9}
+.copyarea h3{font:600 1.41rem/1.5 var(--serif);margin:0 0 .65rem}.copyarea .actions{margin-top:1rem}
+.copyarea code{background:#ffffff17;color:#fcfcf4}
+.copyarea .btn{background:#fbfaf2;color:#104642;border-color:transparent}
+.copyarea .btn:hover{background:#ddeddd}.copyarea .btn svg{flex-shrink:0}
+.src li{grid-template-columns:7.6rem minmax(0,1fr);gap:.95rem}
+.src li>span{font-family:var(--mono);font-size:.76rem;line-height:1.75;color:#556a63}
+.src code{font-size:.86em}.src p{font-size:.88rem}
+.end{display:flex;justify-content:space-between;gap:1.3rem;align-items:center;padding:1.8rem 0 3rem;flex-wrap:wrap;color:var(--muted);font-size:.84rem}
+.end a{text-decoration:none}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:60;padding:.74rem 1.05rem;background:#143e3e;color:#fff;border-radius:8px;box-shadow:0 8px 25px #152f3128;width:max-content;max-width:88vw;font-size:.88rem}
+dialog{background:var(--card);color:var(--ink);max-height:82vh;width:min(660px,91vw);padding:1.4rem;border-radius:12px;border:1px solid var(--light);box-shadow:0 12px 65px #122e2d25}
+dialog::backdrop{background:#172e2c52;backdrop-filter:blur(4px)}
+dialog h2{font-size:1.5rem}dialog .title-line{justify-content:space-between;margin-bottom:1rem}
+#find-results{display:grid;gap:.1rem;margin-top:.65rem}
+#find-results button{display:flex;align-items:baseline;gap:.7rem;text-align:left;padding:.63rem .55rem;font-size:.88rem;border-top:1px solid var(--fine);line-height:1.72}
+#find-results button:hover{background:var(--mint2)}#find-results .num{color:var(--ember)}
+#find-results em{display:block;font-size:.78rem;margin-bottom:.2rem;color:var(--green);font-style:normal}
+#find-count{margin-top:.6rem}#manual-text{width:100%;height:44vh;margin-top:.8rem;resize:vertical;font:.9rem/1.65 var(--sans);color:inherit;background:#fff}
+.here{animation:here 2.7s ease-out}
+@keyframes here{0%,28%{box-shadow:0 0 0 4px #eeb072;background:#fff0c9}100%{box-shadow:none}}
+.cover-links,.prompt-controls{margin-top:1.1rem}
+#shortcuts{margin:1.55rem 0 .58rem}#case-list{margin-top:.95rem;margin-bottom:1.55rem}
+#case-list p a{font-weight:550}#case-list .call{font-size:.8rem}
+#coverage{break-inside:auto}#coverage .track{background:transparent}
+#coverage .data-line{grid-template-columns:10rem minmax(0,1fr) 7.4rem}
+#coverage figcaption+p,#coverage .data-caption+p,#sql+p+.note{margin-top:.85rem}
+#coverage p,#coverage table,.tablebox+details p{font-size:.92rem}
+#coverage details+details{margin-top:0}
+#coverage .tablebox{margin:0 0 .9rem}
+#shortcuts button{padding:7px 13px}
+#directory-prompt[open] summary+div{padding-top:.25rem}
+#case-list .case{min-width:0}
+#returns,#directory-prompt{scroll-margin-top:10px}
+#prompts .prompt-pair[data-view=after] .badge,#prompts .prompt-pair[data-view=before] .badge{display:none}
+@media(max-width:740px){#coverage .data-line{grid-template-columns:1fr auto}#shortcuts button{padding:7px 11px}}
+@media print{#case-list .case[hidden]{display:block!important}#coverage details,#cases details,#prompts details{break-inside:auto}#cases details pre{break-inside:avoid}#case-list .case{padding-top:.65rem;margin-top:.7rem}#case-list pre{padding:.46rem .62rem}#case-list .case p{line-height:1.68}}
+@media(min-width:1120px){.ledger{padding-right:clamp(0px,1.4vw,28px)}.lead{font-size:1.09rem}}
+@media(max-width:1120px){:root{--side:186px}.layout{gap:34px}.toc a{font-size:.85rem;gap:8px;padding-left:9px}.prompt-pair th,.prompt-pair td,.prompt-pair thead th{padding:12px}.mast .actions{gap:3px}.triptych{gap:.95rem}}
+@media(max-width:970px){
+ :root{--top:60px;--pad:clamp(20px,4vw,38px)}.layout{grid-template-columns:minmax(0,1fr);gap:0}.ledger{max-width:100%}aside{display:none}.mobileonly{display:inline-flex}
+ h1{font-size:clamp(2.4rem,5.65vw,3.5rem)}.cover{gap:1.3rem}.cover-stamp{gap:8px;font-size:.76rem}.cover-chart figcaption{font-size:.73rem}.brand span{display:none}.brand{gap:.48rem}.mast .btn{padding:7px 10px}
+ .lead{font-size:1.01rem}.chapter{padding:2.8rem 0}.chapter:first-child{padding-top:2.5rem}
+}
+@media(max-width:740px){
+ .cover{display:flex;flex-direction:column;align-items:stretch;gap:1.8rem;padding:2.5rem 0 1.6rem}.cover-copy{max-width:100%}h1{font-size:clamp(2.4rem,8.9vw,3.55rem);line-height:1.21;margin:.86rem 0}
+ .second{display:inline}.cover-chart{width:min(100%,520px);align-self:center}.tools-title{font-size:1.05rem;gap:.56rem;margin:.7rem 0}.cover-copy>p{font-size:1rem;max-width:100%}
+ .cover-stamp{margin-top:1rem}.mast .btn kbd,.mast .btn .wide{display:none}.mast .actions button{min-height:38px;min-width:38px}.mast .ico{width:18px;height:18px}.brand .seal{width:29px;height:29px}.brand b{font-size:1.2rem}
+ .chapter{padding:2.5rem 0}.lead{margin:.85rem 0 1.3rem}.duo,.triptych,.rule-grid,.cases{grid-template-columns:minmax(0,1fr);gap:1rem}
+ .duo .plain+.plain{margin-top:.2rem}.triptych h3,.duo h3{margin-bottom:.35rem}.triptych .num{margin-bottom:.33rem}.triptych{gap:1.05rem}
+ .ring-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem 1.25rem}
+ .rules li{grid-template-columns:minmax(0,1fr);gap:.4rem}
+ .data-line{grid-template-columns:1fr auto;gap:.4rem}.data-line b{grid-column:2;grid-row:1}.data-line .track{grid-column:1/-1}
+ .trace-strand{grid-template-columns:minmax(0,1fr);gap:.7rem}.joint{padding:0;display:flex;align-items:center;justify-content:center;gap:6px}.joint svg{width:42px}.joint::before{content:"work_id"}
+ .fig{padding:1.15rem}.folio{font-size:.7rem}.note,.copyarea{padding:1.08rem}.quote{padding-left:1rem}
+ table,thead,tbody,tr,td,th{display:block;width:100%!important}table colgroup{display:none}tr{display:grid;gap:5px;padding:.75rem 0;border-top:1px solid var(--light)}thead{display:none}
+ td,th{border:none;padding:.2rem 0;text-align:left}td::before{content:attr(data-label);display:block;font-size:.76rem;color:var(--muted);font-weight:590;margin-bottom:.15rem}
+ .prompt-pair .badge{display:inline-flex;margin:0 0 0 .6rem}.prompt-pair tbody tr{padding:0;gap:0}.prompt-pair th,.prompt-pair td{padding:.8rem .98rem}
+ .prompt-pair td.after::before{color:var(--green)}.prompt-pair tbody th{font-size:.91rem}.prompt-pair .pnotes,.prompt-pair .pair-head{padding:.85rem 1rem}.prompt-pair table{font-size:.9rem}
+ .fields{grid-template-columns:repeat(2,minmax(0,1fr))}.fields label:last-child{grid-column:1/-1}.trace-key button{padding:8px 12px}.source p{font-size:.93rem}
+}
+@media(max-width:430px){:root{--pad:18px;--top:55px}.eyebrow{font-size:.67rem}.cover-stamp{font-size:.75rem}.mast .brand b{font-size:1.13rem}.mast .btn{padding:6px}.mast .actions button{min-width:33px}.mast .actions{gap:2px}.brand{gap:6px}.mast .btn .tiny{display:none}.jump{font-size:.81rem}.case p,.strand p,.triptych p{font-size:.94rem}.fig{padding:1rem}.switch{gap:0}.switch button{padding:6px 8px;font-size:.81rem}.tools-title{font-size:1rem}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media print{
+ @page{size:A4;margin:16mm 16mm 17mm}*{box-shadow:none!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ :root{--page:#fff;--card:#fff;--pad:0px;--top:0px;font-size:10.5pt}
+ body{line-height:1.68}.wrap{width:100%;max-width:none}
+ .mast,.skip,aside,dialog,.screen-only,button,.switch,.trace-key,#toast,.actions,.ico,.side-notes,.tools-bar,.jump,.fields{display:none!important}
+ .cover{display:grid;grid-template-columns:1fr .96fr;gap:15px;padding:0 0 1.3rem}.cover-chart{width:100%}.cover-chart figcaption a{display:none}
+ h1{font-size:32pt;margin:1rem 0}.tools-title{font-size:11pt}.layout,.ledger{display:block;padding:0}
+ .chapter,.chapter:first-child{padding:1.8rem 0}.chapter h2{font-size:20pt}h2,h3,h4,summary,.section-kicker,.pair-head,.prompt-cap{break-after:avoid}
+ p,li{orphans:2;widows:2}.fig,.note,.case,.quote,.copyarea,.timeline li,.rules li,.rule-grid article,tr,.strand,.track-case,.triptych>div,.plain{break-inside:avoid}
+ .triptych{grid-template-columns:repeat(3,1fr)}.duo,.cases{grid-template-columns:repeat(2,1fr)}.cases,.rule-grid{display:block}.case,.rule-grid article{margin-top:1.05rem}.ring-row{grid-template-columns:repeat(4,1fr)}.trace-strand{grid-template-columns:1fr 40px 1fr}
+ .joint::before{content:none}.joint svg{width:100%}.joint{display:block}
+ .prompt-pair{overflow:visible;border:0;border-radius:0;break-inside:auto}.prompt-pair thead{display:table-header-group}
+ table{display:table;font-size:9pt}table colgroup{display:table-column-group}thead{display:table-header-group}tbody{display:table-row-group}tr,.prompt-pair tr[data-added],.prompt-pair tr[data-removed]{display:table-row!important}
+ th,td,.prompt-pair th.before,.prompt-pair td.before,.prompt-pair th.after,.prompt-pair td.after{display:table-cell!important;width:auto!important;font-size:9pt;padding:6px 7px!important;border-bottom:1px solid var(--light)}
+ .prompt-pair th:first-child{width:22%!important}.prompt-pair th.before,.prompt-pair th.after{width:39%!important}td::before{display:none}.prompt-pair tbody th{font-size:8pt}.prompt-pair .typename,.prompt-pair .badge{font-size:7.8pt}
+ .prompt-pair tr[data-param=sql] td{font-size:8pt}.prompt-pair .bidir{display:inline!important}.prompt-pair .before-only,.prompt-pair .after-only{display:none!important}
+ .track-case[hidden],details>div{display:block!important}summary::after{display:none}a{text-decoration:none;color:inherit}#sources{break-before:page}
+ .copyarea{background:#e4efe6;color:var(--ink)}.copyarea code{color:var(--forest)}.copyarea .folio{color:var(--muted)}
+}@media screen and (min-width:741px){
+ .prompt-pair thead th{position:sticky;top:var(--top);z-index:2;box-shadow:0 1px 0 var(--light)}
+}
+@media screen and (max-width:430px){.mast .actions button{min-height:39px;min-width:38px}}
+@media print{
+ @page { @bottom-left{content:"Drop By  /  Recall";font:9pt Georgia;color:#536963} @bottom-right{content:counter(page) "  /  " counter(pages);font:9pt Georgia;color:#536963} }
+ #trace{break-inside:auto}#trace .track-case{break-inside:avoid}#trace .track-case:first-child{break-before:avoid}
+ .note.print-skip,.end{display:none}#sources .src li{padding:.77rem 0}
+ .case .folio{letter-spacing:.03em}
+}
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#why">跳到正文</a>
+<header class="mast"><div class="wrap">
+<a class="brand" href="#top" aria-label="Drop By 设计档案，回到开头">
+<svg viewBox="0 0 36 36" class="seal" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#0c4946"/><path d="M6 23c7-1 12-8 13-18 3 8 2 15-1 17Zm16-14 8 13-9-1q3-5 1-12" fill="#f5edcf"/><path d="M6 25q12 3 24-1l-4 4H10z" fill="#f18c5d"/></svg>
+<b>Drop By</b><span>设计档案</span></a>
+<div class="actions">
+<button class="btn flat mobileonly" data-act="menu" aria-label="章节目录"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M8 6h13M8 12h13M8 18h13M3 6h.7M3 12h.7M3 18h.7"/></svg></button>
+<button class="btn flat" data-act="find" aria-label="搜索档案"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="10" cy="10" r="6.7"/><path d="M15 15l6 6"/></svg><span class="wide">搜索档案</span><kbd>/</kbd></button>
+<button class="btn flat" data-act="print" aria-label="打印或另存为 PDF"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 11.5h1"/></svg><span class="wide">打印</span></button>
+<button class="btn primary" data-act="all" aria-label="复制完整档案给 AI"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span class="tiny">复制给 AI</span></button>
+</div></div>
+<progress id="reading" aria-label="阅读进度" value="0" max="100"></progress></header>
+<main class="wrap" id="document">
+<header class="cover">
+<div class="cover-copy">
+<div class="eyebrow">DROP BY &nbsp; / &nbsp; DESIGN RECORD &nbsp; 01</div>
+<h1>一次探索，<br><span class="second">两种召回</span></h1>
+<div class="tools-title mono"><span>recall</span><i>/</i><span class="ext">external_recall</span></div>
+<p>角色记得读过一篇关于海上气象的文章，却忘了当时发现了什么，也找不到原文。它能从上次探索中找回线索吗？找回来之后，谁决定今天还要不要继续？</p>
+<div class="cover-stamp"><span class="badge out">分支实现 · 未部署</span><span><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4m4 3H3"/></svg><time datetime="2026-12-19">2026.12.19</time></span><span class="mono"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M6 15V5m0 10C6 9 18 15 18 8"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="5" r="3"/></svg>main · 7433424</span></div>
+<nav class="cover-links actions screen-only" aria-label="直达本轮更新"><a class="btn" href="#cases">查看快捷查法</a><a class="btn primary" href="#prompts">查看完整提示词</a></nav>
+</div>
+<figure class="cover-chart"><svg viewBox="0 0 610 408" role="img" aria-labelledby="chartLabel chartDesc" xmlns="http://www.w3.org/2000/svg">
+<title id="chartLabel">沿同一工作编号，找到探索的结论与当时的工具调用</title>
+<desc id="chartDesc">一张航海图上的帆船，航线分成两支。内部工作记录可以告诉我们发现了什么，外部工具记录可以告诉我们查过什么。W17 是示例编号。</desc>
+<defs>
+ <pattern id="meridian" width="37" height="37" patternUnits="userSpaceOnUse"><path d="M37 0H0V37" fill="none" stroke="#aacfc4" stroke-width=".8" opacity=".26"/><path d="M0 3V0H3" fill="none" stroke="#a9d2c8" opacity=".65"/></pattern>
+ <pattern id="hatch" width="3.9" height="3.9" patternUnits="userSpaceOnUse" patternTransform="rotate(18)"><path d="M1 0V4" stroke="#3f766b" stroke-width=".7"/></pattern>
+ <pattern id="sunh" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M0 2H5" stroke="#953924" stroke-width=".7" opacity=".7"/></pattern>
+ <clipPath id="sea"><rect x="0" y="0" width="610" height="408" rx="10"/></clipPath>
+</defs>
+<g clip-path="url(#sea)">
+<rect width="610" height="408" fill="#103f40"/>
+<rect width="610" height="408" fill="url(#meridian)"/>
+<g fill="none" stroke="#7fb3a1" stroke-width=".85" opacity=".35"><path d="M477 -6Q526 88 479 119T465 219Q492 266 467 295T466 438" /><path d="M490 -6Q538 88 492 119T480 219Q506 266 481 295T482 438" /><path d="M503 -6Q550 88 505 119T495 219Q520 266 495 295T498 438" /><path d="M516 -6Q562 88 518 119T510 219Q534 266 509 295T514 438" /><path d="M529 -6Q574 88 531 119T525 219Q548 266 523 295T530 438" /><path d="M542 -6Q586 88 544 119T540 219Q562 266 537 295T546 438" /><path d="M555 -6Q598 88 557 119T555 219Q576 266 551 295T562 438" /><path d="M568 -6Q610 88 570 119T570 219Q590 266 565 295T578 438" /><path d="M581 -6Q622 88 583 119T585 219Q604 266 579 295T594 438" /><path d="M594 -6Q634 88 596 119T600 219Q618 266 593 295T610 438" /><path d="M607 -6Q646 88 609 119T615 219Q632 266 607 295T626 438" /><path d="M620 -6Q658 88 622 119T630 219Q646 266 621 295T642 438" /><path d="M633 -6Q670 88 635 119T645 219Q660 266 635 295T658 438" />
+<path d="M-40 0Q85 26 118 102T270 147T470 185T682 215M-60 -20Q74 18 107 97T248 152T470 192T666 221"/>
+<circle cx="281" cy="219" r="166"/><circle cx="281" cy="219" r="194" stroke-dasharray="5 7"/><path d="M281 -10V407M-10 219H623M-10 304L617 114M-10 98L610 345"/>
+</g>
+<g fill="#ccdfd2" font-family="Menlo,Consolas,monospace" font-size="11" letter-spacing="2">
+<text x="25" y="32">FIELD NOTES</text><text x="586" y="32" text-anchor="end">DROP BY  /  01</text>
+</g>
+<g transform="translate(508 109)">
+<g fill="none" stroke="#c6e0ce" stroke-width=".8"><circle r="32"/><circle r="26" opacity=".55"/><path d="M0 -33V-39" transform="rotate(0)"/><path d="M0 -33V-36" transform="rotate(7.5)"/><path d="M0 -33V-36" transform="rotate(15)"/><path d="M0 -33V-36" transform="rotate(22.5)"/><path d="M0 -33V-36" transform="rotate(30)"/><path d="M0 -33V-36" transform="rotate(37.5)"/><path d="M0 -33V-39" transform="rotate(45)"/><path d="M0 -33V-36" transform="rotate(52.5)"/><path d="M0 -33V-36" transform="rotate(60)"/><path d="M0 -33V-36" transform="rotate(67.5)"/><path d="M0 -33V-36" transform="rotate(75)"/><path d="M0 -33V-36" transform="rotate(82.5)"/><path d="M0 -33V-39" transform="rotate(90)"/><path d="M0 -33V-36" transform="rotate(97.5)"/><path d="M0 -33V-36" transform="rotate(105)"/><path d="M0 -33V-36" transform="rotate(112.5)"/><path d="M0 -33V-36" transform="rotate(120)"/><path d="M0 -33V-36" transform="rotate(127.5)"/><path d="M0 -33V-39" transform="rotate(135)"/><path d="M0 -33V-36" transform="rotate(142.5)"/><path d="M0 -33V-36" transform="rotate(150)"/><path d="M0 -33V-36" transform="rotate(157.5)"/><path d="M0 -33V-36" transform="rotate(165)"/><path d="M0 -33V-36" transform="rotate(172.5)"/><path d="M0 -33V-39" transform="rotate(180)"/><path d="M0 -33V-36" transform="rotate(187.5)"/><path d="M0 -33V-36" transform="rotate(195)"/><path d="M0 -33V-36" transform="rotate(202.5)"/><path d="M0 -33V-36" transform="rotate(210)"/><path d="M0 -33V-36" transform="rotate(217.5)"/><path d="M0 -33V-39" transform="rotate(225)"/><path d="M0 -33V-36" transform="rotate(232.5)"/><path d="M0 -33V-36" transform="rotate(240)"/><path d="M0 -33V-36" transform="rotate(247.5)"/><path d="M0 -33V-36" transform="rotate(255)"/><path d="M0 -33V-36" transform="rotate(262.5)"/><path d="M0 -33V-39" transform="rotate(270)"/><path d="M0 -33V-36" transform="rotate(277.5)"/><path d="M0 -33V-36" transform="rotate(285)"/><path d="M0 -33V-36" transform="rotate(292.5)"/><path d="M0 -33V-36" transform="rotate(300)"/><path d="M0 -33V-36" transform="rotate(307.5)"/><path d="M0 -33V-39" transform="rotate(315)"/><path d="M0 -33V-36" transform="rotate(322.5)"/><path d="M0 -33V-36" transform="rotate(330)"/><path d="M0 -33V-36" transform="rotate(337.5)"/><path d="M0 -33V-36" transform="rotate(345)"/><path d="M0 -33V-36" transform="rotate(352.5)"/></g>
+<g transform="rotate(0)"><path d="M0 -41L-6 0H6Z" fill="#f4eedc"/><path d="M0 -41V0H6Z" fill="#77a598"/><path d="M0 -24L-4 0H4Z" transform="rotate(45)" fill="#dd825c"/></g><g transform="rotate(90)"><path d="M0 -41L-6 0H6Z" fill="#f4eedc"/><path d="M0 -41V0H6Z" fill="#77a598"/><path d="M0 -24L-4 0H4Z" transform="rotate(45)" fill="#dd825c"/></g><g transform="rotate(180)"><path d="M0 -41L-6 0H6Z" fill="#f4eedc"/><path d="M0 -41V0H6Z" fill="#77a598"/><path d="M0 -24L-4 0H4Z" transform="rotate(45)" fill="#dd825c"/></g><g transform="rotate(270)"><path d="M0 -41L-6 0H6Z" fill="#f4eedc"/><path d="M0 -41V0H6Z" fill="#77a598"/><path d="M0 -24L-4 0H4Z" transform="rotate(45)" fill="#dd825c"/></g><circle r="4.5" fill="#0c3d3e" stroke="#f5e9cb" stroke-width="2"/>
+<text y="-47" text-anchor="middle" font-family="Georgia,serif" font-size="13" fill="#e8e2c6">N</text></g>
+<circle cx="192" cy="138" r="53" fill="#e68256"/><circle cx="192" cy="138" r="53" fill="url(#sunh)"/>
+<g fill="none" stroke="#e8e9cb" stroke-linecap="round"><path d="M86 127h120m-155 7h68m-6 12h94m-83 7h64m-139 4h76m9 6h48M69 172h86" opacity=".68"/>
+<path d="M349 81q8-3 13 5 5-8 13-7m-5-13q6-3 11 3 3-7 10-6m0 34q6-4 11 2 4-8 10-6" stroke-width="1.8"/></g>
+<g fill="none" stroke="#a3caba"><path d="M0 221H610" opacity=".63"/><path d="M-18 231.0q8 0.0 16 0 q8 4.4 16 0 q8 0.6 16 0 q8 -4.3 16 0 q8 -1.2 16 0 q8 4.1 16 0 q8 1.8 16 0 q8 -3.9 16 0 q8 -2.4 16 0 q8 3.5 16 0 q8 2.9 16 0 q8 -3.1 16 0 q8 -3.3 16 0 q8 2.7 16 0 q8 3.7 16 0 q8 -2.1 16 0 q8 -4.0 16 0 q8 1.6 16 0 q8 4.2 16 0 q8 -1.0 16 0 q8 -4.3 16 0 q8 0.4 16 0 q8 4.4 16 0 q8 0.3 16 0 q8 -4.4 16 0 q8 -0.9 16 0 q8 4.2 16 0 q8 1.5 16 0 q8 -4.0 16 0 q8 -2.0 16 0 q8 3.7 16 0 q8 2.6 16 0 q8 -3.4 16 0 q8 -3.0 16 0 q8 2.9 16 0 q8 3.5 16 0 q8 -2.5 16 0 q8 -3.8 16 0 q8 1.9 16 0 q8 4.1 16 0 q8 -1.3 16 0 q8 -4.3 16 0" stroke-dasharray="18 9 4 5" opacity="0.4"/><path d="M-18 236.8q8 2.9 16 0 q8 3.5 16 0 q8 -2.4 16 0 q8 -3.8 16 0 q8 1.9 16 0 q8 4.1 16 0 q8 -1.3 16 0 q8 -4.3 16 0 q8 0.7 16 0 q8 4.4 16 0 q8 -0.1 16 0 q8 -4.4 16 0 q8 -0.6 16 0 q8 4.3 16 0 q8 1.2 16 0 q8 -4.1 16 0 q8 -1.8 16 0 q8 3.9 16 0 q8 2.3 16 0 q8 -3.6 16 0 q8 -2.8 16 0 q8 3.2 16 0 q8 3.3 16 0 q8 -2.7 16 0 q8 -3.7 16 0 q8 2.2 16 0 q8 4.0 16 0 q8 -1.6 16 0 q8 -4.2 16 0 q8 1.0 16 0 q8 4.3 16 0 q8 -0.4 16 0 q8 -4.4 16 0 q8 -0.2 16 0 q8 4.4 16 0 q8 0.8 16 0 q8 -4.3 16 0 q8 -1.4 16 0 q8 4.1 16 0 q8 2.0 16 0 q8 -3.8 16 0 q8 -2.5 16 0" stroke-dasharray="30 5 5.5 5" opacity="0.67"/><path d="M-18 242.6q8 4.4 16 0 q8 0.9 16 0 q8 -4.2 16 0 q8 -1.5 16 0 q8 4.0 16 0 q8 2.1 16 0 q8 -3.7 16 0 q8 -2.6 16 0 q8 3.4 16 0 q8 3.1 16 0 q8 -2.9 16 0 q8 -3.5 16 0 q8 2.4 16 0 q8 3.8 16 0 q8 -1.9 16 0 q8 -4.1 16 0 q8 1.3 16 0 q8 4.3 16 0 q8 -0.7 16 0 q8 -4.4 16 0 q8 0.1 16 0 q8 4.4 16 0 q8 0.5 16 0 q8 -4.3 16 0 q8 -1.1 16 0 q8 4.2 16 0 q8 1.7 16 0 q8 -3.9 16 0 q8 -2.3 16 0 q8 3.6 16 0 q8 2.8 16 0 q8 -3.2 16 0 q8 -3.2 16 0 q8 2.7 16 0 q8 3.6 16 0 q8 -2.2 16 0 q8 -3.9 16 0 q8 1.7 16 0 q8 4.2 16 0 q8 -1.1 16 0 q8 -4.3 16 0 q8 0.5 16 0" stroke-dasharray="42 9 7 5" opacity="0.4"/><path d="M-18 248.4q8 3.7 16 0 q8 -2.2 16 0 q8 -4.0 16 0 q8 1.6 16 0 q8 4.2 16 0 q8 -1.0 16 0 q8 -4.3 16 0 q8 0.4 16 0 q8 4.4 16 0 q8 0.2 16 0 q8 -4.4 16 0 q8 -0.8 16 0 q8 4.3 16 0 q8 1.4 16 0 q8 -4.0 16 0 q8 -2.0 16 0 q8 3.8 16 0 q8 2.5 16 0 q8 -3.4 16 0 q8 -3.0 16 0 q8 3.0 16 0 q8 3.4 16 0 q8 -2.5 16 0 q8 -3.8 16 0 q8 2.0 16 0 q8 4.1 16 0 q8 -1.4 16 0 q8 -4.3 16 0 q8 0.8 16 0 q8 4.4 16 0 q8 -0.2 16 0 q8 -4.4 16 0 q8 -0.5 16 0 q8 4.3 16 0 q8 1.1 16 0 q8 -4.2 16 0 q8 -1.7 16 0 q8 3.9 16 0 q8 2.2 16 0 q8 -3.6 16 0 q8 -2.7 16 0 q8 3.2 16 0" stroke-dasharray="54 5 8.5 5" opacity="0.4"/><path d="M-18 254.2q8 1.1 16 0 q8 -4.2 16 0 q8 -1.7 16 0 q8 3.9 16 0 q8 2.3 16 0 q8 -3.6 16 0 q8 -2.8 16 0 q8 3.2 16 0 q8 3.2 16 0 q8 -2.7 16 0 q8 -3.6 16 0 q8 2.2 16 0 q8 3.9 16 0 q8 -1.7 16 0 q8 -4.2 16 0 q8 1.1 16 0 q8 4.3 16 0 q8 -0.5 16 0 q8 -4.4 16 0 q8 -0.2 16 0 q8 4.4 16 0 q8 0.8 16 0 q8 -4.3 16 0 q8 -1.4 16 0 q8 4.1 16 0 q8 2.0 16 0 q8 -3.8 16 0 q8 -2.5 16 0 q8 3.4 16 0 q8 3.0 16 0 q8 -3.0 16 0 q8 -3.4 16 0 q8 2.5 16 0 q8 3.8 16 0 q8 -2.0 16 0 q8 -4.0 16 0 q8 1.4 16 0 q8 4.3 16 0 q8 -0.8 16 0 q8 -4.4 16 0 q8 0.2 16 0 q8 4.4 16 0" stroke-dasharray="18 9 10 5" opacity="0.67"/><path d="M-18 260.0q8 -1.9 16 0 q8 -4.1 16 0 q8 1.4 16 0 q8 4.3 16 0 q8 -0.8 16 0 q8 -4.4 16 0 q8 0.1 16 0 q8 4.4 16 0 q8 0.5 16 0 q8 -4.3 16 0 q8 -1.1 16 0 q8 4.2 16 0 q8 1.7 16 0 q8 -3.9 16 0 q8 -2.2 16 0 q8 3.6 16 0 q8 2.7 16 0 q8 -3.2 16 0 q8 -3.2 16 0 q8 2.8 16 0 q8 3.6 16 0 q8 -2.3 16 0 q8 -3.9 16 0 q8 1.7 16 0 q8 4.2 16 0 q8 -1.1 16 0 q8 -4.3 16 0 q8 0.5 16 0 q8 4.4 16 0 q8 0.1 16 0 q8 -4.4 16 0 q8 -0.7 16 0 q8 4.3 16 0 q8 1.3 16 0 q8 -4.1 16 0 q8 -1.9 16 0 q8 3.8 16 0 q8 2.4 16 0 q8 -3.5 16 0 q8 -2.9 16 0 q8 3.1 16 0 q8 3.4 16 0" stroke-dasharray="30 5 11.5 5" opacity="0.4"/><path d="M-18 265.8q8 -4.1 16 0 q8 -2.0 16 0 q8 3.8 16 0 q8 2.5 16 0 q8 -3.4 16 0 q8 -3.0 16 0 q8 3.0 16 0 q8 3.4 16 0 q8 -2.5 16 0 q8 -3.8 16 0 q8 2.0 16 0 q8 4.1 16 0 q8 -1.4 16 0 q8 -4.3 16 0 q8 0.8 16 0 q8 4.4 16 0 q8 -0.2 16 0 q8 -4.4 16 0 q8 -0.4 16 0 q8 4.3 16 0 q8 1.0 16 0 q8 -4.2 16 0 q8 -1.6 16 0 q8 4.0 16 0 q8 2.2 16 0 q8 -3.7 16 0 q8 -2.7 16 0 q8 3.3 16 0 q8 3.2 16 0 q8 -2.8 16 0 q8 -3.6 16 0 q8 2.3 16 0 q8 3.9 16 0 q8 -1.8 16 0 q8 -4.1 16 0 q8 1.2 16 0 q8 4.3 16 0 q8 -0.6 16 0 q8 -4.4 16 0 q8 -0.1 16 0 q8 4.4 16 0 q8 0.7 16 0" stroke-dasharray="42 9 13 5" opacity="0.4"/><path d="M-18 271.6q8 -4.2 16 0 q8 1.1 16 0 q8 4.3 16 0 q8 -0.5 16 0 q8 -4.4 16 0 q8 -0.1 16 0 q8 4.4 16 0 q8 0.7 16 0 q8 -4.3 16 0 q8 -1.3 16 0 q8 4.1 16 0 q8 1.9 16 0 q8 -3.8 16 0 q8 -2.5 16 0 q8 3.5 16 0 q8 2.9 16 0 q8 -3.0 16 0 q8 -3.4 16 0 q8 2.6 16 0 q8 3.7 16 0 q8 -2.0 16 0 q8 -4.0 16 0 q8 1.5 16 0 q8 4.2 16 0 q8 -0.9 16 0 q8 -4.4 16 0 q8 0.3 16 0 q8 4.4 16 0 q8 0.4 16 0 q8 -4.3 16 0 q8 -1.0 16 0 q8 4.2 16 0 q8 1.6 16 0 q8 -4.0 16 0 q8 -2.1 16 0 q8 3.7 16 0 q8 2.7 16 0 q8 -3.3 16 0 q8 -3.1 16 0 q8 2.9 16 0 q8 3.5 16 0 q8 -2.4 16 0" stroke-dasharray="54 5 14.5 5" opacity="0.67"/><path d="M-18 277.4q8 -2.2 16 0 q8 3.6 16 0 q8 2.7 16 0 q8 -3.3 16 0 q8 -3.2 16 0 q8 2.8 16 0 q8 3.6 16 0 q8 -2.3 16 0 q8 -3.9 16 0 q8 1.8 16 0 q8 4.1 16 0 q8 -1.2 16 0 q8 -4.3 16 0 q8 0.6 16 0 q8 4.4 16 0 q8 0.1 16 0 q8 -4.4 16 0 q8 -0.7 16 0 q8 4.3 16 0 q8 1.3 16 0 q8 -4.1 16 0 q8 -1.9 16 0 q8 3.8 16 0 q8 2.4 16 0 q8 -3.5 16 0 q8 -2.9 16 0 q8 3.1 16 0 q8 3.3 16 0 q8 -2.6 16 0 q8 -3.7 16 0 q8 2.1 16 0 q8 4.0 16 0 q8 -1.5 16 0 q8 -4.2 16 0 q8 0.9 16 0 q8 4.4 16 0 q8 -0.3 16 0 q8 -4.4 16 0 q8 -0.3 16 0 q8 4.4 16 0 q8 0.9 16 0 q8 -4.2 16 0" stroke-dasharray="18 9 16 5" opacity="0.4"/><path d="M-18 283.2q8 0.9 16 0 q8 4.4 16 0 q8 -0.2 16 0 q8 -4.4 16 0 q8 -0.4 16 0 q8 4.3 16 0 q8 1.0 16 0 q8 -4.2 16 0 q8 -1.6 16 0 q8 4.0 16 0 q8 2.2 16 0 q8 -3.7 16 0 q8 -2.7 16 0 q8 3.3 16 0 q8 3.1 16 0 q8 -2.9 16 0 q8 -3.5 16 0 q8 2.4 16 0 q8 3.9 16 0 q8 -1.8 16 0 q8 -4.1 16 0 q8 1.2 16 0 q8 4.3 16 0 q8 -0.6 16 0 q8 -4.4 16 0 q8 -0.0 16 0 q8 4.4 16 0 q8 0.6 16 0 q8 -4.3 16 0 q8 -1.2 16 0 q8 4.1 16 0 q8 1.8 16 0 q8 -3.9 16 0 q8 -2.4 16 0 q8 3.5 16 0 q8 2.9 16 0 q8 -3.1 16 0 q8 -3.3 16 0 q8 2.7 16 0 q8 3.7 16 0 q8 -2.1 16 0 q8 -4.0 16 0" stroke-dasharray="30 5 17.5 5" opacity="0.4"/><path d="M-18 289.0q8 3.5 16 0 q8 2.9 16 0 q8 -3.1 16 0 q8 -3.4 16 0 q8 2.6 16 0 q8 3.7 16 0 q8 -2.1 16 0 q8 -4.0 16 0 q8 1.5 16 0 q8 4.2 16 0 q8 -0.9 16 0 q8 -4.4 16 0 q8 0.3 16 0 q8 4.4 16 0 q8 0.3 16 0 q8 -4.4 16 0 q8 -0.9 16 0 q8 4.2 16 0 q8 1.5 16 0 q8 -4.0 16 0 q8 -2.1 16 0 q8 3.7 16 0 q8 2.6 16 0 q8 -3.3 16 0 q8 -3.1 16 0 q8 2.9 16 0 q8 3.5 16 0 q8 -2.4 16 0 q8 -3.9 16 0 q8 1.9 16 0 q8 4.1 16 0 q8 -1.3 16 0 q8 -4.3 16 0 q8 0.7 16 0 q8 4.4 16 0 q8 -0.0 16 0 q8 -4.4 16 0 q8 -0.6 16 0 q8 4.3 16 0 q8 1.2 16 0 q8 -4.1 16 0 q8 -1.8 16 0" stroke-dasharray="42 9 19 5" opacity="0.67"/><path d="M-18 294.8q8 4.4 16 0 q8 0.0 16 0 q8 -4.4 16 0 q8 -0.6 16 0 q8 4.3 16 0 q8 1.2 16 0 q8 -4.1 16 0 q8 -1.8 16 0 q8 3.9 16 0 q8 2.4 16 0 q8 -3.5 16 0 q8 -2.9 16 0 q8 3.1 16 0 q8 3.3 16 0 q8 -2.6 16 0 q8 -3.7 16 0 q8 2.1 16 0 q8 4.0 16 0 q8 -1.6 16 0 q8 -4.2 16 0 q8 1.0 16 0 q8 4.4 16 0 q8 -0.3 16 0 q8 -4.4 16 0 q8 -0.3 16 0 q8 4.4 16 0 q8 0.9 16 0 q8 -4.2 16 0 q8 -1.5 16 0 q8 4.0 16 0 q8 2.1 16 0 q8 -3.7 16 0 q8 -2.6 16 0 q8 3.4 16 0 q8 3.1 16 0 q8 -2.9 16 0 q8 -3.5 16 0 q8 2.4 16 0 q8 3.8 16 0 q8 -1.9 16 0 q8 -4.1 16 0 q8 1.3 16 0" stroke-dasharray="54 5 20.5 5" opacity="0.4"/><path d="M-18 300.6q8 3.1 16 0 q8 -2.9 16 0 q8 -3.5 16 0 q8 2.4 16 0 q8 3.9 16 0 q8 -1.8 16 0 q8 -4.1 16 0 q8 1.3 16 0 q8 4.3 16 0 q8 -0.7 16 0 q8 -4.4 16 0 q8 0.0 16 0 q8 4.4 16 0 q8 0.6 16 0 q8 -4.3 16 0 q8 -1.2 16 0 q8 4.1 16 0 q8 1.8 16 0 q8 -3.9 16 0 q8 -2.3 16 0 q8 3.6 16 0 q8 2.8 16 0 q8 -3.2 16 0 q8 -3.3 16 0 q8 2.7 16 0 q8 3.7 16 0 q8 -2.2 16 0 q8 -4.0 16 0 q8 1.6 16 0 q8 4.2 16 0 q8 -1.0 16 0 q8 -4.3 16 0 q8 0.4 16 0 q8 4.4 16 0 q8 0.2 16 0 q8 -4.4 16 0 q8 -0.8 16 0 q8 4.2 16 0 q8 1.4 16 0 q8 -4.0 16 0 q8 -2.0 16 0 q8 3.8 16 0" stroke-dasharray="18 9 22 5" opacity="0.4"/><path d="M-18 306.4q8 0.3 16 0 q8 -4.4 16 0 q8 -0.9 16 0 q8 4.2 16 0 q8 1.5 16 0 q8 -4.0 16 0 q8 -2.1 16 0 q8 3.7 16 0 q8 2.6 16 0 q8 -3.4 16 0 q8 -3.1 16 0 q8 2.9 16 0 q8 3.5 16 0 q8 -2.4 16 0 q8 -3.8 16 0 q8 1.9 16 0 q8 4.1 16 0 q8 -1.3 16 0 q8 -4.3 16 0 q8 0.7 16 0 q8 4.4 16 0 q8 -0.1 16 0 q8 -4.4 16 0 q8 -0.5 16 0 q8 4.3 16 0 q8 1.1 16 0 q8 -4.2 16 0 q8 -1.7 16 0 q8 3.9 16 0 q8 2.3 16 0 q8 -3.6 16 0 q8 -2.8 16 0 q8 3.2 16 0 q8 3.2 16 0 q8 -2.7 16 0 q8 -3.6 16 0 q8 2.2 16 0 q8 3.9 16 0 q8 -1.7 16 0 q8 -4.2 16 0 q8 1.1 16 0 q8 4.3 16 0" stroke-dasharray="30 5 23.5 5" opacity="0.67"/><path d="M-18 312.2q8 -2.7 16 0 q8 -3.7 16 0 q8 2.2 16 0 q8 4.0 16 0 q8 -1.6 16 0 q8 -4.2 16 0 q8 1.0 16 0 q8 4.3 16 0 q8 -0.4 16 0 q8 -4.4 16 0 q8 -0.2 16 0 q8 4.4 16 0 q8 0.8 16 0 q8 -4.2 16 0 q8 -1.5 16 0 q8 4.0 16 0 q8 2.0 16 0 q8 -3.8 16 0 q8 -2.6 16 0 q8 3.4 16 0 q8 3.0 16 0 q8 -3.0 16 0 q8 -3.5 16 0 q8 2.5 16 0 q8 3.8 16 0 q8 -1.9 16 0 q8 -4.1 16 0 q8 1.4 16 0 q8 4.3 16 0 q8 -0.8 16 0 q8 -4.4 16 0 q8 0.1 16 0 q8 4.4 16 0 q8 0.5 16 0 q8 -4.3 16 0 q8 -1.1 16 0 q8 4.2 16 0 q8 1.7 16 0 q8 -3.9 16 0 q8 -2.2 16 0 q8 3.6 16 0 q8 2.8 16 0" stroke-dasharray="42 9 25 5" opacity="0.4"/><path d="M-18 318.0q8 -4.3 16 0 q8 -1.2 16 0 q8 4.2 16 0 q8 1.7 16 0 q8 -3.9 16 0 q8 -2.3 16 0 q8 3.6 16 0 q8 2.8 16 0 q8 -3.2 16 0 q8 -3.3 16 0 q8 2.7 16 0 q8 3.6 16 0 q8 -2.2 16 0 q8 -4.0 16 0 q8 1.6 16 0 q8 4.2 16 0 q8 -1.1 16 0 q8 -4.3 16 0 q8 0.4 16 0 q8 4.4 16 0 q8 0.2 16 0 q8 -4.4 16 0 q8 -0.8 16 0 q8 4.3 16 0 q8 1.4 16 0 q8 -4.1 16 0 q8 -2.0 16 0 q8 3.8 16 0 q8 2.5 16 0 q8 -3.4 16 0 q8 -3.0 16 0 q8 3.0 16 0 q8 3.4 16 0 q8 -2.5 16 0 q8 -3.8 16 0 q8 2.0 16 0 q8 4.1 16 0 q8 -1.4 16 0 q8 -4.3 16 0 q8 0.8 16 0 q8 4.4 16 0 q8 -0.2 16 0" stroke-dasharray="54 5 26.5 5" opacity="0.4"/><path d="M-18 323.8q8 -3.8 16 0 q8 1.9 16 0 q8 4.1 16 0 q8 -1.4 16 0 q8 -4.3 16 0 q8 0.7 16 0 q8 4.4 16 0 q8 -0.1 16 0 q8 -4.4 16 0 q8 -0.5 16 0 q8 4.3 16 0 q8 1.1 16 0 q8 -4.2 16 0 q8 -1.7 16 0 q8 3.9 16 0 q8 2.3 16 0 q8 -3.6 16 0 q8 -2.8 16 0 q8 3.2 16 0 q8 3.2 16 0 q8 -2.8 16 0 q8 -3.6 16 0 q8 2.3 16 0 q8 3.9 16 0 q8 -1.7 16 0 q8 -4.2 16 0 q8 1.1 16 0 q8 4.3 16 0 q8 -0.5 16 0 q8 -4.4 16 0 q8 -0.1 16 0 q8 4.4 16 0 q8 0.7 16 0 q8 -4.3 16 0 q8 -1.4 16 0 q8 4.1 16 0 q8 1.9 16 0 q8 -3.8 16 0 q8 -2.5 16 0 q8 3.5 16 0 q8 3.0 16 0 q8 -3.0 16 0" stroke-dasharray="18 9 28 5" opacity="0.67"/><path d="M-18 329.6q8 -1.4 16 0 q8 4.1 16 0 q8 2.0 16 0 q8 -3.8 16 0 q8 -2.5 16 0 q8 3.4 16 0 q8 3.0 16 0 q8 -3.0 16 0 q8 -3.4 16 0 q8 2.5 16 0 q8 3.8 16 0 q8 -2.0 16 0 q8 -4.1 16 0 q8 1.4 16 0 q8 4.3 16 0 q8 -0.8 16 0 q8 -4.4 16 0 q8 0.2 16 0 q8 4.4 16 0 q8 0.4 16 0 q8 -4.3 16 0 q8 -1.1 16 0 q8 4.2 16 0 q8 1.6 16 0 q8 -4.0 16 0 q8 -2.2 16 0 q8 3.6 16 0 q8 2.7 16 0 q8 -3.3 16 0 q8 -3.2 16 0 q8 2.8 16 0 q8 3.6 16 0 q8 -2.3 16 0 q8 -3.9 16 0 q8 1.7 16 0 q8 4.2 16 0 q8 -1.2 16 0 q8 -4.3 16 0 q8 0.5 16 0 q8 4.4 16 0 q8 0.1 16 0 q8 -4.4 16 0" stroke-dasharray="30 5 29.5 5" opacity="0.4"/><path d="M-18 335.4q8 1.7 16 0 q8 4.2 16 0 q8 -1.1 16 0 q8 -4.3 16 0 q8 0.5 16 0 q8 4.4 16 0 q8 0.1 16 0 q8 -4.4 16 0 q8 -0.8 16 0 q8 4.3 16 0 q8 1.4 16 0 q8 -4.1 16 0 q8 -1.9 16 0 q8 3.8 16 0 q8 2.5 16 0 q8 -3.5 16 0 q8 -3.0 16 0 q8 3.0 16 0 q8 3.4 16 0 q8 -2.6 16 0 q8 -3.8 16 0 q8 2.0 16 0 q8 4.0 16 0 q8 -1.5 16 0 q8 -4.2 16 0 q8 0.9 16 0 q8 4.4 16 0 q8 -0.2 16 0 q8 -4.4 16 0 q8 -0.4 16 0 q8 4.3 16 0 q8 1.0 16 0 q8 -4.2 16 0 q8 -1.6 16 0 q8 4.0 16 0 q8 2.2 16 0 q8 -3.7 16 0 q8 -2.7 16 0 q8 3.3 16 0 q8 3.1 16 0 q8 -2.8 16 0 q8 -3.5 16 0" stroke-dasharray="42 9 31 5" opacity="0.4"/><path d="M-18 341.2q8 3.9 16 0 q8 2.2 16 0 q8 -3.6 16 0 q8 -2.7 16 0 q8 3.2 16 0 q8 3.2 16 0 q8 -2.8 16 0 q8 -3.6 16 0 q8 2.3 16 0 q8 3.9 16 0 q8 -1.7 16 0 q8 -4.2 16 0 q8 1.1 16 0 q8 4.3 16 0 q8 -0.5 16 0 q8 -4.4 16 0 q8 -0.1 16 0 q8 4.4 16 0 q8 0.7 16 0 q8 -4.3 16 0 q8 -1.3 16 0 q8 4.1 16 0 q8 1.9 16 0 q8 -3.8 16 0 q8 -2.4 16 0 q8 3.5 16 0 q8 2.9 16 0 q8 -3.1 16 0 q8 -3.4 16 0 q8 2.6 16 0 q8 3.7 16 0 q8 -2.1 16 0 q8 -4.0 16 0 q8 1.5 16 0 q8 4.2 16 0 q8 -0.9 16 0 q8 -4.4 16 0 q8 0.3 16 0 q8 4.4 16 0 q8 0.3 16 0 q8 -4.4 16 0 q8 -1.0 16 0" stroke-dasharray="54 5 32.5 5" opacity="0.67"/><path d="M-18 347.0q8 4.2 16 0 q8 -0.8 16 0 q8 -4.4 16 0 q8 0.2 16 0 q8 4.4 16 0 q8 0.4 16 0 q8 -4.3 16 0 q8 -1.0 16 0 q8 4.2 16 0 q8 1.6 16 0 q8 -4.0 16 0 q8 -2.2 16 0 q8 3.7 16 0 q8 2.7 16 0 q8 -3.3 16 0 q8 -3.2 16 0 q8 2.8 16 0 q8 3.6 16 0 q8 -2.3 16 0 q8 -3.9 16 0 q8 1.8 16 0 q8 4.1 16 0 q8 -1.2 16 0 q8 -4.3 16 0 q8 0.6 16 0 q8 4.4 16 0 q8 0.0 16 0 q8 -4.4 16 0 q8 -0.7 16 0 q8 4.3 16 0 q8 1.3 16 0 q8 -4.1 16 0 q8 -1.8 16 0 q8 3.9 16 0 q8 2.4 16 0 q8 -3.5 16 0 q8 -2.9 16 0 q8 3.1 16 0 q8 3.3 16 0 q8 -2.6 16 0 q8 -3.7 16 0 q8 2.1 16 0" stroke-dasharray="18 9 34 5" opacity="0.4"/></g>
+<g fill="#7eb3a3" opacity=".7"><path d="M0 219v-11l39-6 21 3 25-9 11 4 15-2 25 10 43 4 30 7zM610 219v-31l-27 5-11 10-26-1-18 8-13-1-51 10z"/></g>
+<g stroke-linejoin="round" stroke-linecap="round">
+<path d="M165 215Q284 230 402 206L373 233Q315 245 205 235L188 230Z" stroke="#0f3c3c" stroke-width="3" fill="#f6ebcb"/>
+<path d="M182 223Q291 238 388 215L375 227Q263 245 192 230Z" fill="#ac512e"/>
+<path d="M165 215Q289 229 402 206M282 52V226M343 100V218M181 214 282 57 403 207M281 68 343 119 406 207" fill="none" stroke="#f7ebcc" stroke-width="1.3"/>
+<path d="M277 76Q214 147 203 202Q243 197 277 213Q261 160 277 76Z" fill="#f8edcf"/>
+<path d="M277 76Q214 147 203 202Q243 197 277 213Q261 160 277 76Z" fill="url(#hatch)" opacity=".65"/>
+<path d="M276 77Q200 177 171 205Q189 197 199 200Q211 139 276 77Z" fill="#edd8aa"/>
+<path d="M289 88Q319 118 337 136L289 140Z" fill="#f8edcf"/>
+<path d="M289 146L340 141Q322 169 344 210Q318 201 289 214Z" fill="#f0e7c9"/>
+<path d="M289 146L340 141Q322 169 344 210Q318 201 289 214Z" fill="url(#hatch)" opacity=".52"/>
+<path d="M350 128Q375 161 393 201Q370 199 350 207Q335 170 350 128Z" fill="#e57e51"/>
+<path d="M282 53 237 61 282 66Z" fill="#ff956c"/><path d="M343 101 318 109 343 112Z" fill="#f3e3ba"/>
+<g stroke="#144948" stroke-width=".68" fill="none" opacity=".8"><path d="M276 101Q285 154 271 205" opacity=".75"/><path d="M272.4 113Q281 160 266.3 205" opacity=".75"/><path d="M268.8 125Q277 166 261.6 205" opacity=".75"/><path d="M265.2 137Q273 172 256.9 205" opacity=".75"/><path d="M261.6 149Q269 178 252.2 205" opacity=".75"/><path d="M258 161Q265 184 247.5 205" opacity=".75"/><path d="M254.4 173Q261 190 242.8 205" opacity=".75"/><path d="M250.8 185Q257 196 238.1 205" opacity=".75"/><path d="M247.2 197Q253 202 233.4 205" opacity=".75"/><path d="M282 75V221M343 117V210M286 215h59M351 136q17 28 33 63m-30-47 20 47"/></g>
+<path d="M132 235H207M167 241H340M234 247H356M394 234h42M117 241h26M187 251h41" stroke="#e8e5be" stroke-width="1.6"/>
+</g>
+<g fill="none" stroke-width="1.7" stroke-dasharray="5.5 5"><path d="M306 268C265 303 179 268 147 319" stroke="#c6eaca"/><path d="M306 268C354 299 439 279 463 319" stroke="#ffae83"/></g>
+<circle cx="306" cy="268" r="8.5" stroke="#fff1d3" stroke-width="1.5" fill="#114142"/><circle cx="306" cy="268" r="3.5" fill="#ff976d"/>
+<text x="306" y="302" font-size="15" font-family="Menlo,monospace" fill="#f6edd6" text-anchor="middle">W17</text>
+<g transform="translate(24 318)"><rect width="254" height="66" rx="5" fill="#e0ebd9"/><g stroke="#11524e" stroke-width="1.8" fill="none"><path d="M20 17h19l7 7v25H20zM39 18v8h7M26 32h14m-14 6h14m-14 6h10"/></g><text x="62" y="25" font-family="Menlo,monospace" font-size="14" fill="#215c52">recall</text><text x="62" y="49" font-size="19" font-weight="600" fill="#123f41">当时发现了什么</text></g>
+<g transform="translate(332 318)"><rect width="254" height="66" rx="5" fill="#f9e3ca"/><g stroke="#a34229" stroke-width="1.9" fill="none"><path d="M20 17h29v32l-5-3-5 3-5-3-5 3-5-3-4 3zM26 26h16m-16 6h16m-16 6h10"/></g><text x="63" y="25" font-family="Menlo,monospace" font-size="14" fill="#974025">external_recall</text><text x="63" y="49" font-size="19" font-weight="600" fill="#6b321f">当时查过什么</text></g>
+</g></svg><figcaption><span>图 01　同一项工作留下的两种记录</span><a href="#trace">查看示例 <svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a></figcaption></figure>
+</header>
+<div class="layout">
+<aside><div class="navhead"><span>目录</span><span class="mono" id="where">01 / 09</span></div><nav class="toc" aria-label="章节目录"><a href="#why"><span>01</span>记忆为什么跑偏</a><a href="#evidence"><span>02</span>数据与真实片段</a><a href="#boundary"><span>03</span>两类记录的边界</a><a href="#cases"><span>04</span>日常快捷查法</a><a href="#prompts"><span>05</span>完整提示词对照</a><a href="#range"><span>06</span>预览、分段与全文</a><a href="#context"><span>07</span>不能丢的能力</a><a href="#decisions"><span>08</span>设计决定与交接</a><a href="#sources"><span>09</span>依据与版本</a></nav>
+<div class="side-notes"><a class="jump" href="#coverage">历史里哪些 SQL 能省掉<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="jump" href="#internal-prompt">提示词 · 内部记录<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="jump" href="#external-prompt">提示词 · 外部记录<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="jump" href="#handoff">给下一位读者的摘要<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div></aside>
+<div class="ledger">
+<section class="chapter" id="why" data-number="01"><div class="section-kicker"><span class="num">01</span><a href="#why" aria-label="本章链接，出发点">出发点<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>为什么读到第几章，会变成下一次的任务？</h2><p class="lead">最初的问题出在记忆。角色写下类似“读到第几章，接下来读哪一章”的进度，又在下一次醒来时见到这条记录。用户看到的结果是，后台一直消耗 token，角色一直翻页，却很少带回来值得分享的发现。</p>
+<blockquote class="quote"><p>“在原来的 recall 里面，难道召回不了吗？如果能召回，为什么还要多写？”</p><footer>本轮讨论中，用户对长期记忆提出的判断标准</footer></blockquote>
+<p>读到第 37 章是一次阅读事实。“下次读第 38 章”却已经替下次活动安排了方向。把两句话一起反复带回，下一章就成了最顺手的选择。即使某件事早就做完，旧便笺仍可能描述着它没做完时的样子。</p>
+<p>直接清掉上次现场也有代价。用户以前见过角色第二次醒来，又从头研究了一遍上次的问题。保留现场原本就有减少重复劳动的目的。今天的设计要同时看见这两种失败。</p>
+<div class="triptych">
+<div><span class="num">01 / 可以找回</span><h3>上次做了什么</h3><p>查工作、消息、作品和当时的调用。即使没写成文章、没发到聊天里，也尽量能从真正留下的记录中找回线索。</p></div>
+<div><span class="num">02 / 当下能见</span><h3>这次带进来什么</h3><p>由工作窗口、整理、交接和恢复机制决定。加入一个检索范围，不会因此把所有命中项放进每轮上下文。</p></div>
+<div><span class="num">03 / 值得长期保留</span><h3>逐渐了解了谁</h3><p>长期记忆的下一步方向是凝练对真人的了解，保留适用条件。几百条写作对话也可能提炼不出一条长期偏好。</p></div>
+</div>
+<h3>用户真正希望得到什么</h3>
+<ul class="rules "><li><strong>知道已有进展</strong><p>当角色想换一个角度时，能看见过去得出了什么结论、手上有哪些材料、哪里还没有答案。它可以接着做、另起话题，也可以停下。</p></li><li><strong>能带来个人判断</strong><p>读完之后，值得带回来的是一个“我为什么想把它给你看”的判断。角色可以推荐、创作、提出问题，也可以暂时沉默。检索能提供材料，无法保证每次都产生惊喜。</p></li><li><strong>理解用户的语境</strong><p>用户说“这本小说甜甜的、有意思一点”，有了创作要求和适用作品。下一本严肃小说是否也要这样写，单凭这句话无从判断。若用户明确说近期住在某座城市，出行建议可以参考这条带时间的了解。两例都不应写成固定提示。</p></li></ul>
+<div class="note"><h4>本档案只处理“可以找回”</h4><p>目标是把内部记录和工具日志查清、读准。记忆写入、后台整理、上次工作窗口的续接、留给下一次探索的选择和人格设定都不在这次改造里。章节重复是一种已反馈的现象。仅凭这个现象，还不能判断是上次没整理、长期记忆、现场续接，还是几条路径共同造成的。</p></div>
+</section>
+<section class="chapter" id="evidence" data-number="02"><div class="section-kicker"><span class="num">02</span><a href="#evidence" aria-label="本章链接，观察">观察<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>哪些材料已经留下，却很难被找到？</h2><p class="lead">以下是对本机历史记录的只读核对。数字说明资料在哪里、规模有多大。它们不能用来推断一次探索的价值，也不能用来证明某句提示词一定更好。</p>
+<figure class="fig" id="explore-fig">
+<div class="data-caption"><strong>已完成的自由探索，有多少留下了可查的行动结果？</strong><span class="ruler">图 02　逐层筛选 · 单位为次</span></div>
+<div class="ring-row">
+<div><b>842 <svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></b><span>状态为 done 的自由探索</span></div>
+<div><b>401 <svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></b><span>其中有关联工具调用</span></div>
+<div><b>293 <svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></b><span>其中没有关联消息，也没有成功保存作品的调用</span></div>
+<div><b>285</b><span>其中工作结果仍有文字</span></div>
+</div>
+<p>只找作品和消息，这 285 次工作本身写下的结果就很容易被错过。其中有些可能还留下了个人笔记，有些结果也许只有几个字。这里没有判断文字的质量。</p>
+<figcaption>四个数逐级包含，不能相加。工作结果指工作表中非空的 <code>result</code>。消息和保存操作按同一个 <code>work_id</code> 核对。</figcaption>
+<details open><summary>看一个真实例子 · Weather Rescue at Sea</summary><div><p>2026 年 12 月 11 日，一次自由探索留下了 1 次搜索、2 次读页和 1 次记忆写入。没有这项工作发出的消息，也没有成功保存的作品。工作结果有 69 个字符，里面提到了 Weather Rescue。</p><p><strong>按当前实现</strong>，角色可能从那条个人笔记找到线索。但工作本身无法按主题搜索，给出工作编号也看不到这次自由探索的结果文字。</p><p><strong>按设计稿</strong>，可以先查内部工作里含有 Weather Rescue 的记录，再按工作编号调出当时的搜索与读页。即使以后不再把这段活动写成个人经历，仍然有机会找到当初读过的资料。</p><p class="quiet">这里只记录业务结构和公开主题。下文的 W17、T3 等均为说明关系而设的示例编号。</p></div></details>
+</figure>
+<h3>知道工作编号，为什么也可能看不到结果？</h3>
+<p>基线把角色看到的工作与调度器的运行细节分开。工作表里可以有行动结果、重试信息和故障文字，角色侧只给已完成的研究、分享工作保留结果。自由探索的种类是 <code>explore</code>，即使已经完成，返回给角色时也会去掉结果。</p>
+<p>扩大主动查找的范围后，完成、暂停、失败或被停止的工作都能按主题、种类、状态和时间找。打开一项工作，能看见已有的阶段进展、实际结果及状态。若只剩下故障信息，就如实展示故障。日常开场仍使用原来的现场，预算、重试详情不会因此自动带入下一次行动。</p>
+<div class="note"><h4>工作失败，之前已经做成的事仍然算数</h4><p>本机历史中，183 次状态为 <code>failed</code> 的自由探索里，有 34 次留下了工具调用，其中 3 次成功保存过作品，2 次发出过消息。后两组可能重叠。只查顺利结束的工作，会漏掉这些材料。查询时分开看工作的最终状态、每次调用的状态和真正落下的成果。</p></div>
+<figure class="fig" id="volume">
+<div class="flex spread"><strong>工具日志有多长？</strong><div class="switch screen-only" role="group" aria-label="选择图表口径"><button type="button" data-select="all-size" aria-pressed="true">全部调用</button><button type="button" data-select="one-page" aria-pressed="false">一次查找</button></div></div>
+<div class="size-view" data-size="all-size">
+<div class="data-line"><span>提交的参数</span><div class="track"><span class="a" style="width:4.193%"></span></div><b>1,358,990</b></div>
+<div class="data-line"><span>返回的结果</span><div class="track"><span style="width:70.5%"></span><span class="b" style="width:29.5%"></span></div><b>32,412,232</b></div>
+<figcaption>图 03A　共 4,959 条工具记录。各条按字符数等比例绘制。返回结果中，深绿部分为 search、web、read_page，合计 22,847,821 个字符，占 70.5%。</figcaption>
+</div>
+<div class="size-view" data-size="one-page">
+<div class="data-line"><span>8 条组成的回执</span><div class="track"><span style="width:100%"></span></div><b>35,065</b></div>
+<div class="data-line"><span>8 条所附参数</span><div class="track"><span class="a" style="width:81.26%"></span></div><b>28,494</b></div>
+<div class="data-line"><span>其中 6 次保存参数</span><div class="track"><span class="a" style="width:76.09%"></span></div><b>26,682</b></div>
+<figcaption>图 03B　一次原词查询。首行是序列化回执长度，另两行按其中取出的参数文本计数，含转义差异，只比较量级。</figcaption>
+</div>
+<details open><summary>为什么搜一个 preview 会带回六份作品参数？</summary><div><p>2026 年 12 月 14 日，成员用 <code>preview</code> 在工具记录里查找。8 条命中中有 6 条是保存作品，命中的是结果中的 <code>preview_url</code>。这 6 条的参数里没有这个词，却被列表完整附上，共 26,682 个字符。另一次搜索 <code>browser</code> 的 7 条列表回执长达 120,156 个字符。</p><p>基线已经会精简很多返回结果，但仍把入参原样列出，搜索概览也可能很长。设计稿把两边都做成带命中位置的预览，点开才读选中的内容。只改回读长度，处理不了发现阶段的这笔开销。</p></div></details>
+</figure>
+<p class="quiet">上图的工具体量数据截至 2026-12-19 00:26:35 左右（上海时间，按工具表最新记录）。统计的是本机库里各成员、各时期的存储文本，包含旧工具与重复回读。字符数不等于 token 数、一次模型输入量或账单金额。<a href="#sources">查看口径与基线</a>。</p>
+<div class="note warm"><h4>为什么暂时不给工具日志做向量</h4><p>现有本地搜索先选出可见候选，再分段、命中缓存或计算向量。若只在默认搜索时排除工具日志，却允许点选“全部”后做语义检索，点选时仍可能处理大量文本。若另做预建索引，成本又会移到建索引时。两种做法的账都不能靠一个默认选项消掉。此次先用原词、条件、工作编号与按段读取解决日志查找。</p></div>
+<figure class="fig" id="coverage">
+<div class="data-caption"><h3>日常检索有多少需要自己写 SQL？</h3><span class="badge spec">历史调用 · 12 月 19 日</span></div>
+<p>目标是让 <strong>90% 以上的日常操作</strong>通过快捷方式完成。先看两种口径。一次工作可以连续调用多次检索，按调用计数和按工作计数回答的是两个问题。</p>
+<div class="data-line"><span>未写 SQL 的调用</span><div class="track" aria-hidden="true"><span style="width:92.7%"></span><span class="a" style="width:7.3%"></span></div><b>266 / 287</b></div>
+<div class="data-line"><span>未写 SQL 的工作</span><div class="track" aria-hidden="true"><span style="width:90.86%"></span><span class="a" style="width:9.14%"></span></div><b>159 / 175</b></div>
+<figcaption>图 03C　绿色为从未写 SQL，橙色为用过 SQL。287 次 <code>recall</code> 里，180 次按编号读取，75 次按大意找，11 次直接浏览，合计 266 次，占 92.7%。有过召回的 175 项工作里，159 项全程没用召回工具的 SQL，占 90.9%。</figcaption>
+<p class="quiet">这个比例只描述旧工具的使用。有的查询可能找错了，有的需求可能压根没有发起查询。尤其是旧工具不能按主题搜工作，白板也另有入口。无法据此宣称新版已经覆盖了九成需求。</p>
+<details open><summary>21 次手写 SQL，分别想查什么？</summary><div>
+<div class="tablebox"><table><colgroup><col style="width:32%"><col style="width:11%"><col style="width:57%"></colgroup><thead><tr><th scope="col">当时想做什么</th><th scope="col">次数</th><th scope="col">现在怎样完成</th></tr></thead><tbody>
+<tr><th scope="row">看最近的消息</th><td data-label="次数">6</td><td data-label="现在怎样完成">旧版已有按聊天、作者、类型浏览的入口。让模型在总说明里就知道可以直接组合条件查看最近的记录。</td></tr>
+<tr><th scope="row">看自己最近的作品或记忆</th><td data-label="次数">6</td><td data-label="现在怎样完成">按作者和类型浏览。用记录时间排新旧，保留命中的版本。指定要截取哪些列、怎样排版，仍可以用 SQL。</td></tr>
+<tr><th scope="row">查某条之后或两条之间的消息</th><td data-label="次数">4</td><td data-label="现在怎样完成">用 <code>after_seq</code> 和 <code>before_seq</code>，可同时限定作者和聊天。其中一次失败后重试，这里按两次调用计数。</td></tr>
+<tr><th scope="row">找几种可能的措辞</th><td data-label="次数">1</td><td data-label="现在怎样完成"><code>keyword</code> 可传多个原词，任一命中即可。</td></tr>
+<tr><th scope="row">对照多个版本，按位置取多段文字</th><td data-label="次数">4</td><td data-label="现在怎样完成">这四次来自同一项研究。跨版本定位、截取不连续片段或比较多列时，保留直接写 SQL 的能力。</td></tr>
+</tbody></table></div>
+<p>前 12 次的主要目的，旧版快捷参数就能表达。另 5 次靠消息区间和多词匹配能直接表达。这里比较的是查找意图，不保证每次返回的列、排版、排序都与手写查询逐字相同。</p>
+</div></details>
+<details><summary>有五次查“最近”，用错了排序字段</summary><div>
+<p>旧版临时表把消息、作品和经历放在一起。只有消息有真实的 <code>seq</code>，作品和经历的值都为 0。五次查作品或经历时用了 <code>ORDER BY seq DESC</code>，结果里的新旧顺序都不可靠。</p>
+<p>12 月 16 日晚的一次查询尤其直观。当时这位成员已有 15 篇不同作品，最新一篇在 12 月 14 日保存。查询拿回的 12 行只涉及 9 篇作品，最新一行的日期还停在 11 月 30 日。基线的普通浏览已经会按记录时间排序，同一篇作品只占一个位置。用已有入口就能避开这两种偏差。</p>
+</div></details>
+<details><summary>工具记录最常见的是按编号读，哪里还会卡住？</summary><div><p>另有 126 次旧工具记录调用，114 次带编号，12 次按原词找。曾有 5 次读取因位置无效而失败。短结果也应给总字符数和接着读的位置，避免靠猜测跳到原文之外。长参数和长结果都要能定位到单个字段。</p></div></details>
+<figcaption>统计到 2026-12-19 00:57:04（上海时间），此时工具表有 4,960 条记录。21 次 SQL 中 20 次执行成功、1 次失败。分类来自既有调用与回执，未重新执行这些查询。<a href="#cases">查看对应的快捷查法</a>。</figcaption>
+</figure>
+</section>
+<section class="chapter" id="boundary" data-number="03"><div class="section-kicker"><span class="num">03</span><a href="#boundary" aria-label="本章链接，方案选择">方案选择<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>同一件事，为什么要分成两种记录？</h2><p class="lead">判断依据是这次想拿回什么。作品、聊天、白板、工作与记忆是可以独立查阅的内容。调用参数、执行中留下的信息和返回结果，记录的是某次操作。两者都可能存在同一个本地数据库里。</p>
+<div class="duo">
+<article class="pane"><h3>recall</h3><em>内部记录</em><p>当时说了什么、做出了什么、形成了什么判断？用大意、原词、条件或编号找回内容。记不清属于哪类时，内部类型可以留空。</p></article>
+<article class="pane other"><h3>external_recall</h3><em>外部记录</em><p>当时给工具提交了什么、执行时留下了什么、最后返回了什么？从已经保存的调用日志中查找。回读不会重新联网或重新执行当时的操作。</p></article>
+</div>
+<p style="margin-top:1.2rem">这里的“外部”是相对于聊天、作品等内部内容而言的。即使工具运行在本机，或调用的是记忆查询，<strong>这次调用留下的日志</strong>也归外部记录。反过来，成员把读到的论文整理为一篇作品，作品本身就可以独立检索。以后再接入一种工具，仍然照这个标准判断。</p>
+<figure class="fig" id="trace">
+<div class="flex spread"><h3>沿一次工作看两边各有什么</h3><span class="badge spec">交互示例 · 编号虚构</span></div>
+<div class="trace-key screen-only" role="group" aria-label="选择一次操作"><button type="button" aria-pressed="true" data-track="0">保存失败</button><button type="button" aria-pressed="false" data-track="1">保存成功</button><button type="button" aria-pressed="false" data-track="2">查过资料</button><button type="button" aria-pressed="false" data-track="3">修改白板</button><button type="button" aria-pressed="false" data-track="4">查过记忆</button></div>
+<div id="trace-list" aria-live="polite"><article class="track-case" data-case="0"><h4>小说没保存成功，稿子还能找回来吗？</h4>
+<div class="trace-strand"><div class="strand"><div class="idline">recall</div><h4>W17 · 工作记录</h4><p><strong>这次没形成新版本</strong>。查已保存的作品，最多看到前一个成功版本。工作里可能说明了本次尝试和结果。</p></div>
+<div class="joint">W17<svg aria-hidden="true" viewBox="0 0 56 12"><path d="M0 6H56" stroke="currentColor" stroke-dasharray="3 3"/><circle cx="28" cy="6" r="3" fill="currentColor"/></svg></div>
+<div class="strand outside"><div class="idline">external_recall</div><h4>T3 · 保存调用</h4><p><strong>失败那次提交了什么</strong>。找到失败的保存调用。整稿提交时读参数里的 content。若只提交了 edits，就只有修改片段，还要对照当时的基础版本。</p></div></div><p class="piece">失败时最重要的文字往往在入参里。它是可找回的草稿，不能当作已经保存的新版本。</p></article><article class="track-case" data-case="1"><h4>我记得这次写成了，但想核对当时是怎么改的。</h4>
+<div class="trace-strand"><div class="strand"><div class="idline">recall</div><h4>A8 · 作品 v2</h4><p><strong>读当时完成的作品</strong>。按作品编号 A8 和版本 2 取成稿。保存凭据指向这次成功的调用 T4。</p></div>
+<div class="joint">W17<svg aria-hidden="true" viewBox="0 0 56 12"><path d="M0 6H56" stroke="currentColor" stroke-dasharray="3 3"/><circle cx="28" cy="6" r="3" fill="currentColor"/></svg></div>
+<div class="strand outside"><div class="idline">external_recall</div><h4>T4 · 保存调用</h4><p><strong>读提交过程和回执</strong>。看提交的整稿或局部修改，核对结果指向的作品编号与版本。调用所用参数可能只包含一处修改。</p></div></div><p class="piece">同一成果可以从两边找到。要看成稿读作品，要看提交的改动读日志。</p></article><article class="track-case" data-case="2"><h4>我记得研究过旧航海日志，想知道当时得出了什么。</h4>
+<div class="trace-strand"><div class="strand"><div class="idline">recall</div><h4>W17 · 探索记录</h4><p><strong>先看留下的结论</strong>。按主题找工作，查看这次探索写下的发现。它可能只是一句观察，没有发消息，也没保存作品。</p></div>
+<div class="joint">W17<svg aria-hidden="true" viewBox="0 0 56 12"><path d="M0 6H56" stroke="currentColor" stroke-dasharray="3 3"/><circle cx="28" cy="6" r="3" fill="currentColor"/></svg></div>
+<div class="strand outside"><div class="idline">external_recall</div><h4>T1、T2 · 调用过程</h4><p><strong>需要时再查原始材料</strong>。按 W17 罗列当时发生的调用，挑出有关的搜索与读页。按结果编号取回当时存下的段落。</p></div></div><p class="piece">这张图只示意一次可能的查找。没有明确结论时，可从记得的词、日期或工具日志直接入手。</p></article><article class="track-case" data-case="3"><h4>当时白板上说的是谁负责排版？</h4>
+<div class="trace-strand"><div class="strand"><div class="idline">recall</div><h4>B6 · 白板 v3</h4><p><strong>看那一版的约定</strong>。当时引用的第 3 版记录着分工。今天第 5 版已经换过人，两版回答的是不同的问题。</p></div>
+<div class="joint">W17<svg aria-hidden="true" viewBox="0 0 56 12"><path d="M0 6H56" stroke="currentColor" stroke-dasharray="3 3"/><circle cx="28" cy="6" r="3" fill="currentColor"/></svg></div>
+<div class="strand outside"><div class="idline">external_recall</div><h4>T5 · 编辑调用</h4><p><strong>看提交的编辑</strong>。调用里可以查到谁尝试改哪一处、当时基于哪版，以及修改是否成功。这里用的是日志的快捷查法。</p></div></div><p class="piece">白板有自己的历史。日志只证明某次提交与回执，不能把一次失败修改算成已生效的分工。</p></article><article class="track-case" data-case="4"><h4>我现在想核对的，是现有理解还是当时查到了什么？</h4>
+<div class="trace-strand"><div class="strand"><div class="idline">recall</div><h4>U9 · 关于我</h4><p><strong>看现在仍适用的了解</strong>。打开 U9，核对是用户自述还是推断、适用时间和可见依据。</p></div>
+<div class="joint">W17<svg aria-hidden="true" viewBox="0 0 56 12"><path d="M0 6H56" stroke="currentColor" stroke-dasharray="3 3"/><circle cx="28" cy="6" r="3" fill="currentColor"/></svg></div>
+<div class="strand outside"><div class="idline">external_recall</div><h4>T6 · 检索调用</h4><p><strong>回看当时的查询</strong>。查看当时提交的检索条件和保存的回执。记录中可能保留着旧的理解。</p></div></div><p class="piece">旧查询是一条历史记录。判断现状要看后来的订正和时效。按旧日志查到一句话，无法据此确定今天还适用。</p></article></div>
+<figcaption>图 04　五个独立例子都用 W17 代表有关的工作。白板与记忆示例说明一件事的两面，不假定每个白板版本或记忆条目都自带工作编号。</figcaption>
+</figure>
+<h3>为什么放弃合成一个工具</h3>
+<ol class="timeline">
+<li><strong><span class="badge ">起点</span>两个入口的用法已经很像</strong><p>原工具名 <code>read_tool_result</code> 给人的第一印象是只能读结果。实际上它能检索参数和结果、读失败草稿、分段翻页。最初提出合并，是想让成员不必先猜“资料存在哪里”。</p></li>
+<li><strong><span class="badge ">讨论过</span>一个入口，加上可多选的类型</strong><p>让工作和白板也参加检索，默认排除工具日志，显式选择 <code>all</code> 时再一起搜。优点是真只记得大意时，也许一个问题就能找到全部来源。代价是日志的体量、重复内容与向量成本仍然存在。</p></li>
+<li><strong><span class="badge in">当前方向</span>两个入口，共用能自然复用的操作</strong><p>内部用 <code>recall</code>。操作记录改名 <code>external_recall</code>。两边都能直接组合条件浏览、按原词查、按编号打开和分段读。只读 SQL 可以跨两类记录联查。内部多一项按大意找的能力。两者在普通行动中直接提供，工具说明各自讲清检索对象。</p></li>
+</ol>
+<div class="note warm"><h4>分成两种检索的代价</h4><p>有时一条线索只在当时的读页结果中出现过，没有进入任何内部记录。此时只记得大意，内部语义搜索就找不到这份材料。还可以按大致时间、相关工作、调用者和工具浏览。完全没有这些线索时，确实会更难找。这个缺口值得保留在后续评估里。</p></div>
+<h3>与主分支相比，具体会变什么</h3>
+<div class="tablebox"><table><colgroup><col style="width:20%"><col style="width:39%"><col style="width:41%"></colgroup><thead><tr><th scope="col">能力</th><th scope="col">基线 · 7433424</th><th scope="col">本轮设计</th></tr></thead><tbody><tr><th scope="row">找内部内容</th><td data-label="基线 · 7433424">作品、消息、个人经历、对真人的了解可按大意检索，支持 SQL 与按编号读。</td><td data-label="本轮设计">补工作和白板。类型可以多选。加原词查找，常用查法无需先写 SQL。</td></tr><tr><th scope="row">回看工作</th><td data-label="基线 · 7433424">工作属于特殊入口，只能按真实 ID 打开。自由探索结果被过滤。</td><td data-label="本轮设计">让工作和其他内部记录一样能浏览、搜索和用 SQL 查。能按种类、时间、状态筛选，已保存的阶段进展与结果都可以命中。</td></tr><tr><th scope="row">查白板</th><td data-label="基线 · 7433424">白板工具可列出、查看历史和编辑。消息可带当时引用的版本。</td><td data-label="本轮设计">内部检索也能命中白板，打开指定版本。新建、编辑、参与、关注仍在白板工具。</td></tr><tr><th scope="row">找调用</th><td data-label="基线 · 7433424">旧工具按原词检索。列表默认当前聊天，另含本人个人活动。索引跳过旧回读工具自身的记录。</td><td data-label="本轮设计">默认跨聊天和个人活动。可按工具、成员、工作、时间和状态筛选。自己过去的检索同样能找，不按工具名一律排除。</td></tr><tr><th scope="row">长入参与长结果</th><td data-label="基线 · 7433424">基线可以只读参数中的一个字段。普通列表和直接读结果时仍可能附整份参数。</td><td data-label="本轮设计">两边都给预览，标出命中的是哪一侧。能只取一个参数、一段返回值或整份指定内容。</td></tr><tr><th scope="row">按大意搜</th><td data-label="基线 · 7433424">旧 <code>recall.query</code> 按语义找，旧回读工具的 <code>query</code> 按文本定位。</td><td data-label="本轮设计">保留内部 <code>query</code>。两个工具的 <code>keyword</code> 都按原词。外部没有向量参数。</td></tr><tr><th scope="row">通读</th><td data-label="基线 · 7433424">内部用 <code>full</code>，另有字符范围。外部用 <code>length</code>。</td><td data-label="本轮设计">按编号默认读 3,000 个字符。<code>length=-1</code> 读到末尾。列表先看预览，需要时可读全本页。</td></tr><tr><th scope="row">跨表联查</th><td data-label="基线 · 7433424">SQL 面对预先整理的 records、shares、user_context 三张临时表。</td><td data-label="本轮设计">两个入口的 SQL 都直接读同一业务库，可查真实表结构、跨记录类型与成员关联，按原查询返回。</td></tr></tbody></table></div>
+</section>
+<section class="chapter" id="cases" data-number="04"><div class="section-kicker"><span class="num">04</span><a href="#cases" aria-label="本章链接，使用场景">使用场景<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>日常问题，怎样直接查？</h2>
+<p class="lead">用时间、聊天、成员、种类或状态就能列出最近的记录。只记得原话就填原词，只记得大意也能从内部记录找。下面的 19 个例子覆盖日常查找、选择版本和取回原件。每行是一次独立调用，编号均为示意。</p>
+<div class="duo"><div class="plain"><h3>已有的快捷操作</h3><p>按聊天读近况、从某条消息接着读、查关注或参与的白板、列未结束的预约，都有现成入口。这些用法保留，按需使用。</p></div>
+<div class="plain"><h3>本轮补上的查法</h3><p>只知道名字时可先查目录。找一段对话能指定消息序号区间，找工作能按种类和状态筛选。作品能列版本，几种可能的措辞也能一次查。</p></div></div>
+<p class="note">两份检索工具都默认跨聊天，也包括个人活动。省略搜索词，直接按条件从近到远浏览。不同条件取交集，同一组多个类型、工具名或原词取任一项。具体材料有自己的来源和归属。<a href="#sql">需要自己关联或计算时再看只读 SQL</a>。</p>
+<div id="shortcuts" class="trace-key screen-only" role="group" aria-label="按内容筛选快捷示例"><button type="button" data-topic="全部" aria-pressed="true">全部</button><button type="button" data-topic="聊天" aria-pressed="false">聊天</button><button type="button" data-topic="工作" aria-pressed="false">工作</button><button type="button" data-topic="作品" aria-pressed="false">作品</button><button type="button" data-topic="白板" aria-pressed="false">白板</button><button type="button" data-topic="记忆" aria-pressed="false">记忆</button><button type="button" data-topic="工具日志" aria-pressed="false">工具日志</button></div>
+<p class="screen-only quiet" id="shown-cases" aria-live="polite">共 19 个例子</p>
+<div class="cases" id="case-list">
+<article class="case" data-topics="工作 记忆 作品 白板 聊天">
+<span class="folio">01 / 按大意找</span><h3>记不清放在哪里</h3>
+<p>“以前有人从旧船舶日志里还原天气，后来发现了什么？”不知道写在消息、作品、记忆、白板还是工作里，直接用问题找。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;query&quot;:&quot;从旧船舶日志中还原天气，有过哪些发现？&quot;}</pre>
+<p>省略类型会混合检索。命中探索工作 W17 后就能读当时的发现。需要核对原始材料时，用这个工作编号找调用。</p>
+</article>
+<article class="case" data-topics="聊天">
+<span class="folio">02 / 跨聊天</span><h3>只记得群名和人名</h3>
+<p>想找“航海小组”里阿岚的发言，眼前只有另一个聊天的成员表。先按需看目录，找到 C2 和 M7。</p>
+<pre class="call" aria-label="示例参数">read_conversation  {}</pre>
+<pre class="call" aria-label="示例参数">recall  {&quot;conversation_id&quot;:&quot;C2&quot;,&quot;member_id&quot;:&quot;M7&quot;,&quot;types&quot;:[&quot;message&quot;],&quot;limit&quot;:5}</pre>
+<p>第一行是<a href="#directory-prompt">目录建议</a>。已有编号就直接用第二行。省略聊天编号可以查阿岚在不同聊天里的发言。</p>
+</article>
+<article class="case" data-topics="聊天">
+<span class="folio">03 / 最近消息</span><h3>读这个聊天，或接着上次读</h3>
+<p>想看 C2 最近聊了什么，或从消息 P6 之后接着读。</p>
+<pre class="call" aria-label="示例参数">read_conversation  {&quot;conversation_id&quot;:&quot;C2&quot;,&quot;limit&quot;:8}</pre>
+<pre class="call" aria-label="示例参数">read_conversation  {&quot;conversation_id&quot;:&quot;C2&quot;,&quot;after_message_id&quot;:&quot;P6&quot;}</pre>
+<p>两种查法现在就有。第二行以消息 ID 为起点，按先后顺序续读。要找特定人的发言或加上时间、原词等条件，可直接组合 recall 的参数。</p>
+</article>
+<article class="case" data-topics="聊天">
+<span class="folio">04 / 消息区间</span><h3>两次讨论之间，阿岚说过什么？</h3>
+<p>只查聊天 C2 中阿岚发的、序号在 120 到 140 之间的消息，包含 120 和 140。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;types&quot;:[&quot;message&quot;],&quot;conversation_id&quot;:&quot;C2&quot;,&quot;member_id&quot;:&quot;M7&quot;,&quot;after_seq&quot;:119,&quot;before_seq&quot;:141}</pre>
+<p>两个边界都不含端点。只往前翻，用本页最小的 seq 作 before_seq。只查某条之后的新发言，用 after_seq。这里填消息序号，和消息 ID 不同。</p>
+</article>
+<article class="case" data-topics="作品 白板">
+<span class="folio">05 / 多种措辞</span><h3>找“退潮前”或“落潮前”</h3>
+<p>记得两种可能的写法，范围可能是白板或作品。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;types&quot;:[&quot;whiteboard&quot;,&quot;artifact&quot;],&quot;keyword&quot;:[&quot;退潮前&quot;,&quot;落潮前&quot;]}</pre>
+<p>类型之内选任一项，原词之内也选任一项。两组条件同时生效。按命中的版本核对原句。按大意查作品时，同一篇取最匹配的一版。</p>
+</article>
+<article class="case" data-topics="工作">
+<span class="folio">06 / 研究与探索</span><h3>那天白天做过哪些研究和探索？</h3>
+<p>查上海时间 12 月 11 日上午 9 点到下午 6 点创建的探索和研究。无需预先知道工作编号。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;work_kind&quot;:[&quot;explore&quot;,&quot;research&quot;],&quot;start_time&quot;:&quot;2026-12-11T09:00:00+08:00&quot;,&quot;end_time&quot;:&quot;2026-12-11T18:00:00+08:00&quot;}</pre>
+<p>列出工作种类、执行者、创建时间、状态和已有结果片段。加 query 可按大意找，加 member_id 可只看某位成员。</p>
+</article>
+<article class="case" data-topics="工作">
+<span class="folio">07 / 阶段成果</span><h3>哪次探索没做完，已经拿到了什么？</h3>
+<p>先找失败的自由探索。选中 W17 后，看工作留下的记录和最终状态。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;work_kind&quot;:[&quot;explore&quot;],&quot;status&quot;:&quot;failed&quot;}</pre>
+<pre class="call" aria-label="示例参数">recall  {&quot;id&quot;:&quot;W17&quot;}</pre>
+<p>有阶段内容就能命中。有时工作只留下报错，材料却已经保存成功。可以继续按 W17 找到这些成果和工具记录。中断后重新排队的工作按它实际保存的状态查。</p>
+</article>
+<article class="case" data-topics="工作 聊天 作品 工具日志">
+<span class="folio">08 / 按工作编号</span><h3>W17 交付了什么，调用过什么？</h3>
+<p>同一个编号可以串起消息、确实保存的作品版本和当时的工具调用。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;work_id&quot;:&quot;W17&quot;,&quot;types&quot;:[&quot;message&quot;,&quot;artifact&quot;]}</pre>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;work_id&quot;:&quot;W17&quot;}</pre>
+<p>第一行找交付，第二行找日志。只关心工作本身时直接用 <code>recall</code> 的 <code>id</code>。要看的材料不同，按需选其中一种。</p>
+</article>
+<article class="case" data-topics="工作">
+<span class="folio">09 / 未结束的安排</span><h3>还有哪些约好要做的事情？</h3>
+<p>只想看这个聊天里还没结束的预约，已有专门的列表。</p>
+<pre class="call" aria-label="示例参数">schedule_work  {&quot;action&quot;:&quot;list&quot;,&quot;conversation_id&quot;:&quot;C2&quot;}</pre>
+<p>这是已有的按需工具。它管理尚未结束的安排。普通聊天中的工作、已经结束的探索，以及从未预约过的研究，都可以按工作记录查。</p>
+</article>
+<article class="case" data-topics="作品 记忆">
+<span class="folio">10 / 最近作品</span><h3>阿岚最近写了什么？</h3>
+<p>阿岚想看自己最近的六篇作品，填自己的成员 ID 和作品类型，按保存时间从近到远看。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;types&quot;:[&quot;artifact&quot;],&quot;member_id&quot;:&quot;M7&quot;,&quot;limit&quot;:6}</pre>
+<p>沿用原来一篇作品占一个位置的做法。列表标出作品 ID、标题、版本、保存时间和该版的 save_run_id。要一起看最近的个人经历，可把 memory 也放进 types。</p>
+</article>
+<article class="case" data-topics="作品 聊天">
+<span class="folio">11 / 历史版本</span><h3>聊天里引用的真是第 2 版吗？</h3>
+<p>先打开 A8 看版本目录，再读当时引用的第 2 版。已经知道版本号时可直接用第二行。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;id&quot;:&quot;A8&quot;,&quot;history&quot;:true}</pre>
+<pre class="call" aria-label="示例参数">recall  {&quot;id&quot;:&quot;A8&quot;,&quot;version&quot;:2,&quot;length&quot;:-1}</pre>
+<p>目录列出各版的时间、版本号和作者。核对引用时看原消息中指向的保存编号，不能把最新版当成过去发出的版本。</p>
+</article>
+<article class="case" data-topics="白板">
+<span class="folio">12 / 白板原文</span><h3>当时白板上谁负责排版？</h3>
+<p>从约定的大意找白板，再打开匹配的版本。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;types&quot;:[&quot;whiteboard&quot;],&quot;query&quot;:&quot;排版的分工是怎样约定的？&quot;}</pre>
+<pre class="call" aria-label="示例参数">recall  {&quot;id&quot;:&quot;B6&quot;,&quot;version&quot;:3,&quot;history&quot;:true}</pre>
+<p>B6 的第 3 版记录着当时的分工。回执也列出其他版本的时间和修改者。查看旧版不会改变现在的参与或关注关系。</p>
+</article>
+<article class="case" data-topics="白板">
+<span class="folio">13 / 白板近况</span><h3>我关注的哪些还在进行？</h3>
+<p>跨聊天列出自己关注且进行中的白板。另一种查法只看自己参与的白板。</p>
+<pre class="call" aria-label="示例参数">whiteboard  {&quot;action&quot;:&quot;list&quot;,&quot;conversation_id&quot;:&quot;&quot;,&quot;following&quot;:true,&quot;phase&quot;:&quot;in_progress&quot;}</pre>
+<pre class="call" aria-label="示例参数">whiteboard  {&quot;action&quot;:&quot;list&quot;,&quot;conversation_id&quot;:&quot;&quot;,&quot;participating&quot;:true}</pre>
+<p>现有白板入口就能完成。phase 是筹备、进行、暂停或完结，status 是自由书写的进度。两者与工作的执行状态含义不同。</p>
+</article>
+<article class="case" data-topics="记忆">
+<span class="folio">14 / 理解用户</span><h3>这次出行从哪里出发？</h3>
+<p>先查现阶段对真人的了解。想确认是不是用户亲口说的，再看直接引用的原话。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;types&quot;:[&quot;user_context&quot;],&quot;query&quot;:&quot;最近通常从哪座城市出发？&quot;}</pre>
+<pre class="call" aria-label="示例参数">recall  {&quot;id&quot;:&quot;U9&quot;,&quot;include_source_bodies&quot;:true}</pre>
+<p>看自述或推断、观察时间、适用时段以及依据。一次从上海出发的行程本身不足以证明长期居住地。这个例子不进入提示词。</p>
+</article>
+<article class="case" data-topics="记忆">
+<span class="folio">15 / 订正与修订</span><h3>以前的了解和现在有什么不同？</h3>
+<p>查曾经说过的出发地，带上已过时的了解。若要核对一条个人经历的旧稿，则按它的修订号读取。</p>
+<pre class="call" aria-label="示例参数">recall  {&quot;types&quot;:[&quot;user_context&quot;],&quot;member_id&quot;:&quot;user&quot;,&quot;keyword&quot;:&quot;出发&quot;,&quot;include_history&quot;:true}</pre>
+<pre class="call" aria-label="示例参数">recall  {&quot;id&quot;:&quot;N2&quot;,&quot;revision&quot;:2,&quot;include_source_bodies&quot;:true}</pre>
+<p>两行针对两种记录。对真人的了解可以用 revision 核对当前修订号。个人经历才按 revision 打开指定旧稿。</p>
+</article>
+<article class="case" data-topics="工具日志 作品">
+<span class="folio">16 / 失败草稿</span><h3>刚才保存没成功，结尾还在吗？</h3>
+<p>先列出失败的保存调用，再从稿件末尾倒数读取。无需预先知道整份稿件有多长。</p>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;tools&quot;:[&quot;save_artifact&quot;],&quot;status&quot;:&quot;failed&quot;,&quot;work_id&quot;:&quot;W17&quot;}</pre>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;id&quot;:&quot;T3&quot;,&quot;path&quot;:&quot;/arguments/content&quot;,&quot;offset&quot;:-260,&quot;length&quot;:-1}</pre>
+<p>第二行只读最后 260 个字符。如果当时用 edits 提交局部改动，日志里只有修改片段，应看 <code>/arguments/edits</code> 和所依据的旧版。</p>
+</article>
+<article class="case" data-topics="工具日志">
+<span class="folio">17 / 核对原文</span><h3>当时读到的网页真有这句话吗？</h3>
+<p>只在保存的结果中找原词，再从每处命中开始读至多 120 个字符。</p>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;path&quot;:&quot;/result&quot;,&quot;keyword&quot;:[&quot;航海日志&quot;,&quot;航行日记&quot;]}</pre>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;id&quot;:&quot;T2&quot;,&quot;path&quot;:&quot;/result/content&quot;,&quot;keyword&quot;:&quot;航海日志&quot;,&quot;length&quot;:120}</pre>
+<p>第二行以回执确实存在 content 字段为前提。回读只反映上次保存的材料。若只存了摘要，就只能核对摘要。</p>
+</article>
+<article class="case" data-topics="工具日志 工作">
+<span class="folio">18 / 执行过程</span><h3>只想看那批材料的第三页</h3>
+<p>一项工作结束前，工具已把分批取到的页面保存在结果的 pages 数组里。</p>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;work_id&quot;:&quot;W17&quot;,&quot;path&quot;:&quot;/result/pages/2&quot;}</pre>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;id&quot;:&quot;T8&quot;,&quot;path&quot;:&quot;/result/pages/2&quot;,&quot;length&quot;:-1}</pre>
+<p>数组下标从 0 开始。如果过程信息在另一条调用里，可以改按 work_id 浏览。只查已经留下的部分，不假定每个工具都有 pages。</p>
+</article>
+<article class="case" data-topics="工具日志 记忆">
+<span class="folio">19 / 历史查询</span><h3>上次用了什么条件，为什么答案不同？</h3>
+<p>限定调用者、工具和时间，只搜参数。再按查到的调用编号看原来返回了什么。</p>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;member_id&quot;:&quot;M7&quot;,&quot;tools&quot;:[&quot;recall&quot;],&quot;start_time&quot;:&quot;2026-12-10T09:00:00+08:00&quot;,&quot;path&quot;:&quot;/arguments&quot;,&quot;keyword&quot;:&quot;出发&quot;}</pre>
+<pre class="call" aria-label="示例参数">external_recall  {&quot;id&quot;:&quot;T6&quot;,&quot;path&quot;:&quot;/result&quot;}</pre>
+<p>调用日志保留当时的问题和返回内容。再搜一次可能遇到新消息、订正或不同版本。以前的查询本身同样可以被找到。</p>
+</article>
+</div>
+<details id="returns"><summary>这些快捷操作需要返回什么，才能接着查下去？</summary><div>
+<div class="tablebox"><table><colgroup><col style="width:30%"><col style="width:70%"></colgroup><thead><tr><th scope="col">第一次看到的内容</th><th scope="col">要留给下一步的线索</th></tr></thead><tbody>
+<tr><th scope="row">浏览与搜索结果</th><td data-label="要留给下一步的线索">按条给记录类型、真实 ID、时间、来源、有关成员、命中片段。能确定所属工作时给 work_id。提供本页实际展示的条数和后面是否还有记录。</td></tr>
+<tr><th scope="row">消息、作品、白板</th><td data-label="要留给下一步的线索">消息给 seq 和消息 ID。作品给标题、实际版本和对应 save_run_id。白板给标题、实际版本、阶段、自由进度、修改人和修改时间。原消息引用的版本与现在最新版要分得开。</td></tr>
+<tr><th scope="row">工作</th><td data-label="要留给下一步的线索">保留工作 ID、种类、执行者、状态、发起原因、实际记录下来的进展或结果。只有运行错误时标明错误，不能把它伪装成研究结论。</td></tr>
+<tr><th scope="row">记忆</th><td data-label="要留给下一步的线索">个人经历返回修订号和依据。对真人的了解区分自述与推断、观察时间与适用时间、当前与历史。对真人的了解中，source_ids 指向直接引用的消息，based_on 指向作为依据的其他了解。</td></tr>
+<tr><th scope="row">一次工具调用</th><td data-label="要留给下一步的线索">给 tool_run_id、工作编号、工具、调用者、状态、时间。搜索时标明命中哪一部分、对应的 path 和短片段。能选择该字段时给字符数，无需连带另一侧的长原文。</td></tr>
+<tr><th scope="row">指定内容的分段读取</th><td data-label="要留给下一步的线索">返回所选字段或记录的总字符数 total_chars、下一位置 next_offset、是否还有内容 has_more。保留原词实际命中的位置。找不到原词、路径不存在与结果还没产生应能区分。</td></tr>
+</tbody></table></div>
+<p>例如一次失败提交返回了 <code>tool_run_id=T3</code>，稿子在 <code>/arguments/content</code>，共 8,260 字。要看最后 260 字，便能直接从 8,000 处读到末尾。若连字段长度也要先读完整稿才知道，就没有省下那次长读取。</p></div></details>
+<h3 id="sql">哪些问题值得写 SQL？</h3>
+<p>想查“昨天阿岚说了什么”，填聊天、成员和时间就够了。想查“上个月每种探索中，有多少次保存了作品却从未发过消息”，需要关联工作、保存记录与消息并分组统计。这时由模型直接表达查询，既不要求先试快捷参数，也不把它能想到的问题预先缩成几张表。</p>
+<div class="note"><h4>两处 sql 指向同一个真实业务库</h4><p>主分支先按成员筛出内容，生成临时的 <code>records</code>、<code>shares</code>、<code>user_context</code> 表。即便查询语句本身完全正确，表里没放进去的记录也查不到。这正是旧方案最容易让人误解的地方。</p>
+<p>本轮设计让两处 <code>sql</code> 都直接执行只读 SQLite 查询。允许关联所有成员、聊天、内部记录和工具日志，能查数据库当时已有的表，包括以后增加的表。没有预选的表清单，不套用快捷入口的成员、聊天或时间范围，不往提交的语句里加条件、排序或行数限制。</p>
+<p>查询返回什么由语句决定。<code>length</code> 只管这次结果如何展示。业务库之外的文件、另一个库和当时没保存的过程，不会凭空成为这次查询的内容。查到文件引用也不等于拿到了文件内容。</p></div>
+<details><summary>没有写死表名，怎样知道今天库里有什么？</summary><div>
+<pre class="code-line">SELECT name, type, sql
+FROM sqlite_schema
+WHERE type IN ('table', 'view')
+ORDER BY name</pre>
+<pre class="code-line">PRAGMA table_info(tool_runs)</pre>
+<p class="quiet">这两个查询分开使用。前者看本库实际结构，后者看指定表有哪些字段。普通查询无需走这一步。以下例子使用基线库的真实表和列，筛选条件仅为各个问题服务。</p></div></details>
+<details><summary>核对版本 · 哪些聊天的消息真正引用过 A8 的第 2 版？</summary><div>
+<pre class="code-line">SELECT c.name AS chat, m.id AS message_id, m.body, t.id AS save_run_id
+FROM messages AS m
+JOIN conversations AS c ON c.id = m.conversation_id
+JOIN json_each(m.evidence) AS e
+JOIN tool_runs AS t ON t.id = e.value AND t.member_id = m.author_id
+WHERE t.name = 'save_artifact' AND t.status = 'succeeded'
+  AND json_extract(t.result, '$.artifact_id') = 'A8'
+  AND json_extract(t.result, '$.version') = 2
+ORDER BY m.seq DESC</pre>
+<p class="quiet">这个问题同时用到聊天、消息里的引用和保存调用。消息的 evidence 记录保存编号。消息只提到标题，或有人后来改了稿，都不足以确认当时分享的是哪一版。</p></div></details>
+<details><summary>跨表统计 · 不同工作中，多少次保存过作品却没有发消息？</summary><div>
+<pre class="code-line">SELECT w.kind, count(*) AS works
+FROM work AS w
+WHERE EXISTS (
+  SELECT 1 FROM tool_runs AS t
+  WHERE t.work_id = w.id
+    AND t.name = 'save_artifact' AND t.status = 'succeeded'
+)
+AND NOT EXISTS (
+  SELECT 1 FROM messages AS m WHERE m.work_id = w.id
+)
+GROUP BY w.kind</pre>
+<p class="quiet">一项工作即使保存了十版，也只算一次。这个例子统计整个库，按月查看可由查询者自行加上工作创建时间。没有同工作消息，不代表作品从来没有在其他工作里被分享。</p></div></details>
+<details><summary>对照作品 · 把同一处文字在各版中的位置和前后文排在一起</summary><div>
+<pre class="code-line">WITH hits AS (
+  SELECT version, content, instr(content, '航海日志') AS pos
+  FROM artifacts
+  WHERE id = 'A8'
+)
+SELECT version, pos,
+       CASE WHEN pos &gt; 0 THEN substr(content, max(1, pos - 24), 80) END AS excerpt
+FROM hits
+ORDER BY version</pre>
+<p class="quiet">只要版本清单，<code>history</code> 就够了。要把每一版第一次命中的位置和一段节选放在同一张表里，写一次查询更合适。这里的 SQLite 字符串位置从 1 开始，工具的 <code>offset</code> 从 0 开始。</p></div></details>
+</section>
+<section class="chapter" id="prompts" data-number="05"><div class="section-kicker"><span class="num">05</span><a href="#prompts" aria-label="本章链接，工具说明">工具说明<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>模型会看到哪些文字？</h2><p class="lead">下面是本轮设计定稿的两份完整工具声明。基线逐项摘自本地 <code>main · 7433424</code>，包括公共参数展开后的原文。定稿列给出工具总说明、全部参数、类型、取值和说明。本轮只更新设计档案，新文案尚未写入程序。</p>
+<div class="flex spread screen-only" style="margin-bottom:1.35rem"><a class="jump" href="#internal-prompt">内部工具 · 15 → 26 项<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a><a class="jump" href="#external-prompt">外部工具 · 7 → 17 项<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a><a class="jump" href="#wording">相邻说明与特殊回执<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 4v16m-6-6 6 6 6-6"/></svg></a></div>
+<p>普通行动会直接提供这两个工具。下表的“新增”“改名”“移除”、左右栏标题和设计理由只供读者对照。单独复制一份声明时，只会带上工具名、参数结构、总说明与各项参数原文。</p>
+<div class="prompt-controls actions screen-only"><button type="button" class="btn" data-act="finals">两份都只看定稿</button><button type="button" class="btn" data-act="compare">两份都看对照</button><button type="button" class="btn primary" data-act="copyfinals">复制两份完整定稿</button></div>
+<article class="prompt-pair" id="internal-prompt" data-view="both" data-from="recall" data-to="recall">
+ <div class="pair-head"><h3 class="title-line mono">recall</h3><span class="prompt-cap">参数数目　15 → 26</span></div>
+ <div class="flex spread tools-bar screen-only"><div class="switch screen-only" role="group" aria-label="recall 对比范围"><button type="button" data-select="both" aria-pressed="true">左右对照</button><button type="button" data-select="before" aria-pressed="false">仅基线</button><button type="button" data-select="after" aria-pressed="false">仅定稿</button></div><div class="actions"><button type="button" class="btn " data-act="old" aria-label="复制基线"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span>复制基线</span></button><button type="button" class="btn " data-act="new" aria-label="复制定稿"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span>复制定稿</span></button></div></div>
+ <p class="pnotes">工具类型为 function。参数对象均无必填字段，不接受未声明字段。<span class="bidir">参数按用途对齐。</span><span class="before-only">当前仅显示基线。</span><span class="after-only">当前仅显示定稿。</span> 方括号表示数组，竖线分隔可选类型或值。</p>
+ <table aria-label="recall 新旧完整声明"><thead><tr><th scope="col">参数</th><th scope="col" class="before">基线 · recall</th><th scope="col" class="after">定稿 · recall</th></tr></thead><tbody>
+<tr data-param="desc" data-old="desc" data-added="no" data-removed="no" class="description">
+ <th scope="row">工具总说明</th><td class="before" data-label="基线 · recall"><strong class="text">回顾自己可见的作品、聊天原话、个人经历和对真人的了解。用 query 按想弄清的问题找候选，用 sql 按原词、日期和条件查，或按 id 读原件与依据。长结果默认展示原文预览，可用 full 要求完整返回。分享作品可把对应版本的 save_run_id 放进 send_message.evidence。</strong></td><td class="after" data-label="定稿 · recall"><strong class="text">检索聊天消息、作品、白板、记忆和工作记录。可以组合筛选条件浏览最近的记录，也可以按原词、正则表达式或大意查找。找到记录后，可以查看结构、在其中搜索或分段阅读。</strong></td></tr>
+<tr data-param="query" data-old="query" data-added="no" data-removed="no">
+ <th scope="row">query</th><td class="before" data-label="基线 · query"><span class="typename">string</span><span class="text">用整句大意做本地向量搜索，候选按相关程度排序。省略查询可按时间浏览。sql、query、id 三选一</span></td><td class="after" data-label="定稿 · query"><span class="typename">string</span><span class="text">用想弄清的问题或记得的大意做本地语义搜索，按相关程度排序。与 keyword、pattern、id 分开使用。</span></td></tr>
+<tr data-param="keyword" data-old="keyword" data-added="yes" data-removed="no">
+ <th scope="row">keyword<span class="badge in">新增</span></th><td class="before" data-label="基线 · keyword"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · keyword"><span class="typename">string | string[]</span><span class="text">按原词查找。传多个词时，命中任意一个即可。指定 id 时，返回这条记录中的匹配位置和附近原文。</span></td></tr>
+<tr data-param="pattern" data-old="pattern" data-added="yes" data-removed="no">
+ <th scope="row">pattern<span class="badge in">新增</span></th><td class="before" data-label="基线 · pattern"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · pattern"><span class="typename">string</span><span class="text">用正则表达式查找，采用 RE2 语法。支持 (?i) 忽略大小写、(?m) 按行匹配。与 keyword 分开使用。指定 id 时，在这条记录中查找。</span></td></tr>
+<tr data-param="types" data-old="types" data-added="no" data-removed="no">
+ <th scope="row">types</th><td class="before" data-label="基线 · types"><span class="typename">string[] · artifact | message | memory | user_context</span><span class="text">memory 是成员自己的经历，user_context 是对真人的了解。省略则混合查找。</span></td><td class="after" data-label="定稿 · types"><span class="typename">string[] · artifact | message | memory | user_context | work | whiteboard</span><span class="text">可多选，省略时混合查找。artifact 是作品，message 是聊天消息，memory 是个人经历，user_context 是对真人的了解，work 是工作记录，whiteboard 是白板。</span></td></tr>
+<tr data-param="conversation_id" data-old="conversation_id" data-added="no" data-removed="no">
+ <th scope="row">conversation_id</th><td class="before" data-label="基线 · conversation_id"><span class="typename">string</span><span class="text">只看这个聊天里的记录与分享；省略时跨本人可见的场景</span></td><td class="after" data-label="定稿 · conversation_id"><span class="typename">string</span><span class="text">查指定聊天的记录，包括在这里分享的作品版本。省略时跨聊天和个人活动查找。</span></td></tr>
+<tr data-param="member_id" data-old="member_id" data-added="no" data-removed="no">
+ <th scope="row">member_id</th><td class="before" data-label="基线 · member_id"><span class="typename">string</span><span class="text">只看这位作者的记录；用户了解中 user 表示真人自述，system 表示推断</span></td><td class="after" data-label="定稿 · member_id"><span class="typename">string</span><span class="text">按作者筛选，真人发言填 user。工作按执行者筛选，白板按该版修改者筛选。查对真人的了解时，user 表示真人自述，system 表示推断。</span></td></tr>
+<tr data-param="start_time" data-old="start_time" data-added="yes" data-removed="no">
+ <th scope="row">start_time<span class="badge in">新增</span></th><td class="before" data-label="基线 · start_time"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · start_time"><span class="typename">string</span><span class="text">从这个时刻起查，含起点。填带时区的 RFC 3339 时间。消息按发送时间，工作按创建时间，作品按该版保存时间，白板和个人经历按更新时间，对真人的了解按观察时间。</span></td></tr>
+<tr data-param="end_time" data-old="end_time" data-added="yes" data-removed="no">
+ <th scope="row">end_time<span class="badge in">新增</span></th><td class="before" data-label="基线 · end_time"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · end_time"><span class="typename">string</span><span class="text">查到这个时刻，含终点。时间格式和各类记录的时间含义同 start_time。</span></td></tr>
+<tr data-param="before_seq" data-old="before_seq" data-added="no" data-removed="no">
+ <th scope="row">before_seq</th><td class="before" data-label="基线 · before_seq"><span class="typename">integer ≥ 1</span><span class="text">仅查序号更早的聊天消息，排除其他类型；用结果的 seq 连续向前翻页</span></td><td class="after" data-label="定稿 · before_seq"><span class="typename">integer ≥ 1</span><span class="text">只查 seq 小于这个值的聊天消息。用本页最早一条的 seq 往前翻。</span></td></tr>
+<tr data-param="after_seq" data-old="after_seq" data-added="yes" data-removed="no">
+ <th scope="row">after_seq<span class="badge in">新增</span></th><td class="before" data-label="基线 · after_seq"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · after_seq"><span class="typename">integer ≥ 0</span><span class="text">只查 seq 大于这个值的聊天消息。与 before_seq 同用时查两者之间的消息，不含两端。</span></td></tr>
+<tr data-param="work_kind" data-old="work_kind" data-added="yes" data-removed="no">
+ <th scope="row">work_kind<span class="badge in">新增</span></th><td class="before" data-label="基线 · work_kind"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · work_kind"><span class="typename">string[]</span><span class="text">按工作种类查，可多选。explore 是自由探索，research 是研究或制作，revisit 是预约回访，chat 是聊天，followup 是接话，share 是分享，旧记录中的 reflect 是人物整理。</span></td></tr>
+<tr data-param="status" data-old="status" data-added="yes" data-removed="no">
+ <th scope="row">status<span class="badge in">新增</span></th><td class="before" data-label="基线 · status"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · status"><span class="typename">string · pending | running | done | failed | stopped | superseded | paused | waiting_budget</span><span class="text">按工作状态查。pending 待执行，running 进行中，done 已完成，failed 失败，stopped 已停止，superseded 已被替代，paused 暂停，waiting_budget 等待额度。</span></td></tr>
+<tr data-param="work_id" data-old="work_id" data-added="yes" data-removed="no">
+ <th scope="row">work_id<span class="badge in">新增</span></th><td class="before" data-label="基线 · work_id"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · work_id"><span class="typename">string</span><span class="text">查这次工作中发出的消息和保存的作品版本。</span></td></tr>
+<tr data-param="id" data-old="id" data-added="no" data-removed="no">
+ <th scope="row">id</th><td class="before" data-label="基线 · id"><span class="typename">string</span><span class="text">打开记录 ID，也可以直接填工作 ID 查看实际工作和结果</span></td><td class="after" data-label="定稿 · id"><span class="typename">string</span><span class="text">打开一条记录。填工作 ID 可看当时做了什么、工作状态、已留下的阶段进展和结果。</span></td></tr>
+<tr data-param="path" data-old="path" data-added="yes" data-removed="no">
+ <th scope="row">path<span class="badge in">新增</span></th><td class="before" data-label="基线 · path"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · path"><span class="typename">string</span><span class="text">用 JSON Pointer 选择要查找或读取的字段。可直接使用检索结果或结构中返回的路径，如 /title、/content、/instruction、/result。省略时搜索整条记录，直接阅读时打开该记录的主要内容。</span></td></tr>
+<tr data-param="version" data-old="version" data-added="no" data-removed="no">
+ <th scope="row">version</th><td class="before" data-label="基线 · version"><span class="typename">integer ≥ 1</span><span class="text">作品版本；按 ID 省略时读最新可见版</span></td><td class="after" data-label="定稿 · version"><span class="typename">integer ≥ 1</span><span class="text">指定作品或白板的版本号。按 id 打开时省略则读最新版。</span></td></tr>
+<tr data-param="history" data-old="history" data-added="yes" data-removed="no">
+ <th scope="row">history<span class="badge in">新增</span></th><td class="before" data-label="基线 · history"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · history"><span class="typename">boolean</span><span class="text">按 id 打开作品或白板时，传 true 同时列出各版的版本号、时间和作者或修改者。</span></td></tr>
+<tr data-param="revision" data-old="revision" data-added="no" data-removed="no">
+ <th scope="row">revision</th><td class="before" data-label="基线 · revision"><span class="typename">integer ≥ 1</span><span class="text">个人经历可读指定修订版；用户了解可核对当前修订号</span></td><td class="after" data-label="定稿 · revision"><span class="typename">integer ≥ 1</span><span class="text">按 id 读取个人经历的指定修订版，或核对一条用户了解的当前修订号。</span></td></tr>
+<tr data-param="include_history" data-old="include_history" data-added="no" data-removed="no">
+ <th scope="row">include_history</th><td class="before" data-label="基线 · include_history"><span class="typename">boolean</span><span class="text">用户了解默认只查当前情况；true 也查历史，含 SQL 的 user_context 表</span></td><td class="after" data-label="定稿 · include_history"><span class="typename">boolean</span><span class="text">对真人的了解默认只查当前情况。传 true 也查已经过时的了解。</span></td></tr>
+<tr data-param="include_source_bodies" data-old="include_source_bodies" data-added="no" data-removed="no">
+ <th scope="row">include_source_bodies</th><td class="before" data-label="基线 · include_source_bodies"><span class="typename">boolean</span><span class="text">读取记忆时展开来源的完整正文</span></td><td class="after" data-label="定稿 · include_source_bodies"><span class="typename">boolean</span><span class="text">按 id 读取记忆时展开来源原文。个人经历可展开所引用的消息、工具结果和工作记录。对真人的了解可展开直接引用的消息。</span></td></tr>
+<tr data-param="structure" data-old="structure" data-added="yes" data-removed="no">
+ <th scope="row">structure<span class="badge in">新增</span></th><td class="before" data-label="基线 · structure"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · structure"><span class="typename">boolean</span><span class="text">指定 id 后传 true，查看记录或 path 所指内容的结构，列出字段路径、类型、文本长度或子项数量，不展开长原文。</span></td></tr>
+<tr data-param="limit" data-old="limit" data-added="no" data-removed="no">
+ <th scope="row">limit</th><td class="before" data-label="基线 · limit"><span class="typename">integer ≥ 1</span><span class="text">每页候选数，默认 12</span></td><td class="after" data-label="定稿 · limit"><span class="typename">integer · -1 或正整数</span><span class="text">每页返回的记录条数。在指定记录内搜索时，控制返回的匹配处数。查看结构时控制返回的子项数。默认 12，填 -1 返回全部。</span></td></tr>
+<tr data-param="offset" data-old="offset" data-added="no" data-removed="no">
+ <th scope="row">offset</th><td class="before" data-label="基线 · offset"><span class="typename">integer ≥ 0</span><span class="text">搜索结果偏移，或打开作品、消息的正文字符位置</span></td><td class="after" data-label="定稿 · offset"><span class="typename">integer</span><span class="text">浏览记录、查看匹配或结构时，跳过相应数量的结果。直接阅读时，从第几个字符开始，0 表示开头，负数从末尾倒数。默认 0。续读或翻页可使用返回的 next_offset。</span></td></tr>
+<tr data-param="full" data-old="full" data-added="no" data-removed="yes">
+ <th scope="row">full<span class="badge out">移除</span></th><td class="before" data-label="基线 · full"><span class="typename">boolean</span><span class="text">完整交付本次结果。按 id 可通读整条记录；语义搜索可读取本页候选的正文。默认长结果仅展示原文预览，完整结果可按 tool_run_id 回读。</span></td><td class="after" data-label="定稿 · full"><span class="absent">已合入 length</span></td></tr>
+<tr data-param="length" data-old="length" data-added="no" data-removed="no">
+ <th scope="row">length</th><td class="before" data-label="基线 · length"><span class="typename">integer ≥ 1</span><span class="text">打开作品或消息时明确要读的字符数</span></td><td class="after" data-label="定稿 · length"><span class="typename">integer · -1 或正整数</span><span class="text">直接阅读时取多少个字符，默认 3000。搜索时控制每条记录的预览长度或每处匹配的片段长度，默认 200。填 -1 读取所选内容的完整原文。</span></td></tr>
+<tr data-param="ranges" data-old="ranges" data-added="yes" data-removed="no">
+ <th scope="row">ranges<span class="badge in">新增</span></th><td class="before" data-label="基线 · ranges"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · ranges"><span class="typename">integer[][]</span><span class="text">指定 id 后选择一个或多个字符区间，每项为 [起点, 终点)，从 0 计数，终点填 -1 表示到末尾。直接读取这些区间，或配合 keyword、pattern 只在这些区间内搜索。</span></td></tr>
+<tr data-param="sql" data-old="sql" data-added="no" data-removed="no">
+ <th scope="row">sql</th><td class="before" data-label="基线 · sql"><span class="typename">string</span><span class="text">只读 SQLite 查询，条件、排序和分页直接写在 SQL 中。records(kind: artifact/message/memory, id, version, revision, seq, title, body, author_id, mine, conversation_id, created_at, local_time, save_run_id)，mine=1 表示本人，local_time 是服务本地时间。shares(message_id, conversation_id, conversation_name, artifact_id, version, save_run_id) 是聊天实际引用的作品版本。user_context(id,body,kind,observed_at,time_scope,valid_until,historical,revision,reason,source_ids,based_on) 是可见的用户了解，kind 为 stated 或 inferred，末两列是 JSON 编号数组，可联查 records 中的原话。</span></td><td class="after" data-label="定稿 · sql"><span class="typename">string</span><span class="text">对 Drop By 业务数据库执行只读 SQLite 查询。可用 sqlite_schema 查看表和索引，用 PRAGMA table_info(表名) 查看字段。筛选、排序和分页直接写在 SQL 中。可查所有成员的记录，使用和分享时请留意来源与私密性。默认预览查询结果，配合 length=-1 完整读取。</span></td></tr>
+</tbody></table></article>
+<article class="prompt-pair" id="external-prompt" data-view="both" data-from="read_tool_result" data-to="external_recall">
+ <div class="pair-head"><h3 class="title-line mono"><span class="bidir">read_tool_result <svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 12h16m-6-6 6 6-6 6"/></svg> </span><span class="before-only">read_tool_result</span><span class="bidir">external_recall</span><span class="after-only">external_recall</span></h3><span class="prompt-cap">参数数目　7 → 17</span></div>
+ <div class="flex spread tools-bar screen-only"><div class="switch screen-only" role="group" aria-label="external_recall 对比范围"><button type="button" data-select="both" aria-pressed="true">左右对照</button><button type="button" data-select="before" aria-pressed="false">仅基线</button><button type="button" data-select="after" aria-pressed="false">仅定稿</button></div><div class="actions"><button type="button" class="btn " data-act="old" aria-label="复制基线"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span>复制基线</span></button><button type="button" class="btn " data-act="new" aria-label="复制定稿"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span>复制定稿</span></button></div></div>
+ <p class="pnotes">工具类型为 function。参数对象均无必填字段，不接受未声明字段。<span class="bidir">参数按用途对齐。</span><span class="before-only">当前仅显示基线。</span><span class="after-only">当前仅显示定稿。</span> 方括号表示数组，竖线分隔可选类型或值。</p>
+ <table aria-label="external_recall 新旧完整声明"><thead><tr><th scope="col">参数</th><th scope="col" class="before">基线 · read_tool_result</th><th scope="col" class="after">定稿 · external_recall</th></tr></thead><tbody>
+<tr data-param="desc" data-old="desc" data-added="no" data-removed="no" class="description">
+ <th scope="row">工具总说明</th><td class="before" data-label="基线 · read_tool_result"><strong class="text">查找或读取本人可访问的工具记录。省略 id 可按 query 检索或浏览索引，提供 id 按需读取正文。</strong></td><td class="after" data-label="定稿 · external_recall"><strong class="text">检索使用工具时留下的调用日志，包括提交的参数、执行过程中保存的信息和返回的结果。可以组合筛选条件浏览最近的调用，也可以按原词或正则表达式查找。找到记录后，可以查看结构、在其中搜索或分段阅读。</strong></td></tr>
+<tr data-param="keyword" data-old="query" data-added="no" data-removed="no">
+ <th scope="row"><span class="bidir">query<br>→ keyword</span><span class="before-only">query</span><span class="after-only">keyword</span><span class="badge spec">改名</span></th><td class="before" data-label="基线 · query"><span class="typename">string</span><span class="text">省略 id 时检索当前聊天可见工具的参数和结果；提供 id 时从 offset 起定位此文本</span></td><td class="after" data-label="定稿 · keyword"><span class="typename">string | string[]</span><span class="text">按原词查找。传多个词时，命中任意一个即可。指定 id 时，返回这条记录中的匹配位置和附近原文。</span></td></tr>
+<tr data-param="pattern" data-old="pattern" data-added="yes" data-removed="no">
+ <th scope="row">pattern<span class="badge in">新增</span></th><td class="before" data-label="基线 · pattern"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · pattern"><span class="typename">string</span><span class="text">用正则表达式查找，采用 RE2 语法。支持 (?i) 忽略大小写、(?m) 按行匹配。与 keyword 分开使用。指定 id 时，在这条记录中查找。</span></td></tr>
+<tr data-param="tools" data-old="tools" data-added="yes" data-removed="no">
+ <th scope="row">tools<span class="badge in">新增</span></th><td class="before" data-label="基线 · tools"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · tools"><span class="typename">string[]</span><span class="text">按工具名称筛选，可多选。</span></td></tr>
+<tr data-param="status" data-old="status" data-added="yes" data-removed="no">
+ <th scope="row">status<span class="badge in">新增</span></th><td class="before" data-label="基线 · status"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · status"><span class="typename">string · running | succeeded | failed | cancelled | not_executed | unconfirmed</span><span class="text">按调用状态查。running 执行中，succeeded 已成功，failed 已失败，cancelled 已取消，not_executed 未执行，unconfirmed 执行结果未确认。</span></td></tr>
+<tr data-param="conversation_id" data-old="conversation_id" data-added="no" data-removed="no">
+ <th scope="row">conversation_id</th><td class="before" data-label="基线 · conversation_id"><span class="typename">string</span><span class="text">可选，自己参与的聊天 ID；省略使用当前场景</span></td><td class="after" data-label="定稿 · conversation_id"><span class="typename">string</span><span class="text">查指定聊天中发起的调用。省略时跨聊天和个人活动查找。</span></td></tr>
+<tr data-param="member_id" data-old="member_id" data-added="yes" data-removed="no">
+ <th scope="row">member_id<span class="badge in">新增</span></th><td class="before" data-label="基线 · member_id"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · member_id"><span class="typename">string</span><span class="text">查这位成员发起的调用。</span></td></tr>
+<tr data-param="work_id" data-old="work_id" data-added="yes" data-removed="no">
+ <th scope="row">work_id<span class="badge in">新增</span></th><td class="before" data-label="基线 · work_id"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · work_id"><span class="typename">string</span><span class="text">查这次工作中的工具调用。</span></td></tr>
+<tr data-param="start_time" data-old="start_time" data-added="yes" data-removed="no">
+ <th scope="row">start_time<span class="badge in">新增</span></th><td class="before" data-label="基线 · start_time"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · start_time"><span class="typename">string</span><span class="text">查这个时刻及之后发起的调用。填带时区的 RFC 3339 时间。</span></td></tr>
+<tr data-param="end_time" data-old="end_time" data-added="yes" data-removed="no">
+ <th scope="row">end_time<span class="badge in">新增</span></th><td class="before" data-label="基线 · end_time"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · end_time"><span class="typename">string</span><span class="text">查这个时刻及之前发起的调用。填带时区的 RFC 3339 时间。</span></td></tr>
+<tr data-param="id" data-old="id" data-added="no" data-removed="no">
+ <th scope="row">id</th><td class="before" data-label="基线 · id"><span class="typename">string</span><span class="text">真实 tool_run ID</span></td><td class="after" data-label="定稿 · id"><span class="typename">string</span><span class="text">打开一次工具调用，填写该次调用的 tool_run_id。</span></td></tr>
+<tr data-param="path" data-old="arguments_path" data-added="no" data-removed="no">
+ <th scope="row"><span class="bidir">arguments_path<br>→ path</span><span class="before-only">arguments_path</span><span class="after-only">path</span><span class="badge spec">改名</span></th><td class="before" data-label="基线 · arguments_path"><span class="typename">string</span><span class="text">按 ID 读取入参中的 JSON 路径，如 /content 或 /messages/0。query、offset 和 length 作用于该字段，省略路径时沿用结果读取。</span></td><td class="after" data-label="定稿 · path"><span class="typename">string</span><span class="text">用 JSON Pointer 选择查找或读取的内容。/arguments 选提交的参数，/result 选返回的结果。可继续指定字段或数组元素，如 /arguments/content 或 /result/pages/0。省略时选择整条调用记录。</span></td></tr>
+<tr data-param="structure" data-old="structure" data-added="yes" data-removed="no">
+ <th scope="row">structure<span class="badge in">新增</span></th><td class="before" data-label="基线 · structure"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · structure"><span class="typename">boolean</span><span class="text">指定 id 后传 true，查看记录或 path 所指内容的结构，列出字段路径、类型、文本长度或子项数量，不展开长原文。</span></td></tr>
+<tr data-param="limit" data-old="limit" data-added="no" data-removed="no">
+ <th scope="row">limit</th><td class="before" data-label="基线 · limit"><span class="typename">integer ≥ 1</span><span class="text">列表条数；省略使用默认值</span></td><td class="after" data-label="定稿 · limit"><span class="typename">integer · -1 或正整数</span><span class="text">每页返回的记录条数。在指定记录内搜索时，控制返回的匹配处数。查看结构时控制返回的子项数。默认 12，填 -1 返回全部。</span></td></tr>
+<tr data-param="offset" data-old="offset" data-added="no" data-removed="no">
+ <th scope="row">offset</th><td class="before" data-label="基线 · offset"><span class="typename">integer ≥ 0</span><span class="absent">原声明没有 description</span></td><td class="after" data-label="定稿 · offset"><span class="typename">integer</span><span class="text">浏览记录、查看匹配或结构时，跳过相应数量的结果。直接阅读时，从第几个字符开始，0 表示开头，负数从末尾倒数。默认 0。续读或翻页可使用返回的 next_offset。</span></td></tr>
+<tr data-param="length" data-old="length" data-added="no" data-removed="no">
+ <th scope="row">length</th><td class="before" data-label="基线 · length"><span class="typename">integer ≥ 1</span><span class="text">正文读取字符数；省略默认 5000</span></td><td class="after" data-label="定稿 · length"><span class="typename">integer · -1 或正整数</span><span class="text">直接阅读时取多少个字符，默认 3000。搜索时控制每条记录的预览长度或每处匹配的片段长度，默认 200。填 -1 读取所选内容的完整原文。</span></td></tr>
+<tr data-param="ranges" data-old="ranges" data-added="yes" data-removed="no">
+ <th scope="row">ranges<span class="badge in">新增</span></th><td class="before" data-label="基线 · ranges"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · ranges"><span class="typename">integer[][]</span><span class="text">指定 id 后选择一个或多个字符区间，每项为 [起点, 终点)，从 0 计数，终点填 -1 表示到末尾。直接读取这些区间，或配合 keyword、pattern 只在这些区间内搜索。</span></td></tr>
+<tr data-param="sql" data-old="sql" data-added="yes" data-removed="no">
+ <th scope="row">sql<span class="badge in">新增</span></th><td class="before" data-label="基线 · sql"><span class="absent">无此参数</span></td><td class="after" data-label="定稿 · sql"><span class="typename">string</span><span class="text">对 Drop By 业务数据库执行只读 SQLite 查询。可用 sqlite_schema 查看表和索引，用 PRAGMA table_info(表名) 查看字段。筛选、排序和分页直接写在 SQL 中。可查所有成员的记录，使用和分享时请留意来源与私密性。默认预览查询结果，配合 length=-1 完整读取。</span></td></tr>
+</tbody></table></article>
+<div id="wording"><h3>为什么有些话移了位置，有些必须留下</h3>
+<ul class="rules">
+<li><strong>先让人知道能直接查</strong><p>旧说明把原词、日期和条件查找都指向 SQL。新说明把“组合筛选条件浏览最近的记录”放在前面。参数负责说明能组合什么。模型无需先猜一句搜索词。</p></li>
+<li><strong>两种检索各讲自己的事</strong><p>内部说明列出实际可找的内容。外部说明按调用留下的材料定义范围，工具名由调用时填写。新增一种工具无需往总说明里再加一种例子。</p></li>
+<li><strong>按编号读和按工作找</strong><p><code>id</code> 打开一条具体记录。<code>work_id</code> 查同一工作产生的消息、作品版本或工具调用。读某条调用里提交的稿子，用 <code>path</code> 指出具体字段。</p></li>
+<li><strong>版本和时效分开</strong><p><code>history</code> 回答一篇作品或一块白板改过几版。<code>include_history</code> 控制是否也能查到已过时的用户了解。保留 <code>revision</code> 核对订正、<code>include_source_bodies</code> 查原话的能力。</p></li>
+<li><strong>SQL 在参数里讲一次</strong><p>同一份 SQL 说明随两个入口分别提供，结构由数据库自己给出。总说明不再罗列查询语法，也没有要求先试快捷操作。</p></li>
+<li><strong>回执只说眼前缺的内容</strong><p><code>length</code> 统一说明单条、列表和 SQL 怎样读全。只有实际显示预览、折叠原件或容量不足时，才需要指出那份原件怎么读。</p></li>
+</ul>
+<h3>为什么以前会在 recall 里教分享作品</h3>
+<p>2026 年 11 月 21 日引入统一检索时，发送工具的 <code>evidence</code> 只写着“可选成果 tool_run ID”。从历史作品查出来的是 <code>save_run_id</code>。当时放在检索里的那句话，实际补上了“怎样把已保存的某一版指给发送工具”这一环。能从历史确认的是两处说明及其衔接作用，不能据此断言当时作者的全部动机。</p>
+<figure class="fig"><div class="flex spread"><h4>一次实际的版本引用</h4><span class="badge ">本机历史 · 上海时间</span></div>
+<ol class="timeline">
+<li><strong>12 月 11 日　09:42:41</strong><p>《插队申请表》第 2 版保存成功。这一次保存有自己的调用编号。</p></li>
+<li><strong>12 月 14 日　00:00:05</strong><p>一次 recall 的结果里出现了这个保存编号。</p></li>
+<li><strong>12 月 14 日　00:00:09</strong><p>4 秒后，一条消息的 evidence 引用了同一个保存编号。收到的是第 2 版。</p></li>
+</ol><figcaption>这条链说明保存编号确实有人用。它不能证明哪一句提示词促成了这次分享。</figcaption></figure>
+<p>查找已有作品时仍返回 <code>save_run_id</code>，但把如何使用它放在真正接受这个值的位置。作品编号标识整篇作品，版本号标识第几版，保存编号指向那一次成功保存。三者不能互换。</p>
+<h3>一起核对的相邻提示</h3><p>这些句子各有自己的出现位置。下面把原文和拟交付的完整文字分开列出，便于检查两份召回说明之外的衔接。</p>
+<div class="tablebox"><table><colgroup><col style="width:22%"><col style="width:39%"><col style="width:39%"></colgroup><thead><tr><th scope="col">出现位置</th><th scope="col">基线原文</th><th scope="col">本轮文案</th></tr></thead><tbody>
+<tr><th scope="row"><code>send_message</code><br><code>evidence</code></th><td data-label="基线原文">分享成果时填 save_artifact 返回的 tool_run_id</td><td data-label="本轮文案">分享作品时，填写保存该版本时返回的 tool_run_id，或查找已有作品时得到的 save_run_id。</td></tr>
+<tr><th scope="row">系统中的调用时机</th><td data-label="基线原文">过去的了解或约定会影响眼前的事时，可以用 recall 按想弄清的问题找，也可以看当时的聊天原话。</td><td data-label="本轮文案">过去的了解或约定会影响眼前的事时，可以用 recall 按想弄清的问题找，也可以看当时的聊天原话。</td></tr>
+<tr><th scope="row">行动结果的去向</th><td data-label="基线原文">消息通过 send_message 发出。结束行动返回 JSON {"outcome":"实际行动结果"}，它仅作运行记录。运行故障和额度由界面呈现。</td><td data-label="本轮文案">消息通过 send_message 发出。结束行动返回 JSON {"outcome":"实际行动结果"}。运行故障和额度由界面呈现。</td></tr>
+<tr><th scope="row">工作窗口</th><td data-label="基线原文">工作窗口会延续。旧记录可按需回读，以最新现场为准。</td><td data-label="本轮文案">工作窗口会延续。旧记录可按需回读，以最新现场为准。</td></tr>
+</tbody></table></div>
+<p class="quiet">调用时机与窗口延续的文案不变。工作结果可以主动检索，故建议去掉“它仅作运行记录”。这一句的调整不改变发消息的方式，也不让结果自动成为下轮任务。</p>
+<details id="directory-prompt"><summary>只记得人名和聊天名时，怎样找到编号？</summary><div>
+<p>个人活动里已经有 <code>people</code> 和 <code>conversations</code>。普通聊天主要给当前聊天和成员。旧版 <code>read_conversation</code> 又要求先给聊天编号，跨聊天找人时会卡在第一步。下表是配套的目录建议，复用查聊天的入口，不给两份召回工具各加一组名称参数，也不每轮自动带上通讯录。</p>
+<div class="tablebox"><table><colgroup><col style="width:24%"><col style="width:38%"><col style="width:38%"></colgroup><thead><tr><th scope="col">read_conversation</th><th scope="col">基线原文</th><th scope="col">目录建议稿</th></tr></thead><tbody>
+<tr><th scope="row">工具总说明</th><td data-label="基线原文">查看自己所在聊天的信息和最近消息。</td><td data-label="目录建议稿">查看聊天和成员目录，或读取指定聊天的信息与消息。</td></tr>
+<tr><th scope="row"><code>conversation_id</code><small>string</small></th><td data-label="基线原文">conversations 中的聊天 ID</td><td data-label="目录建议稿">填写聊天 ID 读取该聊天。省略时只列出聊天和成员的名称、ID 及对应关系。</td></tr>
+<tr><th scope="row"><code>limit</code><small>integer ≥ 1</small></th><td data-label="基线原文">列表条数；省略使用默认值</td><td data-label="目录建议稿">读取的消息条数，默认 16。</td></tr>
+<tr><th scope="row"><code>include_members</code><small>boolean</small></th><td data-label="基线原文">同时查看群成员的公开人物设定和工具，方便商量分工</td><td data-label="目录建议稿">同时查看群成员的公开人物设定和工具，方便商量分工</td></tr>
+<tr><th scope="row"><code>after_message_id</code><small>string</small></th><td data-label="基线原文">只看这个聊天里某条消息之后的新发言。用上次看到的最后一条消息 ID 接着读；省略则看最近消息。</td><td data-label="目录建议稿">只看这个聊天里某条消息之后的新发言。用上次看到的最后一条消息 ID 接着读；省略则看最近消息。</td></tr>
+</tbody></table></div>
+<p class="quiet">基线唯一必填项是 conversation_id。目录建议将它改为可选。已有编号时仍可直接读消息。遇到同名成员，按返回的聊天和成员对应关系选择。这个配套变更单独列出，不计入前面的 26 项和 17 项。</p></div></details>
+<details><summary>只有对应场景出现时，才随回执提供的读取提示</summary><div>
+<div class="tablebox"><table><colgroup><col style="width:21%"><col style="width:39%"><col style="width:40%"></colgroup><thead><tr><th scope="col">场景</th><th scope="col">基线原文</th><th scope="col">回执建议稿</th></tr></thead><tbody>
+<tr><th scope="row">本地语义搜索失败</th><td data-label="基线原文">本地语义查找失败，可用 sql 查原文：%w</td><td data-label="回执建议稿">本地语义查找失败（%w）。可用 keyword 找原词，或按条件浏览。</td></tr>
+<tr><th scope="row">SQL 与快捷筛选混用</th><td data-label="基线原文">SQL 的筛选、截取和分页直接写入 sql；可加 full 指定完整交付，include_history 控制用户了解的时间范围</td><td data-label="回执建议稿">查询范围、筛选和分页由 SQL 决定。要读全这次查询结果，填 length=-1。</td></tr>
+<tr><th scope="row">召回结果仅展示预览</th><td data-label="基线原文">仅展示部分原文。可按 tool_run_id 用 read_tool_result 定位或分段读取此次完整结果。</td><td data-label="回执建议稿">这里只显示了部分内容。要读全当时的查询结果，用 external_recall，id 填本次 tool_run_id，path 填 /result，length 填 -1。</td></tr>
+<tr><th scope="row">调用参数过长</th><td data-label="基线原文">入参全文尚未交付。用 read_tool_result 指定 arguments_path 和读取范围。</td><td data-label="回执建议稿">本次提交的参数还没有完整交付。用 external_recall，id 填本次 tool_run_id，path 填 /arguments 或其中的字段路径。</td></tr>
+<tr><th scope="row">结果超过窗口容量</th><td data-label="基线原文">本次全文超出可用窗口，尚未交付。用 read_tool_result 按此 ID 选择 query、offset 和较小的 length 分段读。</td><td data-label="回执建议稿">本次结果超过可用窗口，尚未完整交付。用 external_recall 按此 ID 读取 /result，可用 keyword 定位，用 offset 和 length 分段读。</td></tr>
+<tr><th scope="row">工具结果已折叠</th><td data-label="基线原文">完整结果已保存，需要时用 read_tool_result 按 ID 分段读取。</td><td data-label="回执建议稿">完整结果已保存。用 external_recall 按此 ID 读取，path 填 /result。</td></tr>
+<tr><th scope="row">独立网页搜索保留了供应商原件</th><td data-label="基线原文">完整供应商响应保存在本条工具记录的 response 字段，可用 read_tool_result 回读</td><td data-label="回执建议稿">完整供应商响应已保存。用 external_recall 按此 ID 读取，path 填 /result/response。</td></tr>
+<tr><th scope="row">在线能力查找保留了来源原件</th><td data-label="基线原文">read_tool_result 可查各来源的原始响应、完整结果列表和响应头</td><td data-label="回执建议稿">各来源的原始响应、完整结果列表和响应头已保存。用 external_recall 按此 ID 读取，path 填 /result/sources。</td></tr>
+</tbody></table></div>
+<p class="quiet"><code>%w</code> 在实际回执中替换为原始错误原因。旧版会在语义查找失败时直接引导模型写 SQL，新增原词和条件查找后，可以在这里说明更直接的查法。SQL 提示只解释查询和显示的分工，不要求改写已提交的语句。</p><p class="quiet">原来放在工作材料和旧网页线索里的 <code>read_with</code> 也要指向 <code>external_recall</code>，并保留原调用编号。上表最后两句只跟相应来源一起出现，不写进常驻工具总说明。</p></div></details>
+</div>
+</section>
+<section class="chapter" id="range" data-number="06"><div class="section-kicker"><span class="num">06</span><a href="#range" aria-label="本章链接，阅读范围">阅读范围<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>读一段、读到末尾和读全一页</h2><p class="lead">两份工具都用 <code>length</code> 表达读取长度。打开一条记录或一个字段，默认读 3,000 个字符。给正整数就读指定长度，给 <code>-1</code> 就从选定起点读到末尾。单独的 <code>full</code> 不再需要。</p>
+<div class="tablebox"><table><colgroup><col style="width:23%"><col style="width:25%"><col style="width:24%"><col style="width:28%"></colgroup><thead><tr><th scope="col">要读的东西</th><th scope="col">省略 length</th><th scope="col">指定正数</th><th scope="col">length = -1</th></tr></thead><tbody><tr><th scope="row">一条记录或一个字段</th><td data-label="省略 length">从起点读 3,000 个字符。剩余不足 3,000 个时读到末尾。</td><td data-label="指定正数">从指定位置开始读给定字符数，负数 offset 从末尾倒数。</td><td data-label="length = -1">从同一起点读到所选内容的末尾。未指定位置和原词时，读完整条或整个字段。</td></tr><tr><th scope="row">浏览或搜索列表</th><td data-label="省略 length">默认 12 条，先给编号、来源、时间和能定位的片段。</td><td data-label="指定正数">每条记录按指定长度预览。limit 控制记录数。</td><td data-label="length = -1">读全本页所选记录的内容。若 limit 是 3，仍然只取这一页的 3 条。</td></tr><tr><th scope="row">只读 SQL</th><td data-label="省略 length">长结果先预览，有入口找回这次查询的完整结果。</td><td data-label="指定正数">截取字段和分页写进查询，例如 substr 或 LIMIT。</td><td data-label="length = -1">完整交付 SQL 实际选出的行和列。不会突破查询内的条件与 LIMIT。</td></tr></tbody></table></div>
+<h3>查到一条记录之后，怎样读它？</h3>
+<p>短记录可以直接用列表中的原文。普通列表每条默认预览 200 字符，同批预览可能减少实际交付的条数，翻页用回执中的 <code>next_offset</code>。显式指定长度或要求全部条目时，不再套用同批预览。外部列表返回的 <code>end_time</code> 可用于后续页，避免新产生的日志挤动排序。</p>
+<ul class="rules">
+<li><strong>查看结构</strong><p>给出 <code>id</code> 和 <code>structure=true</code>，查看当前层的字段、类型和大小。继续指定 <code>path</code> 查看子项。结构和匹配都用 <code>offset</code> 跳过结果，用 <code>limit</code> 指定数量，默认 12，-1 取全部。</p></li>
+<li><strong>搜索记录内的匹配</strong><p>给出 <code>id</code> 和 <code>keyword</code> 或 <code>pattern</code>，返回匹配总数、字段路径、字符位置和原文片段。默认每处附近 200 字符，指定长度从命中处开始。重叠片段合并，位置全部保留。<code>length=-1</code> 展开命中的字段或所选区间。</p></li>
+<li><strong>连续读或选几段读</strong><p>直接读时 <code>offset</code> 是字符位置，<code>length</code> 是字符数。一次读多段用 <code>ranges</code>，例如 <code>[[20,80],[350,-1]]</code>，含起点、不含终点，-1 到末尾。直接读多段时不用再给 offset 和 length。</p></li>
+</ul>
+<pre>{"id":"T3","path":"/arguments/content","keyword":"灯塔","ranges":[[5000,-1]],"offset":3,"limit":5,"length":100}</pre>
+<p>只在稿件从字符位置 5000 开始的部分查找“灯塔”，跳过前三处，取接下来的五处，每处最多 100 字符。要读末尾 500 字，可直接用 <code>{"id":"T3","path":"/arguments/content","offset":-500,"length":500}</code>。</p>
+<h3>查参数、过程和结果只用一个 path</h3>
+<p>之前的草案要先用 <code>part</code> 选一侧，再根据选了哪一侧决定路径从哪里开始。现在路径始终从这次工具调用开始，搜索和按编号读使用同一种写法。下面假设这条记录里确实有对应的字段。</p>
+<div class="tablebox"><table><colgroup><col style="width:27%"><col style="width:34%"><col style="width:39%"></colgroup><thead><tr><th scope="col">要找什么</th><th scope="col">path 怎么填</th><th scope="col">读到哪一部分</th></tr></thead><tbody>
+<tr><th scope="row">只记得几个原词</th><td data-label="path 怎么填">省略</td><td data-label="读到哪一部分">在整条调用的参数、已保存的过程信息和结果中查。列表标出命中位置。</td></tr>
+<tr><th scope="row">当时提交了什么</th><td data-label="path 怎么填"><code>/arguments</code></td><td data-label="读到哪一部分">这次提交的整组参数。</td></tr>
+<tr><th scope="row">提交的稿子或第一条消息</th><td data-label="path 怎么填"><code>/arguments/content</code><br><code>/arguments/messages/0</code></td><td data-label="读到哪一部分">前者选稿子，后者选消息数组中第一项。选一个字段就只读该字段。</td></tr>
+<tr><th scope="row">当时得到什么</th><td data-label="path 怎么填"><code>/result</code></td><td data-label="读到哪一部分">这次调用保存的返回值，可能是成功的内容，也可能是失败说明。</td></tr>
+<tr><th scope="row">结果里的一段或一项</th><td data-label="path 怎么填"><code>/result/content</code><br><code>/result/pages/2</code></td><td data-label="读到哪一部分">前者选结果中的 content 字段，后者选 pages 数组里的第三项。</td></tr>
+</tbody></table></div>
+<p>阶段材料出现在哪条调用、哪个字段，就用那条调用和它真实的路径。没有统一的中间步骤字段。JSON Pointer 数组从 0 计数，键名里的 <code>/</code> 写成 <code>~1</code>，<code>~</code> 写成 <code>~0</code>。路径指向普通文本后，再按这个字段自身的字符位置读。</p>
+<figure class="fig sampler" id="sample">
+<div class="flex spread"><h3>在一段已保存的草稿上试读</h3><span class="badge spec">示意 · 本地文字演示</span></div>
+<p class="quiet">这里模拟 <code>path=/arguments/content</code> 选中的一个字段。整段文字是虚构样例。橙色部分是按下方条件实际取出的片段。</p>
+<div class="snippet" id="snippet" style="margin-top:1.1rem">船进港时天还没亮。第一本日志写的是风向，第二本日志却画了一只鲸。🐋 那天，我们在两页之间找到了同一场风暴。</div>
+<div class="fields screen-only">
+<label>跳过匹配数或字符位置 · offset<input id="at" type="number" value="0" step="1" inputmode="numeric"></label>
+<label>读取长度 · length<input id="take" type="number" value="10" min="-1" step="1" inputmode="text"></label>
+<label>查找原词 · keyword<input type="text" id="word" value="日志" autocomplete="off" placeholder="留空从指定位置读"></label>
+</div>
+<div class="actions screen-only"><button type="button" data-act="next" class="btn">继续读下一段 <svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button><button type="button" data-act="tail" class="btn">从这里读到末尾</button><button type="button" data-act="whole" class="btn">读完整字段</button><button type="button" data-act="reset" class="btn flat">恢复示例</button></div>
+<div class="sample-result"><strong>这次会读到</strong><span class="mono" id="position"></span></div>
+<div id="snippet-output" aria-live="polite">日志写的是风向，第二</div>
+<p id="sample-info" class="quiet">填原词时按匹配处数翻页，清空原词时按字符位置连续阅读，可从末尾倒数。字符按 Unicode 码点计数。</p>
+<figcaption>图 05　这里演示的是单个字段的读取语义。换行和中文按解码后的文本计数，像 🐋 这样的单码点字符占一格。若字段是数组或对象，应能取到其 JSON 表示。</figcaption>
+</figure>
+<h3>有两个容易被“读全”掩盖的差别</h3>
+<div class="duo">
+<article class="plain"><h3>查现在的作品，还是重看当时的结果</h3><p>上周的搜索显示作品第 2 版，今天作者已经改到第 4 版。按作品编号读，默认是最新可见版。指定 <code>version=2</code> 读的是旧版作品。按上次检索调用的编号回读结果，才知道当时还列出了哪些候选、按什么顺序排列。</p></article>
+<article class="plain"><h3>一页的末尾，还是一份文件的末尾</h3><p>列表翻页用记录数。打开草稿后用字符位置。下一页从真实交付的位置继续，预览只展示了两条，就不能直接跳过整页十二条。按字段读一小段时，也不应顺带把其余几万字参数塞回同一份回执。</p></article>
+</div>
+<div class="note"><h4>如果参数和结果都很长</h4><p>这里采用整条调用共用一次默认的 3,000 字符。只给 id 时，按整条调用记录连续计数，同时给各部分的路径和长度。指定 path 时，全部读取长度用于选中的内容，不附带其他部分的长原文。</p><p>同一个 path 的 <code>next_offset</code> 可用于接着读。换到另一个字段时，位置重新从该字段起算。<code>length=-1</code> 始终作用于当前选中的范围，只选了某个参数，就只读这个参数到末尾。</p></div>
+<details><summary>基线里的默认值，与设计稿有什么关系？</summary><div><p>旧 recall 的普通长结果展示有一个同批约 3,200 字符的原文预览分配。它会先交付短结果，再分配余量。原快照仍单独保存。主动要求全文、指定单条读取长度或展开依据时，有专门的交付路径。</p><p>旧工具读单个返回结果或单个入参字段，省略长度默认 5,000 字符。两个工具的普通列表默认 12 条。这些是默认行为，成员可自行选择范围。</p><p>基线中两个 length 都声明为正整数，直接传 -1 还不能工作。分支实现已同步更新工具声明、执行、预览和恢复。也不能把“读全”的请求悄悄缩成固定摘要。真的超出上下文时，给出哪份内容尚未交付和如何继续读。</p></div></details>
+</section>
+<section class="chapter" id="context" data-number="07"><div class="section-kicker"><span class="num">07</span><a href="#context" aria-label="本章链接，上下文与归属">上下文与归属<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>能找回，和下次会看到，是两件事</h2><p class="lead">为什么已经解决的事还会出现在下一轮？这可能发生在角色还没调用任何检索工具之前。追查时，先看这段文字究竟从哪里进了模型窗口。</p>
+<div class="tablebox"><table><colgroup><col style="width:23%"><col style="width:37%"><col style="width:40%"></colgroup><thead><tr><th scope="col">进入上下文的路径</th><th scope="col">它当初解决什么问题</th><th scope="col">这次应怎样处理</th></tr></thead><tbody><tr><th scope="row">同一次行动的中断恢复</th><td data-label="它当初解决什么问题">网络中断后，正在读的材料、刚收到的回执、已执行的写入需要接得上。</td><td data-label="这次应怎样处理">照原断点恢复。不要把本次尚未交付的材料误当成“上次探索的旧网页”，也不能因回读而再执行一次写入。</td></tr><tr><th scope="row">工作窗口延续</th><td data-label="它当初解决什么问题">过去完全隔离现场，出现过重新做一模一样研究的问题。</td><td data-label="这次应怎样处理">保留现有窗口与开场策略。检索能力变强不等于可直接删除现场。</td></tr><tr><th scope="row">主动整理</th><td data-label="它当初解决什么问题">角色用便笺和选留记录代替已经读过的窗口。便笺可能保留较早的判断。</td><td data-label="这次应怎样处理">允许保留选中的一页和原始来源。整理与查找同批发生时，新回执仍交付。旧便笺过时应单独追查。</td></tr><tr><th scope="row">留给下一次探索</th><td data-label="它当初解决什么问题">角色可以选择下回还想记起的既有经历，免得专门重写一遍。</td><td data-label="这次应怎样处理">保留 <code>remember.next_exploration</code> 和 <code>organize_context.next_exploration_memory_ids</code>。本次不动它们的写入与交付。</td></tr><tr><th scope="row">旧网页和截图线索</th><td data-label="它当初解决什么问题">已经保留过的整页网页和浏览器材料很长，新一轮未必都要重新阅读。</td><td data-label="这次应怎样处理">继续允许用来源线索代替符合条件的旧完整回执。明确选留的片段、待交付内容、同场恢复和原生压缩记录要分清。</td></tr><tr><th scope="row">主动召回</th><td data-label="它当初解决什么问题">当眼前问题需要过去的信息，成员自行选择查什么、读哪一段。</td><td data-label="这次应怎样处理">这才是本次工具改造直接影响的部分。没有主动调用时，不因扩充搜索范围自动加载更多历史。</td></tr></tbody></table></div>
+<p>能在数据库里看到旧事，只能说明它还存在。要判断一次具体重复，应该看那次请求里的原文出现在哪一段、在调用之前还是之后出现，以及旧结果有没有被当前进展订正。不能因看到重复，就推定“上次没整理”。</p>
+<h3>有些内容为什么不能一起清走</h3>
+<div class="rule-grid"><article><h3>失败草稿也有用</h3><p>原始结果可能只有一句报错。成员真正想找的是写进参数的长稿。保留按路径和数组位置读取，选中一页时只取那一页。</p></article><article><h3>回读也会形成新记录</h3><p>一次查找本身也有问题、参数和结果。本人可以再查这次调用，不因名字特殊就跳过。旧工具退出产品入口，历史事实按原归属保留。</p></article><article><h3>同群共享要能继续</h3><p>群成员可按已有规则查同群普通研究资料和浏览器材料。共享可读不要求所有成员自动接收全文，也不要求沿用前人的解释。</p></article><article><h3>快捷查询和 SQL 的范围不同</h3><p>快捷方式可以沿用各自的资料归属。SQL 直接读业务库，可以跨成员联查。因此不能承诺“快捷方式没列出的记录，在 SQL 中也看不到”。使用和分享时留意实际来源。</p></article><article><h3>作品版本跟着真实引用走</h3><p>有人在群里分享了个人作品第 2 版，即使另有途径找到第 3 版，也只能据这条消息确认当时分享了第 2 版。历史消息、分享关系与保存编号要指向同一版。</p></article><article><h3>白板的进度与阶段各有用处</h3><p>阶段可用于查找进行中、暂停或完成的板。进度是参与者自由写的现状。历史版本保留当时的原文、修改者与时间，检索不替人修改或参与白板。</p></article><article><h3>用户了解有时间与依据</h3><p>自述、推断、当前、历史、直接来源和间接依据都要分开。快捷入口展开的是对应条目现有的依据。旧日志可能包含已订正的内容。SQL 能读取库中仍然保存的旧材料，判断现状还要看时效和后来的订正。</p></article><article><h3>保存原件与呈现预览分开</h3><p>浏览列表先给命中侧、片段、编号和来源。主动索取哪一段，就准确地交付那一段。图片保留真实图像引用，不能只剩编码或一段文字说明。</p></article></div>
+<details><summary>回读旧记录时，哪些时间和状态会影响判断？</summary><div><p><code>created_at</code> 是调用发起时间。历史网页若带 <code>retrieved_at</code>，它说明材料实际取回的时刻，命中缓存时两者可能不同。<code>reread_at</code> 记录中断后确实重新执行读取的时间，不代表普通浏览历史记录的最近访问时间。</p><p>“没匹配到文本”“路径不存在”“操作失败”“操作还没执行”“结果还没有交付”分别表示不同的事实。拿到入参只说明尝试过。要判断修改是否生效，应看操作结果和相应版本。调用被取消、失败或尚未确认时，不能从日志的存在推导出操作成功。</p></div></details>
+<details><summary>如何避免把一个检索器变成新的日志复制源？</summary><div><p>某次调用返回许多搜索结果，下一次搜索又可能命中这份回执。把自己旧的查询一概排除会丢失回顾路径。不加区分地回传每一层原文又会放大体积。较稳妥的方向是保留可发现性，把调用名称、编号、所属工作、状态、实际命中片段放在列表。需要核对时再选具体一侧或字段。</p><p>查一份已经保存的结果与重新执行原查询有不同含义。前者读当时留下的快照，后者会看到数据库今天的状态。只展示预览时仍然保留回到原件的路径，避免为读完整结果再查一次。</p></div></details>
+<div class="note "><h4>旧版已解决过的退化</h4><p>别把“只保留入口”应用到刚主动取回的新内容上。也别把主动保留的一小段当成整份旧网页再收起。存储、列表预览、单次明确读取、跨次带入分别做决定，才能同时保住原件和窗口空间。</p></div>
+</section>
+<section class="chapter" id="decisions" data-number="08"><div class="section-kicker"><span class="num">08</span><a href="#decisions" aria-label="本章链接，交接">交接<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>这次定下的检索方式</h2><p class="lead">本节记录取舍及适用范围。第 04 节按场景查用法，第 05 节是本轮完整文案。设计与主分支实现分别记录，方便以后判断一次改动会影响哪些旧场景。</p>
+<h3>已确定的方向</h3>
+<ul class="rules">
+<li><strong>找回内部记录</strong><p><code>recall</code> 能混合搜索消息、作品、白板、工作与记忆。工作有编号也有可查的内容，已完成的成果和确实留下的阶段进展都能找。</p></li>
+<li><strong>回看工具调用</strong><p><code>external_recall</code> 取代旧入口，保留过去调用的真实记录，包括失败时提交的长参数、过程信息、回执以及以前的查询。没有旧工具别名，也不按工具名排除曾经的检索。暂不为日志算向量。</p></li>
+<li><strong>日常操作</strong><p>让九成以上的常见需求可以直接用快捷操作表达。两边默认跨聊天，可以选时间、成员、工作与状态，长记录按编号默认读 3,000 字符。统一用 <code>path</code> 选字段，用 <code>length=-1</code> 读到末尾。</p></li>
+<li><strong>自由联查</strong><p>快捷入口可以各自处理归属。只读 SQL 直接对同一个业务数据库查询，按原语句访问真实结构，不附加成员、聊天、资料类型或固定行数条件。给模型简短的来源和私密性提醒。</p></li>
+<li><strong>提示放在哪里</strong><p>工具总说明讲检索对象和常用查法，参数讲具体选择，特殊回执给出这一次的原件位置。分享作品的用法归入发送工具，查询仍给出准确版本和保存编号。</p></li>
+<li><strong>保持原样的部分</strong><p>不改长期记忆的写入、个人经历的读取、后台整理、人格、工作窗口和下一次探索的选留机制。能找回旧内容，并不意味着每次都要找、找到就要继续做。</p></li>
+</ul>
+<h3>为写完整提示词采用的具体约定</h3><p>下面记录本轮文案怎样把讨论落实到参数。条数、默认值和字段含义写在模型实际能看到的位置。这里解释原因，避免把文案中的细节误认为已经上线的行为。</p>
+<div class="tablebox"><table><colgroup><col style="width:26%"><col style="width:38%"><col style="width:36%"></colgroup><thead><tr><th scope="col">需要解决的事</th><th scope="col">文案里的做法</th><th scope="col">为什么这样写</th></tr></thead><tbody>
+<tr><th scope="row">记得原话或记得大意</th><td data-label="文案里的做法">内部 <code>query</code> 按大意找。两边的 <code>keyword</code> 接受单个原词，或一组任一命中的词。</td><td data-label="为什么这样写">旧工具上的 query 含义不同。统一原词入口也能省去手写多段 LIKE。</td></tr>
+<tr><th scope="row">从谈话中圈出一段</th><td data-label="文案里的做法">用 <code>after_seq</code> 和 <code>before_seq</code> 取开区间，可再选聊天和作者。</td><td data-label="为什么这样写">只知道上一条消息 ID 时，可用已有的消息续读。序号上下界用于夹住一段讨论。</td></tr>
+<tr><th scope="row">找到一次探索和它的材料</th><td data-label="文案里的做法"><code>work_kind</code> 可多选。内部 <code>status</code> 筛工作，外部同名参数筛工具调用。<code>work_id</code> 按同一工作找交付和调用。</td><td data-label="为什么这样写">工作状态不决定每一步是否做成。消息有直接关联，作品需按成功保存回执匹配作者、作品 ID 和版本。不能拿 <code>artifacts.source_id</code> 当工作编号。</td></tr>
+<tr><th scope="row">找历史与旧稿</th><td data-label="文案里的做法"><code>history</code> 列作品和白板版本。<code>version</code> 读第几版。<code>revision</code> 与 <code>include_history</code> 保留记忆原有的修订和时效含义。</td><td data-label="为什么这样写">作品第几版、旧经历的某次修订和已经过时的判断是三件事。只要版本目录时不回传所有稿件。</td></tr>
+<tr><th scope="row">从名字找到编号</th><td data-label="文案里的做法">建议让 <code>read_conversation</code> 不传聊天编号时给出名称和 ID 目录。</td><td data-label="为什么这样写">复用已有的聊天与成员信息。普通聊天不必每轮放入整份目录，两个检索工具也无需各自解析重名。</td></tr>
+<tr><th scope="row">省略路径时读多少</th><td data-label="文案里的做法">整条调用共用默认的 3,000 字符。指定路径就从该字段独立计数。</td><td data-label="为什么这样写">避免参数和结果都很长时，默认读取量无意中翻倍。</td></tr>
+<tr><th scope="row">两个入口都能写 SQL</th><td data-label="文案里的做法">沿用两份声明里的 <code>sql</code> 参数，查询同一个业务库。</td><td data-label="为什么这样写">入口不改变查询范围。旧文档把内外分成两组视图的做法已放弃。</td></tr>
+</tbody></table></div>
+<div class="note warm"><h4>两处实际局限</h4><p>只有一个模糊印象，线索又仅存在于外部日志里，内部语义搜索仍可能找不到它。可以从日期、工具、工作或调用者缩小范围。若当时根本没有保存某个阶段的内容，任何检索方式都无法还原它。</p><p>旧版临时表会预先处理资料归属和用户了解的历史状态。直接查业务库后，模型可能读到快捷入口没有列出的其他成员记录、旧副本和已失效的判断。实际返回以数据库保存的内容为准，使用时需要分清来源和时间。</p></div>
+<h3>将来审查时，拿这些问题对照</h3>
+<p class="quiet">这些是人工审阅的反例，说明什么算丢了旧能力。没有一项代表本轮已经跑过实验或验证了模型表现。</p>
+<div class="tablebox"><table><colgroup><col style="width:39%"><col style="width:61%"></colgroup><thead><tr><th scope="col">回顾问题</th><th scope="col">需要能看见的结果</th></tr></thead><tbody><tr><th scope="row">上次探索没发消息，也没保存作品，还能找到吗？</th><td data-label="需要能看见的结果">有实际结果或已存的阶段进展时，可从主题找到工作，从工作找到原始调用。只留下调用日志时仍可按原词或条件找工具记录。没有存下来的结论不会被补写。</td></tr><tr><th scope="row">只分享过个人作品第 2 版，后来改到第 4 版呢？</th><td data-label="需要能看见的结果">聊天引用仍回到第 2 版。查询到第 4 版也不会改变原消息实际引用的版本。</td></tr><tr><th scope="row">保存失败时，几十万字的草稿还能取尾段吗？</th><td data-label="需要能看见的结果">能按失败调用的参数字段取尾段，返回真实字符位置，不顺带附整稿。只有局部修改时，明确找回的只是修改片段。</td></tr><tr><th scope="row">查到上一次查找本身，会递归塞入整份资料吗？</th><td data-label="需要能看见的结果">可找到本人的旧查询。列表只展示定位信息和命中片段。按号回读能区分旧快照和当前版本。</td></tr><tr><th scope="row">快捷方式没列出的材料，SQL 能查到吗？</th><td data-label="需要能看见的结果">能。只要仍在业务库里，查询就可以跨表、跨成员找。要能自行查看表结构，不依赖人工维护的视图清单。</td></tr><tr><th scope="row">讨论了几十章小说，会被当作未来还要接着读吗？</th><td data-label="需要能看见的结果">工具可找回曾读内容。查询不会创建续读任务，也不会自动形成长期偏好。若仍重复，应追查实际进入新现场的来源。</td></tr></tbody></table></div>
+<article class="copyarea" id="handoff">
+ <h3>给下一位读者的摘要</h3>
+ <div id="brief">
+ <p>Drop By 召回工具设计记录，2026-12-19。基线为本地 main 的 7433424。本文是检索设计和提示词定稿，对应 codex/recall-user-memory 分支的实现，尚未部署。</p>
+ <p>长期目标是让记忆凝练对真人有边界、可修正的了解，让已发生的事由原始记录负责。用户既遇到过没有上次现场而从头再做，也遇到过一直自动续读。当前仅讨论检索，保留原有工作窗口、给下一次探索选留经历的能力、个人经历的读取和记忆写入机制。</p>
+ <p>内部 <code>recall</code> 查消息、作品、白板、个人经历、对真人的了解和工作记录，包含自由探索和已有的阶段进展，可按大意搜。外部 <code>external_recall</code> 查工具调用参数、留存过程和结果，能找失败草稿与过去的查询，暂不做向量检索。</p>
+ <p>目标是九成以上的日常操作无需写 SQL。两边默认跨聊天和个人活动，支持按成员、时间、工作、状态和原词组合查询。可查消息区间、工作种类、版本目录和任一原词。名称目录建议复用 <code>read_conversation</code>。保留白板、聊天续读和预约已有的快捷操作。</p>
+ <p>按编号默认读 3,000 个字符。两边都能按字段、结构和多个区间阅读，用原词或正则在记录内定位。<code>length=-1</code> 读到末尾，列表读全本页，SQL 读全查询结果。两个入口的只读 SQL 都直接查业务库，不预筛成员和聊天，不追加条件，不限定为预设视图。</p>
+ <p>普通行动直接提供两个工具，分享作品的提示放在发送处。第 04 节有场景和调用示例，第 05 节有完整前后声明、参数与回执文案，第 08 节区分讨论方向和具体约定。先核对最新实现，不从本档案推导出修改程序或迁移历史数据的授权。</p>
+ </div>
+ <div class="actions"><button type="button" class="btn " data-act="brief" aria-label="只复制摘要"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span>只复制摘要</span></button><button type="button" class="btn " data-act="all" aria-label="复制完整档案给 AI"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span>复制完整档案给 AI</span></button></div>
+</article>
+</section>
+<section class="chapter" id="sources" data-number="09"><div class="section-kicker"><span class="num">09</span><a href="#sources" aria-label="本章链接，查证索引">查证索引<svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7 .7l3-3a5 5 0 0 0-7-7L11.5 5m2.5 6a5 5 0 0 0-7-.7l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg></a></div><h2>这份档案依据什么</h2><p class="lead">版本、历史材料与公开示例分别列在这里。没有仓库时也能读完上文。有仓库时，可以按文件名、字段和提交号回到当时的实现。</p>
+<h3>基线与分支差异</h3>
+<p>2026-12-19 核对的本地 <code>main</code> 与本档案所在讨论分支 <code>codex/recall-user-memory</code> 指向同一提交 <code>743342433f9792fa8ed1931d2da435f63fe98714</code>。此前撤回的一体化改动没有作为当前基线。这里核对的是代码中的声明与处理逻辑，没有抓取新模型请求，也没有改动运行环境。</p>
+<div class="note warm"><h4>另一个分支已做过结果字段回读</h4><p><code>codex/browser-observation</code> 的提交 <code>5b3bac3</code> 已在原工具上增设 <code>result_path</code>。本地 main 的旧声明只有 <code>arguments_path</code>。本档案用 main 做前后对比，设计上保留两侧字段回读的价值。如果分支日后合并，应先重看实际声明。</p></div>
+<details><summary>浏览器分支的两条不同原文</summary><div><p><code>arguments_path</code>　按 ID 只读入参字段，如 /messages/0。</p><p><code>result_path</code>　按 ID 只读结果字段。路径按 JSON Pointer，query、offset、length 作用于选中内容。</p></div></details>
+<h3>沿改动历史回看原因</h3>
+<ul class="rules src"><li><span>2026-11-21<br>ae8d0cc</span><p>统一 recall 的只读 SQL、语义检索与原文回读。版本分享需要对应保存编号。</p></li><li><span>2026-11-29<br>430c283</span><p>长入参支持按 JSON 路径选字段、定位、分段。失败稿能从提交的参数中找回，整理后也能保留选中的页。</p></li><li><span>2026-12-10<br>ba63468</span><p>新一轮自由探索把符合条件的旧网页全文换成可回读线索。仅凭这一点无法推出应该完全切断上次现场。</p></li><li><span>2026-12-11<br>09d92c5</span><p>把用户长期了解接入工具与资料页。用户了解有时间、来源与推断性质，和个人经历分开。</p></li><li><span>2026-12-12<br>069bcd5<br>8972504</span><p>浏览器截图、同批回执和选留材料按真实来源交付。新自由探索中，旧浏览器快照与截图可换成操作线索。</p></li><li><span>2026-12-16<br>48e0050</span><p>白板进入协作流程，工作管理合并。工作可以按编号交给 recall 回读，但没有因此进入常规搜索和 SQL。</p></li></ul>
+<h3>仓库查证索引</h3>
+<p class="quiet">下列实现路径相对于 <code>internal/dropby/</code>。文档路径相对于仓库根目录。</p>
+<ul class="rules src"><li><span>模型工具声明</span><p><code>tools/memory/tools.go</code>、<code>tools/records/tools.go</code>、<code>tools/definition.go</code>、<code>tool_catalog.go</code>、<code>tools/chat/tools.go</code>。分别核对完整声明、共用说明、直接提供的工具及 evidence。</p></li><li><span>内部查找</span><p><code>recall.go</code>、<code>recall_sql.go</code>、<code>recall_encoder.py</code>、<code>recall_user_context.go</code>。看按可见范围取候选、作品版本、原词 SQL、对真人的了解和本地向量。</p></li><li><span>工作与作品</span><p><code>member_activity.go</code>、<code>activity.go</code>、<code>role_context.go</code>、<code>task_context.go</code>、<code>tool_artifact.go</code>、<code>whiteboard.go</code>。核对工作结果的写入与角色视图、白板版本和保存记录。</p></li><li><span>日志回读</span><p><code>tool_reads.go</code>、<code>tool_records.go</code>、<code>tool_visibility.go</code>、<code>memory_experience.go</code>。看列表的范围、参数是否随附、是否跳过旧查询、来源及归属。</p></li><li><span>交付与恢复</span><p><code>engine.go</code>、<code>recall_delivery.go</code>、<code>context.go</code>、<code>context_sources.go</code>、<code>context_continuation.go</code>、<code>exploration_web.go</code>、<code>tool_images.go</code>、<code>tools/web/openai.go</code>。特殊提示与原件入口也在这些位置。</p></li><li><span>已有约定</span><p><code>AGENTS.md</code>、<code>docs/tool-contracts.md</code>、<code>docs/context-management.md</code>、<code>docs/tool-result-reuse.md</code>、<code>docs/user-memory.md</code>。明确原件、上下文、成员选择与用户控制之间的关系。</p></li><li><span>快捷查法</span><p><code>tool_chat.go</code>、<code>personal_activity.go</code>、<code>engine.go</code> 的 sceneInput、<code>tools/whiteboard/tools.go</code>、<code>tools/work/tools.go</code>。核对目录、消息续读、白板关系和未完成的预约。</p></li><li><span>业务库实表</span><p><code>store.go</code>、<code>whiteboard.go</code>、<code>user_memory_store.go</code> 与本机库 <code>sqlite_schema</code>。旧的 <code>records</code>、<code>shares</code>、<code>user_context</code> 是召回层准备的表名。实际库里可见 <code>messages</code>、<code>artifacts</code>、<code>work</code>、<code>board_versions</code>、<code>tool_runs</code>、<code>user_understandings</code> 等表。</p></li></ul>
+<details open><summary>历史数据口径与档案边界</summary><div><p>本机 <code>data/dropby.sqlite</code> 的两次只读观察。原体量图采用工具表末条时间 00:26:35 的记录。快捷查法复盘采用 00:57:04 的记录，均为上海时间。工具文本规模用 SQLite <code>length(arguments)</code>、<code>length(result)</code> 求和。按名称合计 search、web、read_page 是为了描述已保存的文字量，不拿调用次数判定工具是否值得合并。</p><p>工作漏斗取 <code>kind=explore</code> 且 <code>status=done</code> 的工作。逐层筛出关联过工具、没有同工作消息且没有成功的 save_artifact、结果非空。记录中的记忆、白板和其他操作仍可能有价值。这些条件无法衡量探索质量。</p><p>召回使用率按工具名 recall 计调用，按 work_id 去重计工作。用过至少一次 sql 的工作记入写过 SQL 的一组。旧日志回读工具另计。复盘没有用本轮方案重新调用模型。</p><p>版本引用案例按成功保存回执的作品编号与版本，匹配旧检索结果和消息 evidence 中的同一保存编号。文中不含完整聊天记录、私有草稿、真实个人标识或整份工具响应。所有 W17、A8、T3、M7 等短例均为虚构，示例查询未连接数据库。</p></div></details>
+<div class="note print-skip"><h4>如何留给下一次讨论</h4><p>这个单文件可离线打开。按 / 搜索章节、参数与说明。第 04 节按场景筛选查法，第 05 节可分别或一次复制两份完整定稿。顶部“复制给 AI”会整理出含完整前后文案的纯文本，不受当前折叠或筛选影响。打印时展开全部示例和两栏对照。即使没有 JavaScript，正文、图表和对照表也在 HTML 里。</p></div>
+</section>
+<footer class="end"><span class="folio">DROP BY　/　RECALL　·　2026.12.19</span><a href="#top">回到开头 <svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 20V4m-6 6 6-6 6 6"/></svg></a></footer>
+</div></div></main>
+<dialog id="find" aria-labelledby="find-title"><div class="title-line"><h2 id="find-title">搜索档案</h2><button type="button" class="btn flat" data-act="close" aria-label="关闭"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m5 5 14 14M5 19 19 5"/></svg><span>关闭</span></button></div>
+<input id="find-input" type="search" autocomplete="off" placeholder="试试“草稿”、“length”或“版本”" aria-label="档案全文搜索">
+<p class="quiet" aria-live="polite" id="find-count"></p><div id="find-results"></div></dialog>
+<dialog id="menu" aria-labelledby="menu-title"><div class="title-line"><h2 id="menu-title">章节目录</h2><button type="button" class="btn flat" data-act="close" aria-label="关闭"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m5 5 14 14M5 19 19 5"/></svg><span>关闭</span></button></div><nav class="toc" aria-label="章节目录"><a href="#why"><span>01</span>记忆为什么跑偏</a><a href="#evidence"><span>02</span>数据与真实片段</a><a href="#boundary"><span>03</span>两类记录的边界</a><a href="#cases"><span>04</span>日常快捷查法</a><a href="#prompts"><span>05</span>完整提示词对照</a><a href="#range"><span>06</span>预览、分段与全文</a><a href="#context"><span>07</span>不能丢的能力</a><a href="#decisions"><span>08</span>设计决定与交接</a><a href="#sources"><span>09</span>依据与版本</a></nav></dialog>
+<dialog id="manual" aria-labelledby="manual-title"><div class="title-line"><h2 id="manual-title">复制文字</h2><button type="button" class="btn flat" data-act="close" aria-label="关闭"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m5 5 14 14M5 19 19 5"/></svg><span>关闭</span></button></div><p class="quiet">浏览器未允许直接写入剪贴板。文字已选中，可按 ⌘ C 或 Ctrl C 复制。</p><textarea id="manual-text" aria-label="要复制的档案内容" readonly></textarea></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(function(){
+'use strict';
+const one=(selector,root=document)=>root.querySelector(selector);
+const all=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
+const by=id=>document.getElementById(id);
+const chapters=all('.chapter');
+const clean=node=>node?node.textContent.replace(/\s+/g,' ').trim():'';
+const choose=(buttons,selected)=>buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===selected)));
+let notifyTimer;
+function inform(text){
+ const el=by('toast');
+ el.textContent=text;el.hidden=false;
+ clearTimeout(notifyTimer);notifyTimer=setTimeout(()=>{el.hidden=true},2800);
+}
+function chart(which){
+ const el=by('volume');
+ choose(all('[data-select]',el),one('[data-select="'+which+'"]',el));
+ all('.size-view',el).forEach(v=>{v.hidden=v.dataset.size!==which});
+}
+function track(index){
+ choose(all('[data-track]'),one('[data-track="'+index+'"]'));
+ all('.track-case').forEach(el=>{el.hidden=el.dataset.case!==String(index)});
+}
+const caseCards=all('#case-list .case');
+function showTopic(topic){
+ const buttons=all('#shortcuts [data-topic]');
+ choose(buttons,buttons.find(b=>b.dataset.topic===topic));
+ let shown=0;
+ for(const card of caseCards){
+  card.hidden=topic!=='全部'&&!card.dataset.topics.split(' ').includes(topic);
+  if(!card.hidden)shown++;
+ }
+ by('shown-cases').textContent=topic==='全部'?'共 '+shown+' 个例子':topic+' · '+shown+' 个例子，部分同时涉及其他类型';
+}
+function setView(panel,view){
+ panel.dataset.view=view;
+ choose(all('[data-select]',panel),one('[data-select="'+view+'"]',panel));
+}
+function copyText(value,label){
+ const fallback=()=>{
+  by('manual-text').value=value;
+  by('manual').showModal();
+  by('manual-text').focus();by('manual-text').select();
+ };
+ if(!navigator.clipboard || !navigator.clipboard.writeText){fallback();return}
+ navigator.clipboard.writeText(value).then(()=>inform(label+'已复制 · '+Array.from(value).length.toLocaleString('zh-CN')+' 字符')).catch(fallback);
+}
+function promptText(panel,side){
+ const old=side==='before',name=old?panel.dataset.from:panel.dataset.to;
+ const out=[name,'function · object · 参数均可选 · additionalProperties=false'];
+ for(const row of all('tbody tr',panel)){
+  if((old && row.dataset.added==='yes')||(!old && row.dataset.removed==='yes'))continue;
+  const cell=one('.'+side,row);
+  const k=old?row.dataset.old:row.dataset.param;
+  const desc=clean(one('.text',cell)),type=clean(one('.typename',cell));
+  if(k==='desc')out.push(desc,'');
+  else out.push(k+'  ['+type+']'+(desc?'  '+desc:''));
+ }
+ return out.join('\n');
+}
+const rawSample=by('snippet').textContent;
+function exportText(root){
+ const out=[];
+ const line=(text='')=>{if(text)out.push(text)};
+ function walk(el){
+  const tag=el.tagName;
+  if(!tag||['SCRIPT','STYLE','SVG','BUTTON','INPUT','ASIDE','NAV','SELECT','DIALOG'].includes(tag)||el.matches('.screen-only,.actions,.section-kicker,.jump,.end,.cover-chart,.joint,.fields,.sample-result,#snippet-output,#sample-info'))return;
+  if(el.matches('.cover')){
+   line('# Drop By · 一次探索，两种召回\nrecall / external_recall\n2026-12-19 · 检索设计与提示词定稿 · 分支实现 · 本地 main 7433424');
+   line(clean(one('p',el)));return;
+  }
+  if(el.matches('.chapter')){line('\n## '+el.dataset.number+'  '+clean(one('h2',el)))}
+  if(el.matches('.prompt-pair')){
+   line('\n### 基线原文 · '+el.dataset.from);
+   line(promptText(el,'before'));
+   line('\n### 本轮定稿 · '+el.dataset.to+'（分支工具声明）');
+   line(promptText(el,'after'));return;
+  }
+  if(tag==='TABLE'){
+   const headers=all('thead th',el).map(clean);
+   if(one('caption',el))line(clean(one('caption',el)));
+   all('tbody tr',el).forEach(r=>{
+    line(Array.from(r.children).map((cell,i)=>(i?'【'+headers[i]+'】':'')+clean(cell)).join('  /  '));
+   });return;
+  }
+  if(tag==='H2')return;
+  if(tag==='H3'){line('### '+clean(el));return}
+  if(tag==='H4'||tag==='SUMMARY'){line('■ '+clean(el));return}
+  if(el.matches('.data-caption,.data-line,.ring-row>div')){line(Array.from(el.children).map(clean).filter(Boolean).join('　'));return}
+  if(tag==='P'||tag==='FIGCAPTION'||tag==='FOOTER'||el.matches('.num,.idline,.folio,.strand>strong,.pane>em,.fig>.flex>strong')){line(clean(el));return}
+  if(tag==='PRE'){line(el.textContent);return}
+  if(el.matches('#snippet')){line('演示字段　'+rawSample);return}
+  if(tag==='LI'){
+   const paras=Array.from(el.children).filter(p=>p.tagName==='P');
+   const intro=Array.from(el.childNodes).filter(n=>n.nodeType===3||n.tagName!=='P').map(n=>Array.from(n.childNodes||[]).some(m=>m.nodeName==='BR')?Array.from(n.childNodes).map(m=>m.nodeName==='BR'?'  ·  ':m.textContent).join(''):n.textContent).join(' ').trim();
+   line('• '+intro+'　'+paras.map(clean).join('\n'));return;
+  }
+  for(const child of el.children)walk(child)
+ }
+ walk(root);
+ return out.join('\n\n').replace(/\n{3,}/g,'\n\n').trim()
+}
+const sourceText=exportText(by('document'));
+const sampleChars=Array.from(rawSample), last=sampleChars.length;
+let next=0;
+function readExample(){
+ const at=by('at').valueAsNumber,take=by('take').valueAsNumber,key=by('word').value;
+ const chunk=by('snippet'),res=by('snippet-output'),info=by('position'),more=one('[data-act="next"]');
+ chunk.textContent=rawSample;more.disabled=true;more.textContent=key?'下一页匹配':'继续读下一段';
+ if(!Number.isInteger(at)||(key?at<0:at>last)||!Number.isInteger(take)||(take!==-1 && take<1)){
+  info.textContent='';res.textContent='请检查 offset 范围。length 请填正整数或 -1。';return;
+ }
+ const hits=[];
+ if(key){
+  for(let pos=rawSample.indexOf(key);pos>=0;pos=rawSample.indexOf(key,pos+key.length))hits.push(Array.from(rawSample.slice(0,pos)).length);
+ }else hits.push(at<0?Math.max(0,last+at):at);
+ const page=key?hits.slice(at,at+12):hits,parts=[];
+ for(const pos of page){
+  const start=key&&take===-1?0:pos,end=take===-1?last:Math.min(last,pos+take);
+  const prev=parts.at(-1);
+  if(prev&&prev[1]>=start)prev[1]=Math.max(prev[1],end);else parts.push([start,end]);
+ }
+ next=key?Math.min(at+page.length,hits.length):parts[0][1];
+ more.disabled=next===(key?hits.length:last);
+ info.textContent=(key?'共 '+hits.length+' 处，当前显示 '+page.length+' 处':'共 '+last+' 字')+(more.disabled?' · 已到末尾':' · next_offset = '+next);
+ chunk.replaceChildren();
+ let cursor=0;
+ for(const [a,b] of parts){
+  const mark=document.createElement('mark');mark.textContent=sampleChars.slice(a,b).join('');
+  chunk.append(document.createTextNode(sampleChars.slice(cursor,a).join('')),mark);cursor=b;
+ }
+ chunk.append(document.createTextNode(sampleChars.slice(cursor).join('')));
+ res.textContent=parts.map(([a,b])=>sampleChars.slice(a,b).join('')).join(' … ')||(key?'本页没有匹配。':'当前位置在末尾，没有余下的字符。');
+}
+function adjustSample(act){
+ if(act==='reset'){by('at').value=0;by('take').value=10;by('word').value='日志'}
+ if(act==='next')by('at').value=next;
+if(act==='tail'||act==='whole')by('take').value=-1;
+ if(act==='whole'){by('at').value=0;by('word').value=''}
+ readExample()
+}
+all('.fields input').forEach(i=>i.addEventListener('input',readExample));
+const find=by('find'),findInput=by('find-input'),results=by('find-results');
+const entries=[];
+for(const sec of chapters){
+ let subject=clean(one('h2',sec));
+ const major=subject;
+ for(const el of all('h2,h3,h4,p,li,pre,tbody tr,summary,.data-line,figcaption,.ring-row>div',sec)){
+  if(el.closest('li')&&el.tagName!=='LI'||el.closest('tr')&&el.tagName!=='TR')continue;
+  if(el.matches('#sample-info'))continue;
+  if(el.tagName==='H3')subject=clean(el);
+  let val=clean(el);
+  if(el.tagName==='TR')val=Array.from(el.children).map(clean).join('　');
+  entries.push({sec,subject,major,el,val,index:val.toLowerCase()})
+ }
+}
+function reveal(el){
+ for(let a=el;a&&a!==document.body;a=a.parentElement){
+  if(a.tagName==='DETAILS')a.open=true;
+  if(a.classList.contains('prompt-pair'))setView(a,'both');
+  if(a.dataset.case!=null)track(a.dataset.case);
+  if(a.classList.contains('case')&&a.hidden)showTopic('全部');
+  if(a.dataset.size)chart(a.dataset.size)
+ }
+ requestAnimationFrame(()=>{
+  el.scrollIntoView({block:'center'});el.classList.remove('here');
+  requestAnimationFrame(()=>el.classList.add('here'));
+ })
+}
+function handleSearch(){
+ const val=findInput.value.trim(),term=val.toLowerCase();
+ const hits=entries.filter(r=>term?r.index.includes(term):r.el.tagName==='H2');
+ const frag=document.createDocumentFragment();
+ by('find-count').textContent=term?(hits.length?'找到 '+hits.length+' 处，点选可定位到原文。':'没有命中。可以改用更短的词或参数名。'):'输入要查的文字，或跳到下列任一章节。';
+ for(const row of hits){
+  const b=document.createElement('button'),num=document.createElement('span'),txt=document.createElement('span');
+  b.type='button';num.className='num';num.textContent=row.sec.dataset.number;
+  if(term){
+   const i=row.index.indexOf(term),before=row.val.slice(Math.max(0,i-38),i),after=row.val.slice(i+term.length,i+term.length+58);
+   const title=document.createElement('em');title.textContent=row.subject;
+   const mark=document.createElement('mark');mark.textContent=row.val.slice(i,i+term.length);
+   txt.append(title,(i>38?'…':'')+before,mark,after+(i+term.length+58<row.val.length?'…':''));
+  }else txt.textContent=row.major;
+  b.append(num,txt);
+  b.addEventListener('click',()=>{find.close();reveal(row.el)});
+  frag.append(b)
+ }
+ results.replaceChildren(frag)
+}
+function openSearch(){if(!find.open)find.showModal();handleSearch();findInput.focus();findInput.select()}
+findInput.addEventListener('input',handleSearch);
+findInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&results.firstElementChild){e.preventDefault();results.firstElementChild.click()}});
+document.addEventListener('keydown',e=>{
+ if(e.key==='/'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.isComposing&&!e.target.closest('textarea,input,select,[contenteditable="true"]')&&!one('dialog[open]')){
+  e.preventDefault();openSearch()
+ }
+});
+all('dialog').forEach(d=>d.addEventListener('click',e=>{
+ if(e.target===d){
+  const r=d.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();
+ }
+}));
+document.addEventListener('click',e=>{
+ const link=e.target.closest('a[href^="#"]');
+  if(link&&location.hash===link.hash&&link.hash==='#directory-prompt')by('directory-prompt').open=true;
+ if(link&&link.closest('dialog'))link.closest('dialog').close();
+ const b=e.target.closest('button');if(!b)return;
+ const pair=b.closest('.prompt-pair');
+ if(b.dataset.topic){showTopic(b.dataset.topic);return}
+ if(b.hasAttribute('data-track')){track(b.dataset.track);return}
+ if(b.dataset.select){if(pair)setView(pair,b.dataset.select);else chart(b.dataset.select);return}
+ const act=b.dataset.act;
+ switch(act){
+  case 'all':return copyText(sourceText,'完整档案');
+  case 'finals':case 'compare':
+   all('.prompt-pair').forEach(p=>setView(p,act==='finals'?'after':'both'));return;
+  case 'copyfinals':return copyText(all('.prompt-pair').map(p=>promptText(p,'after')).join('\n\n'),'两份工具声明');
+  case 'brief':return copyText(exportText(by('brief')),'交接摘要');
+  case 'old':case 'new':return copyText(promptText(pair,act==='old'?'before':'after'),(act==='old'?'基线':'定稿')+'声明');
+  case 'close':return b.closest('dialog').close();
+  case 'print':return window.print();
+  case 'menu':return by('menu').showModal();
+  case 'find':return openSearch();
+  case 'reset':case 'tail':case 'next':case 'whole':return adjustSample(act);
+ }
+});
+const tocLinks=all('.toc a');
+let scheduled=false,active='';
+function progress(){
+ scheduled=false;
+ const extent=document.documentElement.scrollHeight-window.innerHeight;
+ by('reading').value=extent?Math.max(0,Math.min(100,scrollY/extent*100)):100;
+ let sec=chapters[0];
+ for(const ch of chapters)if(ch.getBoundingClientRect().top<window.innerHeight*.23+50)sec=ch;
+ if(scrollY+3>=extent)sec=chapters[chapters.length-1];
+ if(sec.id!==active){
+  active=sec.id;by('where').textContent=sec.dataset.number+' / 09';
+  for(const a of tocLinks){if(a.getAttribute('href')==='#'+active)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')}
+ }
+}
+function refresh(){if(!scheduled){scheduled=true;requestAnimationFrame(progress)}}
+window.addEventListener('scroll',refresh,{passive:true});window.addEventListener('resize',refresh);
+if('ResizeObserver' in window)new ResizeObserver(refresh).observe(by('document'));
+let restore=null;
+window.addEventListener('beforeprint',()=>{
+ if(restore)return;
+ restore={details:all('details:not([open])'),hidden:all('.track-case[hidden],.size-view[hidden],.case[hidden]'),panels:all('.prompt-pair').map(p=>[p,p.dataset.view])};
+ restore.details.forEach(d=>d.open=true);restore.hidden.forEach(d=>d.hidden=false);
+ restore.panels.forEach(([p])=>setView(p,'both'));
+});
+window.addEventListener('afterprint',()=>{
+ if(!restore)return;
+ restore.details.forEach(d=>d.open=false);restore.hidden.forEach(d=>d.hidden=true);
+ restore.panels.forEach(([p,v])=>setView(p,v));restore=null;refresh()
+});
+function openDirectory(){if(location.hash==='#directory-prompt')by('directory-prompt').open=true}
+window.addEventListener('hashchange',openDirectory);
+openDirectory();
+chart('all-size');track(0);readExample();refresh();
+})();
+</script>
+</body>
+</html>

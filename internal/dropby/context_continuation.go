@@ -91,7 +91,7 @@ func (m *modelCall) prepareWindow(ctx context.Context, messages []ChatMessage, d
 	}
 	var canReadResults, canReadHistory, canReadSkills bool
 	for _, def := range defs {
-		canReadResults = canReadResults || def.Function.Name == "read_tool_result"
+		canReadResults = canReadResults || def.Function.Name == "external_recall"
 		canReadHistory = canReadHistory || def.Function.Name == "recall"
 		canReadSkills = canReadSkills || def.Function.Name == "load_skill"
 	}

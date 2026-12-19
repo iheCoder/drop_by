@@ -74,7 +74,7 @@ func TestActionTimelineAndMessageSources(t *testing.T) {
 			t.Fatal("意外的模型调用数", calls)
 		}
 		id := "tool_" + sentMessageID(w, m, sentCall)[4:]
-		reread, err := e.Tools.perform(context.Background(), c, m, w, toolCall("read_tool_result", map[string]any{"id": id, "length": 10000}))
+		reread, err := e.Tools.perform(context.Background(), c, m, w, toolCall("external_recall", map[string]any{"id": id, "length": 10000}))
 		if err != nil || !strings.Contains(asJSON(reread), fmt.Sprintf("本轮回应%d", round)) {
 			t.Fatal("上下文去重损坏了原始工具记录", err)
 		}

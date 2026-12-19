@@ -18,7 +18,7 @@ func toolExcerpt(raw string, limit int) string {
 	excerpt := map[string]any{
 		"tool_run_id": value["tool_run_id"], "status": value["status"],
 		"excerpt": clip(raw, limit), "truncated": true,
-		"note": "完整结果已保存，需要时用 read_tool_result 按 ID 分段读取。",
+		"note": "完整结果已保存。用 external_recall 按此 ID 读取，path 填 /result。",
 	}
 	// 正文可能排在 JSON 时间字段之前；折叠时把网页来源时间单独留下。
 	provenance := value

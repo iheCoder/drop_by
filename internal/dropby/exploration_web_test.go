@@ -137,7 +137,7 @@ func TestExplorationWebReferencesKeepTheirSource(t *testing.T) {
 	// 回读一整份旧网页也可能把全文带回工作窗口。只收起这样的副本，保留成员实际读出的小段。
 	e := NewEngine(s, nil, testConfig())
 	for _, length := range []int{1000, 4} {
-		call := toolCall("read_tool_result", map[string]any{"id": paper.ID, "length": length})
+		call := toolCall("external_recall", map[string]any{"id": paper.ID, "path": "/result", "length": length})
 		body, err := e.Tools.Execute(t.Context(), personal, m, old, call)
 		if err != nil {
 			t.Fatal(err)
@@ -233,7 +233,7 @@ func TestExplorationWebBrowserOpeningAndReread(t *testing.T) {
 	}
 	history = []ChatMessage{{Role: "user", Content: organizedContextPrefix + asJSON(note)}}
 	image := shot("previous-image")
-	reread := record("read_tool_result", map[string]string{"id": image.ID})
+	reread := record("external_recall", map[string]string{"id": image.ID})
 	// 与整理同批到达的原图，已经交付过，和明确选留的原图是不同的来源。
 	batch := shot("same-batch-image")
 	last := history[len(history)-1]
@@ -250,7 +250,7 @@ func TestExplorationWebBrowserOpeningAndReread(t *testing.T) {
 		"snapshot": strings.Repeat("网页正文", 1500) + "旧文末尾",
 	})
 	click := record("browser", map[string]string{"action": "click", "ref": "post_e3"})
-	record("read_tool_result", map[string]any{"id": click.ID, "length": 10000})
+	record("external_recall", map[string]any{"id": click.ID, "length": 10000})
 	if _, err := s.db.Exec("INSERT INTO working_contexts(conversation_id,member_id,seen,messages) VALUES('',?,0,?)", m.ID, asJSON(history)); err != nil {
 		t.Fatal(err)
 	}
@@ -286,8 +286,8 @@ func TestExplorationWebBrowserOpeningAndReread(t *testing.T) {
 				t.Error("自动带入了上场网页或未选留的截图")
 			}
 			fmt.Fprintf(w, `{"status":"completed","output":[
-				{"type":"function_call","name":"read_tool_result","call_id":"read-photo","arguments":%q},
-				{"type":"function_call","name":"read_tool_result","call_id":"read-page","arguments":%q}],
+				{"type":"function_call","name":"external_recall","call_id":"read-photo","arguments":%q},
+				{"type":"function_call","name":"external_recall","call_id":"read-page","arguments":%q}],
 				"usage":{"input_tokens":100,"output_tokens":10}}`, asJSON(map[string]string{"id": image.ID}), asJSON(map[string]any{"id": click.ID, "length": 10000}))
 		case 2, 3:
 			if visionInputCount(req.Input) != 2 || !strings.Contains(input, pixel("previous-image")) || !strings.Contains(input, "旧文末尾") {
@@ -358,21 +358,21 @@ func TestExplorationWebBrowserExcerpts(t *testing.T) {
 
 	// 同时检查未到文末和从中间读到文末两种摘读，字符坐标要按中文字符计算。
 	for _, length := range []int{5, 1000} {
-		call := toolCall("read_tool_result", map[string]any{"id": source.ID, "query": "选中的正文", "length": length})
+		call := toolCall("external_recall", map[string]any{"id": source.ID, "keyword": "选中的正文", "length": length})
 		raw, err := box.Execute(t.Context(), c, m, old, call)
 		if err != nil || len(browserImageSources(ChatMessage{Role: "tool", Content: raw})) != 1 {
 			t.Fatal(raw, err)
 		}
-		ref := s.previousWebReference(t.Context(), current, "read_tool_result", raw)
+		ref := s.previousWebReference(t.Context(), current, "external_recall", raw)
 		if !strings.Contains(ref, "选中的正文") || len(browserImageSources(ChatMessage{Role: "tool", Content: ref})) != 0 ||
-			s.previousWebReference(t.Context(), current, "read_tool_result", ref) != ref {
+			s.previousWebReference(t.Context(), current, "external_recall", ref) != ref {
 			t.Errorf("摘读丢失或仍附带旧图 %s", ref)
 		}
 	}
 	// 索引、按路径读取的输入参数均不是网页原文。收起回执不改工具原件。
-	for _, args := range []map[string]any{{}, {"id": source.ID, "arguments_path": "/action"}} {
-		raw, err := box.Execute(t.Context(), c, m, old, toolCall("read_tool_result", args))
-		if err != nil || raw != s.previousWebReference(t.Context(), current, "read_tool_result", raw) {
+	for _, args := range []map[string]any{{}, {"id": source.ID, "path": "/arguments/action"}} {
+		raw, err := box.Execute(t.Context(), c, m, old, toolCall("external_recall", args))
+		if err != nil || raw != s.previousWebReference(t.Context(), current, "external_recall", raw) {
 			t.Fatal(raw, err)
 		}
 	}
@@ -394,11 +394,11 @@ func TestExplorationWebBrowserExcerpts(t *testing.T) {
 	if err := s.db.QueryRow("SELECT id FROM tool_runs WHERE call_id=? AND status='cancelled'", cancelled.ID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := box.Execute(t.Context(), c, m, old, toolCall("read_tool_result", map[string]string{"id": id}))
+	raw, err := box.Execute(t.Context(), c, m, old, toolCall("external_recall", map[string]string{"id": id}))
 	if err != nil || len(browserImageSources(ChatMessage{Role: "tool", Content: raw})) != 1 {
 		t.Fatal(raw, err)
 	}
-	ref := s.previousWebReference(t.Context(), current, "read_tool_result", raw)
+	ref := s.previousWebReference(t.Context(), current, "external_recall", raw)
 	if len(browserImageSources(ChatMessage{Role: "tool", Content: ref})) != 0 || !strings.Contains(ref, id) ||
 		!strings.Contains(ref, "failed_at") || !strings.Contains(ref, "context canceled") || !strings.Contains(ref, "completed") {
 		t.Fatal("跨场丢失取消证据或重复附图", ref)

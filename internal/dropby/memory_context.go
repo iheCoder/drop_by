@@ -56,12 +56,11 @@ func (s *Store) readMessage(room, id string, offset, length int) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	chars := []rune(m.Body)
-	if offset < 0 || offset > len(chars) {
-		return nil, fmt.Errorf("读取位置无效")
+	page := map[string]any{}
+	m.Body, err = readRecallText(m.Body, offset, length, page)
+	if err != nil {
+		return nil, err
 	}
-	end := offset + min(readDefault([]int{length}, 0, 5000), len(chars)-offset)
-	m.Body = string(chars[offset:end])
 	messages := []Message{m}
 	if err := s.attachMessageArtifacts(messages); err != nil {
 		return nil, err
@@ -69,7 +68,8 @@ func (s *Store) readMessage(room, id string, offset, length int) (any, error) {
 	if err := s.attachMessageReactions(messages); err != nil {
 		return nil, err
 	}
-	return map[string]any{"message": messages[0], "next_offset": end, "has_more": end < len(chars)}, nil
+	page["message"] = messages[0]
+	return page, nil
 }
 
 func observationLabel(c Conversation, w Work) string {
