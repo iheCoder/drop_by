@@ -149,23 +149,33 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
       if (result.status === 'rejected')
         state.gaps.push({ frame: frames[index], error: result.reason.message, end: Infinity });
     }
+    if (state.gaps.length) await checkGaps(state.gaps);
+  }
+
+  // 框架可以换文档。只有实际看到观察脚本缺失时才记下文档身份，
+  // 与局部事件使用同一份 timeOrigin。无法确认归属的错误仍可从整页历史查到。
+  async function checkGaps(gaps) {
+    await Promise.all(gaps.map(async gap => {
+      const frame = gap.frame;
+      if (!frame) return;
+      if (frame.isDetached()) {
+        delete gap.frame;
+        if (gap.end === Infinity) gap.end = ++sequence;
+        return;
+      }
+      if (gap.end !== Infinity) return;
+      const status = await frame.evaluate(key => ({
+        ready: typeof window[key] === 'function', doc: performance.timeOrigin,
+      }), binding + '_node').catch(() => undefined);
+      if (!status) return;
+      if (status.ready) gap.end = ++sequence;
+      else gap.doc = status.doc;
+    }));
   }
 
   async function begin(page, tab, run) {
-    // 只有首次接入失败的框架需要复查。换网址不一定更换了文档，
-    // 确认框架离开或新文档已有观察脚本，才为后续操作结束缺口。
     const gaps = pages.get(page)?.gaps;
-    if (gaps?.length) {
-      await Promise.all(gaps.map(async gap => {
-        const frame = gap.frame;
-        if (!frame) return;
-        const recovered = frame.isDetached() || await frame.evaluate(
-          key => typeof window[key] === 'function', binding + '_node').catch(() => false);
-        if (!recovered) return;
-        gap.end = ++sequence;
-        delete gap.frame;
-      }));
-    }
+    if (gaps?.length) await checkGaps(gaps);
     if (run) {
       calls.set(run, { tab, seq: sequence, at: Date.now() });
       if (calls.size > capacity) calls.delete(calls.keys().next().value);
@@ -217,7 +227,7 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
     // 只查网络等独立通道时不受 DOM 监听失败影响。
     const start = anchor?.seq ?? 0;
     const errors = !kind || kind.includes('change')
-      ? coverage?.gaps.filter(gap => gap.end > start && (!frame || gap.frame === frame)) : [];
+      ? coverage?.gaps.filter(gap => gap.end > start && (!frame || (gap.frame === frame && gap.doc === scope.doc))) : [];
     const change_error = errors?.map(gap => gap.error).join('\n') || undefined;
     return { tab, since, coverage: { since: coverage?.since, change_error, start: anchor?.at, end: Date.now(),
       incomplete: !coverage || coverage.dropped > start || !!change_error },

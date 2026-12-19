@@ -158,6 +158,36 @@ try {
   assert.match((await coverage('first')).change_error, /missing ad/);
   assert.equal((await coverage('partial')).incomplete, true);
   console.log('frame observation gaps remain visible only across affected intervals OK');
+  // 首次接入失败后，先在同一文档受控补装原脚本，再让同一框架载入另一份文档。
+  // 两次都用当前区域的新引用回查旧起点，区分框架身份与文档身份。
+  await page.setContent('<iframe name="probe" srcdoc="<button>original</button>"></iframe>');
+  const probe = page.frame('probe');
+  const history = eventJournal(tabs);
+  let install;
+  probe.evaluate = async (...args) => {
+    delete probe.evaluate;
+    install = () => probe.evaluate(...args);
+    throw new Error('initial failure');
+  };
+  await history.begin(page, tab, 'old');
+  await probe.evaluate(() => { document.querySelector('button').textContent = 'missed'; });
+  await history.begin(page, tab, 'stillMissing');
+  const lookup = async (since, ref) => (await history.list({ since, ref })).coverage.incomplete;
+  assert.equal(await lookup('stillMissing'), true);
+  await install();
+  await history.begin(page, tab, 'restored');
+  const original = (await snapshot()).match(/button "missed" \[ref=(\w+)\]/)[1];
+  assert.equal(await lookup('old'), true);
+  assert.equal(await lookup('old', original), true);
+  assert.equal(await lookup('restored', original), false);
+  await probe.goto('https://watch.test/again');
+  await probe.evaluate(() => { document.body.innerHTML = '<button>replacement</button>'; });
+  await history.begin(page, tab, 'replaced');
+  const fresh = (await snapshot()).match(/button "replacement" \[ref=(\w+)\]/)[1];
+  assert.equal(await lookup('old'), true);
+  assert.equal(await lookup('old', fresh), false);
+  assert.equal(await lookup('replaced', fresh), false);
+  console.log('local history distinguishes a restored document from a replacement OK');
 } finally {
   await browser.close();
 }
