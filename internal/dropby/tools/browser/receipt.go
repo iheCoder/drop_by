@@ -4,35 +4,60 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
+// 运行记录保留完整观察。普通回执只带这次选择的内容和可回读的原件字段名。
+// 失败可能包着已取得的观察，沿用同一规则而不改写操作状态和错误。
 func Receipt(id string, raw json.RawMessage) json.RawMessage {
-	if !bytes.Contains(raw, []byte(`"screenshot"`)) {
-		return raw
+	body, _ := render(id, raw, false)
+	return body
+}
+
+// 回读时只将截图字节交给视觉通道，不再把档案折回索引。
+func Original(id string, raw json.RawMessage) (json.RawMessage, bool) {
+	return render(id, raw, true)
+}
+
+func render(id string, raw json.RawMessage, original bool) (json.RawMessage, bool) {
+	if !bytes.Contains(raw, []byte(`"screenshot"`)) && (original || !bytes.Contains(raw, []byte(`"archive"`))) {
+		return raw, false
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
-		return raw
+		return raw, false
 	}
-	// 操作返回与工作取消可能同时发生。失败回执仍保留原始响应，图片引用也留在
-	// browser 内，只有成员主动回读这条记录时才需要把原图交给模型。
 	response := fields
 	if partial := fields["browser"]; partial != nil {
 		response = nil
 		if json.Unmarshal(partial, &response) != nil {
-			return raw
+			return raw, false
 		}
 	}
-	if response["screenshot"] == nil {
-		return raw
+	image := response["screenshot"] != nil
+	if !original && response["archive"] != nil {
+		var archive map[string]json.RawMessage
+		if json.Unmarshal(response["archive"], &archive) == nil {
+			keys := make([]string, 0, len(archive))
+			for key := range archive {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			response["archived_fields"], _ = json.Marshal(keys)
+			delete(response, "archive")
+		}
+	} else if !image {
+		return raw, false
 	}
-	delete(response, "screenshot")
-	response["browser_image_id"], _ = json.Marshal(id)
+	if image {
+		delete(response, "screenshot")
+		response["browser_image_id"], _ = json.Marshal(id)
+	}
 	if fields["browser"] != nil {
 		fields["browser"], _ = json.Marshal(response)
 	}
 	out, _ := json.Marshal(fields)
-	return out
+	return out, image
 }
 
 // 文本回执只传来源。组装实际模型输入时，由宿主核对记录归属后交给工具解出原图。

@@ -349,3 +349,67 @@ func TestBrowserImageSourcesIgnoreQuotedReferences(t *testing.T) {
 		}
 	}
 }
+
+// 同一次观察可能有很短的变化和很长的对照原文。首次、重放和两家供应商
+// 都只收到选定部分，按路径回读原件时能直接取到最后一段，且不会触发浏览器。
+func TestBrowserArchiveDelivery(t *testing.T) {
+	s, c, m := fixture(t)
+	w := addWork(t, s, c, m, "chat")
+	box := NewEngine(s, nil, testConfig()).Tools
+	m.Tools = append(m.Tools, "browser")
+	for _, fail := range []bool{false, true} {
+		calls := 0
+		box.browser = func(_ context.Context, _ ToolRun) (json.RawMessage, error) {
+			calls++
+			data := json.RawMessage(asJSON(map[string]any{"changes": "新评论", "archive": map[string]any{
+				"text": strings.Repeat("旧", 26000) + "原文尾部", "extra": []string{"扩展原件"},
+			}}))
+			if fail {
+				return data, errors.New("观察中断")
+			}
+			return data, nil
+		}
+		call := toolCall("browser", map[string]any{"action": "observe"})
+		run := func(call ToolCall) toolReceipt {
+			t.Helper()
+			raw, err := box.Execute(t.Context(), c, m, w, call)
+			var r toolReceipt
+			if err != nil || json.Unmarshal([]byte(raw), &r) != nil {
+				t.Fatal(err, raw)
+			}
+			return r
+		}
+		r := run(call)
+		if (r.Status == "failed") != fail || asJSON(run(call)) != asJSON(r) {
+			t.Fatal(r.Status)
+		}
+		history := []ChatMessage{{Role: "tool", ToolCallID: call.ID, Content: asJSON(r)}}
+		ai, err := (&openai.Client{}).Build(history, -1, nil, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := (&gemini.Client{}).Build(history, -1, nil, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, body := range [][]byte{ai, g} {
+			if !bytes.Contains(body, []byte("新评论")) || !bytes.Contains(body, []byte("archived_fields")) || bytes.Contains(body, []byte("旧")) || bytes.Contains(body, []byte("扩展原件")) {
+				t.Fatalf("原件混入请求，%d bytes", len(body))
+			}
+		}
+		path := "/archive/"
+		if fail {
+			path = "/browser" + path
+		}
+		for field, word := range map[string]string{"text": "原文尾部", "extra/0": "扩展原件"} {
+			read := run(toolCall("external_recall", map[string]any{"id": r.ID, "path": "/result" + path + field, "keyword": word}))
+			if read.Status != "succeeded" || !strings.Contains(string(read.Result), word) || strings.Contains(string(read.Result), "browser_image_id") {
+				t.Fatal(string(read.Result))
+			}
+		}
+		full := run(toolCall("external_recall", map[string]any{"id": r.ID, "length": 30000}))
+		if calls != 1 || !strings.Contains(string(full.Result), "原文尾部") || strings.Contains(string(full.Result), "browser_image_id") {
+			t.Fatal("原件不可回读或重复操作")
+		}
+	}
+}

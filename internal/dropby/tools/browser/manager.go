@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -27,6 +28,7 @@ type Config struct {
 	Endpoint      string
 	TokenFile     string
 	ShutdownGrace time.Duration
+	EventCapacity int
 }
 
 // 工具只需要稳定的数据源标识和同成员互斥。它不持有业务数据库或调度器。
@@ -49,6 +51,7 @@ func (b *Manager) start(member string) (*Worker, error) {
 		"DROPBY_BROWSER_SESSION="+b.groupName(member),
 		"DROPBY_BROWSER_ENDPOINT="+cfg.Endpoint,
 		"DROPBY_BROWSER_TOKEN_FILE="+cfg.TokenFile,
+		"DROPBY_BROWSER_EVENT_CAPACITY="+strconv.Itoa(cfg.EventCapacity),
 	)
 	worker, err := StartWorker(cmd, cfg.ShutdownGrace, nil)
 	if err != nil {
@@ -61,7 +64,7 @@ func (b *Manager) start(member string) (*Worker, error) {
 // 因此 A 等网页时，B 仍能操作。排队期间被停止的调用不进入执行器。
 type browserConnection string
 
-func (b *Manager) Execute(ctx context.Context, memberID, workID string, arguments json.RawMessage) (json.RawMessage, error) {
+func (b *Manager) Execute(ctx context.Context, memberID string, request Request) (json.RawMessage, error) {
 	release, err := b.lock(ctx, browserConnection(memberID))
 	if err != nil {
 		return notExecuted(), err
@@ -88,7 +91,7 @@ func (b *Manager) Execute(ctx context.Context, memberID, workID string, argument
 		b.workers.Store(memberID, worker)
 	}
 	// 在途断线的操作不能重发。只有下一次调用才重建连接，回到原标签组。
-	return worker.Call(ctx, workID, arguments)
+	return worker.Call(ctx, request)
 }
 
 // 同一工作可能有多名成员参与。只有工作确实结束才清除各自的默认页，不关闭真实标签。

@@ -32,6 +32,7 @@ browser:
   # token_file: data/browser-experiment.token  # 默认随 server.data_dir
   # worker: internal/dropby/tools/browser/main.mjs
   # shutdown_grace: 3s  # 仅用于中断后回收进程
+  # event_capacity: 4096  # 每个浏览器连接保留的近期事件数量，已读取的记录单独落库
 
 budget:
   weekly_usd: 20

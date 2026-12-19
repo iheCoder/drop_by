@@ -74,8 +74,9 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 		// 截图保持原来的交付方式。列表和结构不附带图片，仍可按具体路径读取保存的字段。
 		result := r.Result
 		if r.Name == "browser" && (a.Path == "" || a.Path == "/result") {
-			result = string(browser.Receipt(r.ID, json.RawMessage(result)))
-			if result != r.Result && a.ID != "" && !a.Structure {
+			original, image := browser.Original(r.ID, json.RawMessage(result))
+			result = string(original)
+			if image && a.ID != "" && !a.Structure {
 				item["browser_image_id"] = r.ID
 			}
 		}

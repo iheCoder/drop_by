@@ -19,6 +19,7 @@ func TestBrowserConfiguration(t *testing.T) {
   token_file: local-pairing
   worker: custom/main.mjs
   shutdown_grace: 7s
+  event_capacity: 8192
 models: {}`, enabled)), func(string) string { return "" })
 		if err != nil {
 			t.Fatal(err)
@@ -27,7 +28,7 @@ models: {}`, enabled)), func(string) string { return "" })
 		if (e.Tools.sessions != nil) != enabled {
 			t.Fatal("配置与执行器不一致")
 		}
-		if enabled && (cfg.Browser.Endpoint != "extension://chrome/Profile 2" || cfg.Browser.TokenFile != "local-pairing" || cfg.Browser.Worker != "custom/main.mjs" || cfg.Browser.ShutdownGrace != 7*time.Second) {
+		if enabled && (cfg.Browser.Endpoint != "extension://chrome/Profile 2" || cfg.Browser.TokenFile != "local-pairing" || cfg.Browser.Worker != "custom/main.mjs" || cfg.Browser.ShutdownGrace != 7*time.Second || cfg.Browser.EventCapacity != 8192) {
 			t.Fatal("浏览器参数未传递")
 		}
 		for _, tc := range []struct {

@@ -78,7 +78,25 @@ func (w *Worker) Close() {
 	w.out.Close()
 }
 
-func (w *Worker) Call(ctx context.Context, workID string, arguments json.RawMessage) (json.RawMessage, error) {
+// 只有宿主接到明确的 interest 才提供判断能力。浏览器进程不接触模型凭据和会话。
+type waitJudgeKey struct{}
+type WaitJudge func(context.Context, json.RawMessage) (bool, error)
+
+func WithWaitJudge(ctx context.Context, judge WaitJudge) context.Context {
+	return context.WithValue(ctx, waitJudgeKey{}, judge)
+}
+
+// 调用编号与比较原件由宿主提供。成员传入的参数和页面内容不能指定宿主身份。
+type Request struct {
+	Input      json.RawMessage `json:"input"`
+	Current    any             `json:"current,omitempty"`
+	Work       string          `json:"work"`
+	RunID      string          `json:"run_id"`
+	Before     json.RawMessage `json:"before,omitempty"`
+	WaitBefore json.RawMessage `json:"wait_before,omitempty"`
+}
+
+func (w *Worker) Call(ctx context.Context, request Request) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return notExecuted(), err
 	}
@@ -86,14 +104,26 @@ func (w *Worker) Call(ctx context.Context, workID string, arguments json.RawMess
 	stopped := make(chan struct{})
 	unregister := context.AfterFunc(ctx, func() { w.stop(); close(stopped) })
 	var reply workerReply
-	current, _ := w.current.Load(workID)
-	err := json.NewEncoder(w.in).Encode(struct {
-		Input   json.RawMessage `json:"input"`
-		Current any             `json:"current,omitempty"`
-		Work    string          `json:"work"`
-	}{arguments, current, workID})
-	if err == nil {
+	workID := request.Work
+	request.Current, _ = w.current.Load(workID)
+	encoder := json.NewEncoder(w.in)
+	err := encoder.Encode(request)
+	// 等待期间浏览器仍在收集变化。每批仅有一个在途判断，收到最后的工具回执
+	// 才释放管道。判断失败也要读完回执，避免下一次操作错读本次的结果。
+	var judgeErr error
+	for err == nil {
+		reply = workerReply{}
 		err = w.dec.Decode(&reply)
+		if err != nil || reply.Judge == nil {
+			break
+		}
+		var wake bool
+		wake, judgeErr = reply.decide(ctx)
+		decision := map[string]any{"wake": wake}
+		if judgeErr != nil {
+			decision["error"] = judgeErr.Error()
+		}
+		err = encoder.Encode(decision)
 	}
 	if !unregister() {
 		<-stopped
@@ -116,12 +146,35 @@ func (w *Worker) Call(ctx context.Context, workID string, arguments json.RawMess
 	} else {
 		w.current.Store(workID, page)
 	}
+	if judgeErr != nil {
+		return reply.Result, fmt.Errorf("浏览器等待判断失败：%w", judgeErr)
+	}
 	return reply.Result, err
 }
 
 type workerReply struct {
-	Result json.RawMessage
-	Error  string
+	Judge       json.RawMessage `json:"judge"`
+	RemainingMS *int64          `json:"remaining_ms"`
+	Result      json.RawMessage
+	Error       string
+}
+
+// 判断也占用本次等待的时间。结束后释放定时器，后续判断使用新一批剩余的时间。
+func (reply workerReply) decide(ctx context.Context) (bool, error) {
+	judge, _ := ctx.Value(waitJudgeKey{}).(WaitJudge)
+	if judge == nil {
+		return false, fmt.Errorf("本次浏览器操作没有等待判断")
+	}
+	if reply.RemainingMS != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(*reply.RemainingMS)*time.Millisecond)
+		defer cancel()
+	}
+	wake, err := judge(ctx, reply.Judge)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return wake, err
 }
 
 // 管道读到 JSON 只表示收到响应。确认的是动作本身，成功后的观察失败不会让成员重复提交。

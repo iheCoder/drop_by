@@ -1,6 +1,10 @@
 package dropby
 
-import "database/sql"
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+)
 
 func (u *toolUse) organize() (any, error) {
 	store := u.box.Store
@@ -20,4 +24,16 @@ func (u *toolUse) organize() (any, error) {
 	})
 	u.receiptSaved = err == nil
 	return organized, err
+}
+
+// 读取历史与选择观察基准沿用同一来源范围，同群成员可以复用原件。
+func (s *Store) readableToolRun(member, id string) (ToolRun, error) {
+	var run ToolRun
+	var arguments string
+	err := s.db.QueryRow(`SELECT member_id,name,result,arguments,created_at,reread_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, id, member, member).Scan(&run.MemberID, &run.Name, &run.Result, &arguments, &run.CreatedAt, &run.RereadAt)
+	if err != nil || !toolResultVisibleTo(run, member) {
+		return ToolRun{}, fmt.Errorf("当前聊天没有这条可读取的行动记录")
+	}
+	run.ID, run.Arguments = id, json.RawMessage(arguments)
+	return run, nil
 }

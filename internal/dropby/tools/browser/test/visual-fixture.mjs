@@ -19,6 +19,35 @@ export async function startVisualFixture() {
       return;
     }
     res.setHeader('Content-Type', 'text/html;charset=utf-8');
+    if (url.pathname === '/scroll') {
+      // 内层一次只显示六条评论，外层也能滚动。分别记录收到的滚轮和实际滚动后
+      // 可读的行号，避免把派发事件当成页面已经移动。
+      res.end(`<!doctype html><title>滚动</title>
+        <style>body{height:500vh}section{width:320px;height:180px;overflow:auto;border:2px solid}
+        section::-webkit-scrollbar{display:none}article{height:30px;width:600px}</style>
+        <div><section aria-label="评论"></section></div>
+        <button style="position:fixed;right:0;top:0" onmousemove="this.remove()">移除滚动目标</button>
+        <output id="wheel"></output><output id="visible"></output>
+        <script>
+          const list=document.querySelector('section');
+          if(location.search==='?page') list.hidden=true;
+          if(location.search==='?clip') list.parentElement.style.cssText='overflow:clip;height:122px';
+          list.innerHTML=Array.from({length:100},(_,i)=>'<article aria-label="第'+(i+1)+'条">评论 '+(i+1)+'</article>').join('');
+          let count=0;
+          document.onwheel=()=>document.querySelector('#wheel').textContent='滚轮事件 '+(++count);
+          window.onscroll=()=>document.querySelector('#visible').textContent='页面 '+window.scrollY;
+          list.onscroll=()=>{
+            const top=list.getBoundingClientRect().top+list.clientTop;
+            const bottom=Math.min(top+list.clientHeight,list.parentElement.getBoundingClientRect().bottom);
+            const rows=[...list.children].filter(row=>{
+              const box=row.getBoundingClientRect();
+              return box.top>=top && box.bottom<=bottom;
+            });
+            document.querySelector('#visible').textContent=rows[0].innerText+' 至 '+rows.at(-1).innerText+'，横向 '+list.scrollLeft;
+          };
+        </script>`);
+      return;
+    }
     if (url.pathname === '/mask') {
       // 模拟组件重绘。框内文字及布局不变，旧节点已经脱离页面。
       res.end(`<!doctype html><input value="sample draft"><button onclick="const field=document.querySelector('input'); field.replaceWith(field.cloneNode(true))">重绘</button>`);

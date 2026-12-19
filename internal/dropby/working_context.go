@@ -204,11 +204,18 @@ func withScene(history []ChatMessage, scene ChatMessage) []ChatMessage {
 
 // 新行动和只读判断沿用同一份已完成的个人窗口。替换上次的场景指令，
 // 不把另一项未执行完的断点、旧的行动来由或它的工具权限带到这次请求。
-func startWindow(history []ChatMessage, system, scene ChatMessage) []ChatMessage {
+func (s *Store) startWindow(ctx context.Context, w Work, member string, history []ChatMessage, system, scene ChatMessage) []ChatMessage {
 	if len(history) > 0 && history[0].Role == "system" {
 		history = history[1:]
 	}
-	return withScene(append([]ChatMessage{system}, history...), scene)
+	messages := withScene(append([]ChatMessage{system}, history...), scene)
+	// 仅在新工作读取上一场已完成的窗口时收起网页。同一工作重入、断点恢复、
+	// 未交付结果和便笺里明确选留的原文都不变。群工作自身可能没有 member_id。
+	if w.ID != "" && (w.ConversationID != "" || w.Kind == "explore") {
+		w.MemberID = member
+		s.referencePreviousWebResults(ctx, w, messages)
+	}
+	return messages
 }
 
 // 行动的原始来由属于一次性交付的经历，不是每次更新现场都要重申的指令。

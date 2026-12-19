@@ -35,7 +35,7 @@ func (e *Engine) groupInterest(ctx context.Context, c Conversation, m Member, w 
 	}
 	input["latest_messages"], input["new_message_ids"] = arrived, fresh
 	system := ChatMessage{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + boardGuidance + "\n以你的人格特质和相关领域画像为首要依据，判断眼前的变化有没有让你想说点什么，或做点什么。只返回 JSON 对象 {\"join\":true} 或 {\"join\":false}。"}
-	messages := startWindow(window.Messages, system, ChatMessage{Role: "user", Content: asJSON(input), PendingDelivery: true})
+	messages := e.Store.startWindow(ctx, w, m.ID, window.Messages, system, ChatMessage{Role: "user", Content: asJSON(input), PendingDelivery: true})
 	e.Store.dateStoredToolReceipts(messages)
 	if err := e.Store.refreshBoards(c, m.ID, messages); err != nil {
 		return false, err
