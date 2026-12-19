@@ -402,16 +402,23 @@ func TestBrowserNavigationTimeoutDelivery(t *testing.T) {
 		if err := json.Unmarshal([]byte(msgs[len(msgs)-1].Content), &receipt); err != nil {
 			t.Fatal(err)
 		}
+		// 首次导航超时没有默认页。仍可通过原操作查到已经出现的网络请求，不补发 goto。
+		if turn == 3 {
+			if receipt.Status != "succeeded" || !strings.Contains(string(receipt.Result), site.URL+"/slow") || !strings.Contains(string(receipt.Result), `"kind":"network"`) {
+				t.Fatalf("未找到导航期间的请求 %s", receipt.Result)
+			}
+			return jsonReply(Outcome{}), nil
+		}
 		for _, want := range []string{"observed_page", "unconfirmed", "已经可读", site.URL + "/slow", "Timeout"} {
 			if receipt.Status != "failed" || !strings.Contains(string(receipt.Result), want) {
 				t.Fatal("下一轮未收到超时现场", want, receipt.Status)
 			}
 		}
-		return jsonReply(Outcome{}), nil
+		return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("browser", map[string]any{"action": "events", "since": receipt.ID, "kind": []string{"network"}})}}, nil
 	})
 	e := NewEngine(s, model, config)
 	defer e.Tools.Close()
-	if _, err := e.actLocked(t.Context(), c, m, w, "看看页面"); err != nil || turn != 2 {
+	if _, err := e.actLocked(t.Context(), c, m, w, "看看页面"); err != nil || turn != 3 {
 		t.Fatal(turn, err)
 	}
 }

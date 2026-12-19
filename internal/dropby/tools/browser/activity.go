@@ -36,7 +36,7 @@ type sceneInfo struct {
 var labels = map[string]string{
 	"goto": "打开网页", "new": "新建标签页", "close": "关闭标签页", "tabs": "查看标签页",
 	"back": "后退", "forward": "前进", "reload": "刷新网页", "observe": "查看页面",
-	"find": "页内查找", "screenshot": "截图", "scroll": "滚动", "wait": "等待",
+	"find": "页内查找", "inspect": "检查元素", "events": "查看浏览器事件", "screenshot": "截图", "scroll": "滚动", "wait": "等待",
 	"fill": "填写", "click": "点击", "hover": "悬停", "press": "按键",
 }
 
@@ -45,7 +45,7 @@ var labels = map[string]string{
 var likeControl = regexp.MustCompile(`(?i)^(?:like|unlike)\b|^(?:点赞|赞|喜欢|已赞|取消点赞|取消赞|取消喜欢|为此视频点赞|顶一下|赞此视频|喜歡|按讚|取消按讚)(?:$|[ ，,。\d])|^与.*(?:赞此视频|为此视频点赞|顶这部视频)`)
 
 func Activity(id, at, status string, arguments json.RawMessage, raw string) Step {
-	var args struct{ Action, URL, Tab, Ref, Key, Text, Description string }
+	var args struct{ Action, URL, Tab, Ref, Key, Text, Description, Event string }
 	var result struct {
 		Tab, URL, Title string
 		Activity        sceneInfo
@@ -64,6 +64,9 @@ func Activity(id, at, status string, arguments json.RawMessage, raw string) Step
 		scene = result.Browser.Activity
 	}
 	step := Step{ID: id, Execution: result.Execution, At: at, Tab: scene.Tab, Label: labels[args.Action], Status: status, Description: args.Description}
+	if args.Action == "inspect" && args.Event != "" {
+		step.Label = "查看事件详情"
+	}
 	if step.Label == "" {
 		step.Label = "使用浏览器"
 	}

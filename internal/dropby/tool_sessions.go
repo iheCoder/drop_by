@@ -31,10 +31,42 @@ func newToolbox(store *Store, model Model, cfg Config, hub *Hub, activity func(A
 	if cfg.Browser.Enabled {
 		box.sessions = browser.New(cfg.Browser, store.path, store.lockRequest)
 		box.browser = func(ctx context.Context, run ToolRun) (json.RawMessage, error) {
-			return box.sessions.Execute(ctx, run.MemberID, run.WorkID, run.Arguments)
+			return box.sessions.Execute(ctx, run.MemberID, store.browserRequest(run))
 		}
 	}
 	return box
+}
+
+// 实验组和常用组都从成员可读的同一份原件获取基准。对照缺失只影响观察，
+// 不能因为读不到上次的页面就把这次已完成的点击报告为失败。
+func (s *Store) browserRequest(run ToolRun) browser.Request {
+	request := browser.Request{Work: run.WorkID, RunID: run.ID, Input: run.Arguments}
+	var args struct {
+		Action  string
+		Compare string `json:"compare_to"`
+		After   struct {
+			Compare string `json:"compare_to"`
+		} `json:"observe_after"`
+	}
+	_ = json.Unmarshal(run.Arguments, &args)
+	// 等待的比较起点和结束后主动查看的基准可以是两次不同的观察。
+	read := func(id string) json.RawMessage {
+		if id != "" {
+			if previous, err := s.readableToolRun(run.MemberID, id); err == nil && previous.Name == "browser" && json.Valid([]byte(previous.Result)) {
+				return json.RawMessage(previous.Result)
+			}
+		}
+		return nil
+	}
+	if args.Action == "observe" {
+		request.Before = read(args.Compare)
+	} else {
+		request.Before = read(args.After.Compare)
+		if args.Action == "wait" {
+			request.WaitBefore = read(args.Compare)
+		}
+	}
+	return request
 }
 
 func (t *Toolbox) Close() {
@@ -67,12 +99,49 @@ func (s *Store) workFinished(workID string) bool {
 }
 
 func (u *toolUse) browse() (any, error) {
-	result, err := u.box.browser(u.ctx, u.run)
+	ctx := u.ctx
+	if interest, ok := u.params["interest"].(string); ok && u.params["action"] == "wait" {
+		ctx = browser.WithWaitJudge(ctx, func(ctx context.Context, change json.RawMessage) (bool, error) {
+			return u.judgeBrowserWait(ctx, interest, change)
+		})
+	}
+	result, err := u.box.browser(ctx, u.run)
 	// 点击超时也可能已经跳转，保留执行前采集的目标，供行动记录和回读使用。
 	if err != nil {
 		u.evidence = result
 	}
 	return result, err
+}
+
+// 和群聊接话共用快速判断的模型配置及结算路径。这里单独开一个请求，
+// 不沿用成员的行动窗口、模型候选或缓存写入位置，也不给判断模型任何工具。
+func (u *toolUse) judgeBrowserWait(ctx context.Context, interest string, change json.RawMessage) (bool, error) {
+	if u.box.Model == nil {
+		return false, ErrUnavailable
+	}
+	ctx = context.WithValue(branchObservation(ctx), modelSceneKey{}, sceneQuickDecision)
+	ctx = context.WithValue(ctx, memberCacheKey{}, memberCacheScope{})
+	ctx = context.WithValue(ctx, replyPoolKey{}, (*replyPool)(nil))
+	ctx = withUsageCall(ctx, workUsage("browser_wait", u.member.ID, u.room, u.work))
+	noteActor(ctx, u.member.ID, u.room.ID)
+	messages := []ChatMessage{
+		{Role: "system", Content: `结合成员当前关心的事情和网页发生的变化，现在值得让成员回来看看吗？只返回 JSON 对象 {"wake":true} 或 {"wake":false}。`},
+		{Role: "user", Content: "成员当前关心的事\n" + interest + "\n\n网页变化\n" + string(change)},
+	}
+	response, err := u.box.Model.Complete(ctx, messages, nil, true)
+	if err != nil {
+		return false, err
+	}
+	var answer struct {
+		Wake *bool `json:"wake"`
+	}
+	if err := parseJSON(response.Content, &answer); err != nil {
+		return false, err
+	}
+	if answer.Wake == nil {
+		return false, fmt.Errorf("等待判断缺少 wake")
+	}
+	return *answer.Wake, nil
 }
 
 type toolBatch struct {

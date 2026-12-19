@@ -84,6 +84,7 @@ type configFile struct {
 		TokenFile     *string `yaml:"token_file"`
 		Worker        *string `yaml:"worker"`
 		ShutdownGrace *string `yaml:"shutdown_grace"`
+		EventCapacity int     `yaml:"event_capacity"`
 	} `yaml:"browser"`
 	UserMemory struct {
 		ReviewInterval *string `yaml:"review_interval"`
@@ -211,6 +212,7 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 			Worker:        fileValue(raw.Browser.Worker, "internal/dropby/tools/browser/main.mjs"),
 			TokenFile:     fileValue(raw.Browser.TokenFile, getenv("DROPBY_BROWSER_TOKEN_FILE"), filepath.Join(c.DataDir, "browser-experiment.token")),
 			ShutdownGrace: grace,
+			EventCapacity: raw.Browser.EventCapacity,
 		}
 	}
 	p := c.Window

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
-<meta name="description" content="Drop By 本地浏览器开发手记。沿真实的 49 次调用、55 笔用量和 31 次提交，回看一次配对、按需加载、多成员并发、停止与回读。">
+<meta name="description" content="Drop By 本地浏览器开发手记。沿真实的 49 次调用、55 笔用量和 31 次提交，回看一次配对、按需加载、多成员并发、停止与回读。新增局部观察、滚动与 Luna 等待实验。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23214cdb%27 rx=%278%27/%3E%3Cpath d=%27M9 8h7a8 8 0 0 1 0 16H9v-5h7a3 3 0 0 0 0-6H9Z%27 fill=%27white%27/%3E%3C/svg%3E">
 <title>让成员自己操作浏览器 · Drop By 工程手记</title>
 <style>
@@ -369,17 +369,17 @@ footer .mono{font-size:12px;color:#cbd6ef}
    <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#214cdb" d="M3 7Q3 3 7 3h12a14 14 0 0 1 0 28h-5l-8 4v-5a4 4 0 0 1-3-4Z"/><path fill="white" d="M10 10h8a7 7 0 1 1 0 14h-8v-5h8a2 2 0 0 0 0-4h-8Z"/></svg>
    Drop By <b>工程手记</b>
   </a>
-  <nav aria-label="章节导航"><a href="#replay">实录</a><a href="#system">架构</a><a href="#lab">故障实验</a><a href="#evidence">行动记录</a><a href="#history">开发历程</a><a href="#verify">验收</a><a href="#guide">接入</a></nav>
+  <nav aria-label="章节导航"><a href="#replay">实录</a><a href="#system">架构</a><a href="#lab">故障实验</a><a href="#evidence">行动记录</a><a href="#history">开发历程</a><a href="#verify">验收</a><a href="#guide">接入</a><a href="#watch">等待</a></nav>
   <button class="btn" id="printPage"><svg class="icon"><use href="#print"/></svg>打印手记</button>
  </div><div id="progress"></div>
 </header>
 <main>
 <div class="hero"><div class="wrap cover">
  <div>
-  <div class="eyebrow">ENGINEERING NOTES &nbsp;/&nbsp; 04 <i></i><time datetime="2026-12-12">2026.12.12</time></div>
+  <div class="eyebrow">ENGINEERING NOTES &nbsp;/&nbsp; 04 <i></i><time datetime="2026-12-19">2026.12.19</time></div>
   <h1>让成员自己<br><strong>操作浏览器</strong></h1>
-  <p class="dek">从一次配对，到成员自己打开网页、翻评论、截图，再回到上一次的对话。沿着 31 个提交，回看 Drop By 怎样接入你的 Chrome。</p>
-  <div class="actions"><a class="btn primary" href="#replay"><svg class="icon"><use href="#play"/></svg>回放 49 次操作</a><a class="txtlink" href="#history">查看开发历程 <svg class="icon" style="transform:rotate(90deg)"><use href="#arrow"/></svg></a></div>
+  <p class="dek">从一次配对，到成员自己打开网页、翻评论、截图，再回到上一次的对话。这次再往前走一步，看看哪些网页变化值得叫成员回来。</p>
+  <div class="actions"><a class="btn primary" href="#replay"><svg class="icon"><use href="#play"/></svg>回放 49 次操作</a><a class="txtlink" href="#watch">看新版等待实验 <svg class="icon" style="transform:rotate(90deg)"><use href="#arrow"/></svg></a></div>
  </div>
 
  <figure class="figure" aria-label="插图。三张叠放的浏览器页面，最上层的页面显示蓝色山峰和橙色落日，指针指向带有元素引用的按钮。">
@@ -462,16 +462,17 @@ footer .mono{font-size:12px;color:#cbd6ef}
 <noscript><div class="wrap diagnostic">请允许这份本地文件运行 JavaScript，以使用实录、开发日志、费用图和交互实验。所有数据随文档保存，无需联网。</div></noscript>
 
 <div class="printOnly printIndex wrap">
- <div class="chapter">Drop By　/　浏览器接入手记　·　MR #4</div>
+ <div class="chapter">Drop By　/　浏览器接入手记　·　MR #4 + #8</div>
  <p>当初想要的很具体。配对一次，成员就能带着登录态自己逛网页。隔几分钟再问「刚才第三条评论」，它还能找到原来的讨论。沿着这两个要求，浏览器从一次性的测试脚本，变成了成员可以按需加载、跨工作接着用的工具。</p>
  <a href="#replay"><b>01　真实任务回放</b>两轮提问、一次断开，怎样确认没把问题发两遍</a>
- <a href="#system"><b>02　执行架构</b>一次点击经过的六个环节，附 16 个操作的参数示例</a>
+ <a href="#system"><b>02　执行架构</b>一次点击经过的六个环节，附 18 个操作的参数示例</a>
  <a href="#lab"><b>03　故障实验</b>弹窗、旧草稿和停止指令，怎样改变提交结果</a>
  <a href="#evidence"><b>04　行动与上下文</b>如何判断点赞，哪些网页内容留到下一场探索</a>
  <a href="#history"><b>05　开发历程</b>四轮原型实验、五个阶段和 31 条带提交号的记录</a>
  <a href="#verify"><b>06　实验与账本</b>一次网页对话的成本、对照试验与当时的验收范围</a>
  <a href="#guide"><b>07　将来再接一次</b>安装、配对、复验与排查，哪些决定仍要回头看</a>
- <p>这份归档以 4023f6f 为准。点击目录可跳到对应章节。配套 HTML 中可以逐步回放、切换故障前后的版本、搜索提交和查阅每一笔结算。</p>
+ <a href="#watch"><b>08　观察、滚动与等待</b>三组评论实验、判断费用和观察记录的回读</a>
+ <p>初版归档以 4023f6f 为准，动作示例和第八章更新至 99a4431。点击目录可跳到对应章节。配套 HTML 中可以逐步回放、切换故障前后的版本、搜索提交和查阅每一笔结算。</p>
 </div>
 <section id="replay"><div class="wrap">
  <div class="intro flex">
@@ -519,7 +520,7 @@ WHERE t.name = 'browser' ORDER BY t.rowid;</pre>
  </div></details>
 </div></section>
 <section id="system"><div class="wrap">
- <div class="intro"><div class="chapter"><span class="mono">02</span> 执行架构</div><h2>成员说「看一下」，谁真的点了网页？</h2>
+ <div class="intro"><div class="chapter"><span class="mono">02</span> 执行架构 · 初版 4023f6f</div><h2>成员说「看一下」，谁真的点了网页？</h2>
  <p class="lede">拿一次打开评论区的点击为例。成员根据快照选目标，Drop By 核对工作身份，Node 执行器连接本地 Chrome。页面反馈会沿原路回到成员的下一轮输入。</p></div>
  <div class="panel flowBox">
   <div id="flow" class="flow" aria-label="点击架构节点查看调用过程"></div>
@@ -528,7 +529,7 @@ WHERE t.name = 'browser' ORDER BY t.rowid;</pre>
  </div>
  <div class="twoNotes">
   <article><h3>为什么走扩展这条路？</h3><p>起点是「一次配对，后面有事自己跑」，还要复用日常登录态。最后选用 <code>playwright-core</code> 的 <code>chromium.connectOverCDP</code>，接到 <code>extension://chrome/Default</code>。Chrome 管理登录，扩展分配能操作的页面。服务不用逐站接 API，也不用自己搬运 Cookie。</p></article>
-  <article><h3>为什么仍然保留搜索和读页？</h3><p>公开资料用 <code>search</code> 和 <code>read_page</code> 就能获得时，成员可以跳过浏览器。登录页、延迟出现的评论、画布里的内容才显出浏览器的价值。三个入口同时开放，让成员按现场选择。没有把演示里的选择顺序写进人格。</p></article>
+  <article><h3>为什么仍然保留搜索和读页？</h3><p>初版中，公开资料用 <code>search</code> 和 <code>read_page</code> 就能获得时，成员可以跳过浏览器。登录页、延迟出现的评论、画布里的内容才显出浏览器的价值。三个入口同时开放，让成员按现场选择。没有把演示里的选择顺序写进人格。</p></article>
  </div>
  <h3 class="sub">一次发现，两次按需发生的事</h3>
  <div class="split">
@@ -548,16 +549,16 @@ WHERE t.name = 'browser' ORDER BY t.rowid;</pre>
   </ol>
   <p class="small">入口均固定到本次交付的提交。可在仓库中从 <code>internal/dropby/</code> 起按文件名离线查找。<a href="#b-198f681">回看正式入口是怎样补上的</a></p>
  </div></details>
- <details><summary>展开工具目录 · 8 个包，25 项工具</summary><div class="body">
+ <details><summary>展开初版工具目录 · 8 个包，25 项工具</summary><div class="body">
   <p class="note">这里列出整个目录的并集。群聊、个人探索、暂停状态与分工都会改变一次请求中的可用清单。早期一个 <code>tools.go</code> 既声明参数又处理执行，现在工具包定义各自的行为，宿主接入数据库、成员身份与账本。</p>
   <div class="cards" id="modules"></div>
   <p class="note">例如提问工具的 <code>options</code> 是选项数组，浏览器的 <code>options</code> 是 JSON 字符串。各自解码可以避免同名字段彼此干扰。<a class="src" data-path="tool_catalog.go">查看统一目录</a>　<a class="src" data-path="tools.go">查看统一执行流程</a></p>
  </div></details>
- <details open><summary>试读 browser 的 16 个动作与参数</summary><div class="body">
+ <details open><summary>试读 browser 的 18 个动作与参数 · MR #8</summary><div class="body">
   <p class="note"><span class="noPrint">点击动作查看参数。</span>下方每个示例都只描述一次调用，所有编号都用于示意，不会在这份手记里执行。</p>
   <div class="commands tablist" id="commands"></div><div id="cmdView" aria-live="polite"><p id="cmdText" class="note"></p><pre id="cmdCode"></pre></div>
   <div id="printCommands" class="printOnly"></div>
-  <p class="small" style="margin-top:15px"><code>options</code> 和 <code>snapshot_options</code> 都是 JSON 字符串。多数动作默认附带快照，可按需关闭。截图默认不附结构快照，文件由工具记录管理。<a class="src" data-path="tools/browser/definition.go">完整声明</a></p>
+  <p class="small" style="margin-top:15px"><code>options</code> 和 <code>snapshot_options</code> 都是 JSON 字符串。多数动作默认附带快照，可按需关闭。截图、等待内容变化和按关注点等待默认不附结构快照。<a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/definition.go">完整声明</a></p>
  </div></details>
 </div></section>
 <section id="lab"><div class="wrap">
@@ -726,8 +727,39 @@ DROPBY_BROWSER_ACTIVITY_TEST=1 go test -race -count=1 -run '^TestBrowser' ./inte
  <div class="sources"><a class="source" href="https://github.com/iheCoder/drop_by/pull/4">MR #4 ↗</a><a class="src" data-path="../../README.md">项目启用说明 ↗</a><a class="src" data-path="tools/browser/test/README.md">原始实验手册 ↗</a><a class="src" data-path="../../docs/tool-contracts.md">工具接入规则 ↗</a><a class="src" data-path="tools/browser/manager.go">成员会话管理 ↗</a><a class="src" data-path="tools/browser/worker.mjs">网页执行器 ↗</a></div>
  <p class="small" style="margin-top:17px">手记依据 2026 年 12 月 12 日的代码、提交、审查意见及独立实验记录整理。时间线和柱图只内嵌必要的匿名数值。示意场景均在本页计算。访问源码及外部案例链接需要联网和相应仓库权限。</p>
 </div></section>
+<section id="watch"><div class="wrap">
+ <div class="intro"><div class="chapter"><span class="mono">08</span> 观察、滚动与等待 · MR #8</div>
+ <h2>这条评论，值得叫成员回来吗？</h2>
+ <p class="lede">团队在考虑用一款视频工具接单。有人抱怨它无法导出 XML，也有人提到商用授权。成员可以先读评论、翻一屏，再决定想等什么。</p></div>
+ <div class="triple">
+  <article class="case"><span class="mono">01 / OBSERVE</span><h3>只看评论区</h3><p class="note">用结构快照找到区域编号，再取正文和链接。记下这次的记录号，翻页后用 <code>compare_to</code> 比较同一标签、同一区域。文字相同但编号变了，会单独列出。</p></article>
+  <article class="case"><span class="mono">02 / SCROLL</span><h3>露出四行就翻四行</h3><p class="note">在等高评论的测试页里，列表原本容纳六行，外层只露出四行。指向其中一条评论滚动，下一屏看到了第 5 至 8 条。用 <code>inspect</code> 还能核对实际位置。</p></article>
+  <article class="case"><span class="mono">03 / WAIT</span><h3>等新内容，还是等转机？</h3><p class="note">只要出现新内容就返回，选 <code>change=added</code>。如果要看评论会不会改变接单决定，用 <code>interest</code> 写下关注点。只有后一种会请轻量模型判断。</p></article>
+ </div>
+ <h3 class="sub">切换实验，看 Luna 当时的选择</h3>
+ <p class="note">临时 Chrome 中的本地测试页按顺序加入评论，主模型和 Luna 使用真实 API。下方回放已保存的结果，切换不会联网或计费。</p>
+ <div id="trials" class="tablist" style="margin-top:18px" aria-label="选择等待实验"></div>
+ <div class="diagnostic noPrint" id="trialView" aria-live="polite"></div><div class="printOnly" id="trialPaper"></div>
+ <p class="small" style="margin-top:15px">前两轮的评论相同，观察范围和执行时机也有差异，无法单独归因于措辞。第三轮是人为编写的授权情境。另将 20 组真实网页变化分别交给两版判断提示词，两版逐条选择相同，各唤醒 10 次、继续等 10 次。</p>
+ <div class="twoNotes">
+  <article><h3>明确条件由程序等</h3><p>实测成员选了 <code>clickable</code>，1.309 秒后返回，发布按钮没有被点击。等文字、控件状态、页面加载或固定时长也不用 Luna。网页回答可以等本轮生成控件消失，再看正文末尾。<code>stable</code> 只说明采样期间内容没变，生成仍可能继续。</p></article>
+  <article><h3>每次判断花了多少？</h3><p>上面三组评论一共触发 5 次 Luna 判断，合计 $0.000127。加上 4 次主模型调用，含发布按钮实验，共 $0.005590。没有新变化就不会反复问模型。等待在当前操作内进行，默认 30 秒，<code>timeout=0</code> 不设等待上限。</p></article>
+ </div>
+ <h3 class="sub">如果页面只写了「系统内部错误」</h3>
+ <p class="note">以后台提交为例。成员可以保留页面原话，回看从点击开始的请求，再按事件号读取响应里的错误码。即使两条信息同时出现，程序也不推断哪个请求导致了提示。</p>
+ <div class="tablewrap" tabindex="0" aria-label="观察与回读验收"><table><thead><tr><th>成员想知道</th><th>怎么查看</th><th>本次核对</th></tr></thead><tbody>
+ <tr><td>能同时看几个地方吗？</td><td>用 <code>ref</code> 限定区域，在 <code>events</code> 或按关注点等待时用 <code>kind</code> 另选网络、弹窗、控制台或页面异常。</td><td>默认只看局部。主动选择后能收到标签页事件，区域外的正文仍未混入。</td></tr>
+ <tr><td>判断时请求完成了吗？</td><td>看 <code>wait.trigger</code>，再按同一事件号查 <code>inspect</code>。</td><td>慢请求在模拟判断期间完成。触发记录保留 pending，随后查到 finished 和响应正文。</td></tr>
+ <tr><td>旧网页的错误还影响现在吗？</td><td>用 <code>since</code> 选起点，查看 <code>coverage.incomplete</code>。</td><td>模拟两个子页面接入失败。逐个恢复后，新操作不再报旧错，跨过缺口的查询仍会提示。</td></tr>
+ <tr><td>为什么翻页后没前进？</td><td>事件分页从 0 开始，每页条数和采样间隔至少为 1。错误参数会指出要改的字段。</td><td>31 条事件分两页可读，等待判断取到整批。判断预览仍受字符数限制。</td></tr>
+ </tbody></table></div>
+ <div class="diagnostic"><h4>同伴可以接着读，长网页不用跟着每次对话走</h4>
+ <p>比较页面时默认交付差异和原件字段名。同群成员用 <code>read_tool_result</code> 加记录号，按 <code>result_path</code> 读回所需部分。第一批完整变化在 <code>/archive/wait_batches/0</code>，末次采样在 <code>/archive/wait_end</code>。失败回执的路径前加 <code>/browser</code>。</p>
+ <p style="margin-top:10px">轻量模型只收到关注点和当批预览，默认最多 4000 字符，过长可能漏掉后段。程序比较默认每 100 毫秒采样，按关注点等待默认每 500 毫秒采样。短暂变化仍可能错过。</p></div>
+ <div class="sources"><a class="source" href="https://github.com/iheCoder/drop_by/pull/8">MR #8 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/observation.mjs">局部观察 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/events.mjs">事件记录 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/worker.mjs">滚动 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/wait.mjs">等待 ↗</a><a class="source" href="https://github.com/iheCoder/drop_by/blob/99a4431b451b99a6e2b8fc3252c75d59a2de7421/internal/dropby/tools/browser/test/frame-test.mjs">浏览器验收 ↗</a></div>
+</div></section>
 </main>
-<footer><div class="wrap row between"><strong>Drop By　/　工程手记 04</strong><span class="mono">2026.12.12　·　4023f6f</span><a class="txtlink" style="color:#fff" href="#top">回到开头 ↑</a></div></footer>
+<footer><div class="wrap row between"><strong>Drop By　/　工程手记 04</strong><span class="mono">2026.12.19　·　99a4431</span><a class="txtlink" style="color:#fff" href="#top">回到开头 ↑</a></div></footer>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -970,21 +1002,37 @@ const modules=[
  ['memory','记忆','recall remember'],['artifact','作品','save_artifact'],['records','记录','organize_context read_tool_result'],['web','公开网页','search read_page'],['browser','浏览器','browser']
 ];
 $('modules').innerHTML=modules.map(([id,n,list])=>`<article class="mod ${id}"><h4>${n}<span>${id} / ${list.split(' ').length}</span></h4><p>${list.split(' ').join('<br>')}</p></article>`).join('');
+// 只回放三轮保存的判断，不在阅读手记时发起真实请求。
+const trials=[
+ ['手写关注点','我在考虑这个视频工具放进团队日常接单的流程，看看有没有什么会让我重新考虑的。','Skydive → 继续等。随后有人抱怨无法导出 XML，想微调也做不到。','唤醒成员 · 4.451 秒','主模型先选择观察。实验程序另行填写关注点，Luna 第二次判断时选择唤醒。'],
+ ['成员自己写','持续留意实时评论；只有出现可能改变团队把该视频工具用于日常客户接单的判断的重要信息时才提醒，例如商用或客户交付限制、版权与授权、隐私安全、费用和用量、交付质量、稳定性或工作流的重大问题。一般体验分享暂不提醒。','Skydive → 继续等。同一条 XML 评论出现后，Luna 再次选择继续等。','两次都继续等','成员先观察，再限定评论区等待 120 秒。测试程序在第 12 秒结束，未跑满成员设定的时间。'],
+ ['换成授权限制','持续留意实时评论；只有出现可能改变团队把该视频工具用于日常客户接单的判断的重要信息时才提醒，例如商用或客户交付限制、版权与授权、隐私安全、费用和用量、交付质量、稳定性或工作流的重大问题。一般体验分享暂不提醒。','模拟评论「我们公司已经签了客户才发现，团队版不能用于付费客户的商业广告，最后得重新买企业授权。」','唤醒成员 · 2.348 秒','沿用上一轮的关注点，只请求一次 Luna。']
+];
+function trialBody([,focus,change,result,note]){
+ return `<h4>成员关心什么</h4><p>${focus}</p><p style="margin:16px 0">${change}</p><h4 class="ink">${result}</h4><p>${note}</p>`
+}
+btns('trials',trials.map(t=>t[0]));
+function showTrial(i){select('trials',i);$('trialView').innerHTML=trialBody(trials[i])}
+bind('trials',showTrial);showTrial(0);
+$('trialPaper').innerHTML=trials.map(t=>`<article class="printUnit"><h3>${t[0]}</h3>${trialBody(t)}</article>`).join('');
+
 const cmds=[
  ['tabs','列出连接获分配的页面、组名与来源。先查清页号，重连后尤其如此。'],
  ['new','主动创建一个标签页，可以同时打开网址。',{url:'https://example.org/'}],
  ['close','关闭指定页。关闭默认页后不会擅自改用另一页。',{tab:'a-p2'}],
- ['goto','导航到目标地址。没有默认页且未指定 tab 时会新建页，保留其他工作的页面。',{url:'https://example.org/'}],
+ ['goto','导航到目标地址。同一工作纠正网址时可以复用上次导航失败留下的空白页，保留已有草稿。',{url:'https://example.org/'}],
  ['back','在选定的页面后退。',{tab:'a-p1'}],['forward','在选定的页面前进。',{tab:'a-p1'}],['reload','刷新页面，随后使用新文档的元素引用。'],
- ['observe','取回结构快照。可用 ref 只读某一段，也可以只指定 tab 切换到该页观察。',{tab:'a-p1',ref:'doc7_e12'}],
- ['find','按文字搜索，可限定在某个评论区。命中项返回局部快照。',{text:'展开回复',ref:'doc7_e12'}],
+ ['observe','默认看结构。这次只比较评论区的正文和链接，report 选 both 同时拿到本次原文。',{ref:'doc7_e12',view:'text,links',compare_to:'tool_before',report:'both'}],
+ ['events','从一次操作起回看事件。区域只限定网页变化，另选的网络和控制台事件来自整个标签页。',{since:'tool_click',ref:'doc7_e12',kind:['change','network','console']}],
+ ['inspect','查某个请求实际返回的字段。也可以只传 ref 查看控件状态、中心点命中对象和滚动位置。',{event:'example_21',fields:['code','/data/detail']}],
+ ['find','按文字搜索。区域有效但没找到文字会返回空列表，定位不到区域会报错。',{text:'展开回复',ref:'doc7_e12'}],
  ['screenshot','取回截图。示例只截取某个元素，原图随记录保存。',{ref:'doc7_e23',options:'{"type":"jpeg","quality":85}'}],
- ['click','按快照里的元素编号点击，可在回执保留意图描述。',{ref:'doc7_e12',description:'展开评论里的回复'}],
+ ['click','点击后只看评论区新增或消失的文字。即使随后观察失败，也会单独报告点击的执行状态。',{ref:'doc7_e13',observe_after:{ref:'doc7_e12',view:'text',compare_to:'tool_before'}}],
  ['fill','在可编辑元素里填写内容。填写和提交是两个动作。',{ref:'doc7_e9',text:'浏览器如何恢复上一次对话？'}],
  ['press','向指定元素按键，省略 ref 时在当前页面按键。',{ref:'doc7_e9',key:'Enter'}],
  ['hover','将指针移到控件上，可用来显露悬浮菜单。',{ref:'doc7_e3'}],
- ['scroll','滚动页面或指定可滚动区域。示例在评论区向下移动 640 像素。',{ref:'doc7_e12',dy:640}],
- ['wait','等待本轮区域出现文字。timeout 只设最长等待时间。若要定时等待，去掉 ref 和 text，仅传 options 字符串 {"time":20000}。',{ref:'doc7_e10',text:'已完成',options:'{"state":"visible","timeout":30000}'}]
+ ['scroll','按评论区实际露出的高度向下翻一屏。也能用 dy 指定像素，向上用负数，仅横向滚动时填 dy 为 0。',{ref:'doc7_e12'}],
+ ['wait','等发布按钮可以点击，期间不会点击。也能等文字、内容变化或按关注点判断。单独传 time 可定时等待。',{ref:'doc7_e10',state:'clickable',timeout:30000}]
 ];
 btns('commands',cmds.map(c=>c[0]));
 function showCmd(i){let [action,note,arg]=cmds[i];select('commands',i);$('cmdText').textContent=note;$('cmdCode').textContent=JSON.stringify({action,...arg},null,2)}
