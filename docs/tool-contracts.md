@@ -161,7 +161,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 | 点击到现在发生过什么 | `events` 的 `since` 填操作的工具记录 ID。用 `kind`、`query` 筛选网络、控制台、页面异常、弹窗和 DOM 变化。给 `ref` 默认只查该区域的 DOM 变化。对 `events` 和 `interest`，显式选择的网络、控制台等事件来自整个标签页。默认每页 30 条，按 `offset`、`limit` 翻页，`detail=true` 展开。时间接近的事件没有自动因果归属。 |
 | 接口实际返回了什么 | `inspect` 传 `event` 号查单条事件。只有显式传 `fields=["code","/data/detail"]` 或 `body=true` 才尝试读取已完成的响应。正文不可用会给出原因，不会重复请求。 |
 
-页面从本次连接首次操作时开始记录。每个成员的浏览器连接按 `browser.event_capacity` 分别保留最近的事件和操作起点，默认各 4096 条。查询区间有已知缺口会标 `coverage.incomplete`，起点过期会报错。连接结束后，尚未取出的事件不再可查。查事件不会改变当前操作页。
+页面从本次连接首次操作时开始记录。每个成员的浏览器连接按 `browser.event_capacity` 分别保留最近的事件和操作起点，默认各 4096 条。查询区间有已知缺口会标 `coverage.incomplete`，起点过期会报错。首次接入时某个框架未能记录网页变化，确认它已移除或恢复后，新操作不再继承旧错误，跨过缺口的历史查询仍会标明。连接结束后，尚未取出的事件不再可查。查事件不会改变当前操作页。
 
 完整工具结果保存在本地。`archived_fields` 列出本次未展开的字段，同群成员可用 `read_tool_result` 查找和回读。给原工具记录 `id` 和 `result_path`，例如普通正文用 `/text`，差异观察的正文用 `/archive/text`，按字段查看过的网络响应原文用 `/archive/body`。失败回执内的浏览器现场要加 `/browser` 前缀。可继续用 `query`、`offset`、`length` 摘读。同伴回读保留最初观察者、时间和记录 ID。
 

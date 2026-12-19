@@ -98,7 +98,7 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
   // 同一行。HTTP 错误和传输失败不同，收到响应头时也不必已经拿到正文。
   async function watch(page, tab) {
     if (pages.has(page)) return;
-    const state = { since: Date.now(), dropped: 0 };
+    const state = { since: Date.now(), dropped: 0, gaps: [] };
     pages.set(page, state);
     page.on('request', request => {
       const data = { method: request.method(), url: request.url(), resource: request.resourceType(), state: 'pending' };
@@ -138,13 +138,34 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
         }
       });
       await page.addInitScript(observeChanges, binding);
-      await Promise.all(page.frames().map(frame => frame.evaluate(observeChanges, binding)));
     } catch (error) {
-      state.change_error = error.message;
+      // 标签页监听没有建立，换文档也无法自动恢复。
+      state.gaps.push({ error: error.message, end: Infinity });
+      return;
+    }
+    const frames = page.frames();
+    const results = await Promise.allSettled(frames.map(frame => frame.evaluate(observeChanges, binding)));
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected')
+        state.gaps.push({ frame: frames[index], error: result.reason.message, end: Infinity });
     }
   }
 
   async function begin(page, tab, run) {
+    // 只有首次接入失败的框架需要复查。换网址不一定更换了文档，
+    // 确认框架离开或新文档已有观察脚本，才为后续操作结束缺口。
+    const gaps = pages.get(page)?.gaps;
+    if (gaps?.length) {
+      await Promise.all(gaps.map(async gap => {
+        const frame = gap.frame;
+        if (!frame) return;
+        const recovered = frame.isDetached() || await frame.evaluate(
+          key => typeof window[key] === 'function', binding + '_node').catch(() => false);
+        if (!recovered) return;
+        gap.end = ++sequence;
+        delete gap.frame;
+      }));
+    }
     if (run) {
       calls.set(run, { tab, seq: sequence, at: Date.now() });
       if (calls.size > capacity) calls.delete(calls.keys().next().value);
@@ -189,8 +210,14 @@ export function eventJournal(tabs, capacity = Number(process.env.DROPBY_BROWSER_
     }
     const pageItems = selected.slice(offset, offset + limit);
     const events = input.detail ? pageItems : pageItems.map(({ stack, added, removed, old_value, at_delivery, ...summary }) => summary);
-    return { tab, since, coverage: { since: coverage?.since, change_error: coverage?.change_error, start: anchor?.at, end: Date.now(),
-      incomplete: !coverage || coverage.dropped > (anchor?.seq ?? 0) || !!coverage.change_error },
+    // 初次接入的缺口都从本页开始记录时算起。保留旧起点能查到的错误，
+    // 只查网络等独立通道时不受 DOM 监听失败影响。
+    const start = anchor?.seq ?? 0;
+    const errors = !kind || kind.includes('change')
+      ? coverage?.gaps.filter(gap => gap.end > start && (!frame || gap.frame === frame)) : [];
+    const change_error = errors?.map(gap => gap.error).join('\n') || undefined;
+    return { tab, since, coverage: { since: coverage?.since, change_error, start: anchor?.at, end: Date.now(),
+      incomplete: !coverage || coverage.dropped > start || !!change_error },
       events, total: selected.length, next_offset: offset + events.length, has_more: offset + events.length < selected.length,
       archive: input.detail ? undefined : { events: pageItems } };
   }

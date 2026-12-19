@@ -132,6 +132,32 @@ try {
   assert.ok(mixed.some(e => e.kind === 'console' && e.message === 'also outside'));
   assert.deepEqual((await scoped(['network'])).map(e => e.event), [event]);
   console.log('scoped changes, opt-in tab events and point-in-time wait records OK');
+
+  // 只模拟首次注入失败。之后由真实 iframe 换页、同文档跳转和销毁来验证
+  // 哪些查询仍跨过缺口，已恢复的标签页不应一直报告旧错误。
+  await page.setContent('<iframe name="ad" srcdoc="before"></iframe><iframe name="other"></iframe>');
+  const broken = eventJournal(tabs);
+  const ad = page.frame('ad'), other = page.frame('other');
+  for (const frame of [ad, other]) {
+    frame.evaluate = async () => { throw new Error('missing ' + frame.name()); };
+  }
+  await broken.begin(page, tab, 'first');
+  for (const frame of [ad, other]) delete frame.evaluate;
+  const coverage = async (since, kind) => (await broken.list({ since, kind })).coverage;
+  await page.evaluate(() => { location.hash = 'still-here'; });
+  await broken.begin(page, tab, 'unrecovered');
+  assert.match((await coverage('unrecovered')).change_error, /missing ad/);
+  assert.equal((await coverage('unrecovered', ['network'])).incomplete, false);
+  await ad.goto('https://watch.test/replaced');
+  await broken.begin(page, tab, 'partial');
+  assert.equal((await coverage('partial')).change_error, 'missing other');
+  await page.evaluate(() => document.querySelector('[name=other]').remove());
+  await broken.begin(page, tab, 'healthy');
+  assert.equal((await coverage('healthy')).incomplete, false);
+  assert.equal((await coverage('healthy')).change_error, undefined);
+  assert.match((await coverage('first')).change_error, /missing ad/);
+  assert.equal((await coverage('partial')).incomplete, true);
+  console.log('frame observation gaps remain visible only across affected intervals OK');
 } finally {
   await browser.close();
 }

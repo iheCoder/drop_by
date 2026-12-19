@@ -43,3 +43,13 @@ assert.equal((await sinceLater()).coverage.incomplete, false);
 page.emit('requestfinished', slow);
 assert.equal((await sinceLater()).coverage.incomplete, true);
 console.log('pending response, retained events and connection boundaries OK');
+
+// 整个标签页未能建立监听时，不能因为另一次操作开始就声称页面已恢复。
+const unavailable = Object.assign(new EventEmitter(), {
+  exposeBinding: async () => { throw new Error('binding failed'); },
+});
+const noDOM = eventJournal({ get: () => unavailable });
+await noDOM.begin(unavailable, 'p', 'first');
+await noDOM.begin(unavailable, 'p', 'second');
+assert.equal((await noDOM.list({ since: 'second' })).coverage.change_error, 'binding failed');
+assert.equal((await noDOM.list({ since: 'second', kind: ['console'] })).coverage.incomplete, false);
