@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"unicode/utf8"
 
 	"drop_by/internal/dropby/model"
@@ -13,7 +12,9 @@ import (
 )
 
 const pagedReviewPrompt = userMemoryReviewPrompt + `
-目录有下一页时可用 {"read_index_offset":下一页位置,"page_note":"待核对的条目与问题"} 翻页。source_note 是分段阅读笔记；要核原话可用 {"read_source_range":{"id":"消息ID","offset":字符位置,"length":字符数}}，按摘录的 next_offset 接读。`
+目录有下一页时可用 {"read_index_offset":下一页位置,"page_note":"待核对的条目与问题"} 翻页。`
+
+const memoryNotePrompt = "\nsource_note 是同一轮整理的分段阅读笔记，需要核对原话时可用 recall。"
 
 const memoryReadingPrompt = `你在分段读同一次后台整理的材料。结合本段修订阅读笔记，保留与用户有关的原意、归属、时态、相关编号和必要的精确引文。后文可能纠正前文。返回 JSON {"note":"简短的累计笔记"}，没有线索可留空。`
 
@@ -24,13 +25,15 @@ type userMemoryIndexPage struct {
 	HasMore bool `json:"has_more"`
 }
 
-// 笔记只活在本批调用里。直到模型读完材料并提交最终 changes，消息位置和档案均不移动。
+// 笔记只活在本轮整理中。每次写入后更新档案版本，消息进度留到本轮结束时确认。
 type userMemoryReviewWindow struct {
-	paged, folded, baseRead  bool
-	offset, pageSize         int
-	readSources, readEntries int
-	pageNote, sourceNote     string
-	corrections              []userMemoryCorrection
+	engine               *Engine
+	epoch                int64
+	notes                []storedMemoryCorrection
+	paged                bool
+	offset, pageSize     int
+	pageNote, sourceNote string
+	folded               bool
 }
 
 func memoryCapacity(err error) bool {
@@ -45,17 +48,21 @@ func memoryReviewRequest(ctx context.Context, m Model, prompt string, input any)
 		{Role: "user", Content: asJSON(input), PendingDelivery: true}}, nil, true)
 }
 
-func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userMemoryReviewInput, notes []storedMemoryCorrection, canPage bool) (ChatMessage, error) {
+func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userMemoryReviewInput) (ChatMessage, error) {
 	if !w.paged {
-		w.corrections = in.relatedCorrections(notes)
-		in.Corrections = w.corrections
-		reply, err := memoryReviewRequest(ctx, m, userMemoryReviewPrompt, in)
-		if !canPage || !memoryCapacity(err) {
+		reply, err := w.request(ctx, m, userMemoryReviewPrompt, in)
+		if !memoryCapacity(err) {
 			return reply, err
 		}
 		w.paged = true
 		w.pageSize = (len(in.Index) + 1) / 2
-		w.folded = len(in.Index) <= 1 // 同一页刚刚超限，不再把它原样重发。
+		// 没有可拆的目录时，避免原样重发已经被拒绝的请求。
+		if len(in.Index) <= 1 {
+			if err := w.readBase(ctx, m, in); err != nil {
+				return ChatMessage{}, err
+			}
+			w.folded = true
+		}
 	}
 	for {
 		view := in
@@ -64,53 +71,31 @@ func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userM
 		if len(in.Index) > 0 {
 			view.IndexPage = &userMemoryIndexPage{w.offset, end, len(in.Index), end < len(in.Index)}
 		}
-		view.PageNote = w.pageNote
-		w.corrections = view.relatedCorrections(notes)
-		view.Corrections = w.corrections
-		// 整理者已索取的条目会在详情或分段笔记中交付；目录保留编号，
-		// 避免一个很长的条目在同一次回读里以两种形式再次占满窗口。
-		if len(in.Entries) > 0 && len(view.Index) > 0 {
-			loaded := understandingIndex(in.Entries)
-			view.Index = slices.Clone(view.Index)
-			for i, row := range view.Index {
-				if _, ok := loaded[row.ID]; ok {
-					view.Index[i] = userMemoryEntryIndex{ID: row.ID, Kind: row.Kind}
-				}
-			}
-		}
-
+		view.PageNote, view.SourceNote = w.pageNote, w.sourceNote
 		if w.folded {
+			view.Chats, view.Events, view.Corrections = nil, nil, nil
+		}
+		reply, err := w.request(ctx, m, pagedReviewPrompt, view)
+		if !memoryCapacity(err) {
+			return reply, err
+		}
+		// 目录分页仍不足以容纳本轮新交流时，跨聊天累积同一份临时笔记。
+		// 全部材料读完后才做一次最终判断，不在分段边界提前形成长期记忆。
+		if !w.folded && len(view.Index) <= 1 {
 			if err := w.readBase(ctx, m, in); err != nil {
 				return ChatMessage{}, err
 			}
-			// 保留新消息的身份，原文始终可按编号和字符位置回读。
-			msg := in.New[0]
-			view.New = []userMemoryMessage{{ID: msg.ID, Seq: msg.Seq, Room: msg.Room, Author: msg.Author, At: msg.At}}
-			view.Room = userMemoryRoom{ID: in.Room.ID}
-			view.Entries, view.Before, view.Sources = nil, nil, nil
-			view.SourceNote = w.sourceNote
-		}
-		reply, err := memoryReviewRequest(ctx, m, pagedReviewPrompt, view)
-		if !memoryCapacity(err) {
-			return reply, err
+			w.folded = true
+			w.pageSize = len(in.Index)
+			continue
 		}
 		if len(view.Index) > 1 {
 			w.pageSize = (len(view.Index) + 1) / 2
 			continue
 		}
-		if !w.folded {
-			w.folded = true
-			continue
-		}
-
-		// 单个目录条目或所选详情也可能很长。只分段处理当前页；后续翻页沿用
-		// 已读的新消息笔记，既不反复扫同一篇长文，也不提前扫描无关的旧档案。
 		var parts []memoryReadingPart
 		for _, u := range view.Index {
 			parts = append(parts, readingPart("entry_index", u.ID, "", asJSON(u)))
-		}
-		for _, c := range view.Corrections {
-			parts = append(parts, readingPart("prior_correction", c.ID, "", asJSON(c)))
 		}
 		if view.PageNote != "" {
 			parts = append(parts, readingPart("page_note", "", "", view.PageNote))
@@ -119,24 +104,10 @@ func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userM
 		if err != nil {
 			return ChatMessage{}, err
 		}
-		view.Index, view.Corrections, view.PageNote = nil, nil, ""
+		view.Index, view.PageNote = nil, ""
 		for {
-			reply, err = memoryReviewRequest(ctx, m, pagedReviewPrompt, view)
-			if !memoryCapacity(err) {
-				return reply, err
-			}
-			// 主动核对引文时交付原文。摘录本身放不下，明确给出实际读到的位置供接读。
-			if view.Excerpt != nil {
-				chars := []rune(view.Excerpt.Text)
-				if len(chars) > 1 {
-					part := *view.Excerpt
-					part.Text = string(chars[:(len(chars)+1)/2])
-					part.NextOffset = part.Offset + (len(chars)+1)/2
-					view.Excerpt = &part
-					continue
-				}
-			}
-			if view.SourceNote == "" {
+			reply, err = w.request(ctx, m, pagedReviewPrompt, view)
+			if !memoryCapacity(err) || view.SourceNote == "" {
 				return reply, err
 			}
 			view.SourceNote, err = shortenMemoryReading(ctx, m, view.SourceNote)
@@ -148,37 +119,12 @@ func (w *userMemoryReviewWindow) complete(ctx context.Context, m Model, in userM
 }
 
 type memoryReadingPart struct {
-	Kind       string `json:"kind"`
-	ID         string `json:"id,omitempty"`
-	Author     string `json:"author_id,omitempty"`
-	Offset     int    `json:"offset"`
-	NextOffset int    `json:"next_offset,omitempty"`
-	Total      int    `json:"total_characters"`
-	Text       string `json:"text"`
-}
-
-type memorySourceRange struct {
-	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	ID     string `json:"id,omitempty"`
+	Author string `json:"author_id,omitempty"`
 	Offset int    `json:"offset"`
-	Length int    `json:"length"`
-}
-
-// 摘录保留原编号和字符位置。回读一段不会把尚未整条交付的旧来源标成完整已读。
-func (s *Store) memorySourceExcerpt(ctx context.Context, r memorySourceRange) (*memoryReadingPart, error) {
-	messages, err := s.userMemoryMessages(ctx, "m.id=?", r.ID)
-	if err != nil {
-		return nil, err
-	}
-	if len(messages) == 0 {
-		return nil, ErrUserMemoryConflict
-	}
-	msg := messages[0]
-	chars := []rune(msg.Text)
-	if r.Offset < 0 || r.Offset > len(chars) || r.Length <= 0 {
-		return nil, fmt.Errorf("回读原话的位置或长度无效")
-	}
-	end := r.Offset + min(r.Length, len(chars)-r.Offset)
-	return &memoryReadingPart{Kind: "source_excerpt", ID: msg.ID, Author: msg.Author, Offset: r.Offset, NextOffset: end, Total: len(chars), Text: string(chars[r.Offset:end])}, nil
+	Total  int    `json:"total_characters"`
+	Text   string `json:"text"`
 }
 
 func readingPart(kind, id, author, text string) memoryReadingPart {
@@ -198,18 +144,21 @@ func appendMemoryReading(parts []memoryReadingPart, kind string, messages []user
 
 func (w *userMemoryReviewWindow) readBase(ctx context.Context, m Model, in userMemoryReviewInput) error {
 	var parts []memoryReadingPart
-	if !w.baseRead {
-		parts = append(parts, readingPart("room", in.Room.ID, "", asJSON(in.Room)))
-		parts = appendMemoryReading(parts, "earlier_context", in.Before)
-		parts = appendMemoryReading(parts, "new_message", in.New)
+	for _, chat := range in.Chats {
+		parts = append(parts, readingPart("room", chat.Room.ID, "", asJSON(chat.Room)))
+		parts = appendMemoryReading(parts, "earlier_context", chat.Before)
+		parts = appendMemoryReading(parts, "source_message", chat.Sources)
+		parts = appendMemoryReading(parts, "new_message", chat.New)
 	}
-	parts = appendMemoryReading(parts, "source_message", in.Sources[w.readSources:])
-	for _, u := range in.Entries[w.readEntries:] {
-		parts = append(parts, readingPart("entry_detail", u.ID, "", asJSON(u)))
+	for _, event := range in.Events {
+		parts = append(parts, readingPart("entry_change", event.ID, event.By, asJSON(event)))
+	}
+	for _, c := range in.Corrections {
+		parts = append(parts, readingPart("prior_correction", c.ID, "", asJSON(c)))
 	}
 	note, err := readMemoryParts(ctx, m, w.sourceNote, parts)
 	if err == nil {
-		w.baseRead, w.readSources, w.readEntries, w.sourceNote = true, len(in.Sources), len(in.Entries), note
+		w.sourceNote = note
 	}
 	return err
 }

@@ -25,13 +25,27 @@ func memoryStoreMessage(t *testing.T, store *Store, room Conversation, body, at 
 
 func memoryStoreApply(t *testing.T, s *Store, m Message, changes ...UserMemoryChange) {
 	t.Helper()
-	snap, err := s.UserMemorySnapshot(t.Context(), m.ConversationID)
+	snap, err := s.UserMemorySnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ApplyUserMemory(t.Context(), m.ConversationID, snap, m.Seq, changes); err != nil {
+	if err = s.ApplyUserMemory(t.Context(), snap, map[string]int64{m.ConversationID: m.Seq}, changes); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// 创建含间接依据的测试数据时，先保存基础条目，取得真实 ID。此步不确认聊天进度。
+func memoryStoreBase(t *testing.T, s *Store, change UserMemoryChange) string {
+	t.Helper()
+	snap, err := s.UserMemorySnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := []UserMemoryChange{change}
+	if err := s.ApplyUserMemory(t.Context(), UserMemorySnapshot{Epoch: snap.Epoch}, nil, changes); err != nil {
+		t.Fatal(err)
+	}
+	return changes[0].ID
 }
 
 func memoryStoreRead(t *testing.T, s *Store, member string, at string) map[string]UserUnderstanding {
@@ -106,7 +120,7 @@ func TestUserMemoryStoreTimeArchiveAndRevisionConflict(t *testing.T) {
 	m := memoryStoreMessage(t, s, group, "我实习到本月底，都住在上海", "2026-01-03T23:00:00+08:00")
 	end := "2026-02-01T00:00:00+08:00"
 	place := "一月在上海实习"
-	memoryStoreApply(t, s, m, UserMemoryChange{Action: "upsert", Body: place, Kind: "stated", SourceIDs: []string{m.ID}, TimeScope: new("到本月底"), ValidUntil: &end})
+	memoryStoreApply(t, s, m, UserMemoryChange{Action: "upsert", Body: place, Kind: "stated", SourceIDs: []string{m.ID}, ValidUntil: &end})
 	before := memoryStoreRead(t, s, person.ID, "2026-01-31T23:59:59+08:00")[place]
 	after := memoryStoreRead(t, s, person.ID, end)[place]
 	if before.Historical || !after.Historical || before.ObservedAt != after.ObservedAt {
@@ -116,22 +130,22 @@ func TestUserMemoryStoreTimeArchiveAndRevisionConflict(t *testing.T) {
 	// 二月用户补充已经搬离。保留一月的生活经历，同时记录新地点；事后归档
 	// 不构成用户在二月重新确认“目前还在上海”。
 	move := memoryStoreMessage(t, s, group, "我离开上海了，这周搬到武汉", "2026-02-04T08:00:00+08:00")
-	snap, err := s.UserMemorySnapshot(t.Context(), group.ID)
+	snap, err := s.UserMemorySnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AddUserUnderstanding(t.Context(), "在研究无障碍设计", true, UserUnderstandingTiming{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyUserMemory(t.Context(), group.ID, snap, move.Seq, []UserMemoryChange{{Action: "archive", ID: before.ID, SourceIDs: []string{move.ID}}}); !errors.Is(err, ErrUserMemoryConflict) {
+	if err := s.ApplyUserMemory(t.Context(), snap, map[string]int64{group.ID: move.Seq}, []UserMemoryChange{{Action: "archive", ID: before.ID, SourceIDs: []string{move.ID}}}); !errors.Is(err, ErrUserMemoryConflict) {
 		t.Fatalf("过期整理应该重读：%v", err)
 	}
-	fresh, err := s.UserMemorySnapshot(t.Context(), group.ID)
-	if err != nil || fresh.Cursor != m.Seq {
+	fresh, err := s.UserMemorySnapshot(t.Context())
+	if err != nil || fresh.Cursors[group.ID] != m.Seq {
 		t.Fatalf("冲突时游标被移动：%+v %v", fresh, err)
 	}
 	memoryStoreApply(t, s, move, UserMemoryChange{Action: "archive", ID: before.ID, Reason: "本人已搬离", SourceIDs: []string{move.ID}},
-		UserMemoryChange{Action: "upsert", Body: "二月初搬到武汉", Kind: "stated", SourceIDs: []string{move.ID}, TimeScope: new("这周")})
+		UserMemoryChange{Action: "upsert", Body: "二月初搬到武汉", Kind: "stated", SourceIDs: []string{move.ID}})
 	archived := memoryStoreRead(t, s, person.ID, "2026-02-15T00:00:00Z")[place]
 	if !archived.Historical || archived.ObservedAt != before.ObservedAt || len(archived.SourceIDs) != 2 {
 		t.Fatalf("过往生活被删或被伪装成现况: %+v", archived)
@@ -153,7 +167,7 @@ func TestUserMemoryStoreForgetPreservesIndependentFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := memoryStoreMessage(t, s, room, "修车里我最喜欢编轮", "2026-01-03T00:00:00Z")
-	snap, err := s.UserMemorySnapshot(t.Context(), room.ID)
+	snap, err := s.UserMemorySnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,15 +218,13 @@ func TestUserMemoryStoreForgottenSynthesisAllowsDifferentUseOfSameEvidence(t *te
 	s, room, _ := fixture(t)
 	noteA := memoryStoreMessage(t, s, room, "喜欢文章结尾少点重复", "2026-11-01T00:00:00Z")
 	noteB := memoryStoreMessage(t, s, room, "这个界面按钮再说明一遍就重复了", "2026-11-02T00:00:00Z")
-	// 同一批里先写综合判断，再写两个被它引用的新条目。
-	memoryStoreApply(t, s, noteB,
-		UserMemoryChange{Action: "upsert", Body: "喜欢一些场合少作重复解释", Kind: "inferred", BasedOn: []string{"小说", "设计"}},
-		UserMemoryChange{Action: "upsert", LocalID: "小说", Body: "这篇文章结尾重复", Kind: "stated", SourceIDs: []string{noteA.ID}},
-		UserMemoryChange{Action: "upsert", LocalID: "设计", Body: "觉得按钮说明重复", Kind: "stated", SourceIDs: []string{noteB.ID}})
+	textID := memoryStoreBase(t, s, UserMemoryChange{Action: "upsert", Body: "这篇文章结尾重复", Kind: "stated", SourceIDs: []string{noteA.ID}})
+	designID := memoryStoreBase(t, s, UserMemoryChange{Action: "upsert", Body: "觉得按钮说明重复", Kind: "stated", SourceIDs: []string{noteB.ID}})
+	memoryStoreApply(t, s, noteB, UserMemoryChange{Action: "upsert", Body: "喜欢一些场合少作重复解释", Kind: "inferred", BasedOn: []string{textID, designID}})
 	all := memoryStoreRead(t, s, "", now())
 	derived := all["喜欢一些场合少作重复解释"]
-	if len(derived.BasedOn) != 2 || slices.Contains(derived.BasedOn, "小说") {
-		t.Fatalf("临时引用未正确解析: %+v", derived)
+	if !slices.Equal(derived.BasedOn, []string{textID, designID}) {
+		t.Fatal(derived)
 	}
 	if err := s.ForgetUserUnderstanding(t.Context(), derived.ID, derived.Revision); err != nil {
 		t.Fatal(err)
@@ -248,14 +260,14 @@ func TestUserMemoryReviewKeepsModelClassification(t *testing.T) {
 		{Action: "upsert", Body: "最近对拉坯很感兴趣", Kind: "inferred", SourceIDs: []string{human.ID}},
 		{Action: "upsert", Body: "读书会开场先留半分钟看问题", Kind: "stated", SourceIDs: []string{quote.ID}},
 	}
-	e := NewEngine(s, modelFunc(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
-		return jsonReply(map[string]any{"changes": changes}), nil
+	e := NewEngine(s, finishAfterRemember(func(context.Context, []ChatMessage, []ToolDefinition, bool) (ChatMessage, error) {
+		return dreamSubmit(map[string]any{"changes": changes}), nil
 	}), testConfig())
-	if ok, err := e.reviewUserMemory(t.Context(), room.ID); err != nil || !ok {
+	if ok, err := e.reviewUserMemory(t.Context()); err != nil || !ok {
 		t.Fatalf("整理模型提交的批次未保存：%v", err)
 	}
-	snap, err := s.UserMemorySnapshot(t.Context(), room.ID)
-	if err != nil || snap.Cursor != human.Seq || len(snap.Entries) != len(changes) {
+	snap, err := s.UserMemorySnapshot(t.Context())
+	if err != nil || snap.Cursors[room.ID] != human.Seq || len(snap.Entries) != len(changes) {
 		t.Fatalf("整批条目或整理进度有误：%+v，%v", snap, err)
 	}
 	items := memoryStoreRead(t, s, member.ID, now())
@@ -297,30 +309,29 @@ func TestUserMemoryStorePatchesDirectAndIndirectEvidenceIndependently(t *testing
 	s, room, _ := fixture(t)
 	const synthesis = "在这几个设计里偏爱留白"
 	first := memoryStoreMessage(t, s, room, "这张书封留白很合适。", now())
+	coverID := memoryStoreBase(t, s, UserMemoryChange{Action: "upsert", Kind: "stated", Body: "喜欢这张书封的留白", SourceIDs: []string{first.ID}})
 	memoryStoreApply(t, s, first,
-		UserMemoryChange{Action: "upsert", LocalID: "cover", Kind: "stated", Body: "喜欢这张书封的留白", SourceIDs: []string{first.ID}},
-		UserMemoryChange{Action: "upsert", Kind: "inferred", Body: synthesis, BasedOn: []string{"cover"}})
+		UserMemoryChange{Action: "upsert", Kind: "inferred", Body: synthesis, BasedOn: []string{coverID}})
 	old := memoryStoreRead(t, s, "", now())[synthesis]
 
-	// 同批新观察走临时 ID，旧的间接依据继续在。随后模型只换直接
-	// 依据，仍然保留这两项观察；再明确交一个空列表才解除间接引用。
+	// 新增间接依据后，旧的间接依据继续在。随后模型只换直接
+	// 依据，仍然保留这两项观察；再明确指定要移除的间接引用。
 	second := memoryStoreMessage(t, s, room, "那个展板也留白吧。", now())
-	memoryStoreApply(t, s, second,
-		UserMemoryChange{Action: "upsert", ID: old.ID, BasedOn: []string{"panel"}, SourceIDs: []string{second.ID}},
-		UserMemoryChange{Action: "upsert", LocalID: "panel", Kind: "stated", Body: "喜欢这个展板的留白", SourceIDs: []string{second.ID}})
+	panelID := memoryStoreBase(t, s, UserMemoryChange{Action: "upsert", Kind: "stated", Body: "喜欢这个展板的留白", SourceIDs: []string{second.ID}})
+	memoryStoreApply(t, s, second, UserMemoryChange{Action: "upsert", ID: old.ID, BasedOn: []string{panelID}, SourceIDs: []string{second.ID}})
 	all := memoryStoreRead(t, s, "", now())
 	want := []string{old.BasedOn[0], all["喜欢这个展板的留白"].ID}
 	if !slices.Equal(all[synthesis].BasedOn, want) || !slices.Equal(all[synthesis].SourceIDs, []string{second.ID}) {
 		t.Fatal(all)
 	}
 	third := memoryStoreMessage(t, s, room, "我是比较过两处后才这么觉得的。", now())
-	memoryStoreApply(t, s, third, UserMemoryChange{Action: "upsert", ID: old.ID, ReplaceEvidence: true, SourceIDs: []string{third.ID}})
+	memoryStoreApply(t, s, third, UserMemoryChange{Action: "upsert", ID: old.ID, RemoveSourceIDs: []string{second.ID}, SourceIDs: []string{third.ID}})
 	u := memoryStoreRead(t, s, "", now())[synthesis]
 	if !slices.Equal(u.BasedOn, want) || !slices.Equal(u.SourceIDs, []string{third.ID}) {
 		t.Fatal(u)
 	}
 	fourth := memoryStoreMessage(t, s, room, "单凭上次我的说明就可以了。", now())
-	memoryStoreApply(t, s, fourth, UserMemoryChange{Action: "upsert", ID: old.ID, ReplaceEvidence: true, BasedOn: []string{}})
+	memoryStoreApply(t, s, fourth, UserMemoryChange{Action: "upsert", ID: old.ID, RemoveSourceIDs: want})
 	u = memoryStoreRead(t, s, "", now())[synthesis]
 	if len(u.BasedOn) != 0 || !slices.Equal(u.SourceIDs, []string{third.ID}) {
 		t.Fatal(u)
@@ -332,9 +343,9 @@ func TestUserMemoryStoreRechecksLinkedEvidenceInSameBatch(t *testing.T) {
 	const base = "排练前会先暖嗓"
 	const derived = "排练时重视热身"
 	first := memoryStoreMessage(t, s, room, "当时准备比赛，我需要先暖嗓。", now())
+	practiceID := memoryStoreBase(t, s, UserMemoryChange{Action: "upsert", Body: base, Kind: "stated", SourceIDs: []string{first.ID}})
 	memoryStoreApply(t, s, first,
-		UserMemoryChange{Action: "upsert", LocalID: "practice", Body: base, Kind: "stated", SourceIDs: []string{first.ID}},
-		UserMemoryChange{Action: "upsert", Body: derived, Kind: "inferred", BasedOn: []string{"practice"}, Reason: "当时在准备比赛"})
+		UserMemoryChange{Action: "upsert", Body: derived, Kind: "inferred", BasedOn: []string{practiceID}, Reason: "当时在准备比赛"})
 	all := memoryStoreRead(t, s, "", now())
 	parent, child := all[base], all[derived]
 	if err := s.EditUserUnderstanding(t.Context(), child.ID, child.Revision, derived, true, UserUnderstandingTiming{}); err != nil {
@@ -345,7 +356,7 @@ func TestUserMemoryStoreRechecksLinkedEvidenceInSameBatch(t *testing.T) {
 	second := memoryStoreMessage(t, s, room, "其实平时合唱也先暖嗓。", now())
 	memoryStoreApply(t, s, second,
 		UserMemoryChange{Action: "upsert", ID: child.ID},
-		UserMemoryChange{Action: "upsert", ID: parent.ID, SourceIDs: []string{second.ID}, ReplaceEvidence: true})
+		UserMemoryChange{Action: "upsert", ID: parent.ID, SourceIDs: []string{second.ID}, RemoveSourceIDs: []string{first.ID}})
 	all = memoryStoreRead(t, s, "", now())
 	if all[derived].ID != child.ID || !all[derived].Shared || all[derived].Reason != child.Reason || !slices.Equal(all[base].SourceIDs, []string{second.ID}) {
 		t.Fatalf("改动下层出处误改上层独立结论：%+v", all)
@@ -353,13 +364,13 @@ func TestUserMemoryStoreRechecksLinkedEvidenceInSameBatch(t *testing.T) {
 
 	// 追加间接佐证仍应满足原有的无环约定，即使环中有本批没改写的条目。
 	third := memoryStoreMessage(t, s, room, "还是那项练习。", now())
-	snap, err := s.UserMemorySnapshot(t.Context(), room.ID)
+	snap, err := s.UserMemorySnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.ApplyUserMemory(t.Context(), room.ID, snap, third.Seq, []UserMemoryChange{{Action: "upsert", ID: parent.ID, BasedOn: []string{child.ID}}})
-	check, readErr := s.UserMemorySnapshot(t.Context(), room.ID)
-	if !errors.Is(err, ErrInvalidUserUnderstanding) || readErr != nil || check.Cursor != snap.Cursor || check.Epoch != snap.Epoch {
+	err = s.ApplyUserMemory(t.Context(), snap, map[string]int64{room.ID: third.Seq}, []UserMemoryChange{{Action: "upsert", ID: parent.ID, BasedOn: []string{child.ID}}})
+	check, readErr := s.UserMemorySnapshot(t.Context())
+	if !errors.Is(err, ErrInvalidUserUnderstanding) || readErr != nil || check.Cursors[room.ID] != snap.Cursors[room.ID] || check.Epoch != snap.Epoch {
 		t.Fatalf("循环依据进入了档案或推进了游标：%+v %v %v", check, err, readErr)
 	}
 }

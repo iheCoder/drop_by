@@ -24,7 +24,7 @@ func (s *Store) openRecall(ctx context.Context, member string, r recallRecord, p
 			page["status"] = r.Status
 		}
 		if r.Kind == "memory" {
-			raw, e := s.readMemory(member, r.ID, q.Revision, q.SourceBodies)
+			raw, e := s.openRecallMemory(ctx, member, r, q)
 			if e != nil {
 				return nil, e
 			}
@@ -60,7 +60,7 @@ func (s *Store) openRecall(ctx context.Context, member string, r recallRecord, p
 		case recallContextKind:
 			return s.openRecallUnderstanding(ctx, member, r, q)
 		case "memory":
-			raw, e := s.readMemory(member, r.ID, q.Revision, q.SourceBodies)
+			raw, e := s.openRecallMemory(ctx, member, r, q)
 			if e != nil {
 				return nil, e
 			}
@@ -69,13 +69,19 @@ func (s *Store) openRecall(ctx context.Context, member string, r recallRecord, p
 			m.Body, err = read(m.Body)
 			page["memory"] = m
 		case "message":
-			raw, e := s.readMessage(r.Room, r.ID, q.Offset, q.Length)
+			raw, e := s.readMessageForRecall(r.Room, r.ID, q.Offset, q.Length, dreamingRecall(ctx, member))
 			if e != nil {
 				return nil, e
 			}
 			page = raw.(map[string]any)
 		case "work":
-			w, e := s.visibleWork(ctx, member, r.ID)
+			var w Work
+			var e error
+			if dreamingRecall(ctx, member) {
+				w, e = scanWork(s.db.QueryRowContext(ctx, "SELECT "+workColumns+" FROM work WHERE id=?", r.ID))
+			} else {
+				w, e = s.visibleWork(ctx, member, r.ID)
+			}
 			if e != nil {
 				return nil, e
 			}
@@ -129,4 +135,38 @@ func (s *Store) openRecall(ctx context.Context, member string, r recallRecord, p
 		page["history"] = history
 	}
 	return page, nil
+}
+
+// 成员经历按保存者和指定修订读取。后台展开其中的聊天出处时，使用与直接查消息
+// 相同的记忆摘录，避免经由个人笔记再次带入已撤出的原话。
+func (s *Store) openRecallMemory(ctx context.Context, member string, r recallRecord, q recallRequest) (any, error) {
+	if !dreamingRecall(ctx, member) {
+		return s.readMemory(member, r.ID, q.Revision, q.SourceBodies)
+	}
+	raw, err := s.readMemory(r.Author, r.ID, q.Revision, q.SourceBodies)
+	if err != nil || !q.SourceBodies {
+		return raw, err
+	}
+	data := raw.(map[string]any)
+	sources := data["evidence"].([]MemoryEvidence)
+	msgs, err := s.userMemoryMessages(ctx, "m.id IN (SELECT value FROM json_each(?))", asJSON(data["memory"].(Memory).SourceIDs))
+	if err != nil {
+		return nil, err
+	}
+	bodies := map[string]string{}
+	for _, m := range msgs {
+		bodies[m.ID] = m.Text
+	}
+	for i, e := range sources {
+		if e.Kind != "message" {
+			continue
+		}
+		body, ok := bodies[e.ID]
+		if !ok {
+			sources[i] = MemoryEvidence{ID: e.ID, Kind: "unavailable"}
+			continue
+		}
+		sources[i].Body = body
+	}
+	return data, nil
 }

@@ -49,7 +49,15 @@ func (s *Store) rememberContextStart(c Conversation, member string, seen int64, 
 
 // 已按参与关系定位原消息，再读取指定字符区间和实时表情。
 func (s *Store) readMessage(room, id string, offset, length int) (any, error) {
-	m, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM messages m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.conversation_id=? AND m.id=?`, room, id))
+	return s.readMessageForRecall(room, id, offset, length, false)
+}
+
+func (s *Store) readMessageForRecall(room, id string, offset, length int, dreaming bool) (any, error) {
+	source := "messages"
+	if dreaming {
+		source = "(SELECT * FROM user_memory_messages WHERE id NOT IN (SELECT message_id FROM user_memory_blocked_sources))"
+	}
+	m, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM `+source+` m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.conversation_id=? AND m.id=?`, room, id))
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("当前聊天没有这条消息")
 	}

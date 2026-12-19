@@ -61,7 +61,6 @@ type Config struct {
 	GroupAutoReplyLimit    int
 	GroupReplyWaitPercent  int
 	UserMemoryInterval     time.Duration
-	UserMemoryBatchSize    int
 	WeeklyBudgetMicros     int64
 	TemporaryBudgetMicros  int64
 	TemporaryBudgetUntil   time.Time
@@ -87,7 +86,6 @@ type configFile struct {
 	} `yaml:"browser"`
 	UserMemory struct {
 		ReviewInterval *string `yaml:"review_interval"`
-		BatchSize      *int    `yaml:"batch_size"`
 	} `yaml:"user_memory"`
 	Window windowPolicy `yaml:"context_window"`
 	Models struct {
@@ -272,16 +270,9 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	if err != nil || c.ModelRequestTimeout <= 0 {
 		return c, fmt.Errorf("model_request_timeout / DROPBY_MODEL_REQUEST_TIMEOUT 须为正时长，例如 5m")
 	}
-	c.UserMemoryInterval, err = time.ParseDuration(fileValue(raw.UserMemory.ReviewInterval, "5m"))
+	c.UserMemoryInterval, err = time.ParseDuration(fileValue(raw.UserMemory.ReviewInterval, defaultUserMemoryInterval.String()))
 	if err != nil || c.UserMemoryInterval <= 0 {
 		return c, fmt.Errorf("user_memory.review_interval 须为正时长")
-	}
-	c.UserMemoryBatchSize = defaultUserMemoryBatchSize
-	if raw.UserMemory.BatchSize != nil {
-		c.UserMemoryBatchSize = *raw.UserMemory.BatchSize
-		if c.UserMemoryBatchSize <= 0 {
-			return c, fmt.Errorf("user_memory.batch_size 须为正数")
-		}
 	}
 	c.ChatRetryInterval, err = time.ParseDuration(fileValue(raw.ChatRetryInterval, getenv("DROPBY_CHAT_RETRY_INTERVAL"), "3m"))
 	if err != nil || c.ChatRetryInterval <= 0 {

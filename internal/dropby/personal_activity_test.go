@@ -6,14 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// 没有聊天、待办或浏览器时，成员也能真实调用外部接口、留下个人经历、制作并分享。
+// 没有聊天、待办或浏览器时，成员也能真实调用外部接口、制作并分享。
 // 故障在消息发布之后注入：原行动恢复后只接着做，消息和唤醒都不能重复。
 func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 	s, room, people := groupWithMembers(t, 2)
@@ -119,8 +119,8 @@ func TestPersonalExplorationSharingAndRecovery(t *testing.T) {
 		t.Fatal("个人关注未保留")
 	}
 	notes, _ := s.Memories(m.ID, "")
-	if len(notes) != 1 || !slices.Equal(notes[0].SourceIDs, []string{source}) {
-		t.Fatalf("探索没有形成可追溯个人经历: %+v", notes)
+	if len(notes) != 0 {
+		t.Fatalf("旧经历参数仍能写入个人笔记: %+v", notes)
 	}
 	// 个人行动的实际来源可以用于本人在分享目的地写下的经历。
 	if _, err := resumed.Tools.remember(context.Background(), room, m, work, memoryWrite{Body: "把自己的纸结构发现分享到了这里。", SourceIDs: []string{source}}); err != nil {

@@ -1,6 +1,7 @@
 package dropby
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -38,6 +39,25 @@ func TestRecallMixedRecordsAndCoordinates(t *testing.T) {
 	if json.Unmarshal(raw, &page) != nil || len(page.Records) != 6 {
 		t.Fatal(string(raw))
 	}
+	// 后台与成员共用同一组检索参数，整理者没有自己的成员 ID。
+	// 六种命中都应能按编号回读，尤其是个人经历和真实工作记录。
+	ctx := context.WithValue(t.Context(), modelSceneKey{}, sceneUserMemory)
+	review := userMemoryReviewWindow{engine: e}
+	lookup := func(args map[string]any) string {
+		t.Helper()
+		raw, err := review.recall(ctx, toolCall("recall", args))
+		if err != nil || strings.Contains(raw, "\"error\"") {
+			t.Fatal(raw, err)
+		}
+		return raw
+	}
+	mixed := lookup(map[string]any{"keyword": token})
+	for _, r := range page.Records {
+		if !strings.Contains(mixed, r.ID) || !strings.Contains(lookup(map[string]any{"id": r.ID}), r.ID) {
+			t.Fatal(r, mixed)
+		}
+	}
+
 	for _, record := range page.Records {
 		if record.Position == nil || !strings.Contains(record.Match, token) {
 			t.Fatal(record)

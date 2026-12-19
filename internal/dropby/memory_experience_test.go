@@ -206,17 +206,14 @@ func TestCorrectionBeforeSilenceAndNoStaleToolReplay(t *testing.T) {
 	s, c, m := fixture(t)
 	w := addWork(t, s, c, m, "chat")
 	box := &Toolbox{Store: s, Hub: NewHub()}
-	raw, err := box.Execute(context.Background(), c, m, w, toolCall("remember", memoryWrite{Body: "旧标签：用户永远拒绝动效"}))
-	if err != nil {
+	msg0 := userMessage(c, "这个开场的动画不好。")
+	if err := s.Publish(msg0, c.Revision); err != nil {
 		t.Fatal(err)
 	}
-	var response struct {
-		Result struct {
-			Memory Memory `json:"memory"`
-		} `json:"result"`
+	if raw, err := box.Execute(t.Context(), c, m, w, rememberCall(UserMemoryChange{Action: "upsert", Kind: "inferred", SourceIDs: []string{msg0.ID}, Body: "旧标签：用户永远拒绝动效"})); err != nil || !strings.Contains(raw, "succeeded") {
+		t.Fatal(raw, err)
 	}
-	json.Unmarshal([]byte(raw), &response)
-	old := response.Result.Memory
+	old := memoryStoreRead(t, s, m.ID, now())["旧标签：用户永远拒绝动效"]
 	msg := userMessage(c, "我喜欢由自己点击触发的小动画；自动开场才是问题。")
 	s.Publish(msg, c.Revision)
 	w.SourceID = msg.ID
@@ -224,7 +221,7 @@ func TestCorrectionBeforeSilenceAndNoStaleToolReplay(t *testing.T) {
 	e := NewEngine(s, modelFunc(func(_ context.Context, input []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
 		calls++
 		if calls == 1 {
-			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("remember", memoryWrite{ID: old.ID, Revision: &old.Revision, Body: "用户希望直接看到页面内容，但愿意点击触发小动画；以后制作页面时保留这个选择。", SourceIDs: []string{msg.ID}})}}, nil
+			return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{rememberCall(UserMemoryChange{Action: "upsert", Kind: "stated", ID: old.ID, Body: "用户希望直接看到页面内容，但愿意点击触发小动画；以后制作页面时保留这个选择。", SourceIDs: []string{msg.ID}})}}, nil
 		}
 		if !strings.Contains(input[len(input)-1].Content, `"revision":2`) {
 			t.Error("修正结果没有回到参与判断")
@@ -236,12 +233,12 @@ func TestCorrectionBeforeSilenceAndNoStaleToolReplay(t *testing.T) {
 		t.Fatalf("安静时纠正没有完成：%+v", result)
 	}
 	input, err := e.contextFor(c, m, w)
-	updated, readErr := s.readMemory(m.ID, old.ID, nil, false)
+	updated, readErr := s.recall(t.Context(), m.ID, recallRequest{ID: old.ID})
 	if err != nil || readErr != nil || input["memory"] != nil || strings.Contains(asJSON(input), old.Body) || !strings.Contains(asJSON(updated), "点击触发小动画") {
 		t.Fatalf("下次行动丢失新理解或重放了旧标签：%v", err)
 	}
 	messages, _ := s.Messages(c.ID, 0, 20)
-	if len(messages) != 1 {
+	if len(messages) != 2 {
 		t.Fatal("整理记忆强行产生了公开消息")
 	}
 }

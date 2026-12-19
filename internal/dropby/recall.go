@@ -14,6 +14,12 @@ import (
 
 type recallRequest = memory.Query
 
+// 整理者没有成员身份。仅由宿主启动的 user_memory 场景以全档案视角查找，
+// member_id 始终只筛选作者，模型参数不决定调用身份。
+func dreamingRecall(ctx context.Context, member string) bool {
+	return member == "" && sceneFromContext(ctx) == sceneUserMemory
+}
+
 type recallRecord struct {
 	Seq                  int64              `json:"seq,omitempty"`
 	Kind                 string             `json:"type"`
@@ -41,7 +47,7 @@ type recallRecord struct {
 }
 
 // 分享权限绑定真实消息引用的那一次保存。不能因为作者分享过旧稿，就把更新稿也编入同伴的候选。
-const recallShareCTE = `WITH rooms AS (SELECT conversation_id FROM participants WHERE member_id=?1 AND (?2='' OR conversation_id=?2)),
+const recallShareCTE = `WITH rooms AS (SELECT id AS conversation_id FROM conversations WHERE (?3 OR id IN (SELECT conversation_id FROM participants WHERE member_id=?1)) AND (?2='' OR id=?2)),
  saves AS MATERIALIZED (SELECT t.id,t.work_id,t.member_id,json_extract(t.result,'$.artifact_id') aid,json_extract(t.result,'$.version') ver
  FROM tool_runs t WHERE t.name='save_artifact' AND t.status='succeeded' AND json_valid(t.result)),
  visible_shares AS (SELECT r.aid,r.ver,r.member_id,r.id save_run_id,m.id message_id,m.conversation_id FROM messages m JOIN rooms p ON p.conversation_id=m.conversation_id
@@ -50,19 +56,21 @@ const recallShareCTE = `WITH rooms AS (SELECT conversation_id FROM participants 
 const recallArtifactRows = recallShareCTE + ` SELECT a.id,a.version,a.member_id,coalesce(a.conversation_id,''),a.created_at,a.title,a.content,0,
  coalesce(r.id,''),coalesce(r.work_id,''),'','','',''
  FROM artifacts a LEFT JOIN saves r ON r.aid=a.id AND r.ver=a.version AND r.member_id=a.member_id
- WHERE ((?2='' AND a.member_id=?1) OR a.conversation_id IN rooms OR
+ WHERE ((?2='' AND (?3 OR a.member_id=?1)) OR a.conversation_id IN rooms OR
  EXISTS(SELECT 1 FROM visible_shares s WHERE s.aid=a.id AND s.ver=a.version AND s.member_id=a.member_id))`
 
 var recallSources = []struct{ kind, sql string }{
 	{"artifact", recallArtifactRows},
-	{"message", `SELECT m.id,0,m.author_id,m.conversation_id,m.created_at,'',m.body,m.seq,'',m.work_id,'','','','' FROM messages m
- WHERE m.conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?1 AND (?2='' OR conversation_id=?2))`},
-	{"memory", `SELECT m.id,d.revision,m.member_id,m.conversation_id,m.updated_at,'',m.body,0,'','','','','',''` + memoryFrom + ` WHERE m.member_id=?1 AND (?2='' OR m.conversation_id=?2)`},
+	// 后台快捷检索使用移除遗忘片段后的原话，角色聊天历史和原始 SQL 不变。
+	{"message", `SELECT m.id,0,m.author_id,m.conversation_id,m.created_at,'',
+    CASE WHEN ?3 THEN coalesce((SELECT body FROM user_memory_source_excerpts WHERE message_id=m.id),m.body) ELSE m.body END,m.seq,'',m.work_id,'','','','' FROM messages m
+ WHERE (NOT ?3 OR NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources WHERE message_id=m.id)) AND (?3 OR m.conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?1)) AND (?2='' OR m.conversation_id=?2)`},
+	{"memory", `SELECT m.id,d.revision,m.member_id,m.conversation_id,m.updated_at,'',m.body,0,'','','','','',''` + memoryFrom + ` WHERE (?3 OR m.member_id=?1) AND (?2='' OR m.conversation_id=?2)`},
 	{"whiteboard", `SELECT id,version,editor_id,conversation_id,updated_at,title,content,0,'','','',status,phase,''
- FROM board_versions WHERE conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?1 AND (?2='' OR conversation_id=?2))`},
+ FROM board_versions WHERE (?3 OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?1)) AND (?2='' OR conversation_id=?2)`},
 	{"work", `SELECT id,0,member_id,coalesce(conversation_id,''),created_at,instruction,result,0,'',id,kind,status,'',reason
- FROM work WHERE (conversation_id IS NULL AND member_id=?1 AND ?2='') OR conversation_id IN
- (SELECT conversation_id FROM participants WHERE member_id=?1 AND (?2='' OR conversation_id=?2))`},
+ FROM work WHERE (?3 OR (conversation_id IS NULL AND member_id=?1) OR conversation_id IN
+ (SELECT conversation_id FROM participants WHERE member_id=?1)) AND (?2='' OR conversation_id=?2)`},
 }
 
 // 只对有对应字段的来源应用快捷条件。先确定范围，避免把无关内容交给本地向量模型。
@@ -109,7 +117,8 @@ func (s *Store) recallRows(ctx context.Context, member string, q recallRequest) 
 		}
 		query := "WITH candidates(id,number,author,room,stamp,title,body,seq,receipt,wid,wkind,state,phase,reason) AS (" + source.sql +
 			") SELECT id,number,author,room,stamp,title," + bodyColumn + ",seq,receipt,wid,wkind,state,phase,reason,length(body)" + extra + " FROM candidates WHERE 1=1"
-		args := []any{member, q.Room}
+		args := []any{member, q.Room, dreamingRecall(ctx, member)}
+
 		if q.ID != "" {
 			query += " AND id=?"
 			args = append(args, q.ID)
@@ -228,7 +237,7 @@ func (s *Store) recall(ctx context.Context, member string, q recallRequest) (any
 		}
 		return s.queryRecallSQL(ctx, member, q.SQL)
 	}
-	if q.Room != "" {
+	if q.Room != "" && !dreamingRecall(ctx, member) {
 		if _, err := s.accessibleConversation(member, q.Room); err != nil {
 			return nil, err
 		}

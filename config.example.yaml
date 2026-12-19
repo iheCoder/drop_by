@@ -62,10 +62,9 @@ group_chat:
   # 每人在本群两次真人发言之间可自动入队的次数。
   auto_reply_limit: 10
 
-# 单用户档案按批消化真实对话。每个间隔最多整理一批，已有历史也按相同节奏推进。
+# 每轮一起整理各聊天尚未处理的交流及档案改动。只有超出模型容量时才分段。
 user_memory:
-  review_interval: 5m
-  batch_size: 36
+  review_interval: 8h
 
 models:
   providers:

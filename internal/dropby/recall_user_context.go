@@ -21,7 +21,7 @@ const recallContextKind = memory.UserContext
 // 用户档案有独立的所有者，也可能综合多个房间。先投影为该成员可见的版本，
 // 再和聊天原文一起排序。嵌套信息保留判断的性质、时态与出处，正文只展示一次。
 func (s *Store) recallUnderstandingRows(ctx context.Context, member string, q recallRequest) ([]recallRecord, error) {
-	if member == "" {
+	if member == "" && !dreamingRecall(ctx, member) {
 		return nil, fmt.Errorf("查阅用户了解需要成员身份")
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -39,7 +39,7 @@ func (s *Store) recallUnderstandingRows(ctx context.Context, member string, q re
 			continue
 		}
 		author := "system"
-		if item.Kind == "stated" {
+		if item.Kind == "stated" || item.Kind == "requested" {
 			author = "user"
 		}
 		if q.Author != "" && q.Author != author {
@@ -74,8 +74,8 @@ func (s *Store) recallUnderstandingSources(ctx context.Context, member string, u
 	// 并在取原话时再次按聊天参与关系约束。间接依据可按 based_on 中的 ID 继续打开。
 	messages := []Message{}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+chatMessageColumns+` FROM json_each(?) j
-		JOIN user_memory_messages m ON m.id=j.value JOIN participants p ON p.conversation_id=m.conversation_id AND p.member_id=?
-		LEFT JOIN message_questions q ON q.message_id=m.id WHERE NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id) ORDER BY j.key`, asJSON(u.SourceIDs), member)
+		JOIN user_memory_messages m ON m.id=j.value
+		LEFT JOIN message_questions q ON q.message_id=m.id WHERE (? OR EXISTS(SELECT 1 FROM participants p WHERE p.conversation_id=m.conversation_id AND p.member_id=?)) AND NOT EXISTS(SELECT 1 FROM user_memory_blocked_sources b WHERE b.message_id=m.id) ORDER BY j.key`, asJSON(u.SourceIDs), dreamingRecall(ctx, member), member)
 	if err != nil {
 		return nil, err
 	}

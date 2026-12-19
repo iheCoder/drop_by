@@ -9,6 +9,7 @@ function memoryDate(value) {
 
 function memoryHeading(item) {
   if (item.historical) return '过去的情况';
+  if (item.kind === 'requested') return '你明确要求记住或遵守';
   if (item.kind === 'inferred') return '从交流中推测';
   return '你说过';
 }

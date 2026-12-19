@@ -95,10 +95,6 @@ func (tool *memberTool) prepare(run *ToolRun, args map[string]any) {
 			tool.replay = idempotent
 			tool.label = "正在安装技能"
 		}
-	case "remember":
-		if args["scope"] == "user" {
-			tool.run, tool.replay = (*toolUse).rememberUser, idempotent
-		}
 	case "whiteboard":
 		if args["action"] == "list" || args["action"] == "read" {
 			tool.replay = reread
@@ -142,7 +138,7 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		{chat.Send(), withArgs((*toolUse).send), "", idempotent},
 		{records.ExternalRecall(), withArgs((*toolUse).externalRecall), "正在核对已有材料", reread},
 		{memory.Recall(), inCurrentRoom((*toolUse).recall), "正在回顾", reread},
-		{memory.Remember(), inCurrentRoom((*toolUse).remember), "正在整理经历", noReplay},
+		{memory.Remember(), (*toolUse).remember, "正在整理记忆", idempotent},
 		{whiteboard.Definition(), withArgs((*toolUse).board), "正在维护白板", idempotent},
 		{artifact.App(), withArgs((*toolUse).useApp), "正在使用网页作品", idempotent},
 		{artifact.Save(chatScene), withArgs((*toolUse).save), "正在保存成果", noReplay},

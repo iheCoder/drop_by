@@ -42,7 +42,7 @@ func Recall() model.ToolDefinition {
 		"query":                 tools.Text("用想弄清的问题或记得的大意做本地语义搜索，按相关程度排序。与 keyword、pattern、id 分开使用。"),
 		"types":                 map[string]any{"description": "可多选，省略时混合查找。artifact 是作品，message 是聊天消息，memory 是个人经历，user_context 是对真人的了解，work 是工作记录，whiteboard 是白板。", "type": "array", "items": map[string]any{"type": "string", "enum": []string{"artifact", "message", "memory", "user_context", "work", "whiteboard"}}},
 		"conversation_id":       tools.Text("查指定聊天的记录，包括在这里分享的作品版本。省略时跨聊天和个人活动查找。"),
-		"member_id":             tools.Text("按作者筛选，真人发言填 user。工作按执行者筛选，白板按该版修改者筛选。查对真人的了解时，user 表示真人自述，system 表示推断。"),
+		"member_id":             tools.Text("按作者筛选，真人发言填 user。工作按执行者筛选，白板按该版修改者筛选。查对真人的了解时，user 包括本人要求和自述，system 表示推断。"),
 		"start_time":            tools.Text("从这个时刻起查，含起点。填带时区的 RFC 3339 时间。消息按发送时间，工作按创建时间，作品按该版保存时间，白板和个人经历按更新时间，对真人的了解按观察时间。"),
 		"end_time":              tools.Text("查到这个时刻，含终点。时间格式和各类记录的时间含义同 start_time。"),
 		"before_seq":            map[string]any{"description": "只查 seq 小于这个值的聊天消息。用本页最早一条的 seq 往前翻。", "type": "integer", "minimum": 1},
@@ -69,26 +69,22 @@ func ParseQuery(raw string) (Query, error) {
 	return q, err
 }
 
-type Write struct {
-	ID              string    `json:"id"`
-	Revision        *int      `json:"revision"`
-	Scope           string    `json:"scope"`
-	Body            string    `json:"body"`
-	SubjectIDs      *[]string `json:"subject_ids"`
-	SourceIDs       []string  `json:"source_ids"`
-	NextExploration *bool     `json:"next_exploration"`
-}
-
 func Remember() model.ToolDefinition {
-	return tools.Define("remember", "按自己的视角保存个人经历。真人明确托你记住或订正某件事，用 scope=user 当场写入「关于我」。只写这次托付的部分，同一条消息里顺带聊起的事和旧聊天留给后台。更新带 id 和 revision，正文为空时删除指定条目。", map[string]any{
-		"id": tools.Text("更新已有笔记的 ID；新建省略"), "revision": map[string]any{"type": "integer", "minimum": 1, "description": "更新/删除时填写读到的 revision；发生冲突先重新读取"},
-		"scope":            map[string]any{"type": "string", "enum": []string{"conversation", "member", "user"}, "description": "个人经历新建默认 conversation，更新沿用原范围，member 可跨聊天使用。新建或修改「关于我」填 user"},
-		"body":             tools.Text("要记下的完整内容"),
-		"subject_ids":      map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "相关人的真实 ID，不限当前聊天成员"},
-		"source_ids":       map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "个人经历可引用消息或行动。关于我以首个 ID 指向真人要求保存的消息，可附其他聊天依据。省略用本次触发消息"},
-		"time_scope":       tools.Text("关于我：本人所说的适用时间，省略沿用"),
-		"valid_until":      tools.Text("关于我：能从发言时间确定的截止时刻（RFC3339），空字符串清除"),
-		"next_exploration": map[string]any{"type": "boolean", "description": "如果你希望下次自己有空时还能想起这段经历，可以把它留给那次活动。true 带上，false 撤回这次选择，省略沿用原选择。"},
-		"conversation_id":  tools.Room(),
-	}, "body")
+	ids := func(desc string) any {
+		return map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": desc}
+	}
+	fields := map[string]any{
+		"action":            map[string]any{"type": "string", "enum": []string{"upsert", "archive", "retire", "forget"}, "description": "upsert 新增或修订，能完善已有条目就更新它。archive 将过去成立、现在已结束的情况留作历史。retire 撤回原先就误解的判断，只有范围过宽时用 upsert 收窄。forget 按本人明确要求遗忘。"},
+		"id":                tools.Text("要修改或移除的记忆条目 ID。新建时省略。"),
+		"body":              tools.Text("新增或改写时写完整的认识，保留适用对象、场景和时间。经过和依据留在原记录里。仅补充依据时省略。"),
+		"kind":              map[string]any{"type": "string", "enum": []string{"requested", "stated", "inferred"}, "description": "新建时填写，更新省略则沿用。requested 是本人明确要求记住或以后遵守的内容，stated 是本人直接陈述的情况，inferred 是从交流中推断的认识。"},
+		"source_ids":        ids("支持这项认识的聊天消息或记忆条目 ID，可混用，默认追加。保留理解原意所需的上下文。填 requested 时，首项放本人提出要求的消息 ID。forget 时，首项放本人要求遗忘的消息 ID，后续只列本人明确要求整段撤出记忆依据的旧消息 ID。只撤原话时可省略 id。"),
+		"remove_source_ids": ids("修订时移除的不再适用的依据 ID，其他依据保留。"),
+		"merge_ids":         ids("用 upsert 把重复条目并入 id，合并依据并转移其他条目的引用。合并后如需改写，提供新正文，保留本人明确要求的原意和范围。"),
+		"valid_until":       tools.Text("能确定截止时刻时填带时区的 RFC 3339 时间。省略沿用，空字符串清除。"),
+		"reason":            tools.Text("撤回误解时说明错在哪里，方便以后重读相关材料时识别。"),
+	}
+	return tools.Define("remember", "维护对真人用户的长期了解。本人明确要求记住、订正或遗忘时当场处理，也可以主动记下值得长期保留的认识。本人限定了只记哪些，就只记这些。结合已有记忆判断，同一情境和时间范围内，本人的明确要求优先于本人陈述，陈述优先于推断。本人后来明确更正的，以更正为准。", map[string]any{
+		"changes": map[string]any{"type": "array", "description": "一次提交一项或多项改动。同一条目的改动合在一项，涉及的其他判断也一起复查。", "items": map[string]any{"type": "object", "properties": fields, "required": []string{"action"}, "additionalProperties": false}},
+	}, "changes")
 }

@@ -103,7 +103,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 | `member` | 真人指令、作息、近期关注、领域画像 | `tool_member.go` |
 | `work` | 安排、查询和取消回访及研究制作 | `tool_work.go` |
 | `whiteboard` | 多人维护群里的协作内容，选择参与和关注 | `whiteboard.go` |
-| `memory` | 回忆、记录经历与真人托付的记忆 | `tool_memory.go` |
+| `memory` | 回忆、维护对真人的了解 | `tool_memory.go` |
 | `artifact` | 保存和修改作品 | `tool_artifact.go` |
 | `records` | 整理上下文、按字段或位置回读工具记录 | `tool_records.go` |
 | `web` | 公开搜索和读页、请求参数和缓存 | `tool_web.go` |

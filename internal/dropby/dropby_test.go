@@ -363,10 +363,7 @@ func TestArtifactsVersionAndMemoryScope(t *testing.T) {
 	w := addWork(t, s, c, m, "research")
 	tbox := Toolbox{Store: s, Config: testConfig(), Hub: NewHub()}
 	for _, scope := range []string{"conversation", "member"} {
-		_, err := tbox.Execute(context.Background(), c, m, w, toolCall("remember", map[string]string{"scope": scope, "body": "来自 " + scope + " 的非敏感测试经历"}))
-		if err != nil {
-			t.Fatal(err)
-		}
+		saveTestExperience(t, &tbox, c, m, w, memoryWrite{Scope: scope, Body: "来自 " + scope + " 的非敏感测试经历"})
 	}
 	c2, err := s.CreateConversation("另一个群", "group", []string{m.ID}, time.Hour)
 	if err != nil {

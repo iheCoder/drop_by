@@ -79,13 +79,13 @@ func TestUserUnderstandingPersonalCenter(t *testing.T) {
 	if err := s.db.QueryRow("SELECT seq FROM messages WHERE id=?", source.ID).Scan(&seq); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := s.UserMemorySnapshot(t.Context(), room.ID)
+	snap, err := s.UserMemorySnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	const reason = "用户主动介绍了近期爱好"
-	if err := s.ApplyUserMemory(t.Context(), room.ID, snap, seq, []UserMemoryChange{{
-		Action: "upsert", Kind: "stated", Body: "最近喜欢用炭笔画建筑", TimeScope: new("最近"),
+	if err := s.ApplyUserMemory(t.Context(), snap, map[string]int64{room.ID: seq}, []UserMemoryChange{{
+		Action: "upsert", Kind: "stated", Body: "最近喜欢用炭笔画建筑",
 		SourceIDs: []string{source.ID}, Reason: reason,
 	}}); err != nil {
 		t.Fatal(err)
@@ -181,8 +181,7 @@ func TestUserUnderstandingEditingHistoryKeepsEventAndSources(t *testing.T) {
 			const corrected = "在北京学版画"
 			m := memoryStoreMessage(t, s, room, "我在北京学版画", "2020-04-01T00:00:00Z")
 			end := "2020-06-01T00:00:00Z"
-			add := UserMemoryChange{Action: "upsert", Kind: "stated", Body: original, SourceIDs: []string{m.ID},
-				TimeScope: new("春季")}
+			add := UserMemoryChange{Action: "upsert", Kind: "stated", Body: original, SourceIDs: []string{m.ID}}
 			if scenario == "截止已过" {
 				add.ValidUntil = &end
 			}
