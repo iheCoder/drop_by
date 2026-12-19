@@ -178,7 +178,40 @@ try {
   const fresh = textbox((await run('observe')).snapshot);
   assert.notEqual(fresh, field);
   assert.ok(await shot([fresh]) !== await shot([]));
-  console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots OK');
+
+  // 同一条 scroll 经过正式 Worker 和 Chrome。检查网页收到的滚轮事件和页面
+  // 实际滚动的 CSS 像素，避免把不同屏幕缩放下的 wheel.deltaY 当成位移。
+  const scrollUntil = async (params, count, visible) => {
+    await run('scroll', { ...params, snapshot: false });
+    const expectText = text => run('wait', { text, options: '{"timeout":2000}', snapshot: false });
+    await expectText('滚轮事件 ' + count);
+    await expectText(visible);
+  };
+  await run('goto', { url: site.url + 'scroll?page' });
+  const height = (await run('inspect', { include: ['geometry'] })).viewport.height;
+  await scrollUntil({}, 1, '页面 ' + height);
+  const comments = await run('goto', { url: site.url + 'scroll' });
+  const list = comments.snapshot.match(/region "评论" \[ref=(\w+)\]/)[1];
+  await scrollUntil({ ref: list }, 1, '评论 7 至 评论 12，横向 0');
+  // 鼠标也可以指向评论本身。滚动的仍是它所在的列表，不以单条评论高度翻页。
+  const item = comments.snapshot.match(/article "第9条" \[ref=(\w+)\]/)[1];
+  await scrollUntil({ ref: item }, 2, '评论 13 至 评论 18，横向 0');
+  await scrollUntil({ ref: list, dy: -30 }, 3, '评论 12 至 评论 17，横向 0');
+  await scrollUntil({ ref: list, dx: 40, dy: 0 }, 4, '评论 12 至 评论 17，横向 40');
+  const { scroll } = await run('inspect', { ref: list, include: ['scroll'] });
+  assert.equal(scroll.target.y, 330);
+  assert.equal(scroll.page.y, 0);
+
+  // 外层只露出四行。悬停时目标被移除的另一种情况没有可测量的区域，
+  // 不能改成滚动整个窗口。
+  const clipped = await run('goto', { url: site.url + 'scroll?clip' });
+  const panel = clipped.snapshot.match(/region "评论" \[ref=(\w+)\]/)[1];
+  await scrollUntil({ ref: panel }, 1, '评论 5 至 评论 8，横向 0');
+  const disappearing = clipped.snapshot.match(/button "移除滚动目标" \[ref=(\w+)\]/)[1];
+  const removed = await call('scroll', { ref: disappearing });
+  assert.match(removed.error, /未发送滚轮事件/);
+  assert.match((await run('observe', { view: 'text' })).text, /滚轮事件 1/);
+  console.log('lazy startup, find, scoped observe, wait, multi-tab screenshots, scroll OK');
 } finally {
   await close();
 }

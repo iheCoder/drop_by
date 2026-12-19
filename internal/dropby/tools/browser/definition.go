@@ -39,7 +39,7 @@ func Definition() model.ToolDefinition {
 		"observe_after":    map[string]any{"type": "object", "description": "操作后按 observe 的方式选择观察区域、视角或比较基准", "properties": after},
 		"key":              tools.Text("press 的按键或组合键"),
 		"dx":               map[string]any{"type": "number", "description": "滚动的水平像素，默认 0"},
-		"dy":               map[string]any{"type": "number", "description": "滚动的垂直像素，向下为正，默认一屏"},
+		"dy":               map[string]any{"type": "number", "description": "垂直滚动像素，向下为正。默认滚一屏，有 ref 按它所在的纵向滚动区，其他情况按窗口。仅水平滚动传 0"},
 		"snapshot":         map[string]any{"type": "boolean", "description": "操作后默认附结构，完全相同时可返回原记录号。true 要求完整快照，false 关闭自动附带。截图默认不附。"},
 		"options":          tools.Text("Playwright 原生选项的 JSON 字符串。screenshot 可传 fullPage、clip、scale、type 等，mask 用 ref 数组，文件由系统保存。wait 有文字或 ref 时可等 state=visible/hidden/attached/detached，否则等页面加载，timeout 是上限。无条件时也可单独用本工具的 time 指定等待毫秒数。控件消失可能只是重绘，流式内容可结合本轮区域的状态和正文判断。"),
 		"snapshot_options": tools.Text("可选 ariaSnapshot 原生选项 JSON 对象字符串，默认 mode=ai 带元素编号"),

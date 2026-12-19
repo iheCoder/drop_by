@@ -7,6 +7,40 @@ import { inspect } from './inspect.mjs';
 import { observe } from './observation.mjs';
 import { inspectTarget } from './activity.mjs';
 
+// 滚轮可以指向列表，也可以指向其中一条评论。取最近能纵向滚动的容器，
+// 只计算悬停后它在当前视口内的一屏，不用整页高度跨过中间的内容。
+function scrollStep(target) {
+  if (!target.isConnected) throw new Error('测量滚动距离时目标已不在文档中，未发送滚轮事件');
+  const doc = target.ownerDocument;
+  const win = doc.defaultView;
+  let top = 0, bottom = win.innerHeight, found = false;
+  for (let el = target; el && el !== doc.scrollingElement; el = el.parentElement ?? el.getRootNode().host) {
+    const overflow = win.getComputedStyle(el).overflowY;
+    if (!found) {
+      if (el.scrollHeight <= el.clientHeight || !['auto', 'scroll'].includes(overflow)) continue;
+      found = true;
+    }
+    // 外层面板仍可能裁掉列表的一部分。只计入与各层可见范围的交集。
+    if (overflow === 'visible') continue;
+    const start = el.getBoundingClientRect().top + el.clientTop;
+    top = Math.max(top, start);
+    bottom = Math.min(bottom, start + el.clientHeight);
+  }
+  return Math.max(0, bottom - top);
+}
+
+async function defaultScrollDistance(page, locator) {
+  if (!locator) return page.evaluate(() => window.innerHeight);
+  // 悬停可能触发重绘。只量当前引用，不再启动一轮定位等待或改用窗口高度。
+  const handles = await locator.elementHandles();
+  try {
+    if (handles.length !== 1) throw new Error(`测量滚动距离时匹配到 ${handles.length} 个元素，未发送滚轮事件`);
+    return await handles[0].evaluate(scrollStep);
+  } finally {
+    await Promise.all(handles.map(handle => handle.dispose()));
+  }
+}
+
 // Playwright 会静默跳过匹配不到的遮罩。按原文档和节点编号逐项核对，
 // 截图期间如果发生重绘或导航，也要丢弃这份无法确认遮罩的图片。
 async function screenshotMasks(tabs, page, refs) {
@@ -257,8 +291,8 @@ export async function runWorker({ profileForConnection, name, resume, closeTabs 
         }
         case 'scroll': {
           if (locator) await locator.hover(opts);
-          const height = input.dy ?? (await page.evaluate(() => window.innerHeight));
-          await page.mouse.wheel(input.dx ?? 0, height);
+          const dy = input.dy ?? await defaultScrollDistance(page, locator);
+          await page.mouse.wheel(input.dx ?? 0, dy);
           break;
         }
         default:
