@@ -161,7 +161,6 @@ async function watchContent(args, wait, elapsed, remaining, delay) {
       if (batch.coverage.incomplete) wait.incomplete = true;
       signals = betweenSamples(batch.events, last?.text ?? '', current.text ?? '');
     }
-    remaining();
     last = current;
     archive.wait_end = current;
     if (quietSince === undefined || changed) quietSince = elapsed();
@@ -180,7 +179,6 @@ async function watchContent(args, wait, elapsed, remaining, delay) {
         const wake = await judge(preview, remaining() || undefined);
         batch.wake = wake;
         wait.decisions = archive.wait_batches.length;
-        remaining();
         if (wake) {
           delete wait.last_change;
           wait.trigger = preview;
