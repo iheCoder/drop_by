@@ -65,7 +65,7 @@ func (s *Store) ScheduleExploration() error {
 	defer tx.Rollback()
 	nowMS := time.Now().UnixMilli()
 	rows, err := tx.Query(`SELECT a.member_id FROM personal_activity a WHERE a.next_at>=0 AND a.next_at<=?
- AND EXISTS(SELECT 1 FROM participants p JOIN conversations c ON c.id=p.conversation_id WHERE p.member_id=a.member_id AND c.research_paused=0)
+ AND EXISTS(SELECT 1 FROM participants p JOIN conversations c ON c.id=p.conversation_id WHERE p.member_id=a.member_id AND c.research_paused=0 AND c.archived_at='')
  AND NOT EXISTS(SELECT 1 FROM work w WHERE w.member_id=a.member_id AND w.conversation_id IS NULL AND
  (w.status IN ('running','waiting_budget') OR (w.status='pending' AND (w.due_at<=? OR (w.kind='explore' AND w.attempts>0)))))`, nowMS, nowMS)
 	if err != nil {

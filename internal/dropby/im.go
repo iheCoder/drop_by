@@ -30,6 +30,7 @@ func (s *Store) initIM() error {
 	}
 	for _, column := range []struct{ table, name, definition string }{
 		{"conversations", "avatar", "TEXT NOT NULL DEFAULT ''"},
+		{"conversations", "archived_at", "TEXT NOT NULL DEFAULT ''"},
 		{"work", "budget_required", "INTEGER NOT NULL DEFAULT 0"},
 		{"messages", "work_id", "TEXT NOT NULL DEFAULT ''"},
 		{"messages", "inline_html", "INTEGER NOT NULL DEFAULT 0"},
@@ -103,6 +104,9 @@ type GroupEdit struct {
 func (s *Store) UpdateGroup(c Conversation, edit GroupEdit) (Conversation, error) {
 	if c.Kind != "group" {
 		return c, fmt.Errorf("私聊不能修改群成员")
+	}
+	if c.Archived() {
+		return c, fmt.Errorf("此群聊已归档，请先取消归档后再编辑")
 	}
 	edit.Name = strings.TrimSpace(edit.Name)
 	if edit.Name == "" || len([]rune(edit.Name)) > 80 {
@@ -180,6 +184,61 @@ func (a *API) updateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	a.engine.Hub.Publish(c.ID)
 	respond(w, 200, c)
+}
+
+var (
+	errArchiveDirect = errors.New("私聊不支持归档")
+	errGroupArchived = errors.New("此群聊已归档，请先恢复群聊后再发送消息")
+)
+
+// SetGroupArchived 归档或取消归档群聊。归档时递增 revision 并停止全部进行中的任务与工具，
+// 防止已废弃的群聊继续被自主探索或后续任务唤醒；历史记录、白板与成果完整保留。
+func (s *Store) SetGroupArchived(id string, archived bool) (Conversation, error) {
+	err := s.guardWorkChanges("", 0, func(tx *sql.Tx) error {
+		var kind string
+		if err := tx.QueryRow(`SELECT kind FROM conversations WHERE id=?`, id).Scan(&kind); err != nil {
+			return err
+		}
+		if kind != "group" {
+			return errArchiveDirect
+		}
+		archivedAt := ""
+		if archived {
+			archivedAt = now()
+			if _, err := tx.Exec(`UPDATE work SET status='stopped', result=CASE WHEN result='' THEN '群聊已归档，停止后续行动。' ELSE result END WHERE conversation_id=? AND status IN ('pending','running','waiting_budget','paused')`, id); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`UPDATE conversations SET archived_at=?, revision=revision+1, updated_at=? WHERE id=?`, archivedAt, now(), id)
+		return err
+	})
+	if err != nil {
+		return Conversation{}, err
+	}
+	return s.Conversation(id)
+}
+
+func (a *API) archiveGroup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Archived bool `json:"archived"`
+	}
+	if !readBody(w, r, &in) {
+		return
+	}
+	c, err := a.engine.SetGroupArchived(r.PathValue("id"), in.Archived)
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(w, http.StatusNotFound, map[string]string{"error": "聊天不存在"})
+		return
+	}
+	if errors.Is(err, errArchiveDirect) {
+		respond(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	respond(w, http.StatusOK, c)
 }
 
 // 滚轮上的每周档位。界面和保存都只用这一组，避免各处再写一套金额。

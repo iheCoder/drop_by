@@ -308,7 +308,7 @@ func (s *Store) CreateConversation(name, kind string, ids []string, interval tim
 
 func (s *Store) Conversation(id string) (Conversation, error) {
 	var c Conversation
-	e := s.db.QueryRow(`SELECT id,name,kind,revision,discussion_paused,research_paused,guidance,updated_at,avatar FROM conversations WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Revision, &c.DiscussionPaused, &c.ResearchPaused, &c.Guidance, &c.UpdatedAt, &c.Avatar)
+	e := s.db.QueryRow(`SELECT id,name,kind,revision,discussion_paused,research_paused,guidance,updated_at,avatar,archived_at FROM conversations WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Revision, &c.DiscussionPaused, &c.ResearchPaused, &c.Guidance, &c.UpdatedAt, &c.Avatar, &c.ArchivedAt)
 	if e != nil {
 		return c, e
 	}
@@ -525,6 +525,13 @@ func (s *Store) addUserMessage(m Message, stopRevision *int64) error {
 		return e
 	}
 	defer tx.Rollback()
+	var archivedAt string
+	if e = tx.QueryRow(`SELECT archived_at FROM conversations WHERE id=?`, m.ConversationID).Scan(&archivedAt); e != nil {
+		return e
+	}
+	if archivedAt != "" {
+		return errGroupArchived
+	}
 	if m.ReplyTo != "" {
 		var exists int
 		e = tx.QueryRow(`SELECT count(*) FROM messages WHERE id=? AND conversation_id=?`, m.ReplyTo, m.ConversationID).Scan(&exists)
@@ -668,8 +675,12 @@ func (s *Store) Publish(m Message, revision int64, actionID ...string) error {
 
 func publishMessage(tx *sql.Tx, m Message) error {
 	var paused bool
-	if e := tx.QueryRow(`SELECT discussion_paused FROM conversations WHERE id=?`, m.ConversationID).Scan(&paused); e != nil {
+	var archivedAt string
+	if e := tx.QueryRow(`SELECT discussion_paused, archived_at FROM conversations WHERE id=?`, m.ConversationID).Scan(&paused, &archivedAt); e != nil {
 		return e
+	}
+	if archivedAt != "" {
+		return errGroupArchived
 	}
 	if paused && m.AuthorID != "system" {
 		return ErrStale

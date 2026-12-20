@@ -88,8 +88,9 @@ button { transition:background .15s,box-shadow .15s,color .15s; }
 .latest-anchor .latest-messages { bottom:8px; white-space:nowrap; }
 .service-banner { background:rgb(255 244 215 / 92%); }
 
-/* 编辑是短暂操作，不切掉聊天。原生 dialog 负责焦点圈定和 Escape。 */
+/* 编辑是短暂操作，不切掉聊天或已打开的详情栏。原生 dialog 负责焦点圈定和 Escape。 */
 .app.workspace-open #main,.app.panel-open #main { display:flex; }
+.app.workspace-open .inspector:not([hidden]) { display:flex; }
 .app.workspace-open .sidebar,.app.panel-open .sidebar { display:flex; }
 .workspace-page { padding:0; inset:0; margin:auto; width:min(480px,calc(100vw - 32px)); max-width:none; max-height:calc(100dvh - 48px); border:1px solid rgb(255 255 255 / 95%); border-radius:26px; background:rgb(245 250 252 / 94%); color:var(--ink); box-shadow:0 28px 90px rgb(31 63 73 / 24%); backdrop-filter:blur(28px); -webkit-backdrop-filter:blur(28px); }
 .workspace-page::backdrop { background:rgb(48 74 85 / 12%); backdrop-filter:blur(2px); }

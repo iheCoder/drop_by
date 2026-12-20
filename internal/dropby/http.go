@@ -59,6 +59,7 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("DELETE /api/profile/understanding/{id}", a.forgetUserUnderstanding)
 	mux.HandleFunc("PATCH /api/budget", a.updateBudget)
 	mux.HandleFunc("PATCH /api/conversations/{id}", a.updateGroup)
+	mux.HandleFunc("PATCH /api/conversations/{id}/archive", a.archiveGroup)
 	mux.HandleFunc("POST /api/member-questions", a.questions)
 	mux.HandleFunc("POST /api/members", a.createMember)
 	mux.HandleFunc("PATCH /api/members/{id}", a.updateMember)
@@ -696,6 +697,10 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 		respond(w, 404, map[string]string{"error": "聊天不存在"})
 		return
 	}
+	if c.Archived() {
+		respond(w, http.StatusConflict, map[string]string{"error": "此群聊已归档，请先取消归档后再发消息"})
+		return
+	}
 	var in incomingChatMessage
 	defer func() {
 		if r.MultipartForm != nil {
@@ -746,6 +751,10 @@ func (a *API) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	// 标题、卡片、首条接龙和唤醒成员的工作一起提交；中途失败不会发出空卡。
 	if err = a.engine.Submit(m); err != nil {
+		if errors.Is(err, errGroupArchived) {
+			respond(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		if errors.Is(err, errBoardQuote) {
 			respond(w, 400, map[string]string{"error": err.Error()})
 			return
@@ -860,6 +869,10 @@ func (a *API) resumeWork(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		a.fail(w, err)
+		return
+	}
+	if c.Archived() {
+		respond(w, 409, map[string]string{"error": "此群聊已归档，请先取消归档后再恢复"})
 		return
 	}
 	if ((kind == "research" || kind == "revisit") && c.ResearchPaused) || (kind != "research" && c.DiscussionPaused) {

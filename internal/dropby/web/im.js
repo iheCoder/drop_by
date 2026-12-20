@@ -10,7 +10,7 @@ function showWorkspace(title, description, body, view = '') {
   if (!$('workspace-page').hidden) {
     // 流程内的下一步沿用最初入口，取消后回到原聊天而不是已经移除的按钮。
   } else workspaceInvoker = $('person-popover').contains(document.activeElement) ? personAnchor : document.activeElement;
-  closeTransient(); rememberDraft(); closePanel();
+  closeTransient(); rememberDraft();
   workspaceView = view;
   $('workspace-page').dataset.view = view;
   $('usage-back').hidden = view !== 'usage';
@@ -72,10 +72,30 @@ function groupPortraitEditor(c) {
   return `<div class="avatar-editor"><label class="avatar-edit-preview" for="avatar-file" title="更换群头像"><span id="group-avatar-preview">${groupAvatar(c)}</span><span class="avatar-camera">${icon('image')}</span></label><div class="avatar-edit-copy"><strong>群头像</strong><small>也可以用大家的头像</small><label class="avatar-upload" for="avatar-file">${icon('upload')}更换头像</label><button type="button" class="quiet" data-action="reset-group-avatar">使用成员头像</button></div><input class="sr-only" id="avatar-file" type="file" aria-label="上传头像图片" accept="image/png,image/jpeg"></div>`;
 }
 function editGroup() {
-  const c=roomData?.conversation; if (!c || c.kind!=='group') return;
+  const c=roomData?.conversation; if (!c || c.kind!=='group' || c.archived_at) return;
   groupSelection=[...c.member_ids];
   showWorkspace('编辑群聊', '', `<form id="edit-group-form" data-id="${c.id}" data-revision="${c.revision}"><details class="group-settings"><summary>群名与头像 ${icon('chevron-down')}</summary>${groupPortraitEditor(c)}<label class="field"><span>群名</span><input name="name" maxlength="80" required value="${escapeHTML(c.name)}"></label></details>${memberPicker()}<div class="form-error" hidden role="alert"></div><div class="workspace-footer"><button class="secondary" type="button" data-action="close-workspace">取消</button><button class="primary" type="submit">保存修改</button></div></form>`, 'group-edit');
   renderMemberPicker(); $('member-search').focus();
+}
+function confirmArchiveGroup(id) {
+  const c=(roomData?.conversation?.id===id ? roomData.conversation : null) || state.conversations.find(item=>item.id===id);
+  if (!c || c.kind!=='group' || c.archived_at) return;
+  showWorkspace('归档群聊', '', `<form id="archive-group-form" data-id="${escapeHTML(c.id)}">
+    <div class="archive-confirm-head">
+      <span class="archive-confirm-emblem" aria-hidden="true">${icon('archive')}</span>
+      <div>
+        <h2>${escapeHTML(c.name)}</h2>
+        <p>归档后群里将不再有新消息和主动活动。</p>
+      </div>
+    </div>
+    <p class="archive-confirm-note">已有的全部内容都会保留，随时可以恢复。</p>
+    <div class="form-error" hidden role="alert"></div>
+    <div class="workspace-footer"><button class="secondary" type="button" data-action="close-workspace">取消</button><button class="caution" type="submit">确认归档</button></div>
+  </form>`, 'group-archive');
+}
+async function setGroupArchived(id, archived) {
+  await api(`/api/conversations/${encodeURIComponent(id)}/archive`, {method:'PATCH', body:JSON.stringify({archived})});
+  await refresh();
 }
 function accountUsage() {
   const usage=state.usage || {}, total=Number(state.weekly_budget_micros || 0), used=Number(usage.cost_micros || 0);
@@ -262,10 +282,15 @@ function mountBudgetWheel(stops, start) {
 // 资料保存使用表单提交，不自动把勾选或照片预览写入数据库。取消可完整撤回。
 document.addEventListener('submit', async event=>{
   const form=event.target;
-  if (!['create-group-form','edit-group-form','account-form','budget-form'].includes(form.id)) return;
-  event.preventDefault(); if (form.id!=='budget-form' && avatarLoading) return;
-  const data=new FormData(form), reset=pending(form,'正在保存…');
+  if (!['create-group-form','edit-group-form','account-form','budget-form','archive-group-form'].includes(form.id)) return;
+  event.preventDefault(); if (!['budget-form','archive-group-form'].includes(form.id) && avatarLoading) return;
+  const data=new FormData(form), reset=pending(form, form.id==='archive-group-form' ? '正在归档…' : '正在保存…');
   try {
+    if (form.id==='archive-group-form') {
+      const id=form.dataset.id;
+      await api(`/api/conversations/${encodeURIComponent(id)}/archive`,{method:'PATCH',body:JSON.stringify({archived:true})});
+      closeWorkspace(); closePanel(); await refresh(); toast('群聊已归档。'); return;
+    }
     if (form.id==='account-form') {
       state.profile=await api('/api/profile',{method:'PATCH',body:JSON.stringify({name:data.get('name').trim(),avatar:avatarData,avatar_icon:avatarIcon,color:avatarColor})});
       renderMyProfile(); if (roomData) renderMessages(false); if (form.isConnected) account(); toast('资料已保存。'); return;
@@ -294,6 +319,17 @@ document.addEventListener('click',event=>{
     case 'new-group': startGroup(); break;
     case 'new-member': newMember(); break;
     case 'edit-group': editGroup(); break;
+    case 'confirm-archive-group': confirmArchiveGroup(target.dataset.id); break;
+    case 'unarchive-group': {
+      const id=target.dataset.id || roomData?.conversation?.id;
+      if (!id) break;
+      target.disabled=true;
+      setGroupArchived(id, false)
+        .then(()=>{ toast('群聊已恢复。'); })
+        .catch(err=>{ toast(err.message); })
+        .finally(()=>{ if (target.isConnected) target.disabled=false; });
+      break;
+    }
     case 'account': account(); break;
     case 'capabilities-open': openCapabilities(); break;
     case 'edit-account': editAccount(); break;

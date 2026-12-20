@@ -112,7 +112,7 @@ func (s *Store) personalActivity(member string) (PersonalActivity, error) {
 // 人和房间是可以交流的对象，不默认携带所有聊天原文。成员想去哪里交流，
 // 再用 read_conversation 看现场；个人方向不被某个房间的旧话题占满。
 func (s *Store) memberRooms(member string) ([]Conversation, error) {
-	rows, err := s.db.Query(`SELECT conversation_id FROM participants WHERE member_id=? ORDER BY rowid`, member)
+	rows, err := s.db.Query(`SELECT p.conversation_id FROM participants p JOIN conversations c ON c.id=p.conversation_id WHERE p.member_id=? AND c.archived_at='' ORDER BY p.rowid`, member)
 	if err != nil {
 		return nil, err
 	}

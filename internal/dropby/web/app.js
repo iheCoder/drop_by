@@ -147,7 +147,9 @@ async function refresh(signal) {
     if (workspaceView === 'account') updateAccountUsage();
     if (workspaceView === 'budget') updateBudgetPreview();
     if (workspaceView === 'usage') refreshUsageAnalysis();
-    if (!selected || !state.conversations.some(c => c.id === selected)) selected = state.conversations[0]?.id || '';
+    if (!selected || !state.conversations.some(c => c.id === selected)) {
+      selected = state.conversations.find(c => !c.archived_at)?.id || state.conversations[0]?.id || '';
+    }
     if (selected) await loadConversation(selected, true, signal); else renderWelcome();
   } catch (error) {
     if (signal) throw error;
@@ -223,13 +225,16 @@ async function syncMessages(checkOnly = false) {
 function renderSidebar() {
   const today = new Date();
   const {conversations, members:people} = state;
-  $('conversation-list').innerHTML = conversations.length ? conversations.map(c => {
+  // 活跃会话在前，已归档群聊自然沉在列表下方；不做二级菜单、不加分隔线、不显示计数角标。
+  const ordered = [...conversations.filter(c => !c.archived_at), ...conversations.filter(c => c.archived_at)];
+  $('conversation-list').innerHTML = ordered.length ? ordered.map(c => {
     const m = c.kind === 'direct' ? member(c.member_ids[0]) : null;
-    const unread = c.last_seq > (seen[c.id] || 0) && c.id !== selected;
+    const archived = Boolean(c.archived_at);
+    const unread = !archived && c.last_seq > (seen[c.id] || 0) && c.id !== selected;
     // 升级前的日预算提示仍是原始聊天记录，不能在列表里冒充今天的额度状态。
     const previewNode=document.createElement('div'); previewNode.innerHTML=richText(c.last_message);
     const preview=previewNode.textContent.replace(/\s+/g,' ').trim();
-    return `<button class="room-button ${c.id === selected ? 'selected' : ''}" data-action="open-room" data-id="${c.id}" ${c.id === selected ? 'aria-current="page"' : ''}>${m ? avatar(m) : groupAvatar(c)}<span class="room-copy"><span class="room-heading"><span class="room-name">${escapeHTML(c.name)}</span><time class="room-time">${c.updated_at ? chatTimestamp(c.updated_at, today) : ''}</time></span><span class="room-preview">${escapeHTML(preview || '从一句随口的话开始')}</span></span>${unread ? '<span class="unread" aria-label="有新消息"></span>' : ''}</button>`;
+    return `<button class="room-button ${c.id === selected ? 'selected' : ''} ${archived ? 'is-archived' : ''}" data-action="open-room" data-id="${c.id}" ${c.id === selected ? 'aria-current="page"' : ''} ${archived ? 'aria-description="已归档群聊"' : ''}>${m ? avatar(m) : groupAvatar(c)}<span class="room-copy"><span class="room-heading"><span class="room-name">${escapeHTML(c.name)}</span><span class="room-meta">${archived ? `<span class="room-archive-mark" title="已归档" aria-hidden="true">${icon('archive')}</span>` : ''}<time class="room-time">${c.updated_at ? chatTimestamp(c.updated_at, today) : ''}</time></span></span><span class="room-preview">${escapeHTML(preview || '从一句随口的话开始')}</span></span>${unread ? '<span class="unread" aria-label="有新消息"></span>' : ''}</button>`;
   }).join('') : `<p class="side-empty">还没有聊天。<br>先认识一位新朋友吧。</p>`;
   $('member-list').innerHTML = people.length ? people.map(m => `<button class="person-button" data-action="profile" data-id="${m.id}">${avatar(m)}<span class="person-copy"><span class="person-name">${escapeHTML(m.name)}</span><span class="person-note">${escapeHTML(memberIntroduction(m))}</span></span>${icon('chevron-right')}</button>`).join('') : `<p class="side-empty">一个名字，一个头像。<br>其余的，边聊边认识。</p>`;
   $('conversation-list').hidden = sideTab !== 'chats';
@@ -245,7 +250,8 @@ function renderSidebar() {
   });
 }
 function renderWelcome() {
-  $('welcome').hidden = false; $('chat-body').hidden = true; $('composer-wrap').hidden = true; $('show-boards').hidden = true; $('show-artifacts').hidden = true; $('show-activity').hidden = true; $('show-status').hidden = true;
+  $('main').classList.remove('is-archived');
+  $('welcome').hidden = false; $('chat-body').hidden = true; $('composer-wrap').hidden = true; $('archived-bar').hidden = true; $('show-boards').hidden = true; $('show-artifacts').hidden = true; $('show-activity').hidden = true; $('show-status').hidden = true;
   $('room-title').textContent = '有空，来坐坐'; $('room-subtitle').textContent = '从认识一位朋友开始';
   renderHeaderPeople(null); delete $('chat-header').dataset.kind; $('room-details').disabled = true;
   $('welcome-action').innerHTML = state.members.length ? `邀请朋友，开一个群 ${icon('plus')}` : `认识第一位朋友 ${icon('plus')}`;
@@ -358,12 +364,21 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   roomData = data;
   const c = data.conversation, id = c.id;
   $('chat-header').dataset.kind=c.kind;
-  $('welcome').hidden = true; $('chat-body').hidden = false; $('composer-wrap').hidden = false;
+  const archived = Boolean(data.conversation.archived_at);
+  $('main').classList.toggle('is-archived', archived);
+  $('chat-header').classList.toggle('room-archived', archived);
+  $('welcome').hidden = true; $('chat-body').hidden = false; $('composer-wrap').hidden = archived; $('archived-bar').hidden = !archived;
   $('room-title').textContent = c.name; $('room-details').disabled = false;
   renderHeaderPeople(c);
   const paused = [c.discussion_paused && '讨论已暂停', c.research_paused && '研究已停止'].filter(Boolean);
-  $('chat-header').classList.toggle('room-paused', paused.length > 0);
-  $('room-subtitle').textContent = [c.kind === 'direct' ? '私聊 · AI 朋友' : '', ...paused].filter(Boolean).join(' · ');
+  $('chat-header').classList.toggle('room-paused', !archived && paused.length > 0);
+  if (archived) {
+    const day = chatDateLabel(new Date(c.archived_at), new Date());
+    $('room-subtitle').innerHTML = `${icon('archive')}<span>已归档 · ${escapeHTML(day)}</span>`;
+    $('archived-bar').querySelector('[data-action="unarchive-group"]').dataset.id = id;
+  } else {
+    $('room-subtitle').textContent = [c.kind === 'direct' ? '私聊 · AI 朋友' : '', ...paused].filter(Boolean).join(' · ');
+  }
   $('show-boards').hidden = c.kind !== 'group'; $('show-artifacts').hidden = false; refreshBadges();
   $('message-input').placeholder = data.messages.some(m => m.question && m.question_status === 'open') ? '写下你的回答，或者聊点别的…' : '说点什么…';
   $('earlier').hidden = !hasEarlier;
@@ -700,7 +715,12 @@ function roomDetails(scroll = true) {
   if (!scroll && $('panel-content').dataset.roomSignature===signature) return;
   const top=$('panel-content').scrollTop;
   const people=c.member_ids.map(id=>`<button class="person-button" data-action="profile" data-id="${id}">${avatar(member(id))}<span class="person-copy"><span class="person-name">${escapeHTML(authorName(id))}</span><span class="person-note">${escapeHTML(memberIntroduction(member(id)))}</span></span>${icon('chevron-right')}</button>`).join('');
-  showPanel('聊天详情', '', `<div class="room-details-head">${groupAvatar(c)}<h3>${escapeHTML(c.name)}</h3><p>${c.member_ids.length+1} 位成员</p></div><button class="secondary full-width" data-action="edit-group">${icon('pencil')}编辑群资料与成员</button><h3 class="section-label">群成员</h3><div class="person-button own-member">${avatar(state.profile)}<span class="person-copy"><span class="person-name">${escapeHTML(authorName('user'))}</span><span class="person-note">我</span></span></div>${people}<div class="panel-nav"><button data-action="boards">${icon('notebook')}白板${icon('chevron-right')}</button><button data-action="activity">${icon('history')}行动${icon('chevron-right')}</button><button data-action="status">${icon('user-round')}近况${icon('chevron-right')}</button><button data-action="artifacts">${icon('folder')}成果${icon('chevron-right')}</button></div>`, 'room');
+  const archived = Boolean(c.archived_at);
+  const editButton = archived ? '' : `<button class="secondary full-width" data-action="edit-group">${icon('pencil')}编辑群资料与成员</button>`;
+  const archiveZone = archived
+    ? `<button type="button" class="primary full-width room-restore-btn" data-action="unarchive-group" data-id="${escapeHTML(c.id)}">${icon('archive')}恢复群聊</button>`
+    : `<button type="button" class="room-archive-btn full-width" data-action="confirm-archive-group" data-id="${escapeHTML(c.id)}">${icon('archive')}归档群聊</button>`;
+  showPanel('聊天详情', '', `<div class="room-details-head ${archived ? 'is-archived' : ''}">${groupAvatar(c)}<h3>${escapeHTML(c.name)}</h3><p>${c.member_ids.length+1} 位成员${archived ? ' · 已归档' : ''}</p></div>${editButton}<h3 class="section-label">群成员</h3><div class="person-button own-member">${avatar(state.profile)}<span class="person-copy"><span class="person-name">${escapeHTML(authorName('user'))}</span><span class="person-note">我</span></span></div>${people}<div class="panel-nav"><button data-action="boards">${icon('notebook')}白板${icon('chevron-right')}</button><button data-action="activity">${icon('history')}行动${icon('chevron-right')}</button><button data-action="status">${icon('user-round')}近况${icon('chevron-right')}</button><button data-action="artifacts">${icon('folder')}成果${icon('chevron-right')}</button></div><div class="room-archive-zone">${archiveZone}</div>`, 'room');
   $('panel-content').dataset.roomSignature=signature;
   renderMemberPresence();
   if (!scroll) $('panel-content').scrollTop=top;

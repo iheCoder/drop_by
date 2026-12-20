@@ -76,14 +76,12 @@ func (e *Engine) resumeReceipts(messages []ChatMessage, w Work, m Member) ([]Cha
 			run.Status, run.Result = "unconfirmed", ""
 			if args.MessageID == "" {
 				id := messageIDForRun(run.ID)
-				var published bool
-				var err error
+				room := w.ConversationID
 				if args.Kind == "question" {
 					// 选择题允许跨聊天发布，归属用实际消息、作者和这次工作核对。
-					err = e.Store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM messages m JOIN message_questions q ON m.id=q.message_id WHERE m.id=? AND m.author_id=? AND m.work_id=?)", id, m.ID, w.ID).Scan(&published)
-				} else {
-					published, err = cardWasPublished(e.Store.db, id, w.ID, m.ID, w.ConversationID, args.Kind)
+					room = ""
 				}
+				published, err := cardWasPublished(e.Store.db, id, w.ID, m.ID, room, args.Kind)
 				if err != nil {
 					return nil, err
 				}

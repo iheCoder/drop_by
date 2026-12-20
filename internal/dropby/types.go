@@ -46,8 +46,13 @@ type Conversation struct {
 	ResearchPaused   bool     `json:"research_paused"`
 	Guidance         string   `json:"guidance"`
 	UpdatedAt        string   `json:"updated_at"`
+	ArchivedAt       string   `json:"archived_at,omitempty"`
 	LastMessage      string   `json:"last_message"`
 	LastSeq          int64    `json:"last_seq"`
+}
+
+func (c Conversation) Archived() bool {
+	return c.ArchivedAt != ""
 }
 
 type Message struct {
