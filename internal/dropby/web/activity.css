@@ -67,8 +67,7 @@
 }
 .activity-entry + .activity-entry { margin-top:5px }
 .activity-entry:hover,.activity-entry:focus-visible { background:#eaf3f8aa; box-shadow:0 3px 16px -13px #274d7155 }
-.activity-entry time { color:var(--journal-sub); font-size:var(--time); line-height:1.6; position:relative; font-variant-numeric:tabular-nums }
-.activity-entry time:after { content:""; width:5px; height:5px; background:#8193a0; border-radius:50%; right:-4px; top:.65em; position:absolute }
+.activity-entry time { color:var(--journal-sub); font-size:var(--time); line-height:1.6; font-variant-numeric:tabular-nums }
 .journal-copy { display:flex; flex-direction:column; gap:10px; min-width:0; line-height:1.55; overflow-wrap:anywhere }
 .journal-copy .activity-byline { font-size:15px; color:var(--journal-ink) }
 .journal-copy .activity-byline .avatar.small { width:28px; height:28px; flex-basis:28px }
@@ -172,7 +171,6 @@
   }
   @container(min-width:390px) {
     .activity-entry { --time:16px; --mark:30px; --cover:71px; grid-template-columns:59px minmax(0,1fr); gap:20px; font-size:17px }
-    .activity-entry time:after { right:0 }
   }
 }
 @container(max-width:340px) {
