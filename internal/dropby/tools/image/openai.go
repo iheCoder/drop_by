@@ -170,10 +170,16 @@ func ExecuteOpenAI(ctx context.Context, client *http.Client, baseURL, apiKey str
 	}
 	if len(envelope) > 0 {
 		if rawUsage, ok := envelope["usage"]; ok && len(rawUsage) > 0 && string(rawUsage) != "null" {
+			var usageFields map[string]json.RawMessage
 			var u Usage
-			if json.Unmarshal(rawUsage, &u) == nil {
-				resp.Usage = u
-				resp.HasUsage = true
+			if json.Unmarshal(rawUsage, &usageFields) == nil && len(usageFields) > 0 && json.Unmarshal(rawUsage, &u) == nil {
+				_, hasIn := usageFields["input_tokens"]
+				_, hasOut := usageFields["output_tokens"]
+				// 拒绝空对象 {} 或缺少输入输出字段的伪 usage，避免把已生成的收费请求误结为零元。
+				if hasIn && hasOut {
+					resp.Usage = u
+					resp.HasUsage = true
+				}
 			}
 		}
 	}
@@ -225,6 +231,10 @@ func ExecuteOpenAI(ctx context.Context, client *http.Client, baseURL, apiKey str
 			EncryptedEditState: state,
 			Extra:              extra,
 		})
+	}
+	// 成功返回了图片却报告输入与输出均为 0 token，不是可信的收费依据，按缺少用量保留保守预留。
+	if resp.HasUsage && len(resp.Images) > 0 && resp.Usage.InputTokens == 0 && resp.Usage.OutputTokens == 0 {
+		resp.HasUsage = false
 	}
 
 	rawMeta := map[string]any{}

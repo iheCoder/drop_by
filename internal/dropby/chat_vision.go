@@ -23,22 +23,15 @@ func (s *Store) attachVision(ordered []ChatMessage) ([]ChatMessage, error) {
 		return nil, err
 	}
 
-	// 找到最后一个聊天消息块及其之前最近的 assistant 位置：
-	// 该区间内的消息属于本轮新到达的交流（含真人发图和同伴发出的生成图）。
-	lastBlock := -1
+	// 按最近一次已结束的 assistant 轮次（无待执行 ToolCalls）切分：
+	// - 同一项工作内的多步工具调用不会越过边界，期间收到的真人与同伴图片持续保持可见；
+	// - 进入新一轮群聊交流后，上一轮真人或同伴发过的旧图自然退场，不再在后续多轮同伴互聊里重复挂载；
+	// - 若新消息通过 reply_to 引用了旧图消息，hydrateMessagesVision 会按需重新挂载被引用消息里的图。
+	lastCompleted := -1
 	for i := len(ordered) - 1; i >= 0; i-- {
-		if _, msgs, ok := messageBlock(ordered[i]); ok && len(msgs) > 0 {
-			lastBlock = i
+		if ordered[i].Role == "assistant" && len(ordered[i].ToolCalls) == 0 {
+			lastCompleted = i
 			break
-		}
-	}
-	prevAssistant := -1
-	if lastBlock >= 0 {
-		for i := lastBlock - 1; i >= 0; i-- {
-			if ordered[i].Role == "assistant" {
-				prevAssistant = i
-				break
-			}
 		}
 	}
 
@@ -47,36 +40,11 @@ func (s *Store) attachVision(ordered []ChatMessage) ([]ChatMessage, error) {
 		messages []Message
 	}
 	var targets []targetBlock
-	hasUserInActive := false
-	if lastBlock >= 0 {
-		for i := prevAssistant + 1; i <= lastBlock; i++ {
-			if _, msgs, ok := messageBlock(ordered[i]); ok && len(msgs) > 0 {
-				targets = append(targets, targetBlock{index: i, messages: msgs})
-				for _, m := range msgs {
-					if m.AuthorID == "user" {
-						hasUserInActive = true
-					}
-				}
-			}
+	for i := lastCompleted + 1; i < len(ordered); i++ {
+		if _, msgs, ok := messageBlock(ordered[i]); ok && len(msgs) > 0 {
+			targets = append(targets, targetBlock{index: i, messages: msgs})
 		}
 	}
-	// 若本轮最新块不含真人消息，仍保留最近一条真人消息及其引用的视觉挂载，保持原有工具循环兼容。
-	if !hasUserInActive {
-		for i := len(ordered) - 1; i >= 0; i-- {
-			_, messages, ok := messageBlock(ordered[i])
-			if !ok {
-				continue
-			}
-			for j := len(messages) - 1; j >= 0; j-- {
-				if messages[j].AuthorID == "user" {
-					targets = append([]targetBlock{{index: i, messages: []Message{messages[j]}}}, targets...)
-					goto hydrate
-				}
-			}
-		}
-	}
-
-hydrate:
 	if len(targets) == 0 {
 		return ordered, nil
 	}

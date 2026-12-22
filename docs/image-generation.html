@@ -391,7 +391,7 @@ image:
     <div class="card">
       <small>带 images 参数（1～16 张）</small>
       <h3>POST /v1/images/edits</h3>
-      <p>发送 <code>multipart/form-data</code>，按传入顺序写入 <code>image[]</code> 文件段。若 <code>images[0]</code> 为本地生成图、<code>continue_edit != false</code> 且库中存有相同上游模型族兼容的 <code>encrypted_edit_state</code>，自动附带该表单字段。</p>
+      <p>发送 <code>multipart/form-data</code>，按传入顺序写入 <code>image</code> / <code>image[]</code> 文件段。仅在完全满足 OpenAI 连续改图条件（同接入点同模型、<code>n=1</code>、无 <code>mask</code>、共 ≤ 2 张图、且 <code>continue_edit != false</code>）时自动附带 <code>encrypted_edit_state</code>；否则降级为普通参考图编辑并在回执写明原因。</p>
     </div>
   </div>
 
@@ -618,8 +618,8 @@ image:
 
   <h3>提前识别的六项边界与风险</h3>
   <details open>
-    <summary>01　连续改图时更换了模型档位，<code>encrypted_edit_state</code> 会失效吗？</summary>
-    <p>可能不兼容。数据库同时记录该图生成时的 <code>provider</code> 与 <code>model</code>。仅当本次改图命中同一 <code>provider</code> 且属于兼容的 OpenAI <code>gpt-image</code> 系列时才自动附带 <code>encrypted_edit_state</code>；若跨供应商或上游明确报状态失效，向成员返回真实原因并允许以 <code>continue_edit: false</code> 纯靠原图继续改图，不悄悄吞掉错误。</p>
+    <summary>01　连续改图状态（<code>encrypted_edit_state</code>）的适用条件与降级</summary>
+    <p>OpenAI 要求连续改图须同时满足：同接入点同模型、<code>n=1</code>、无 <code>mask</code>、除主图外最多 1 张额外参考图（共 ≤ 2 张），且非流式模式。程序在附带前严格核对这几项条件；任一项不满足（例如成员要出 3 张方案对比或换了模型）时，自动降级为普通参考图编辑并在回执中记录 <code>edit_state_skipped_reason</code>，不阻断成员的正常多图或换模型创作。</p>
   </details>
   <details>
     <summary>02　同伴看图会不会让群聊多轮对话的输入 token 飙升？</summary>

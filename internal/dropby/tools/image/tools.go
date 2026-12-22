@@ -190,6 +190,27 @@ func Prepare(raw string, models map[string]ModelOption, defaultAlias string) (Pr
 	for _, key := range []string{"model", "images", "mask", "continue_edit"} {
 		delete(body, key)
 	}
+	// 拦截会改变响应协议或由 Drop By 内部管理的字段，防止已付费生成却无法按 JSON 解码或绕过状态控制。
+	if rawStream, exists := body["stream"]; exists && rawStream != nil {
+		if b, ok := rawStream.(bool); !ok || b {
+			return Prepared{}, fmt.Errorf("当前仅支持非流式完整响应，不支持 stream=true")
+		}
+		delete(body, "stream")
+	}
+	if rawPartial, exists := body["partial_images"]; exists && rawPartial != nil {
+		if n, ok := asInt(rawPartial); !ok || n != 0 {
+			return Prepared{}, fmt.Errorf("当前不支持流式部分图 partial_images")
+		}
+		delete(body, "partial_images")
+	}
+	if rawState, exists := body["encrypted_edit_state"]; exists && rawState != nil {
+		return Prepared{}, fmt.Errorf("encrypted_edit_state 由系统按参考图自动管理，请使用 continue_edit 控制是否沿用")
+	}
+	if rawRF, exists := body["response_format"]; exists && rawRF != nil {
+		if rf, ok := asString(rawRF); !ok || rf != "b64_json" {
+			return Prepared{}, fmt.Errorf("当前仅支持 b64_json 响应格式以持久化到本地")
+		}
+	}
 	for k, v := range body {
 		if v == nil {
 			continue
@@ -297,9 +318,9 @@ func ValidateDefaultOptions(opts map[string]any) error {
 	if len(opts) == 0 {
 		return nil
 	}
-	for _, reserved := range []string{"model", "prompt", "image", "images", "mask", "encrypted_edit_state"} {
+	for _, reserved := range []string{"model", "prompt", "image", "images", "mask", "encrypted_edit_state", "stream", "partial_images", "response_format"} {
 		if _, ok := opts[reserved]; ok {
-			return fmt.Errorf("options.%s 由单次生图请求决定，请勿写在默认 options 中", reserved)
+			return fmt.Errorf("options.%s 由系统或单次生图请求控制，请勿写在默认 options 中", reserved)
 		}
 	}
 	if raw, ok := opts["size"]; ok {

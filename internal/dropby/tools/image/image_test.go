@@ -117,6 +117,23 @@ func TestPrepareMergesDefaultsAndPreservesExplicitAndUnknownParams(t *testing.T)
 	if _, err := Prepare(`{"prompt":"x","mask":"/api/chat-images/m1/0"}`, models, "flare"); err == nil {
 		t.Fatalf("expected mask without images error")
 	}
+	// Protocol-breaking / internally-managed params must be rejected
+	for name, raw := range map[string]string{
+		"stream_true":          `{"prompt":"x","stream":true}`,
+		"partial_images":       `{"prompt":"x","partial_images":2}`,
+		"encrypted_edit_state": `{"prompt":"x","encrypted_edit_state":"spoof"}`,
+		"response_format_url":  `{"prompt":"x","response_format":"url"}`,
+	} {
+		if _, err := Prepare(raw, models, "flare"); err == nil {
+			t.Fatalf("%s expected error", name)
+		}
+	}
+	// stream=false is accepted and stripped cleanly
+	if p3, err := Prepare(`{"prompt":"x","stream":false}`, models, "flare"); err != nil {
+		t.Fatalf("stream=false should be accepted: %v", err)
+	} else if _, exists := p3.Params["stream"]; exists {
+		t.Fatalf("stream=false should be stripped")
+	}
 }
 
 func TestPricingReserveAndSettle(t *testing.T) {
@@ -265,5 +282,44 @@ func TestExecuteOpenAIGenerationsAndEditsMultipart(t *testing.T) {
 	}
 	if len(lastFiles) != 2 || lastFiles[0].field != "image[]" || lastFiles[0].ct != "image/png" || lastFiles[1].ct != "image/jpeg" {
 		t.Fatalf("unexpected multipart files: %+v", lastFiles)
+	}
+}
+
+func TestExecuteOpenAIRejectsEmptyAndZeroUsageWithImages(t *testing.T) {
+	outPNG := makePNG(t, 32, 32)
+	b64Out := base64.StdEncoding.EncodeToString(outPNG)
+	cases := []struct {
+		name  string
+		usage any
+	}{
+		{"empty_object", map[string]any{}},
+		{"all_zero", map[string]any{"input_tokens": 0, "output_tokens": 0}},
+	}
+	models := map[string]ModelOption{
+		"flare": {Alias: "flare", API: APIOpenAIImage, Provider: "OpenAI", Model: "gpt-image-2.6-flare"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"created": 1797872400,
+					"data":    []map[string]any{{"b64_json": b64Out}},
+					"usage":   tc.usage,
+				})
+			}))
+			defer srv.Close()
+			req, err := Prepare(`{"prompt":"cat"}`, models, "flare")
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := ExecuteOpenAI(context.Background(), srv.Client(), srv.URL, "k", req, nil, nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Images) != 1 || res.HasUsage {
+				t.Fatalf("expected image with HasUsage=false, got imgs=%d hasUsage=%v", len(res.Images), res.HasUsage)
+			}
+		})
 	}
 }

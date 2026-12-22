@@ -143,16 +143,16 @@ func generatedImageSources(msg ChatMessage) []generatedImageSource {
 	return sources
 }
 
-// 仅在上一轮已经由 assistant 消费、且后续又到了新消息块之后，退回为纯文本地址，
-// 避免早期生成图在后续每轮对话里重复占满视觉输入并破坏缓存前缀。
+// 仅在当轮已由无工具调用的 assistant 结束、且后续又到达新消息块之后，退回为纯文本地址，
+// 避免同次工作内多步工具循环过早失明，也避免早期生成图在后续无关轮次重复占满视觉输入。
 func retiredGeneratedReceipt(history []ChatMessage, idx int) bool {
-	seenAssistant := false
+	seenCompleted := false
 	for j := idx + 1; j < len(history); j++ {
-		if history[j].Role == "assistant" {
-			seenAssistant = true
+		if history[j].Role == "assistant" && len(history[j].ToolCalls) == 0 {
+			seenCompleted = true
 			continue
 		}
-		if seenAssistant {
+		if seenCompleted {
 			if _, msgs, ok := messageBlock(history[j]); ok && len(msgs) > 0 {
 				return true
 			}

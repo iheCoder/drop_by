@@ -57,11 +57,24 @@ func (u *toolUse) generateImage() (any, error) {
 		}
 		maskRef = &m
 	}
+	// 按 OpenAI 官方连续编辑状态契约核对适用条件：
+	// 须为同接入点同模型、n=1、无 mask、且除主图外最多 1 张额外参考图（共 ≤ 2 张）。
+	// 不符合时按普通参考图编辑执行，并在回执中如实说明原因。
 	editState := ""
-	if req.ContinueEdit && len(refs) > 0 && firstEditState != "" &&
-		firstProvider == req.Option.Provider &&
-		strings.HasPrefix(firstModel, "gpt-image-") && strings.HasPrefix(req.Option.Model, "gpt-image-") {
-		editState = firstEditState
+	editStateSkipped := ""
+	if req.ContinueEdit && len(refs) > 0 && firstEditState != "" {
+		switch {
+		case firstProvider != req.Option.Provider || firstModel != req.Option.Model:
+			editStateSkipped = fmt.Sprintf("更换了模型或接入点（%s/%s → %s/%s），已按普通参考图编辑执行", firstProvider, firstModel, req.Option.Provider, req.Option.Model)
+		case req.N != 1:
+			editStateSkipped = fmt.Sprintf("连续改图状态仅支持单张输出（n=1），当前 n=%d，已按普通参考图编辑执行", req.N)
+		case maskRef != nil:
+			editStateSkipped = "使用 mask 时不携带连续改图状态，已按普通参考图编辑执行"
+		case len(refs) > 2:
+			editStateSkipped = fmt.Sprintf("连续改图状态除主图外最多支持 1 张额外参考图（共 2 张），当前共 %d 张，已按普通参考图编辑执行", len(refs))
+		default:
+			editState = firstEditState
+		}
 	}
 
 	reserve := price.ReserveMicros(req.Prompt, len(refs), req.Size, req.Quality, req.N)
@@ -70,12 +83,13 @@ func (u *toolUse) generateImage() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var callErr error
+	var finishReason string
+	var finishFailed bool
 	defer func() {
-		u.box.Store.finishUsageCall(call, scrub(failureReason(callErr), provider.apiKey), callErr != nil)
+		u.box.Store.finishUsageCall(call, scrub(finishReason, provider.apiKey), finishFailed)
 	}()
 	if err = u.box.Store.sending(call); err != nil {
-		callErr = err
+		finishReason, finishFailed = err.Error(), true
 		return nil, err
 	}
 
@@ -88,31 +102,40 @@ func (u *toolUse) generateImage() (any, error) {
 		}
 	}
 
+	// 图片交付与费用结算相互独立：即使 usage 缺失或明细异常，只要上游已经返回有效图片，
+	// 仍必须落盘交付图片，同时账本保持 unknown 保守预留并标注费用待确认。
 	var settledCost int64
+	var usageNote string
 	settled := false
 	if resp.HasUsage {
 		actual, costErr := price.CostMicros(resp.Usage, len(refs) > 0)
 		if costErr != nil {
-			callErr = errors.Join(execErr, costErr)
-			return nil, callErr
-		}
-		tokens := imageUsageToTokens(resp.Usage)
-		outcome := "succeeded"
-		if execErr != nil {
-			outcome = "failed"
-		}
-		if recErr := u.box.Store.recordReceipt(call, usageReceipt{Cost: actual, Tokens: tokens, Outcome: outcome}, scrub(failureReason(execErr), provider.apiKey)); recErr != nil {
-			callErr = recErr
-			return nil, recErr
-		}
-		settledCost = actual
-		settled = true
-		if execErr != nil {
-			callErr = execErr
-			return nil, execErr
+			usageNote = costErr.Error()
+			finishReason = costErr.Error()
+			if execErr != nil {
+				finishReason = errors.Join(execErr, costErr).Error()
+				finishFailed = true
+				return nil, errors.Join(execErr, costErr)
+			}
+		} else {
+			tokens := imageUsageToTokens(resp.Usage)
+			outcome := "succeeded"
+			if execErr != nil {
+				outcome = "failed"
+			}
+			if recErr := u.box.Store.recordReceipt(call, usageReceipt{Cost: actual, Tokens: tokens, Outcome: outcome}, scrub(failureReason(execErr), provider.apiKey)); recErr != nil {
+				finishReason, finishFailed = recErr.Error(), true
+				return nil, recErr
+			}
+			settledCost = actual
+			settled = true
+			if execErr != nil {
+				finishReason, finishFailed = execErr.Error(), true
+				return nil, execErr
+			}
 		}
 	} else if execErr != nil {
-		callErr = execErr
+		finishReason, finishFailed = execErr.Error(), true
 		var f *requestFailure
 		if errors.As(execErr, &f) && (f.NotSent || f.ReleaseWithoutUsage()) {
 			outcome := "released"
@@ -122,6 +145,9 @@ func (u *toolUse) generateImage() (any, error) {
 			_ = u.box.Store.recordReceipt(call, usageReceipt{Outcome: outcome}, scrub(f.Error(), provider.apiKey))
 		}
 		return nil, execErr
+	} else {
+		usageNote = "上游未返回可信用量 usage，已保留保守预留，费用待确认"
+		finishReason = usageNote
 	}
 
 	imgEntries := make([]map[string]any, 0, len(resp.Images))
@@ -152,6 +178,9 @@ func (u *toolUse) generateImage() (any, error) {
 		"used_edit_state":        resp.UsedEditState,
 		"images":                 imgEntries,
 	}
+	if editStateSkipped != "" {
+		receipt["edit_state_skipped_reason"] = editStateSkipped
+	}
 	if len(req.Images) > 0 {
 		receipt["references"] = req.Images
 	}
@@ -163,7 +192,7 @@ func (u *toolUse) generateImage() (any, error) {
 		receipt["cost_micros"] = settledCost
 	} else {
 		receipt["cost_status"] = "unconfirmed"
-		receipt["usage_note"] = "上游未返回 usage，已保留保守预留，费用待确认"
+		receipt["usage_note"] = usageNote
 	}
 	if len(resp.RawMeta) > 0 {
 		receipt["raw_meta"] = resp.RawMeta

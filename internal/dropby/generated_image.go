@@ -180,29 +180,21 @@ func (s *Store) loadGeneratedImagesForRun(ctx context.Context, runID, memberID s
 	return out, nil
 }
 
-// generatedImageRunVisibleTo 判断某次 generate_image 调用记录是否已向 memberID 公开。
-// 未发进消息或已分享作品的安静草稿只属于作者本人，不能被同伴经由 external_recall 偷读。
-func (s *Store) generatedImageRunVisibleTo(runID, authorID, memberID string) bool {
-	if memberID == "" || authorID == memberID {
-		return true
-	}
-	prefix := "/api/generated-images/" + url.PathEscape(runID) + "/"
-	var visible bool
-	err := s.db.QueryRow(`SELECT EXISTS(
-		SELECT 1 FROM participants p WHERE p.member_id=?1 AND (
-			EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=p.conversation_id AND m.author_id IN (?3,'user') AND instr(m.body,?2)>0)
-			OR EXISTS(
-				SELECT 1 FROM messages m
-				JOIN json_each(m.evidence) ev
-				JOIN tool_runs sr ON sr.id=ev.value AND sr.name='save_artifact' AND sr.status='succeeded'
-				JOIN artifacts a ON a.id=json_extract(CASE WHEN json_valid(sr.result) THEN sr.result ELSE '{}' END,'$.artifact_id')
-					AND a.version=json_extract(CASE WHEN json_valid(sr.result) THEN sr.result ELSE '{}' END,'$.version')
-				WHERE m.conversation_id=p.conversation_id AND m.author_id IN (?3,'user') AND instr(a.content,?2)>0
-			)
+// generatedImageRunVisibleSQL 统一 external_recall 与 readableToolRun 对 generate_image 记录的可见范围：
+// 作者本人可见，或作者/真人已将该次生成的图片发进调用者参与的聊天消息或已分享作品后可见（支持跨聊天分享）。
+const generatedImageRunVisibleSQL = `(t.member_id=? OR EXISTS(
+	SELECT 1 FROM participants p WHERE p.member_id=? AND (
+		EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=p.conversation_id AND m.author_id IN (t.member_id,'user') AND instr(m.body,'/api/generated-images/'||t.id||'/')>0)
+		OR EXISTS(
+			SELECT 1 FROM messages m
+			JOIN json_each(m.evidence) ev
+			JOIN tool_runs sr ON sr.id=ev.value AND sr.name='save_artifact' AND sr.status='succeeded'
+			JOIN artifacts a ON a.id=json_extract(CASE WHEN json_valid(sr.result) THEN sr.result ELSE '{}' END,'$.artifact_id')
+				AND a.version=json_extract(CASE WHEN json_valid(sr.result) THEN sr.result ELSE '{}' END,'$.version')
+			WHERE m.conversation_id=p.conversation_id AND m.author_id IN (t.member_id,'user') AND instr(a.content,'/api/generated-images/'||t.id||'/')>0
 		)
-	)`, memberID, prefix, authorID).Scan(&visible)
-	return err == nil && visible
-}
+	)
+))`
 
 func (a *API) generatedImage(w http.ResponseWriter, r *http.Request) {
 	runID := r.PathValue("run")
