@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	stdimage "image"
 	"image/color"
 	"image/jpeg"
@@ -12,7 +13,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -441,8 +444,8 @@ image:
 	if len(hydratedA[1].Images) != 2 || !bytes.Equal(hydratedA[1].Images[0].Data, pngA1) || !bytes.Equal(hydratedA[1].Images[1].Data, pngA2) {
 		t.Fatalf("作者即时看图失败：got %d images", len(hydratedA[1].Images))
 	}
-	retiredHistory := append(authorHistory,
-		ChatMessage{Role: "assistant", Content: "发好啦"},
+	retiredHistory := append(
+		completedHistory(append(authorHistory, ChatMessage{Role: "assistant", Content: `{"outcome":"发好啦"}`})),
 		appendDeliveredMessages(nil, []Message{{ID: "m_later", ConversationID: room.ID, AuthorID: "user", Body: "换个话题聊天气"}})[0],
 	)
 	hydratedRetired, err := s.attachVision(retiredHistory)
@@ -501,30 +504,29 @@ image:
 	if len(hydratedPeer[0].Images) != 2 || !bytes.Equal(hydratedPeer[0].Images[0].Data, pngA1) {
 		t.Fatalf("同伴 B 未能看见成员 A 发出的生成图：got %d", len(hydratedPeer[0].Images))
 	}
-	peerNextTurn := append(peerHistory,
-		ChatMessage{Role: "assistant", Content: "构图很稳"},
+	peerCompleted := completedHistory(append(peerHistory, ChatMessage{Role: "assistant", Content: `{"outcome":"构图很稳"}`}))
+	peerNextTurn := append(slices.Clone(peerCompleted),
 		appendDeliveredMessages(nil, []Message{{ID: "m_other", ConversationID: room.ID, AuthorID: "user", Body: "那明天见"}})[0],
 	)
 	hydratedPeerNext, err := s.attachVision(peerNextTurn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hydratedPeerNext[0].Images) != 0 || len(hydratedPeerNext[2].Images) != 0 {
+	if len(hydratedPeerNext[0].Images) != 0 || len(hydratedPeerNext[1].Images) != 0 {
 		t.Fatalf("同伴下一无关轮次不应重复挂载旧图")
 	}
-	quotedTurn := append(peerHistory,
-		ChatMessage{Role: "assistant", Content: "构图很稳"},
+	quotedTurn := append(slices.Clone(peerCompleted),
 		appendDeliveredMessages(nil, []Message{{ID: "m_quote", ConversationID: room.ID, AuthorID: "user", Body: "把这张改成冷色调", ReplyTo: sharedMsg.ID}})[0],
 	)
 	hydratedQuoted, err := s.attachVision(quotedTurn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hydratedQuoted[2].Images) != 2 || !bytes.Equal(hydratedQuoted[2].Images[0].Data, pngA1) {
+	if len(hydratedQuoted[1].Images) != 2 || !bytes.Equal(hydratedQuoted[1].Images[0].Data, pngA1) {
 		t.Fatalf("回复引用带生成图的旧消息时应重新挂载像素")
 	}
 
-	// 5b. 验证真人旧图：同轮多步工具循环内持续可见；进入后续多轮同伴互聊（无真人新发言）后不再反复挂载。
+	// 5b. 验证真人旧图：同轮多步工具循环内持续可见；经 completedHistory 收尾进入后续同伴互聊后不再反复挂载。
 	userSaved, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM messages m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=?`, userMsg.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -541,17 +543,21 @@ image:
 	if len(hydratedLoop[0].Images) != 1 || !bytes.Equal(hydratedLoop[0].Images[0].Data, userJPG) {
 		t.Fatalf("同轮工具循环内应继续保留真人上传图，got %d", len(hydratedLoop[0].Images))
 	}
-	laterPeerChat := []ChatMessage{
-		appendDeliveredMessages(nil, []Message{userSaved})[0],
-		{Role: "assistant", Content: "构图不错"},
+	laterPeerChat := append(
+		completedHistory([]ChatMessage{
+			appendDeliveredMessages(nil, []Message{userSaved})[0],
+			{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{"构图不错"}})}},
+			{Role: "tool", ToolCallID: "send1", Content: `{"status":"succeeded","result":{"message_id":"m_ack"}}`},
+			{Role: "assistant", Content: `{"outcome":"本轮结束"}`},
+		}),
 		appendDeliveredMessages(nil, []Message{{ID: "m_peer_chat", ConversationID: room.ID, AuthorID: memberA.ID, Body: "对了，周末要不要去海边？"}})[0],
-	}
+	)
 	hydratedLaterPeer, err := s.attachVision(laterPeerChat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hydratedLaterPeer[0].Images) != 0 || len(hydratedLaterPeer[2].Images) != 0 {
-		t.Fatalf("后续同伴互聊轮次不应反复挂载上一轮真人旧图，got block0=%d block2=%d", len(hydratedLaterPeer[0].Images), len(hydratedLaterPeer[2].Images))
+	if len(hydratedLaterPeer[0].Images) != 0 || len(hydratedLaterPeer[len(hydratedLaterPeer)-1].Images) != 0 {
+		t.Fatalf("后续同伴互聊轮次不应反复挂载上一轮真人旧图，got block0=%d last=%d", len(hydratedLaterPeer[0].Images), len(hydratedLaterPeer[len(hydratedLaterPeer)-1].Images))
 	}
 
 	// 6. 连续改图（满足 n=1、同模型、无 mask、共 2 张图 → 自动带上 encrypted_edit_state）。
@@ -734,7 +740,8 @@ image:
 
 func TestImageGenerationBillingEdgeCasesAndNoReplay(t *testing.T) {
 	pngOut := testPNGBytes(t, 32, 32, color.RGBA{R: 50, G: 150, B: 100, A: 255})
-	// 0=ok without usage, 1=400 without usage, 2=ok with empty usage {}, 3=ok with inconsistent usage details
+	// 0=ok without usage, 1=400 without usage, 2=ok with empty usage {}, 3=ok with inconsistent usage details,
+	// 4=ok with input_tokens>0 & output_tokens=0, 5=ok with output_tokens=null
 	var mode atomic.Int32
 	var calls atomic.Int32
 
@@ -765,6 +772,20 @@ func TestImageGenerationBillingEdgeCasesAndNoReplay(t *testing.T) {
 						"image_tokens": 50,
 					},
 				},
+			})
+			return
+		case 4:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"created": 1797872600,
+				"data":    []map[string]any{{"b64_json": base64.StdEncoding.EncodeToString(pngOut)}},
+				"usage":   map[string]any{"input_tokens": 100, "output_tokens": 0},
+			})
+			return
+		case 5:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"created": 1797872600,
+				"data":    []map[string]any{{"b64_json": base64.StdEncoding.EncodeToString(pngOut)}},
+				"usage":   map[string]any{"input_tokens": 100, "output_tokens": nil},
 			})
 			return
 		}
@@ -860,11 +881,32 @@ image:
 		t.Fatalf("计费异常账单应保留 unknown：status=%q err=%v", stBad, err)
 	}
 
-	// 1d. 协议冲突参数（stream=true / 外部直接传 encrypted_edit_state）在发请求前被拦截，零上游调用。
+	// 1c-2. 有图但 output_tokens=0 或 null：不误结算，仍交付有效图片并保留保守预留。
+	for _, tc := range []struct {
+		name string
+		m    int32
+	}{{"zero_output", 4}, {"null_output", 5}} {
+		mode.Store(tc.m)
+		outPartial, err := box.Execute(t.Context(), c, m, w, toolCall("generate_image", map[string]any{"prompt": tc.name}))
+		if err != nil || !strings.Contains(outPartial, `"status":"succeeded"`) || !strings.Contains(outPartial, `"cost_status":"unconfirmed"`) {
+			t.Fatalf("%s 应交付图片并标 unconfirmed: (%v, %s)", tc.name, err, outPartial)
+		}
+		var stP string
+		var costP, resP int64
+		if err := s.db.QueryRow(`SELECT status,cost_micros,reserved_micros FROM usage_calls ORDER BY id DESC LIMIT 1`).Scan(&stP, &costP, &resP); err != nil {
+			t.Fatal(err)
+		}
+		if stP != "unknown" || costP != 0 || resP <= 0 {
+			t.Fatalf("%s 不得误结算：status=%q cost=%d reserved=%d", tc.name, stP, costP, resP)
+		}
+	}
+
+	// 1d. 协议冲突与不支持参数（stream=true / 外部直接传 encrypted_edit_state / markup）在发请求前被拦截，零上游调用。
 	beforeGuard := calls.Load()
 	for _, rawArgs := range []map[string]any{
 		{"prompt": "流式测试", "stream": true},
 		{"prompt": "手传密文", "encrypted_edit_state": "spoof"},
+		{"prompt": "标注改图", "markup": "anno.png"},
 	} {
 		out, err := box.Execute(t.Context(), c, m, w, toolCall("generate_image", rawArgs))
 		if err != nil || !strings.Contains(out, `"status":"failed"`) {
@@ -925,5 +967,260 @@ image:
 	}
 	if recStatus != "unconfirmed" {
 		t.Fatalf("重启后中断生图状态 = %q, want unconfirmed", recStatus)
+	}
+}
+
+// 端到端验证真实多轮 memberAction（经过 working_contexts 落盘、loadWorkingContext 与 completedHistory 剥离 outcome）
+// 下的视觉生命周期：
+// 1) 同轮多步工具循环内，真人图与刚生成的图片持续可见；
+// 2) 行动以结构化 {"outcome":...} 结束后，进入后续同伴互聊轮次时，旧真人图与旧生成图回执不再反复进入模型请求；
+// 3) 通过 external_recall 主动回读或新消息 reply_to 引用旧图消息时，图片按需重新挂载并在该轮结束后再次退场；
+// 4) 同伴 B 在收到 A 分享生成图的当轮真实看见图片，进入下一无关群聊轮次后不再重复挂载。
+func TestVisionLifecycleAcrossRealMemberActions(t *testing.T) {
+	userJPG := testJPEGBytes(t, 28, 20)
+	genPNG := testPNGBytes(t, 36, 24, color.RGBA{R: 35, G: 135, B: 175, A: 255})
+	userB64 := base64.StdEncoding.EncodeToString(userJPG)
+	genB64 := base64.StdEncoding.EncodeToString(genPNG)
+
+	var (
+		mu             sync.Mutex
+		responseInputs [][]byte
+		genRunID       string
+		genURL         string
+		scriptStep     int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/responses/input_tokens":
+			_, _ = w.Write([]byte(`{"input_tokens":120}`))
+			return
+		case "/v1/images/generations":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"created": 1797872900,
+				"data": []map[string]any{{
+					"b64_json":             genB64,
+					"encrypted_edit_state": "enc-real-turn",
+				}},
+				"usage": map[string]any{"input_tokens": 40, "output_tokens": 1200, "total_tokens": 1240},
+			})
+			return
+		case "/v1/responses":
+			var req struct{ Input json.RawMessage }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode responses req: %v", err)
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			scriptStep++
+			step := scriptStep
+			responseInputs = append(responseInputs, append([]byte(nil), req.Input...))
+			runID := genRunID
+			imgURL := genURL
+			mu.Unlock()
+
+			var output string
+			switch step {
+			case 1:
+				// 成员 A 第 1 轮第 1 步：收到真人海报图，调用 generate_image
+				output = `{"type":"function_call","name":"generate_image","call_id":"call_gen","arguments":"{\"prompt\":\"雨夜海报改版\"}"}`
+			case 2:
+				// 成员 A 第 1 轮第 2 步（仍在同一次 memberAction 工具循环中）：发到群里
+				// 从刚刚落盘的回执里取出真实生成的 URL
+				if imgURL == "" {
+					if m := generatedImagePathRE.FindSubmatch(req.Input); len(m) == 3 {
+						imgURL = string(m[0])
+						runID = string(m[1])
+						mu.Lock()
+						genURL, genRunID = imgURL, runID
+						mu.Unlock()
+					}
+				}
+				argsJSON := asJSON(map[string]any{"messages": []string{"改好了一版：\n\n![改版海报](" + imgURL + ")"}})
+				output = fmt.Sprintf(`{"type":"function_call","name":"send_message","call_id":"call_send","arguments":%s}`, asJSON(argsJSON))
+			case 3:
+				// 成员 A 第 1 轮收尾：真实的结构化 outcome（写入 working_contexts 时会被 completedHistory 剥离）
+				output = `{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"本轮发图结束\"}"}]}`
+			case 4:
+				// 成员 A 第 2 轮（同伴发无关闲聊，无真人消息）：先验无旧图，再主动 external_recall 旧生图记录
+				argsJSON := asJSON(map[string]any{"id": runID})
+				output = fmt.Sprintf(`{"type":"function_call","name":"external_recall","call_id":"call_recall","arguments":%s}`, asJSON(argsJSON))
+			case 5:
+				// 成员 A 第 2 轮第 2 步：主动回读后看见旧生成图，收尾
+				output = `{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"复核完了\"}"}]}`
+			case 6:
+				// 成员 A 第 3 轮（新消息 reply_to 引用第 1 轮真人海报消息）：只按引用重新看见真人海报
+				output = `{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"收到冷色调修改意见\"}"}]}`
+			case 7:
+				// 成员 B 第 1 轮（看到 A 刚发进群的生成图）：结构化 outcome 收尾
+				output = `{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"构图很稳\"}"}]}`
+			case 8:
+				// 成员 B 第 2 轮（无关新群聊，无真人消息）：不应重复挂载 A 上一轮发的图或更早的真人图
+				output = `{"type":"message","content":[{"type":"output_text","text":"{\"outcome\":\"周末可以去海边\"}"}]}`
+			default:
+				t.Errorf("unexpected extra responses call %d", step)
+				http.Error(w, "unexpected call", http.StatusBadRequest)
+				return
+			}
+			fmt.Fprintf(w, `{"status":"completed","output":[%s],"usage":{"input_tokens":120,"output_tokens":20}}`, output)
+			return
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg, err := decodeConfig(strings.NewReader(`
+server:
+  data_dir: `+t.TempDir()+`
+budget:
+  weekly_usd: 20
+models:
+  providers:
+    OpenAI:
+      protocol: openai_responses
+      base_url: `+srv.URL+`/v1
+      api_key: test-key
+      mid_turn_steering: false
+image:
+  default: flare
+  models:
+    flare:
+      api: openai_images
+      provider: OpenAI
+      model: gpt-image-2.6-flare
+      options: {output_format: png, quality: low}
+`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	memberA := Member{ID: "mem_a", Name: "林知微", Direction: "海报", Profile: "设计师", Tools: defaultMemberTools(), CreatedAt: now()}
+	memberB := Member{ID: "mem_b", Name: "梁野", Direction: "评论", Profile: "评论员", Tools: defaultMemberTools(), CreatedAt: now()}
+	for _, m := range []Member{memberA, memberB} {
+		if err := s.AddMember(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := s.CreateConversation("海报群", "group", []string{memberA.ID, memberB.ID}, cfg.ExploreInterval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRealEngine := func() *Engine {
+		return NewEngine(s, &HTTPModel{Config: cfg, Store: s, Client: srv.Client()}, cfg)
+	}
+
+	// Turn 1: 真人发海报图 -> 成员 A 在一次真实 memberAction 中生图、发图并用结构化 outcome 收尾。
+	userPoster := Message{
+		ID: "msg_poster", ConversationID: room.ID, AuthorID: "user", Body: "你看看这张海报怎么样？", CreatedAt: now(),
+		Images:    []ChatImage{{Name: "poster.jpg", MIME: "image/jpeg", Width: 28, Height: 20}},
+		imageData: [][]byte{userJPG},
+	}
+	if err := s.AddUserMessage(userPoster, cfg.ExploreInterval); err != nil {
+		t.Fatal(err)
+	}
+	room, _ = s.Conversation(room.ID)
+	wA1 := addWork(t, s, room, memberA, "chat")
+	if _, err := newRealEngine().memberAction(t.Context(), room, memberA, wA1); err != nil {
+		t.Fatalf("memberA turn1 failed: %v", err)
+	}
+	// 验证 working_contexts 确实剥离了 outcome 且不含图片字节，且旧消息块已标 VisionRetired。
+	winA, err := s.loadWorkingContext(room.ID, memberA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	winRaw := asJSON(winA.Messages)
+	if strings.Contains(winRaw, "本轮发图结束") || strings.Contains(winRaw, userB64) || strings.Contains(winRaw, genB64) {
+		t.Fatalf("working_contexts 不应保留 outcome 或原图 base64")
+	}
+
+	// Turn 2: 同伴 B 在群里聊无关话题（无真人新发言）-> 成员 A 用全新 Engine 跑第二轮 memberAction。
+	room, _ = s.Conversation(room.ID)
+	peerChat1 := Message{ID: "msg_peer_unrelated", ConversationID: room.ID, AuthorID: memberB.ID, Body: "对了，周末要不要去海边？", CreatedAt: now()}
+	if err := s.Publish(peerChat1, room.Revision); err != nil {
+		t.Fatal(err)
+	}
+	room, _ = s.Conversation(room.ID)
+	wA2 := addWork(t, s, room, memberA, "followup")
+	if _, err := newRealEngine().memberAction(t.Context(), room, memberA, wA2); err != nil {
+		t.Fatalf("memberA turn2 failed: %v", err)
+	}
+
+	// Turn 3: 同伴 B 引用第 1 轮的真人海报消息 -> 成员 A 跑第三轮 memberAction，应仅按引用重新看到真人海报。
+	room, _ = s.Conversation(room.ID)
+	peerQuote := Message{ID: "msg_peer_quote", ConversationID: room.ID, AuthorID: memberB.ID, Body: "把这张海报改成冷色调", ReplyTo: userPoster.ID, CreatedAt: now()}
+	if err := s.Publish(peerQuote, room.Revision); err != nil {
+		t.Fatal(err)
+	}
+	room, _ = s.Conversation(room.ID)
+	wA3 := addWork(t, s, room, memberA, "followup")
+	if _, err := newRealEngine().memberAction(t.Context(), room, memberA, wA3); err != nil {
+		t.Fatalf("memberA turn3 failed: %v", err)
+	}
+
+	// Turn 4: 成员 B 连续两轮真实 memberAction：第 1 轮看见群里历史未读消息中的真人海报 + A 发的生成图，
+	// 第 2 轮收到 A 的无关纯文本闲聊后不再重复挂载任何旧图。
+	room, _ = s.Conversation(room.ID)
+	wB1 := addWork(t, s, room, memberB, "followup")
+	if _, err := newRealEngine().memberAction(t.Context(), room, memberB, wB1); err != nil {
+		t.Fatalf("memberB turn1 failed: %v", err)
+	}
+	room, _ = s.Conversation(room.ID)
+	peerChat2 := Message{ID: "msg_a_weekend", ConversationID: room.ID, AuthorID: memberA.ID, Body: "好呀，周六上午出发吧。", CreatedAt: now()}
+	if err := s.Publish(peerChat2, room.Revision); err != nil {
+		t.Fatal(err)
+	}
+	room, _ = s.Conversation(room.ID)
+	wB2 := addWork(t, s, room, memberB, "followup")
+	if _, err := newRealEngine().memberAction(t.Context(), room, memberB, wB2); err != nil {
+		t.Fatalf("memberB turn2 failed: %v", err)
+	}
+
+	mu.Lock()
+	inputs := append([][]byte(nil), responseInputs...)
+	mu.Unlock()
+	if len(inputs) != 8 {
+		t.Fatalf("expected 8 model requests across real multi-turn actions, got %d", len(inputs))
+	}
+
+	// 校验每一次真实发往模型网关的请求体中的视觉载荷：
+	// Step 1 (A Turn 1 Call 1): 看到真人海报图 (1)
+	if visionInputCount(inputs[0]) != 1 || !bytes.Contains(inputs[0], []byte(userB64)) || bytes.Contains(inputs[0], []byte(genB64)) {
+		t.Fatalf("step1(A T1 call1) 应只含真人海报图: count=%d", visionInputCount(inputs[0]))
+	}
+	// Step 2 (A Turn 1 Call 2, 工具循环内): 真人海报图 + 刚生成的图均持续可见 (2)
+	if visionInputCount(inputs[1]) != 2 || !bytes.Contains(inputs[1], []byte(userB64)) || !bytes.Contains(inputs[1], []byte(genB64)) {
+		t.Fatalf("step2(A T1 call2) 同轮工具循环内应同时保留真人海报与刚生成图片: count=%d", visionInputCount(inputs[1]))
+	}
+	// Step 3 (A Turn 1 Call 3, send_message 后仍在同一次行动): 仍保持同轮视觉可见 (2)
+	if visionInputCount(inputs[2]) != 2 {
+		t.Fatalf("step3(A T1 call3) 同轮收尾前应保持本轮视觉一致: count=%d", visionInputCount(inputs[2]))
+	}
+	// Step 4 (A Turn 2 Call 1, 经 completedHistory 进入无关同伴互聊): 必须 0 张图！
+	if visionInputCount(inputs[3]) != 0 || bytes.Contains(inputs[3], []byte(userB64)) || bytes.Contains(inputs[3], []byte(genB64)) {
+		t.Fatalf("step4(A T2 call1) 经 completedHistory 进入新轮次后不应重挂任何旧图: count=%d", visionInputCount(inputs[3]))
+	}
+	// Step 5 (A Turn 2 Call 2, 主动 external_recall 后): 只挂回读出的生成图 (1)，不带旧真人图
+	if visionInputCount(inputs[4]) != 1 || bytes.Contains(inputs[4], []byte(userB64)) || !bytes.Contains(inputs[4], []byte(genB64)) {
+		t.Fatalf("step5(A T2 call2) external_recall 应只挂载回读出的生成图: count=%d", visionInputCount(inputs[4]))
+	}
+	// Step 6 (A Turn 3, 新消息 reply_to 引用海报消息): 上轮回读图已退场，只按引用挂回真人海报 (1)
+	if visionInputCount(inputs[5]) != 1 || !bytes.Contains(inputs[5], []byte(userB64)) || bytes.Contains(inputs[5], []byte(genB64)) {
+		t.Fatalf("step6(A T3) reply_to 应仅挂回被引用海报且不重挂上轮回读图: count=%d", visionInputCount(inputs[5]))
+	}
+	// Step 7 (B Turn 1): 首次读到群里的海报 + A 发的生成图 (2)
+	if visionInputCount(inputs[6]) != 2 || !bytes.Contains(inputs[6], []byte(userB64)) || !bytes.Contains(inputs[6], []byte(genB64)) {
+		t.Fatalf("step7(B T1) 同伴 B 应同时看见真人海报与 A 分享的生成图: count=%d", visionInputCount(inputs[6]))
+	}
+	// Step 8 (B Turn 2, 无关群聊，无真人新发言): 必须 0 张图！
+	if visionInputCount(inputs[7]) != 0 || bytes.Contains(inputs[7], []byte(userB64)) || bytes.Contains(inputs[7], []byte(genB64)) {
+		t.Fatalf("step8(B T2) 同伴 B 进入下一无关轮次后不应重复挂载旧图: count=%d", visionInputCount(inputs[7]))
 	}
 }

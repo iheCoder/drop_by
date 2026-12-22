@@ -117,16 +117,20 @@ func TestPrepareMergesDefaultsAndPreservesExplicitAndUnknownParams(t *testing.T)
 	if _, err := Prepare(`{"prompt":"x","mask":"/api/chat-images/m1/0"}`, models, "flare"); err == nil {
 		t.Fatalf("expected mask without images error")
 	}
-	// Protocol-breaking / internally-managed params must be rejected
+	// Protocol-breaking / internally-managed / unsupported params must be rejected
 	for name, raw := range map[string]string{
 		"stream_true":          `{"prompt":"x","stream":true}`,
 		"partial_images":       `{"prompt":"x","partial_images":2}`,
 		"encrypted_edit_state": `{"prompt":"x","encrypted_edit_state":"spoof"}`,
 		"response_format_url":  `{"prompt":"x","response_format":"url"}`,
+		"markup":               `{"prompt":"x","markup":"anno.png"}`,
 	} {
 		if _, err := Prepare(raw, models, "flare"); err == nil {
 			t.Fatalf("%s expected error", name)
 		}
+	}
+	if err := ValidateDefaultOptions(map[string]any{"markup": "anno.png"}); err == nil {
+		t.Fatalf("ValidateDefaultOptions must reject markup")
 	}
 	// stream=false is accepted and stripped cleanly
 	if p3, err := Prepare(`{"prompt":"x","stream":false}`, models, "flare"); err != nil {
@@ -294,6 +298,9 @@ func TestExecuteOpenAIRejectsEmptyAndZeroUsageWithImages(t *testing.T) {
 	}{
 		{"empty_object", map[string]any{}},
 		{"all_zero", map[string]any{"input_tokens": 0, "output_tokens": 0}},
+		{"zero_output_with_images", map[string]any{"input_tokens": 100, "output_tokens": 0}},
+		{"null_output_tokens", map[string]any{"input_tokens": 100, "output_tokens": nil}},
+		{"null_input_tokens", map[string]any{"input_tokens": nil, "output_tokens": 500}},
 	}
 	models := map[string]ModelOption{
 		"flare": {Alias: "flare", API: APIOpenAIImage, Provider: "OpenAI", Model: "gpt-image-2.6-flare"},
@@ -322,4 +329,28 @@ func TestExecuteOpenAIRejectsEmptyAndZeroUsageWithImages(t *testing.T) {
 			}
 		})
 	}
+
+	// 无图片返回的失败响应（如内容过滤）若报告 input_tokens>0、output_tokens=0，仍应视作可信用量正常结算。
+	t.Run("error_without_images_keeps_zero_output_usage", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{"message": "safety rejected"},
+				"usage": map[string]any{"input_tokens": 80, "output_tokens": 0},
+			})
+		}))
+		defer srv.Close()
+		req, err := Prepare(`{"prompt":"cat"}`, models, "flare")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := ExecuteOpenAI(context.Background(), srv.Client(), srv.URL, "k", req, nil, nil, "")
+		if err == nil {
+			t.Fatalf("expected HTTP 400 error")
+		}
+		if !res.HasUsage || res.Usage.InputTokens != 80 || res.Usage.OutputTokens != 0 {
+			t.Fatalf("expected HasUsage=true with input=80 output=0, got has=%v usage=%+v", res.HasUsage, res.Usage)
+		}
+	})
 }

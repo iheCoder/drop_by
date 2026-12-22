@@ -23,24 +23,19 @@ func (s *Store) attachVision(ordered []ChatMessage) ([]ChatMessage, error) {
 		return nil, err
 	}
 
-	// 按最近一次已结束的 assistant 轮次（无待执行 ToolCalls）切分：
-	// - 同一项工作内的多步工具调用不会越过边界，期间收到的真人与同伴图片持续保持可见；
-	// - 进入新一轮群聊交流后，上一轮真人或同伴发过的旧图自然退场，不再在后续多轮同伴互聊里重复挂载；
-	// - 若新消息通过 reply_to 引用了旧图消息，hydrateMessagesVision 会按需重新挂载被引用消息里的图。
-	lastCompleted := -1
-	for i := len(ordered) - 1; i >= 0; i-- {
-		if ordered[i].Role == "assistant" && len(ordered[i].ToolCalls) == 0 {
-			lastCompleted = i
-			break
-		}
-	}
-
+	// 仅对尚未在先前行动收尾退场（!VisionRetired）的消息块按需挂载图片：
+	// - 同一项工作内的多步工具循环、断点恢复与中途新到消息均未经过 completedHistory，图片持续保持可见；
+	// - 进入新一轮工作后，上一轮经 completedHistory 标为 VisionRetired 的真人/同伴旧图自然退场，不再反复占满视觉输入；
+	// - 若新消息通过 reply_to 引用了旧图消息，hydrateMessagesVision 会按需把被引用消息里的图挂到新消息上。
 	type targetBlock struct {
 		index    int
 		messages []Message
 	}
 	var targets []targetBlock
-	for i := lastCompleted + 1; i < len(ordered); i++ {
+	for i := range ordered {
+		if ordered[i].VisionRetired {
+			continue
+		}
 		if _, msgs, ok := messageBlock(ordered[i]); ok && len(msgs) > 0 {
 			targets = append(targets, targetBlock{index: i, messages: msgs})
 		}

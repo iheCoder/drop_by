@@ -137,7 +137,7 @@ footer a{margin-right:16px;display:inline-block}
 
 <article>
 <header id="top">
-  <div class="k">原生生图　/　2026.12.22　/　需求与技术设计方案 · feat/image-generation</div>
+  <div class="k">原生生图　/　2026.12.23　/　需求、技术设计与落地复盘 · feat/image-generation (PR #10)</div>
   <h1>让成员在聊天里自然画图</h1>
   <p class="lead">图片不是外挂的绘图工作室，也不必每画一张都变成笨重的独立作品。它和文字、音频、视频一样，是聊天消息与作品里的原生资产——画得出来、自己先看得见、同伴接得住、改图不跑偏，也能带进工作区继续加工。</p>
   <div class="flow">
@@ -146,7 +146,7 @@ footer a{margin-right:16px;display:inline-block}
     <div><span>03　持久资产 · 工作区互通</span><strong>站内永不失效，还能脚本再加工</strong>原图随本地 SQLite 持久保存，天然嵌入聊天、图集、文稿、HTML 作品，并可导入沙盒工作区拼图或排 PPT。</div>
   </div>
   <div class="status-banner">
-    <div><span class="pill">已实现并完成离线回归</span>　已在分支 <code>feat/image-generation</code> 完成实现并通过全量 <code>-race</code> 测试、<code>go vet</code>、前端语法检查与双二进制构建；真实付费 OpenAI 接口与实机浏览体验待按需实测。</div>
+    <div><span class="pill">已完成实现与两轮审查修复</span>　已在分支 <code>feat/image-generation</code>（PR #10）完成实现及两轮代码审查全部修复，覆盖真实多轮 <code>memberAction</code> 视觉生命周期与计费边界 <code>-race</code> 回归、<code>go vet</code>、前端语法检查与双二进制构建；真实付费 OpenAI 接口与实机浏览体验待按需实测。</div>
     <div>首期供应商：<code>OpenAI Images API</code>（架构预留多供应商扩展）</div>
   </div>
 </header>
@@ -498,7 +498,7 @@ image:
     <div class="card">
       <small>层级 3 · 旧图按需回看</small>
       <h3>历史旧图不每轮重复烧费</h3>
-      <p>已读过的旧轮次只保留文字与站内 URL，避免每轮重复塞入历史像素破坏 prompt cache。成员后续想重看旧图细节时，通过 <code>external_recall</code> 读回原 <code>generate_image</code> 记录（或显式引用旧消息），像素即重新挂入视野。</p>
+      <p>已读过的旧轮次经 <code>completedHistory</code> 标为 <code>VisionRetired</code> 后退回为纯文字与站内 URL，避免每轮重复塞入历史像素破坏 prompt cache。成员后续想重看旧图细节时，通过 <code>external_recall</code> 读回原 <code>generate_image</code> 记录（或显式 <code>reply_to</code> 引用旧消息），像素即重新挂入视野并在该轮结束后再次退场。</p>
     </div>
   </div>
 
@@ -619,7 +619,7 @@ image:
   <h3>提前识别的六项边界与风险</h3>
   <details open>
     <summary>01　连续改图状态（<code>encrypted_edit_state</code>）的适用条件与降级</summary>
-    <p>OpenAI 要求连续改图须同时满足：同接入点同模型、<code>n=1</code>、无 <code>mask</code>、除主图外最多 1 张额外参考图（共 ≤ 2 张），且非流式模式。程序在附带前严格核对这几项条件；任一项不满足（例如成员要出 3 张方案对比或换了模型）时，自动降级为普通参考图编辑并在回执中记录 <code>edit_state_skipped_reason</code>，不阻断成员的正常多图或换模型创作。</p>
+    <p>OpenAI 要求连续改图须同时满足：同接入点同模型、<code>n=1</code>、无 <code>mask</code>、无 <code>markup</code>、除主图外最多 1 张额外参考图（共 ≤ 2 张），且非流式模式。程序在附带前严格核对这几项条件；任一项不满足（例如成员要出 3 张方案对比或换了模型）时，自动降级为普通参考图编辑并在回执中记录 <code>edit_state_skipped_reason</code>，不阻断成员的正常多图或换模型创作；首期尚未支持的 <code>markup</code> 直接在参数校验阶段明确拒绝。</p>
   </details>
   <details>
     <summary>02　同伴看图会不会让群聊多轮对话的输入 token 飙升？</summary>
@@ -683,6 +683,75 @@ image:
     <li><b>群聊看图碰撞：</b>成员 A 发图后，成员 B 的评论能具体落到画面细节上，而不是空泛夸奖，并可顺手改出对比图。</li>
     <li><b>实测记录：</b>单独记录真实调用耗时、图片体积、单张实际费用与是否出现废稿重画，作为后续调优默认档位（<code>flare</code> / <code>sunburst</code>）与预留系数的依据。</li>
   </ul>
+</section>
+
+<section id="pitfalls" data-nav="落地复盘与踩坑记录">
+  <div class="k">10　/　工程复盘</div>
+  <h2>实现与两轮审查中踩过的坑，以及最终解法</h2>
+  <p>这部分记录 <code>feat/image-generation</code>（PR #10）从初版实现到两轮外部代码审查过程中实际暴露的问题、当时为什么会踩坑，以及最终如何落到代码与测试上，方便日后维护或接入第二家生图供应商（如 Gemini 生图）时直接对照，不重蹈覆辙。</p>
+
+  <table>
+    <tr><th>问题</th><th>发现阶段</th><th>根因简述</th><th>最终落点</th></tr>
+    <tr><td>视觉退场标志被 <code>completedHistory</code> 删除</td><td>第一轮 → 第二轮审查（P1）</td><td>先是按“无真人消息就兜底重挂”导致群聊反复带图；改为按“无工具调用的 <code>assistant</code> 消息”切分后，又忽略了真实运行时 <code>completedHistory</code> 会主动剥离 <code>{"outcome":...}</code>，导致 <code>lastCompleted=-1</code> 反而重挂全窗口历史图。</td><td><code>ChatMessage.VisionRetired</code> 由 <code>completedHistory</code> 统一打标；新增真实多轮 <code>memberAction</code> 回归测试</td></tr>
+    <tr><td>连续改图条件核对不全与 Mock 失真</td><td>第一轮审查（P1）</td><td>只检查了供应商和模型，漏掉 <code>n=1</code>、无 <code>mask</code>、无 <code>markup</code>、最多 1 张额外参考图（共 ≤ 2 张），且初版测试模拟了 <code>n=2</code> 返回编辑状态。</td><td>严格核对全部条件，不满足时降级为普通参考图编辑并写明 <code>edit_state_skipped_reason</code>；拦截未实现的 <code>markup</code></td></tr>
+    <tr><td>原生透传字段破坏协议或绕过状态</td><td>第一轮审查（P1）</td><td>无差别透传未知原生参数时，<code>stream: true</code> / <code>partial_images</code> 会让上游返回 SSE 流导致 JSON 解码失败（钱花了图拿不到）；手传 <code>encrypted_edit_state</code> 会绕过 <code>continue_edit: false</code>。</td><td>仅在 <code>Prepare</code> 与启动校验精确拦截 5 个协议/内部字段，其余普通原生参数继续透传</td></tr>
+    <tr><td>计费异常丢图，以及伪 <code>usage</code> 误结算</td><td>第一轮 + 第二轮审查（P1/P2）</td><td>用量明细不一致时在写库前直接返回错误导致有效图片丢失；<code>usage</code> 为 <code>{}</code>、<code>output_tokens: 0</code> 或 JSON <code>null</code> 时，Go 反序列化零值会被当成可信用量结算。</td><td>图片落盘与计费解耦；强制要求非 <code>null</code> 整数且有图时 <code>output_tokens &gt; 0</code>，否则复用 <code>cost_status: "unconfirmed"</code></td></tr>
+    <tr><td>跨聊天分享后同伴无法 <code>external_recall</code>，以及 SQLite 嵌套查询死锁</td><td>第一轮审查（P2）+ 修复中实测</td><td>初版回读先按“原生成会话”过滤，导致私聊画图发群后同伴回读不到；修复时若在打开的 <code>rows.Next()</code> 循环里嵌套 <code>QueryRow</code>，会在单连接池（<code>MaxOpenConns=1</code>）上死锁。</td><td>用单一 <code>generatedImageRunVisibleSQL</code> 内联进 <code>WHERE</code> 子句，统一按作者与实际分享范围鉴权</td></tr>
+    <tr><td>只读 SQL 直接读出图片字节与编辑状态</td><td>第一轮审查（P1）</td><td><code>external_recall</code> 支持只读 SQL，<code>SELECT * FROM generated_images</code> 会把大体积 BLOB 与 OpenAI 加密编辑状态直接送进文本上下文，也绕过草图隔离。</td><td>在 <code>recall_sql.go</code> Authorizer 精确拦截 <code>generated_images.data</code> 与 <code>encrypted_edit_state</code>，其余元信息列照常可查</td></tr>
+    <tr><td>Multipart 上传缺失真实图片 MIME</td><td>初版实现阶段</td><td>Go <code>CreateFormFile</code> 写死 <code>application/octet-stream</code>，不符合 OpenAI <code>/v1/images/edits</code> 对每张参考图显式图片 MIME 的要求。</td><td>改用 <code>CreatePart</code> 写入实测解码得到的 <code>image/png</code> / <code>jpeg</code> / <code>webp</code>，单图 <code>image</code>、多图 <code>image[]</code></td></tr>
+  </table>
+
+  <h3>逐项拆解与经验教训</h3>
+
+  <details open>
+    <summary>01　视觉生命周期为什么连续栽了两回？<code>completedHistory</code> 与“假测试”的教训</summary>
+    <p><b>背景与演进：</b>旧版 <a href="../internal/dropby/chat_vision.go">chat_vision.go</a> 原本只在最新消息块没有真人发言时向前找最后一条真人消息重挂。到了多成员群聊，真人发完一张海报后，成员们自己连续聊四五轮无关话题（期间没有新真人消息），那张海报就会每一轮都被重新编码进模型输入。</p>
+    <p><b>第一次误修：</b>第一轮修复试图在 <code>attachVision</code> 与 <code>retiredGeneratedReceipt</code> 里扫描“最近一条没有 <code>ToolCalls</code> 的 <code>assistant</code> 消息”作为上一轮结束标志。看起来逻辑自洽，单元测试也全绿了。</p>
+    <p><b>为什么真实运行会彻底失效：</b>Drop By 的 <a href="../internal/dropby/member_activity.go">member_activity.go</a> 在写入 <code>working_contexts</code> 以及 <a href="../internal/dropby/working_context.go">working_context.go</a> 的 <code>loadWorkingContext</code> 读取时，都会调用 <code>completedHistory()</code>，主动剥离带 <code>{"outcome":...}</code> 的 <code>assistant</code> 收尾消息（防止上一轮行动决定干扰下一轮）。真实跑两轮 <code>memberAction</code> 后，两轮之间<strong>根本不存在</strong>无工具调用的 <code>assistant</code> 消息，导致 <code>lastCompleted</code> 一直为 <code>-1</code>，反而把整个工作窗口里的旧图全重挂了一遍；而初版测试用的是普通文本 <code>"构图不错"</code> 并直接调 <code>attachVision</code>，没走真实 <code>memberAction</code>，完美掩盖了 bug。</p>
+    <p><b>最终解法：</b>不再事后从消息列表里“猜”轮次边界，而是在 <a href="../internal/dropby/model/model.go">model.go</a> 的 <code>ChatMessage</code> 上新增与 <code>PendingDelivery</code> 同级的纯本地标记 <code>VisionRetired</code>（不进入 <code>Content</code>、不发给供应商、不影响前缀缓存）：</p>
+    <ul>
+      <li><code>completedHistory()</code> 在一次行动真正收尾（以及读历史旧库窗口）时，给所有消息块和含 <code>generated_image_run_id</code> 的回执打上 <code>VisionRetired = true</code>；</li>
+      <li><code>refreshScene</code>、<code>orderMemberWindow</code>、<code>retainActionSource</code> 搬运消息块时透传该标记；</li>
+      <li><code>attachVision</code> 与 <code>attachBrowserImages</code> 只给 <code>!VisionRetired</code> 的当轮消息块与生成图回执挂载像素——同轮多步工具循环、断点恢复、中途插话持续可见，跨轮自动退场；需要重看旧图时通过 <code>reply_to</code> 或 <code>external_recall</code> 按需重新挂载。</li>
+      <li>新增 <code>TestVisionLifecycleAcrossRealMemberActions</code>，通过真实 <code>HTTPModel</code> + <code>NewEngine</code> + 多轮 <code>memberAction</code> + SQLite <code>working_contexts</code>，逐次核对发往 <code>/v1/responses</code> 的原始请求体中 <code>visionInputCount</code> 和图片 base64。</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>02　OpenAI 连续编辑状态（<code>encrypted_edit_state</code>）的真实 API 契约</summary>
+    <p><b>坑点：</b>OpenAI Images API 的 <code>encrypted_edit_state</code> 并非“只要传入上一次生成图就能附带”，官方明确限定了同时满足多项前提：<code>n=1</code>、不使用 <code>mask</code> 或 <code>markup</code>、非流式（无 <code>stream</code> / <code>partial_images</code>）、除主编辑图外最多 1 张额外参考图（即总数 ≤ 2 张），且同供应商同模型系列。如果成员说“按这张海报给我出 3 个配色版本”（<code>n=3</code>）还自动附带旧状态，上游请求会直接报错；同时初版 mock 测试甚至模拟了 <code>n=2</code> 各自返回 <code>encrypted_edit_state</code>，导致测试与真实上游契约脱节。</p>
+    <p><b>最终解法：</b>在 <a href="../internal/dropby/tool_image_gen.go">tool_image_gen.go</a> 中，自动附带编辑状态前逐项检查 <code>continue_edit</code>、供应商、模型、<code>n==1</code>、无 <code>mask</code>、<code>len(refs) &lt;= 2</code>。任一条件不满足时<strong>不阻断创作</strong>，而是平滑降级为普通参考图编辑并在回执里写明 <code>edit_state_skipped_reason</code>；在 <a href="../internal/dropby/tools/image/tools.go">tools.go</a> 中直接明确拒绝首期未实现的 <code>markup</code>，避免穿透后与编辑状态冲突或发成无效文本表单字段。</p>
+  </details>
+
+  <details>
+    <summary>03　参数透传的边界：保留扩展自由，只拦协议破坏项</summary>
+    <p><b>坑点：</b>为了不写死庞大的参数白名单（遵守 <a href="tool-contracts.md">tool-contracts.md</a>），未声明的原生参数会被透传给 OpenAI。但如果成员传了 <code>stream: true</code> 或非零 <code>partial_images</code>，OpenAI 会成功扣费生图并返回 SSE 事件流，而客户端按普通 JSON 解析会直接报错，造成“钱花了图没拿到”；此外若透传了调用方自填的 <code>encrypted_edit_state</code>，即便显式设置了 <code>continue_edit: false</code> 也会被绕过。</p>
+    <p><b>最终解法：</b>不做僵化白名单，只在 <code>Prepare()</code> 和 <code>ValidateDefaultOptions()</code> 里精确拦截 5 个改变响应协议或由 Drop By 管理的字段：<code>stream</code>（允许 <code>false</code> 并剥离，拒绝 <code>true</code>）、<code>partial_images</code>（拒绝非零）、<code>encrypted_edit_state</code>、<code>response_format</code>（仅允许 <code>b64_json</code>）、<code>markup</code>。其余所有上游新增普通参数继续原样透传。</p>
+  </details>
+
+  <details>
+    <summary>04　图片交付与计费结算解耦，严防 <code>{}</code>、<code>0</code> 与 <code>null</code> 伪用量</summary>
+    <p><b>坑点：</b>初版存在三个计费边界漏洞：</p>
+    <ul>
+      <li><b>有效图片因账单异常丢失：</b>当 OpenAI 已经成功返回有效图片，但 <code>usage.input_tokens_details</code> 子项之和与总输入矛盾时，原代码在写入 <code>generated_images</code> 之前就返回了错误，导致已付费生成的图片白白丢掉。</li>
+      <li><b>空对象 <code>{}</code> 误结为零元：</b>Go 将 <code>{}</code> 反序列化进 <code>Usage</code> 结构体不报错，得到全零字段后被当成“有可信用量”按 0 美元结算。</li>
+      <li><b>部分零值或 <code>null</code> 误结：</b>有图返回却收到 <code>{"input_tokens": 100, "output_tokens": 0}</code>，或者字段值为 JSON <code>null</code>（Go 反序列化成 <code>int</code> 零值且不报错），仍会被误按极小费用结算。</li>
+    </ul>
+    <p><b>最终解法：</b>在 <a href="../internal/dropby/tools/image/openai.go">openai.go</a> 用指针探测结构体校验 <code>input_tokens</code> 与 <code>output_tokens</code> 必须同时存在、非 <code>null</code> 且非负；只要成功交付了图片（<code>len(resp.Images) &gt; 0</code>），就额外要求 <code>output_tokens &gt; 0</code>。在 <a href="../internal/dropby/tool_image_gen.go">tool_image_gen.go</a> 中，无论 <code>usage</code> 缺失、无效还是明细自相矛盾，都<strong>先把有效图片原子落盘并交付给成员</strong>，账本复用已有的 <code>status = 'unknown'</code> 与回执 <code>cost_status: "unconfirmed"</code> 保留保守预留；仅当无图返回的失败响应确实带有合法 <code>usage</code>（如内容过滤只消耗了输入 token）时才按实际用量结算。</p>
+  </details>
+
+  <details>
+    <summary>05　跨聊天分享回读、SQLite 单连接死锁与只读 SQL 列保护</summary>
+    <p><b>跨聊天分享回读失败：</b>成员 A 在私聊生成的图分享到群聊后，同群同伴 B 可以看图、改图、导入工作区，但调用 <code>external_recall</code> 却查不到原记录。原因是 <a href="../internal/dropby/tool_reads.go">tool_reads.go</a> 先要求调用者参与生图记录的“原始会话”，把私聊记录提前过滤掉了。最终改为通过共享 SQL 片段 <code>generatedImageRunVisibleSQL</code>，统一以“原作者或已分享到调用者参与的聊天/作品”判定可见性。</p>
+    <p><b>SQLite 单连接池死锁：</b>修改回读逻辑时曾短暂在 <code>rows.Next()</code> 循环内嵌套调用 <code>s.db.QueryRow</code> 核对权限，测试直接挂死。原因是 <code>OpenStore</code> 将 SQLite 连接池设为 <code>SetMaxOpenConns(1)</code>，外层 <code>rows</code> 未关闭前内层查询永远拿不到连接。教训：所有权限判断优先合并进单条 SQL 的 <code>WHERE</code> 子句，或先完整读出并关闭 <code>rows</code> 后再二次查询。</p>
+    <p><b>只读 SQL 与二进制/密文列边界：</b><code>external_recall</code> 允许只读 SQL，若不限制列读取，模型一句 <code>SELECT * FROM generated_images</code> 就会把大体积图片字节与 <code>encrypted_edit_state</code> 塞进文本上下文，也会绕过未分享草图边界。因此在 <a href="../internal/dropby/recall_sql.go">recall_sql.go</a> 的 SQLite Authorizer 中精确拒绝 <code>generated_images.data</code> 与 <code>generated_images.encrypted_edit_state</code> 两列的读权限，同时保持 <code>run_id</code>、<code>width</code>、<code>height</code>、<code>model</code> 等元信息列可正常检索。</p>
+  </details>
+
+  <details>
+    <summary>06　Multipart MIME 细节与“为什么存 SQLite 而不是对象存储”</summary>
+    <p><b>Multipart 图片段 MIME：</b>Go 标准库 <code>multipart.Writer.CreateFormFile</code> 默认发送 <code>Content-Type: application/octet-stream</code>，而 OpenAI <code>/v1/images/edits</code> 要求每个参考图文件段携带真实图片类型。我们在 <a href="../internal/dropby/tools/image/openai.go">openai.go</a> 中改用 <code>CreatePart</code> 按字节头解码后的真实 MIME 写入 <code>image/png</code> / <code>image/jpeg</code> / <code>image/webp</code>，同时按参考图张数区分单图 <code>image</code> 与多图 <code>image[]</code>。</p>
+    <p><b>为什么存进本地 SQLite：</b>Drop By 是本机单用户桌面/本地服务应用，既有的聊天上传图（<code>message_images</code>）与工作区导出块（<code>workspace_file_blocks</code>）也都存在 SQLite 里。把生成图放进独立的 <code>generated_images</code> 表可以保证：零外部依赖、单文件迁移备份、以及“图片字节入库 + <code>tool_runs</code> 置为成功”在同一 SQLite 事务内原子提交，绝不会出现数据库有记录但磁盘文件丢失或反之的半成品。且因为 <code>generated_images</code> 是独立表，普通聊天列表查询不会扫描 BLOB；将来若图库增长到数万张，也只需在服务端把读写切到数据目录磁盘文件，对外站内 URL（<code>/api/generated-images/{run}/{position}</code>）保持完全不变。</p>
+  </details>
 
   <footer>
     <a href="demand/drop_by%20产品需求说明%20v0.1.md">产品需求说明 v0.1</a>
@@ -691,7 +760,7 @@ image:
     <a href="tool-skills.html">工具与技能复盘</a>
     <a href="user-memory.html">记忆系统档案</a>
     <a href="#top">回到开头 ↑</a>
-    <p>Drop By · 原生生图需求与技术设计方案　/　2026 年 12 月 22 日，分支 <code>feat/image-generation</code>。离线确定性回归已通过，真实模型体验与耗时费用待配置本机 Key 后实测。</p>
+    <p>Drop By · 原生生图需求、技术设计与落地复盘　/　2026 年 12 月 23 日，分支 <code>feat/image-generation</code>（PR #10）。两轮审查问题已全部修复并补充离线回归测试，真实模型体验与耗时费用待配置本机 Key 后实测。</p>
   </footer>
 </section>
 </article>

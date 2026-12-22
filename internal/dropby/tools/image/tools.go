@@ -211,6 +211,9 @@ func Prepare(raw string, models map[string]ModelOption, defaultAlias string) (Pr
 			return Prepared{}, fmt.Errorf("当前仅支持 b64_json 响应格式以持久化到本地")
 		}
 	}
+	if rawMarkup, exists := body["markup"]; exists && rawMarkup != nil {
+		return Prepared{}, fmt.Errorf("当前不支持标注引导改图参数 markup")
+	}
 	for k, v := range body {
 		if v == nil {
 			continue
@@ -318,7 +321,7 @@ func ValidateDefaultOptions(opts map[string]any) error {
 	if len(opts) == 0 {
 		return nil
 	}
-	for _, reserved := range []string{"model", "prompt", "image", "images", "mask", "encrypted_edit_state", "stream", "partial_images", "response_format"} {
+	for _, reserved := range []string{"model", "prompt", "image", "images", "mask", "markup", "encrypted_edit_state", "stream", "partial_images", "response_format"} {
 		if _, ok := opts[reserved]; ok {
 			return fmt.Errorf("options.%s 由系统或单次生图请求控制，请勿写在默认 options 中", reserved)
 		}

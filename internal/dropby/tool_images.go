@@ -143,32 +143,14 @@ func generatedImageSources(msg ChatMessage) []generatedImageSource {
 	return sources
 }
 
-// 仅在当轮已由无工具调用的 assistant 结束、且后续又到达新消息块之后，退回为纯文本地址，
-// 避免同次工作内多步工具循环过早失明，也避免早期生成图在后续无关轮次重复占满视觉输入。
-func retiredGeneratedReceipt(history []ChatMessage, idx int) bool {
-	seenCompleted := false
-	for j := idx + 1; j < len(history); j++ {
-		if history[j].Role == "assistant" && len(history[j].ToolCalls) == 0 {
-			seenCompleted = true
-			continue
-		}
-		if seenCompleted {
-			if _, msgs, ok := messageBlock(history[j]); ok && len(msgs) > 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // 只在组装供应商请求时按回执顺序恢复原图，避免把图片字节写回工作窗口。
 func (s *Store) attachBrowserImages(history []ChatMessage) ([]ChatMessage, error) {
 	copied := false
 	for i, msg := range history {
 		sources := browserImageSources(msg)
-		genSources := generatedImageSources(msg)
-		if len(genSources) > 0 && retiredGeneratedReceipt(history, i) {
-			genSources = nil
+		var genSources []generatedImageSource
+		if !msg.VisionRetired {
+			genSources = generatedImageSources(msg)
 		}
 		if len(sources) == 0 && len(genSources) == 0 {
 			continue

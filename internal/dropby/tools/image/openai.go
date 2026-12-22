@@ -169,17 +169,17 @@ func ExecuteOpenAI(ctx context.Context, client *http.Client, baseURL, apiKey str
 		RawResponse:   raw,
 	}
 	if len(envelope) > 0 {
-		if rawUsage, ok := envelope["usage"]; ok && len(rawUsage) > 0 && string(rawUsage) != "null" {
-			var usageFields map[string]json.RawMessage
+		if rawUsage, ok := envelope["usage"]; ok && len(rawUsage) > 0 && string(bytes.TrimSpace(rawUsage)) != "null" {
+			var probe struct {
+				InputTokens  *int `json:"input_tokens"`
+				OutputTokens *int `json:"output_tokens"`
+			}
 			var u Usage
-			if json.Unmarshal(rawUsage, &usageFields) == nil && len(usageFields) > 0 && json.Unmarshal(rawUsage, &u) == nil {
-				_, hasIn := usageFields["input_tokens"]
-				_, hasOut := usageFields["output_tokens"]
-				// 拒绝空对象 {} 或缺少输入输出字段的伪 usage，避免把已生成的收费请求误结为零元。
-				if hasIn && hasOut {
-					resp.Usage = u
-					resp.HasUsage = true
-				}
+			// 拒绝空对象 {}、缺少字段或字段为 null/负数的伪 usage，避免把已生成的收费请求误结为零元或残缺费用。
+			if json.Unmarshal(rawUsage, &probe) == nil && probe.InputTokens != nil && probe.OutputTokens != nil &&
+				*probe.InputTokens >= 0 && *probe.OutputTokens >= 0 && json.Unmarshal(rawUsage, &u) == nil {
+				resp.Usage = u
+				resp.HasUsage = true
 			}
 		}
 	}
@@ -232,8 +232,8 @@ func ExecuteOpenAI(ctx context.Context, client *http.Client, baseURL, apiKey str
 			Extra:              extra,
 		})
 	}
-	// 成功返回了图片却报告输入与输出均为 0 token，不是可信的收费依据，按缺少用量保留保守预留。
-	if resp.HasUsage && len(resp.Images) > 0 && resp.Usage.InputTokens == 0 && resp.Usage.OutputTokens == 0 {
+	// 成功交付图片却报告输出 token 非正数（如 output_tokens=0），不是可信的收费依据，按缺少用量保留保守预留。
+	if resp.HasUsage && len(resp.Images) > 0 && resp.Usage.OutputTokens <= 0 {
 		resp.HasUsage = false
 	}
 
