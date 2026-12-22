@@ -1,0 +1,725 @@
+package dropby
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	stdimage "image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"drop_by/internal/dropby/tools/workspace"
+)
+
+func testPNGBytes(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
+	img.Set(0, 0, c)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func testJPEGBytes(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
+	img.Set(0, 0, color.RGBA{R: 200, G: 80, B: 40, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestImageConfigValidationAndCatalog(t *testing.T) {
+	// 1. 省略 image 段时，工具不可用且老配置零侵入。
+	cfg, err := decodeConfig(strings.NewReader(`
+models:
+  providers:
+    OpenAI:
+      protocol: openai_responses
+      base_url: https://api.openai.com/v1
+      api_key: test-key
+`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ImageReady() {
+		t.Fatal("未配置 image 段时不应就绪")
+	}
+
+	// 2. 多个模型缺 default、未登记费率、或 transparent+jpeg 均在启动阶段拦截。
+	for name, body := range map[string]string{
+		"missing_default": `
+image:
+  models:
+    flare: {provider: OpenAI, model: gpt-image-2.6-flare}
+    sunburst: {provider: OpenAI, model: gpt-image-2.6-sunburst}
+`,
+		"unknown_price": `
+image:
+  models:
+    bad: {provider: OpenAI, model: gpt-image-unknown}
+`,
+		"transparent_jpeg": `
+image:
+  models:
+    bad:
+      provider: OpenAI
+      model: gpt-image-2.6-flare
+      options: {background: transparent, output_format: jpeg}
+`,
+	} {
+		if _, err := decodeConfig(strings.NewReader(body), func(k string) string {
+			if k == "OPENAI_API_KEY" {
+				return "k"
+			}
+			return ""
+		}); err == nil {
+			t.Fatalf("%s 预期配置报错，却通过了", name)
+		}
+	}
+
+	// 3. 即使全部对话场景走 Gemini，只要 image.models 引用 OpenAI 且有密钥，生图自动就绪并向默认成员开放。
+	multiCfg, err := decodeConfig(strings.NewReader(`
+models:
+  providers:
+    Gemini:
+      protocol: gemini_generate_content
+      base_url: https://generativelanguage.googleapis.com
+      api_key: gem-key
+    OpenAI:
+      protocol: openai_responses
+      base_url: http://127.0.0.1:9999/v1
+      api_key: oai-key
+  scenes:
+    chat: {provider: Gemini, model: gemini-4-hydrogen}
+    quick_decision: {provider: Gemini, model: gemini-3.5-flash-lite}
+    research: {provider: Gemini, model: gemini-4-hydrogen}
+    personal_exploration: {provider: Gemini, model: gemini-4-hydrogen}
+    member_settings: {provider: Gemini, model: gemini-4-hydrogen}
+image:
+  default: flare
+  timeout: 2m
+  models:
+    flare:
+      description: 快速草图
+      api: openai_images
+      provider: OpenAI
+      model: gpt-image-2.6-flare
+      options: {output_format: png, quality: medium}
+    sunburst:
+      description: 精细改图
+      api: openai_images
+      provider: OpenAI
+      model: gpt-image-2.6-sunburst
+      options: {output_format: png, quality: high}
+`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !multiCfg.ImageReady() {
+		t.Fatal("多模型生图配置应就绪")
+	}
+	if multiCfg.ImageTimeout().String() != "2m0s" {
+		t.Fatalf("ImageTimeout = %v, want 2m", multiCfg.ImageTimeout())
+	}
+
+	s, c, m := fixture(t)
+	box := NewEngine(s, nil, multiCfg).Tools
+	defs := box.Definitions(m, c, Work{Kind: "chat", ConversationID: c.ID, MemberID: m.ID})
+	found := false
+	for _, d := range defs {
+		if d.Function.Name == "generate_image" {
+			found = true
+			if d.Discovery == nil || d.Discovery.Name != "creative_media" {
+				t.Fatalf("generate_image 应按需发现：%#v", d.Discovery)
+			}
+			params := d.Function.Parameters.(map[string]any)["properties"].(map[string]any)
+			modelParam := params["model"].(map[string]any)
+			enum := modelParam["enum"].([]string)
+			if strings.Join(enum, ",") != "flare,sunburst" {
+				t.Fatalf("模型枚举 = %v", enum)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("默认工具清单成员应自动获得 generate_image")
+	}
+
+	// 暂停研究时收起；自定义工具清单未含 generate_image 时不自动注入。
+	paused := c
+	paused.ResearchPaused = true
+	for _, d := range box.Definitions(m, paused, Work{Kind: "chat", ConversationID: c.ID, MemberID: m.ID}) {
+		if d.Function.Name == "generate_image" {
+			t.Fatal("暂停研究时不应提供 generate_image")
+		}
+	}
+	custom := m
+	custom.Tools = []string{"save_artifact"}
+	for _, d := range box.Definitions(custom, c, Work{Kind: "chat", ConversationID: c.ID, MemberID: m.ID}) {
+		if d.Function.Name == "generate_image" {
+			t.Fatal("自定义工具清单不应被强制加入 generate_image")
+		}
+	}
+}
+
+func TestImageGenerationEndToEndVisionEditWorkspaceAndPermissions(t *testing.T) {
+	pngA1 := testPNGBytes(t, 48, 32, color.RGBA{R: 10, G: 100, B: 90, A: 255})
+	pngA2 := testPNGBytes(t, 48, 32, color.RGBA{R: 20, G: 120, B: 110, A: 255})
+	pngEdit := testPNGBytes(t, 64, 48, color.RGBA{R: 80, G: 40, B: 160, A: 255})
+	userJPG := testJPEGBytes(t, 32, 32)
+
+	type capturedReq struct {
+		path      string
+		ct        string
+		jsonBody  map[string]any
+		fields    map[string]string
+		fileField []string
+		fileMIME  []string
+		fileBytes [][]byte
+	}
+	var reqs []capturedReq
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cap := capturedReq{path: r.URL.Path, ct: r.Header.Get("Content-Type")}
+		if strings.HasPrefix(cap.ct, "application/json") {
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &cap.jsonBody)
+		} else {
+			if err := r.ParseMultipartForm(16 << 20); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			cap.fields = map[string]string{}
+			for k, vs := range r.MultipartForm.Value {
+				if len(vs) > 0 {
+					cap.fields[k] = vs[0]
+				}
+			}
+			for _, key := range []string{"image", "image[]", "mask"} {
+				for _, h := range r.MultipartForm.File[key] {
+					f, _ := h.Open()
+					data, _ := io.ReadAll(f)
+					f.Close()
+					cap.fileField = append(cap.fileField, key)
+					cap.fileMIME = append(cap.fileMIME, h.Header.Get("Content-Type"))
+					cap.fileBytes = append(cap.fileBytes, data)
+				}
+			}
+		}
+		reqs = append(reqs, cap)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/images/generations" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"created":    1797872400,
+				"background": "transparent",
+				"vendor_tag": "gen-v1",
+				"data": []map[string]any{
+					{
+						"b64_json":             base64.StdEncoding.EncodeToString(pngA1),
+						"revised_prompt":       "雨夜旧书店复古票根 v1",
+						"encrypted_edit_state": "enc-state-001",
+					},
+					{
+						"b64_json":             base64.StdEncoding.EncodeToString(pngA2),
+						"encrypted_edit_state": "enc-state-002",
+					},
+				},
+				"usage": map[string]any{
+					"input_tokens":  50,
+					"output_tokens": 4000,
+					"total_tokens":  4050,
+					"input_tokens_details": map[string]any{
+						"text_tokens":  50,
+						"image_tokens": 0,
+					},
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"created": 1797872500,
+			"data": []map[string]any{{
+				"b64_json":             base64.StdEncoding.EncodeToString(pngEdit),
+				"encrypted_edit_state": "enc-state-edit-002",
+			}},
+			"usage": map[string]any{
+				"input_tokens":  1100,
+				"output_tokens": 3000,
+				"total_tokens":  4100,
+				"input_tokens_details": map[string]any{
+					"text_tokens":  76,
+					"image_tokens": 1024,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg, err := decodeConfig(strings.NewReader(`
+server:
+  data_dir: `+t.TempDir()+`
+capabilities:
+  workspace:
+    enabled: true
+models:
+  providers:
+    OpenAI:
+      protocol: openai_responses
+      base_url: `+srv.URL+`/v1
+      api_key: test-secret-key
+image:
+  default: flare
+  models:
+    flare:
+      description: 快图
+      api: openai_images
+      provider: OpenAI
+      model: gpt-image-2.6-flare
+      options: {output_format: png, quality: medium}
+    sunburst:
+      description: 精修
+      api: openai_images
+      provider: OpenAI
+      model: gpt-image-2.6-sunburst
+      options: {output_format: png, quality: high}
+`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Capabilities.Workspace = workspace.Config{Enabled: true}
+
+	s, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	memberA := Member{ID: "mem_a", Name: "阿岚", Direction: "画师", Profile: "画师", Tools: defaultMemberTools(), CreatedAt: now()}
+	memberB := Member{ID: "mem_b", Name: "小禾", Direction: "策展", Profile: "策展", Tools: defaultMemberTools(), CreatedAt: now()}
+	memberC := Member{ID: "mem_c", Name: "路人", Direction: "旁观", Profile: "旁观", Tools: defaultMemberTools(), CreatedAt: now()}
+	for _, mem := range []Member{memberA, memberB, memberC} {
+		if err := s.AddMember(mem); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := s.CreateConversation("设计群", "group", []string{memberA.ID, memberB.ID}, cfg.ExploreInterval)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 先由真人上传一张参考 JPEG，方便后续测试多图改图。
+	userMsg := Message{
+		ID:             "m_user_photo",
+		ConversationID: room.ID,
+		AuthorID:       "user",
+		Body:           "参考一下这个色调",
+		Images:         []ChatImage{{Name: "ref.jpg", MIME: "image/jpeg", Width: 32, Height: 32}},
+		imageData:      [][]byte{userJPG},
+		CreatedAt:      now(),
+	}
+	if err := s.AddUserMessage(userMsg, cfg.ExploreInterval); err != nil {
+		t.Fatal(err)
+	}
+	room, err = s.Conversation(room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	eng := NewEngine(s, nil, cfg)
+	box := eng.Tools
+	handler := NewHandler(eng)
+	workA := addWork(t, s, room, memberA, "chat")
+	workB := addWork(t, s, room, memberB, "chat")
+	workC := addWork(t, s, Conversation{}, memberC, "explore")
+
+	// 1. 成员 A 文生图：显式参数 + 自定义尺寸 + n=2 + 未知原生字段透传。
+	genCall := toolCall("generate_image", map[string]any{
+		"prompt":        "雨夜旧书店复古票根",
+		"model":         "sunburst",
+		"size":          "1920x1088",
+		"quality":       "high",
+		"background":    "transparent",
+		"output_format": "png",
+		"n":             2,
+		"custom_native": "keep-me",
+	})
+	rawReceipt, err := box.Execute(t.Context(), room, memberA, workA, genCall)
+	if err != nil {
+		t.Fatalf("generate_image failed: %v", err)
+	}
+	if len(reqs) != 1 || reqs[0].path != "/v1/images/generations" {
+		t.Fatalf("unexpected request: %+v", reqs)
+	}
+	if reqs[0].jsonBody["model"] != "gpt-image-2.6-sunburst" || reqs[0].jsonBody["size"] != "1920x1088" || reqs[0].jsonBody["custom_native"] != "keep-me" {
+		t.Fatalf("native params not preserved: %+v", reqs[0].jsonBody)
+	}
+	if strings.Contains(rawReceipt, base64.StdEncoding.EncodeToString(pngA1)) || strings.Contains(rawReceipt, "enc-state-001") {
+		t.Fatalf("回执不得包含巨型 base64 或加密状态原文")
+	}
+
+	var genRec toolReceipt
+	if err := json.Unmarshal([]byte(rawReceipt), &genRec); err != nil {
+		t.Fatal(err)
+	}
+	url0 := generatedImageURL(genRec.ID, 0)
+	url1 := generatedImageURL(genRec.ID, 1)
+
+	// 核对 HTTP 站内读图端点与安全头。
+	httpRec := httptest.NewRecorder()
+	httpReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090"+url0, nil)
+	httpReq.Host = "127.0.0.1:8090"
+	handler.ServeHTTP(httpRec, httpReq)
+	if httpRec.Code != http.StatusOK || httpRec.Header().Get("Content-Type") != "image/png" || httpRec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("HTTP image response = %d ct=%q nosniff=%q", httpRec.Code, httpRec.Header().Get("Content-Type"), httpRec.Header().Get("X-Content-Type-Options"))
+	}
+	if !bytes.Equal(httpRec.Body.Bytes(), pngA1) {
+		t.Fatal("HTTP 返回的图片字节与原图不一致")
+	}
+
+	// 核对账本精准结算（50*$5 + 4000*$30 = 250_000 + 120_000_000 = 120_250_000 nanos => 120_250 micros）。
+	var purpose, status string
+	var cost int64
+	if err := s.db.QueryRow(`SELECT purpose,status,cost_micros FROM usage_calls ORDER BY id DESC LIMIT 1`).Scan(&purpose, &status, &cost); err != nil {
+		t.Fatal(err)
+	}
+	if purpose != "image_generation" || status != "settled" || cost != 120_250 {
+		t.Fatalf("usage_calls = (%q,%q,%d), want (image_generation,settled,120250)", purpose, status, cost)
+	}
+
+	// 2. 作者即时验图 + 后续新轮次自动退回纯文本（不重复传像素）。
+	authorHistory := []ChatMessage{
+		{Role: "assistant", ToolCalls: []ToolCall{genCall}},
+		{Role: "tool", ToolCallID: genCall.ID, Content: rawReceipt},
+	}
+	hydratedA, err := s.attachVision(authorHistory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydratedA[1].Images) != 2 || !bytes.Equal(hydratedA[1].Images[0].Data, pngA1) || !bytes.Equal(hydratedA[1].Images[1].Data, pngA2) {
+		t.Fatalf("作者即时看图失败：got %d images", len(hydratedA[1].Images))
+	}
+	retiredHistory := append(authorHistory,
+		ChatMessage{Role: "assistant", Content: "发好啦"},
+		appendDeliveredMessages(nil, []Message{{ID: "m_later", ConversationID: room.ID, AuthorID: "user", Body: "换个话题聊天气"}})[0],
+	)
+	hydratedRetired, err := s.attachVision(retiredHistory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydratedRetired[1].Images) != 0 {
+		t.Fatalf("后续新轮次不应重复挂载旧生图工具像素，got %d", len(hydratedRetired[1].Images))
+	}
+
+	// 3. 尚未分享前，同伴 B 不得偷读、改图、external_recall 或导入工作区，也不能通过伪造消息绕过。
+	if out, err := box.Execute(t.Context(), room, memberB, workB, toolCall("generate_image", map[string]any{"prompt": "偷改", "images": []string{url0}})); err == nil && !strings.Contains(out, `"status":"failed"`) {
+		t.Fatalf("未分享草图被同伴拿去改图：%s", out)
+	}
+	if out, err := box.Execute(t.Context(), room, memberB, workB, toolCall("external_recall", map[string]any{"id": genRec.ID})); err == nil && !strings.Contains(out, `"status":"failed"`) {
+		t.Fatalf("未分享草图被同伴经 external_recall 读取：%s", out)
+	}
+	if out, err := box.Execute(t.Context(), room, memberB, workB, toolCall("workspace", map[string]any{"action": "import", "url": url0, "path": "stolen.png"})); err == nil && !strings.Contains(out, `"status":"failed"`) {
+		t.Fatalf("未分享草图被同伴导入工作区：%s", out)
+	}
+	spoofHistory := appendDeliveredMessages(nil, []Message{{ID: "m_spoof", ConversationID: room.ID, AuthorID: memberB.ID, Body: "![偷看](" + url0 + ")"}})
+	hydratedSpoof, err := s.attachVision(spoofHistory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydratedSpoof[0].Images) != 0 {
+		t.Fatalf("同伴伪造 URL 不应触发未分享草图的视觉加载")
+	}
+
+	// 4. 成员 A 通过 send_message 在群里公开发出第一张图。
+	sendOut, err := box.Execute(t.Context(), room, memberA, workA, toolCall("send_message", map[string]any{
+		"messages": []string{"先画了一版雨夜书店票根：\n\n![票根](" + url0 + ")"},
+	}))
+	if err != nil || strings.Contains(sendOut, `"status":"failed"`) {
+		t.Fatalf("send_message failed: %v %s", err, sendOut)
+	}
+	var sendRec struct {
+		Result struct {
+			MessageID string `json:"message_id"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(sendOut), &sendRec); err != nil || sendRec.Result.MessageID == "" {
+		t.Fatalf("parse send receipt: %s", sendOut)
+	}
+	sharedMsg, err := scanChatMessage(s.db.QueryRow(`SELECT `+chatMessageColumns+` FROM messages m LEFT JOIN message_questions q ON q.message_id=m.id WHERE m.id=?`, sendRec.Result.MessageID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. 同伴 B 视觉闭环：新到消息中的 A 的生成图可见；后续无关新轮次不再重复挂载；引用旧消息时重新可见。
+	peerHistory := appendDeliveredMessages(nil, []Message{sharedMsg})
+	hydratedPeer, err := s.attachVision(peerHistory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydratedPeer[0].Images) != 1 || !bytes.Equal(hydratedPeer[0].Images[0].Data, pngA1) {
+		t.Fatalf("同伴 B 未能看见成员 A 发出的生成图：got %d", len(hydratedPeer[0].Images))
+	}
+	peerNextTurn := append(peerHistory,
+		ChatMessage{Role: "assistant", Content: "构图很稳"},
+		appendDeliveredMessages(nil, []Message{{ID: "m_other", ConversationID: room.ID, AuthorID: "user", Body: "那明天见"}})[0],
+	)
+	hydratedPeerNext, err := s.attachVision(peerNextTurn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydratedPeerNext[0].Images) != 0 || len(hydratedPeerNext[2].Images) != 0 {
+		t.Fatalf("同伴下一无关轮次不应重复挂载旧图")
+	}
+	quotedTurn := append(peerHistory,
+		ChatMessage{Role: "assistant", Content: "构图很稳"},
+		appendDeliveredMessages(nil, []Message{{ID: "m_quote", ConversationID: room.ID, AuthorID: "user", Body: "把这张改成冷色调", ReplyTo: sharedMsg.ID}})[0],
+	)
+	hydratedQuoted, err := s.attachVision(quotedTurn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydratedQuoted[2].Images) != 1 || !bytes.Equal(hydratedQuoted[2].Images[0].Data, pngA1) {
+		t.Fatalf("回复引用带生成图的旧消息时应重新挂载像素")
+	}
+
+	// 6. 连续改图（自动带上 encrypted_edit_state）+ 多图参考（生成图 + 真人上传图）。
+	editOut, err := box.Execute(t.Context(), room, memberB, workB, toolCall("generate_image", map[string]any{
+		"prompt": "按这个参考色调改成冷蓝雨夜",
+		"model":  "sunburst",
+		"images": []string{url0, chatImageURL(userMsg.ID, 0)},
+	}))
+	if err != nil || strings.Contains(editOut, `"status":"failed"`) {
+		t.Fatalf("edit failed: %v %s", err, editOut)
+	}
+	if len(reqs) != 2 || reqs[1].path != "/v1/images/edits" || !strings.HasPrefix(reqs[1].ct, "multipart/form-data") {
+		t.Fatalf("edit request mismatch: %+v", reqs[len(reqs)-1])
+	}
+	if reqs[1].fields["encrypted_edit_state"] != "enc-state-001" {
+		t.Fatalf("未自动附带首位生成图的 encrypted_edit_state: %+v", reqs[1].fields)
+	}
+	if len(reqs[1].fileBytes) != 2 || reqs[1].fileField[0] != "image[]" || reqs[1].fileMIME[0] != "image/png" || reqs[1].fileMIME[1] != "image/jpeg" ||
+		!bytes.Equal(reqs[1].fileBytes[0], pngA1) || !bytes.Equal(reqs[1].fileBytes[1], userJPG) {
+		t.Fatalf("multipart 参考图顺序、MIME 或字节不符：%v %v", reqs[1].fileField, reqs[1].fileMIME)
+	}
+
+	// 7. 显式 continue_edit=false 时不附带 encrypted_edit_state；单图使用 image 字段。
+	editFreshOut, err := box.Execute(t.Context(), room, memberB, workB, toolCall("generate_image", map[string]any{
+		"prompt":        "彻底换成水彩画风",
+		"images":        []string{url0},
+		"continue_edit": false,
+	}))
+	if err != nil || strings.Contains(editFreshOut, `"status":"failed"`) {
+		t.Fatalf("fresh edit failed: %v %s", err, editFreshOut)
+	}
+	if reqs[2].fields["encrypted_edit_state"] != "" || reqs[2].fileField[0] != "image" {
+		t.Fatalf("continue_edit=false 不应附带加密状态：%v %v", reqs[2].fields, reqs[2].fileField)
+	}
+	if !strings.Contains(editFreshOut, `"used_edit_state":false`) {
+		t.Fatalf("回执应标明 used_edit_state=false：%s", editFreshOut)
+	}
+
+	// 8. 工作区互通：同伴 B 导入已分享图成功且逐字节一致；未分享的第二张图 url1 和局外人 C 均被拒绝。
+	impOut, err := box.Execute(t.Context(), room, memberB, workB, toolCall("workspace", map[string]any{
+		"action": "import", "url": url0, "path": "poster.png",
+	}))
+	if err != nil || strings.Contains(impOut, `"status":"failed"`) {
+		t.Fatalf("workspace import failed: %v %s", err, impOut)
+	}
+	expOut, err := box.Execute(t.Context(), room, memberB, workB, toolCall("workspace", map[string]any{
+		"action": "export", "path": "poster.png",
+	}))
+	if err != nil || strings.Contains(expOut, `"status":"failed"`) {
+		t.Fatalf("workspace export failed: %v %s", err, expOut)
+	}
+	var expRec struct {
+		Result struct {
+			URL string `json:"url"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(expOut), &expRec); err != nil || expRec.Result.URL == "" {
+		t.Fatalf("parse export receipt: %s", expOut)
+	}
+	expHTTP := httptest.NewRecorder()
+	expReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090"+expRec.Result.URL, nil)
+	expReq.Host = "127.0.0.1:8090"
+	handler.ServeHTTP(expHTTP, expReq)
+	if expHTTP.Code != http.StatusOK || !bytes.Equal(expHTTP.Body.Bytes(), pngA1) {
+		t.Fatalf("导入再导出的工作区文件字节不一致: code=%d len=%d", expHTTP.Code, expHTTP.Body.Len())
+	}
+	if out, err := box.Execute(t.Context(), room, memberB, workB, toolCall("workspace", map[string]any{
+		"action": "import", "url": url1, "path": "unshared.png",
+	})); err == nil && !strings.Contains(out, `"status":"failed"`) {
+		t.Fatalf("同一批次中未分享的第 2 张图不应被同伴导入：%s", out)
+	}
+	if out, err := box.Execute(t.Context(), Conversation{}, memberC, workC, toolCall("workspace", map[string]any{
+		"action": "import", "url": url0, "path": "outsider.png",
+	})); err == nil && !strings.Contains(out, `"status":"failed"`) {
+		t.Fatalf("未参与该群的成员 C 不应导入群里的生成图：%s", out)
+	}
+
+	// 9. 同伴 B 经 external_recall 回读已分享记录：保留 raw_meta 扩展字段，且 attachVision 只挂载其可见的已分享图（url0，不含未分享的 url1）。
+	recallOut, err := box.Execute(t.Context(), room, memberB, workB, toolCall("external_recall", map[string]any{"id": genRec.ID}))
+	if err != nil || !strings.Contains(recallOut, "gen-v1") || !strings.Contains(recallOut, "generated_image_run_id") {
+		t.Fatalf("external_recall 缺少元信息或回读标识：%v %s", err, recallOut)
+	}
+	hydratedRecall, err := s.attachVision([]ChatMessage{{Role: "tool", ToolCallID: "rec", Content: recallOut}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydratedRecall[0].Images) != 1 || !bytes.Equal(hydratedRecall[0].Images[0].Data, pngA1) {
+		t.Fatalf("external_recall 应只挂载对同伴 B 可见的 1 张已分享图，got %d", len(hydratedRecall[0].Images))
+	}
+
+	// 10. 核对个人中心能力目录与行动详情接口正确露出 generate_image。
+	capRec := httptest.NewRecorder()
+	capReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090/api/capabilities?conversation_id="+room.ID, nil)
+	capReq.Host = "127.0.0.1:8090"
+	handler.ServeHTTP(capRec, capReq)
+	if capRec.Code != http.StatusOK || !strings.Contains(capRec.Body.String(), `"name":"generate_image"`) || !strings.Contains(capRec.Body.String(), `"enabled":true`) {
+		t.Fatalf("capabilities 接口未正确露出 generate_image: code=%d body=%s", capRec.Code, capRec.Body.String())
+	}
+	actRec := httptest.NewRecorder()
+	actReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090/api/conversations/"+room.ID+"/activity/"+workA.ID+"?member="+memberA.ID, nil)
+	actReq.Host = "127.0.0.1:8090"
+	handler.ServeHTTP(actRec, actReq)
+	if actRec.Code != http.StatusOK || !strings.Contains(actRec.Body.String(), `"name":"generate_image"`) || !strings.Contains(actRec.Body.String(), url0) {
+		t.Fatalf("activity detail 缺少生图记录: code=%d body=%s", actRec.Code, actRec.Body.String())
+	}
+}
+
+func TestImageGenerationBillingEdgeCasesAndNoReplay(t *testing.T) {
+	pngOut := testPNGBytes(t, 32, 32, color.RGBA{R: 50, G: 150, B: 100, A: 255})
+	var mode atomic.Int32 // 0=ok without usage, 1=400 without usage
+	var calls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if mode.Load() == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid size","type":"invalid_request_error"}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"created": 1797872600,
+			"data":    []map[string]any{{"b64_json": base64.StdEncoding.EncodeToString(pngOut)}},
+		})
+	}))
+	defer srv.Close()
+
+	cfg, err := decodeConfig(strings.NewReader(`
+server:
+  data_dir: `+t.TempDir()+`
+budget:
+  weekly_usd: 1
+models:
+  providers:
+    OpenAI:
+      protocol: openai_responses
+      base_url: `+srv.URL+`/v1
+      api_key: secret-k
+image:
+  models:
+    flare:
+      api: openai_images
+      provider: OpenAI
+      model: gpt-image-2.6-flare
+      options: {output_format: png, quality: low}
+`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	m := Member{ID: "mem_peach", Name: "桃子", Direction: "插画", Profile: "插画", Tools: defaultMemberTools(), CreatedAt: now()}
+	if err := s.AddMember(m); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateConversation("私聊", "direct", []string{m.ID}, cfg.ExploreInterval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := addWork(t, s, c, m, "chat")
+	box := NewEngine(s, nil, cfg).Tools
+
+	// 1. 成功返回图片但缺少 usage：图片落盘、回执标 unconfirmed、账本保留保守预留不误算免费。
+	c1 := toolCall("generate_image", map[string]any{"prompt": "小猫"})
+	out1, err := box.Execute(t.Context(), c, m, w, c1)
+	if err != nil || !strings.Contains(out1, `"cost_status":"unconfirmed"`) {
+		t.Fatalf("missing usage receipt = (%v, %s)", err, out1)
+	}
+	var st1 string
+	var res1 int64
+	if err := s.db.QueryRow(`SELECT status,reserved_micros FROM usage_calls ORDER BY id DESC LIMIT 1`).Scan(&st1, &res1); err != nil {
+		t.Fatal(err)
+	}
+	if st1 != "unknown" || res1 <= 0 {
+		t.Fatalf("缺 usage 时应保持 unknown 预留：status=%q reserved=%d", st1, res1)
+	}
+
+	// 2. 中断未拿到回执（noReplay）：不能自动重发第二次付费调用。
+	var rec1 toolReceipt
+	_ = json.Unmarshal([]byte(out1), &rec1)
+	if _, err := s.db.Exec(`UPDATE tool_runs SET status='running',result='' WHERE id=?`, rec1.ID); err != nil {
+		t.Fatal(err)
+	}
+	beforeCalls := calls.Load()
+	if _, err := box.Execute(t.Context(), c, m, w, c1); !errors.Is(err, errUncertainTool) || calls.Load() != beforeCalls {
+		t.Fatalf("noReplay 失效：err=%v calls=%d->%d", err, beforeCalls, calls.Load())
+	}
+
+	// 3. HTTP 400 且无 usage：按零费用释放预留，错误作为工具观察返回。
+	mode.Store(1)
+	c2 := toolCall("generate_image", map[string]any{"prompt": "bad"})
+	out2, err := box.Execute(t.Context(), c, m, w, c2)
+	if err != nil || !strings.Contains(out2, `"status":"failed"`) || !strings.Contains(out2, "invalid size") {
+		t.Fatalf("400 应返回可修正的工具错误：%v %s", err, out2)
+	}
+	var st2, outcome2 string
+	var cost2 int64
+	if err := s.db.QueryRow(`SELECT status,outcome,cost_micros FROM usage_calls ORDER BY id DESC LIMIT 1`).Scan(&st2, &outcome2, &cost2); err != nil {
+		t.Fatal(err)
+	}
+	if st2 != "settled" || outcome2 != "released" || cost2 != 0 {
+		t.Fatalf("400 无用量应零费释放：(%q,%q,%d)", st2, outcome2, cost2)
+	}
+
+	// 4. 超出周预算时在发出外部请求前被拦截，不触发上游调用。
+	cfg.WeeklyBudgetMicros = 1
+	box.Config = cfg
+	beforeBudget := calls.Load()
+	if _, err := box.Execute(t.Context(), c, m, w, toolCall("generate_image", map[string]any{"prompt": "预算不够", "quality": "max", "n": 2})); !errors.Is(err, ErrBudget) || calls.Load() != beforeBudget {
+		t.Fatalf("预算不足应拦截且零外部请求：err=%v calls=%d->%d", err, beforeBudget, calls.Load())
+	}
+
+	// 5. 重启恢复：遗留的 running 生图调用自动转成 unconfirmed，不保留半截运行态。
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	var recStatus string
+	if err := reopened.db.QueryRow(`SELECT status FROM tool_runs WHERE id=?`, rec1.ID).Scan(&recStatus); err != nil {
+		t.Fatal(err)
+	}
+	if recStatus != "unconfirmed" {
+		t.Fatalf("重启后中断生图状态 = %q, want unconfirmed", recStatus)
+	}
+}

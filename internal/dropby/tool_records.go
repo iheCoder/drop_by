@@ -31,7 +31,7 @@ func (s *Store) readableToolRun(member, id string) (ToolRun, error) {
 	var run ToolRun
 	var arguments string
 	err := s.db.QueryRow(`SELECT member_id,name,result,arguments,created_at,reread_at FROM tool_runs WHERE id=? AND ((conversation_id='' AND member_id=?) OR conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?))`, id, member, member).Scan(&run.MemberID, &run.Name, &run.Result, &arguments, &run.CreatedAt, &run.RereadAt)
-	if err != nil || !toolResultVisibleTo(run, member) {
+	if err != nil || !toolResultVisibleTo(run, member) || (run.Name == "generate_image" && !s.generatedImageRunVisibleTo(id, run.MemberID, member)) {
 		return ToolRun{}, fmt.Errorf("当前聊天没有这条可读取的行动记录")
 	}
 	run.ID, run.Arguments = id, json.RawMessage(arguments)

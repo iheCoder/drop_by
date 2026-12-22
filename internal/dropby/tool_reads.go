@@ -35,9 +35,22 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 		return nil, err
 	}
 	query := `SELECT id,work_id,conversation_id,member_id,name,arguments,result,created_at,reread_at,status
- FROM tool_runs WHERE id<>? AND ((conversation_id='' AND member_id=?) OR conversation_id IN
- (SELECT conversation_id FROM participants WHERE member_id=?))`
-	args := []any{u.run.ID, member, member}
+ FROM tool_runs t WHERE t.id<>? AND ((t.conversation_id='' AND t.member_id=?) OR t.conversation_id IN
+ (SELECT conversation_id FROM participants WHERE member_id=?))
+ AND (t.name<>'generate_image' OR t.member_id=? OR EXISTS(
+  SELECT 1 FROM participants p WHERE p.member_id=? AND (
+   EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=p.conversation_id AND m.author_id IN (t.member_id,'user') AND instr(m.body,'/api/generated-images/'||t.id||'/')>0)
+   OR EXISTS(
+    SELECT 1 FROM messages m
+    JOIN json_each(m.evidence) ev
+    JOIN tool_runs sr ON sr.id=ev.value AND sr.name='save_artifact' AND sr.status='succeeded'
+    JOIN artifacts a ON a.id=json_extract(CASE WHEN json_valid(sr.result) THEN sr.result ELSE '{}' END,'$.artifact_id')
+     AND a.version=json_extract(CASE WHEN json_valid(sr.result) THEN sr.result ELSE '{}' END,'$.version')
+    WHERE m.conversation_id=p.conversation_id AND m.author_id IN (t.member_id,'user') AND instr(a.content,'/api/generated-images/'||t.id||'/')>0
+   )
+  )
+ ))`
+	args := []any{u.run.ID, member, member, member, member}
 	for _, f := range []struct{ column, value string }{{"id", a.ID}, {"work_id", a.WorkID}, {"member_id", a.MemberID}, {"conversation_id", a.ConversationID}, {"status", a.Status}} {
 		if f.value != "" {
 			query += " AND " + f.column + "=?"
@@ -80,6 +93,9 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 				item["browser_image_id"] = r.ID
 			}
 		}
+		if r.Name == "generate_image" && r.Status == "succeeded" && a.ID != "" && !a.Structure && (a.Path == "" || a.Path == "/result") {
+			item["generated_image_run_id"] = r.ID
+		}
 		fields := []recallField{toolField("/arguments", arguments)}
 		if result != "" {
 			fields = append(fields, toolField("/result", result))
@@ -116,6 +132,7 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 			}
 			if item["found"] == false {
 				delete(item, "browser_image_id")
+				delete(item, "generated_image_run_id")
 			}
 			return item, nil
 		}

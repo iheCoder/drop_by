@@ -185,3 +185,26 @@ search:
       # max_tool_calls: 3  # 可选，限制一次独立请求中的托管工具调用
     # 两条路径共用的 web_search 原生参数。独立搜索时成员可随查询调整。
     # web_search: {search_context_size: medium}
+
+# 可选。开启后所有默认工具清单的成员可按需调用 generate_image 生成或连续修改图片。
+# 引用上方 models.providers 中的接入点，未配置或缺少密钥时自动收起。
+# image:
+#   default: flare
+#   timeout: 3m
+#   models:
+#     flare:
+#       description: 速度快，适合日常聊着顺手出草图、接梗配图和快速试风格。
+#       api: openai_images
+#       provider: OpenAI
+#       model: gpt-image-2.6-flare
+#       options:
+#         output_format: png
+#         quality: medium
+#     sunburst:
+#       description: 细节、文字排版与多轮改图一致性更强，适合精修海报、作品插图和连续改图。
+#       api: openai_images
+#       provider: OpenAI
+#       model: gpt-image-2.6-sunburst
+#       options:
+#         output_format: png
+#         quality: high

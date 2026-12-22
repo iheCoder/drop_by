@@ -28,7 +28,7 @@ func activityScopeMember(c Conversation) string {
 	return ""
 }
 
-const listedActivityTools = `'whiteboard','browser','web','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
+const listedActivityTools = `'whiteboard','browser','generate_image','web','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
 
 type activityKey struct {
 	At         string
@@ -205,6 +205,7 @@ type activityArgs struct {
 	RoomID      string   `json:"conversation_id"`
 	Options     []string `json:"options"`
 	Member      string   `json:"member_id"`
+	Prompt      string   `json:"prompt"`
 }
 
 type activityReceipt struct {
@@ -537,6 +538,12 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 			}
 		}
 		switch tool.Name {
+		case "generate_image":
+			prompt := strings.TrimSpace(args.Prompt)
+			operations = append(operations, activityFact{Label: "生成图片", Text: activityExcerptLine(prompt)})
+			if operation == "" {
+				operation = "生成图片"
+			}
 		case "whiteboard":
 			if args.Action == "create" || args.Action == "edit" {
 				label := "更新白板"

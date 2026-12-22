@@ -78,6 +78,7 @@
 .journal-icon.icon-download { color:#dc7905 }
 .journal-icon.icon-messages-square,.journal-icon.icon-circle-check { color:#16965e }
 .journal-icon.icon-search,.journal-icon.icon-globe { color:#267dde }
+.journal-icon.icon-image { color:#1a8a78 }
 .journal-icon.icon-file-text { color:#7366db }
 .journal-icon.icon-sticky-note { color:#ba8109 }
 .journal-icon.icon-calendar-clock { color:#5065c3 }
@@ -265,3 +266,9 @@ wake-wave span.visible { opacity:1 }
   #activity-context .near article { padding:15px }
   #activity-context .near article p { margin-top:10px }
 }
+
+.activity-image-run + .activity-image-run { margin-top:12px; padding-top:10px; border-top:1px solid var(--journal-rule) }
+.activity-images { display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:8px; margin-top:8px }
+.activity-thumb { display:block; position:relative; border-radius:10px; overflow:hidden; border:1px solid var(--journal-rule); background:#f1f6f8 }
+.activity-thumb img { display:block; width:100%; aspect-ratio:1/1; object-fit:cover }
+.activity-thumb span { position:absolute; right:5px; bottom:5px; padding:1px 5px; border-radius:5px; background:rgb(19 40 56 / 72%); color:#fff; font:11px/1.4 ui-monospace,monospace }

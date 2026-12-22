@@ -148,7 +148,7 @@ func (s *Store) recoverUsageAtStartup() error {
 	// 用领取次数区分同一事项随后由用户恢复的执行，旧失败不影响新一轮。
 	rows, err := s.db.Query(`SELECT ` + workColumns + ` FROM work w WHERE status='running' AND EXISTS (
 	SELECT 1 FROM usage_calls u WHERE u.work_id=w.id AND u.work_attempt=w.attempts AND u.send_phase='possible'
-	AND (u.status='running' OR (u.status='unknown' AND u.outcome='failed' AND u.purpose NOT IN ('search','read_page')
+	AND (u.status='running' OR (u.status='unknown' AND u.outcome='failed' AND u.purpose NOT IN ('search','read_page','image_generation')
 	AND u.id=(SELECT max(last.id) FROM usage_calls last WHERE last.work_id=w.id AND last.work_attempt=w.attempts))))`)
 	if err != nil {
 		return err

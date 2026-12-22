@@ -82,13 +82,26 @@ func (u *toolUse) importWorkspaceFile(root *os.Root, path, source, display strin
 func (u *toolUse) attachmentReader(source string) (io.Reader, workspaceTransfer, error) {
 	var item workspaceTransfer
 	missing := errors.New("没有找到可读取的附件，请核对自己参与的聊天里的附件地址")
+	s := u.box.Store
+	member := u.member.ID
+	if runID, pos, ok := parseGeneratedImageURL(source); ok {
+		im, err := s.loadGeneratedImage(u.ctx, runID, pos, member)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, item, missing
+		}
+		if err != nil {
+			return nil, item, err
+		}
+		item.URL = source
+		item.Name = runID + "_" + strconv.Itoa(pos) + extForImageMIME(im.MIME)
+		item.Size = im.SizeBytes
+		return bytes.NewReader(im.Data), item, nil
+	}
 	address, err := url.ParseRequestURI(source)
 	if err != nil || address.IsAbs() {
 		return nil, item, missing
 	}
 	p := strings.Split(strings.TrimPrefix(address.Path, "/api/"), "/")
-	s := u.box.Store
-	member := u.member.ID
 	if len(p) == 2 && p[0] == "workspace-files" {
 		out, reader, err := s.workspaceExport(u.ctx, p[1], member)
 		if errors.Is(err, sql.ErrNoRows) {

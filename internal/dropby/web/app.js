@@ -91,7 +91,7 @@ function budgetResetLabel() {
 // 识别站内原图、音视频和文件下载地址，供聊天与作品正文使用。
 function attachmentKind(path) {
   if (/^\/api\/(?:chat-media\/file\/[^/]+\/\d+|workspace-files\/tool_[a-zA-Z0-9_-]+)$/.test(path)) return 'file';
-  if (/^\/api\/(?:chat-images\/[^/]+|conversations\/[^/]+\/messages\/[^/]+\/images)\/\d+$/.test(path)) return 'image';
+  if (/^\/api\/(?:chat-images\/[^/]+|conversations\/[^/]+\/messages\/[^/]+\/images|generated-images\/tool_[a-zA-Z0-9_-]+)\/\d+$/.test(path)) return 'image';
   return path.match(/^\/api\/chat-media\/(audio|video)\/[^/]+\/\d+$/)?.[1] || '';
 }
 

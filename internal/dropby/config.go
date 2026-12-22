@@ -54,6 +54,7 @@ type Config struct {
 	Address, DataDir       string
 	SearchURL, SearchKey   string
 	Search                 searchSettings
+	Image                  imageSettings
 	ModelRequestTimeout    time.Duration
 	AppActionTimeout       time.Duration
 	ChatRetryInterval      time.Duration
@@ -111,6 +112,7 @@ type configFile struct {
 		BaseURL  *string        `yaml:"base_url"`
 		APIKey   *string        `yaml:"api_key"`
 	} `yaml:"search"`
+	Image imageSettings `yaml:"image"`
 	Budget struct {
 		WeeklyUSD              *float64 `yaml:"weekly_usd"`
 		TemporaryUSD           *float64 `yaml:"temporary_usd"`
@@ -174,6 +176,7 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		Address:               fileValue(raw.Server.Address, getenv("DROPBY_ADDR"), "127.0.0.1:8090"),
 		DataDir:               fileValue(raw.Server.DataDir, getenv("DROPBY_DATA_DIR"), "data"),
 		Search:                raw.Search.Settings,
+		Image:                 raw.Image,
 		SearchURL:             fileValue(raw.Search.BaseURL, getenv("DROPBY_SEARCH_URL"), "https://api.deepseek.com/v1/tools"),
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
@@ -307,10 +310,14 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		return c, fmt.Errorf("搜索服务地址：%w", err)
 	}
 	defaultSearch := c.Search.Provider == "openai" && (c.Search.OpenAI.Provider == "" || c.Search.OpenAI.Provider == defaultModelProvider)
-	if err = c.Models.resolve(getenv, defaultSearch); err != nil {
+	defaultImage := c.Image.usesDefaultProvider()
+	if err = c.Models.resolve(getenv, defaultSearch || defaultImage); err != nil {
 		return c, err
 	}
-	err = c.resolveSearch()
+	if err = c.resolveSearch(); err != nil {
+		return c, err
+	}
+	err = c.resolveImage()
 	return c, err
 }
 
