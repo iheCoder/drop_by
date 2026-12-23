@@ -7,9 +7,13 @@ import (
 	"strings"
 )
 
-// 原生搜索和独立搜索都把结果放在 results。只有供应商在片段开头
-// 给出的引用编号才标识该结果，不能把正文中提到的其他编号也绑定到此网址。
-var citationMarker = regexp.MustCompile("cite(?:turn[0-9]+(?:search|view|open|news|image)[0-9]+)+")
+// 原生搜索和独立搜索都把结果放在 results。不维护频道白名单：
+// 只要供应商在片段开头给出单段引用编号就建立映射，不能把正文中提到的其他编号
+// 也绑定到此网址；未命中的标准 turn 编号仍渲染为“来源未匹配”，避免私有区字符外露。
+var (
+	citationMarker = regexp.MustCompile("cite(?:[A-Za-z0-9_.:-]+)+")
+	turnCitationID = regexp.MustCompile(`^turn[0-9]+[A-Za-z][A-Za-z0-9_-]*[0-9]+$`)
+)
 
 // 编号不是全局 ID。同一工作中的不同成员也可能有各自的搜索历史。
 // 只读取命中的工作和作者，保留原始响应及调用参数供回读。
@@ -42,14 +46,13 @@ func linksFromResults(raw string) citationLinks {
 				continue
 			}
 			id := strings.TrimSuffix(strings.TrimPrefix(marker, "cite"), "")
-			u, err := url.Parse(result.URL)
-			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
-				continue
+			link := ""
+			if u, err := url.Parse(result.URL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" {
+				// 括号、空白等不能截断 Markdown 链接。标题来自外部网页，用域名作可见名称。
+				dest := strings.NewReplacer("(", "%28", ")", "%29", " ", "%20", "<", "%3C", ">", "%3E", "\\", "%5C").Replace(u.String())
+				label := strings.TrimPrefix(u.Hostname(), "www.")
+				link = "[" + label + "](" + dest + ")"
 			}
-			// 括号、空白等不能截断 Markdown 链接。标题来自外部网页，用域名作可见名称。
-			dest := strings.NewReplacer("(", "%28", ")", "%29", " ", "%20", "<", "%3C", ">", "%3E", "\\", "%5C").Replace(u.String())
-			label := strings.TrimPrefix(u.Hostname(), "www.")
-			link := "[" + label + "](" + dest + ")"
 			if prior, ok := links[id]; ok && prior != link {
 				link = ""
 			}
@@ -61,8 +64,19 @@ func linksFromResults(raw string) citationLinks {
 
 func (links citationLinks) render(body string) string {
 	return citationMarker.ReplaceAllStringFunc(body, func(marker string) string {
+		ids := strings.Split(strings.TrimSuffix(strings.TrimPrefix(marker, "cite"), ""), "")
+		recognized := false
+		for _, id := range ids {
+			if _, ok := links[id]; ok || turnCitationID.MatchString(id) {
+				recognized = true
+				break
+			}
+		}
+		if !recognized {
+			return marker
+		}
 		var parts []string
-		for _, id := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(marker, "cite"), ""), "") {
+		for _, id := range ids {
 			link := links[id]
 			if link == "" {
 				link = "来源未匹配"

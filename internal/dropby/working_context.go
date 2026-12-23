@@ -150,6 +150,7 @@ func refreshScene(history []ChatMessage) []ChatMessage {
 		if len(delivered) > 0 {
 			result = appendDeliveredMessages(result, delivered)
 			result[len(result)-1].PendingDelivery = msg.PendingDelivery
+			result[len(result)-1].VisionRetired = msg.VisionRetired
 		}
 	}
 	return result
@@ -402,7 +403,15 @@ func completedHistory(history []ChatMessage) []ChatMessage {
 		}
 		result = append(result, item)
 	}
-	return distinctMessageSources(result, true)
+	result = distinctMessageSources(result, true)
+	// 行动已真正收尾：本轮看过的聊天图片块与生成图回执标记退场，不再在后续轮次重复挂载像素；
+	// 后续若通过新消息 reply_to 引用或 external_recall 主动回读，仍会按需重新挂载。
+	for i := range result {
+		if _, _, ok := messageBlock(result[i]); ok || len(generatedImageSources(result[i])) > 0 {
+			result[i].VisionRetired = true
+		}
+	}
+	return result
 }
 
 // 新窗口没有供应商的搜索记录。按原接入点归集实际发现，跳过现有窗口仍携带

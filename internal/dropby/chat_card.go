@@ -29,57 +29,84 @@ var errVoteLocked = errors.New("这张卡已经投过票，提交后不能改选
 type cardArgs = chat.CardArgs
 
 func (t *Toolbox) chatCard(ctx context.Context, c Conversation, m Member, w Work, id string, args cardArgs) (any, error) {
-	sourceRoom := c.ID
-	if c.ID == "" {
-		var err error
-		c, err = t.Store.CreateConversation(m.Name, "direct", []string{m.ID}, t.Config.ExploreInterval)
+	if args.MessageID != "" {
+		room, err := t.resolveDeliveryRoom(c, m, "", false)
 		if err != nil {
 			return nil, err
 		}
-	}
-	if args.MessageID != "" {
-		card, err := t.Store.applyCardEntry(c.ID, args.MessageID, m.ID, args)
-		if err == nil && (args.Option != nil || args.Entry != "") {
-			t.Hub.Publish(c.ID)
+		card, err := t.Store.applyCardEntry(room.ID, args.MessageID, m.ID, args)
+		if err == nil && (args.Option != nil || args.Entry != "") && t.Hub != nil {
+			t.Hub.Publish(room.ID)
 		}
 		return card, err
 	}
-	text := strings.TrimSpace(args.Text)
-	card, err := newChatCard(args.Kind, text, args.Options, args.Reveal)
+	targetRoom := ""
+	if args.Kind == "question" {
+		targetRoom = args.ConversationID
+	}
+	destination, err := t.resolveDeliveryRoom(c, m, targetRoom, false)
 	if err != nil {
 		return nil, err
 	}
-	msg := Message{ID: id, ConversationID: c.ID, AuthorID: m.ID, Body: text, Card: card, CreatedAt: now(), workID: w.ID}
-	var exists bool
-	err = t.Store.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
-		if err := ctx.Err(); err != nil {
-			return err
+	msg := Message{ID: id, ConversationID: destination.ID, AuthorID: m.ID, CreatedAt: now(), workID: w.ID}
+	if args.Kind == "question" {
+		if destination.DiscussionPaused {
+			return nil, fmt.Errorf("目标聊天已暂停发言")
 		}
-		// 旧版中断的调用可能撞上普通消息。只有这次工作、成员和卡片都匹配才算已发布；
+		if err := validateQuestion(Question{Text: args.Text, Options: args.Options}, 2); err != nil {
+			return nil, err
+		}
+		msg.Body = args.Text
+		msg.Question = &Question{Text: args.Text, Options: args.Options}
+	} else {
+		text := strings.TrimSpace(args.Text)
+		card, err := newChatCard(args.Kind, text, args.Options, args.Reveal)
+		if err != nil {
+			return nil, err
+		}
+		msg.Body = text
+		msg.Card = card
+	}
+	plan := deliveryPlan{
+		source:      c,
+		destination: destination,
+		member:      m,
+		work:        w,
+		wake:        true,
+	}
+	err = t.deliver(ctx, plan, func(tx *sql.Tx, emit func(Message) error, reuse func(string)) error {
+		// 旧版中断的调用可能撞上普通消息。只有这次工作、成员和卡片类型都匹配才算已发布；
 		// 不相干的占号会使插入失败，不能把旧消息当作这次的新卡返回。
-		var err error
-		exists, err = cardWasPublished(tx, id, w.ID, m.ID, c.ID, card.Kind)
-		if err != nil || exists {
+		published, err := cardWasPublished(tx, id, w.ID, m.ID, destination.ID, args.Kind)
+		if err != nil {
 			return err
 		}
-		if c.DiscussionPaused {
+		if published {
+			reuse(id)
+			return nil
+		}
+		if args.Kind != "question" && destination.DiscussionPaused {
 			return ErrStale
 		}
-		if err := publishMessage(tx, msg); err != nil {
-			return err
-		}
-		return t.Store.wakeConversation(tx, msg, w)
+		return emit(msg)
 	})
-	if err == nil {
-		// 只有发布卡片会产生聊天消息；参与、查看和更新接龙不增加投递数。
-		noteSentMessage(ctx, m.ID, sourceRoom, c.ID, id, exists)
-		t.Hub.Publish(c.ID)
+	if err != nil {
+		return nil, err
 	}
-	return map[string]string{"message_id": id, "kind": card.Kind}, err
+	if args.Kind == "question" {
+		return msg, nil
+	}
+	return map[string]string{"message_id": id, "kind": args.Kind}, nil
 }
 
 func cardWasPublished(db interface{ QueryRow(string, ...any) *sql.Row }, id, work, member, room, kind string) (bool, error) {
 	var published bool
+	if kind == "question" {
+		err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages m JOIN message_questions q ON q.message_id=m.id
+			WHERE m.id=? AND m.work_id=? AND m.author_id=? AND (?='' OR m.conversation_id=?))`,
+			id, work, member, room, room).Scan(&published)
+		return published, err
+	}
 	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages m JOIN message_cards c ON c.message_id=m.id
 		WHERE m.id=? AND m.work_id=? AND m.author_id=? AND (?='' OR m.conversation_id=?) AND json_extract(c.card,'$.kind')=?)`,
 		id, work, member, room, room, kind).Scan(&published)

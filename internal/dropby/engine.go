@@ -165,6 +165,26 @@ func (e *Engine) Submit(m Message) error {
 	return nil
 }
 
+// SetGroupArchived 更新群聊归档状态；归档时仅取消本群登记中的执行上下文，
+// 不影响成员在其他活跃群聊或私聊中的工作。
+func (e *Engine) SetGroupArchived(id string, archived bool) (Conversation, error) {
+	c, err := e.Store.SetGroupArchived(id, archived)
+	if err != nil {
+		return Conversation{}, err
+	}
+	if archived {
+		e.mu.Lock()
+		for _, active := range e.running {
+			if active.room == id {
+				active.cancel()
+			}
+		}
+		e.mu.Unlock()
+	}
+	e.Hub.Publish(c.ID)
+	return c, nil
+}
+
 // 等待中的网页操作不需要因讨论暂停而重新执行。只有本次工作实际经历的暂停
 // 可以更新现场，其余版本变化仍由成员检查和 Guard 拒绝。
 func (e *Engine) followDiscussionPause(w Work, c *Conversation) (bool, error) {

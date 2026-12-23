@@ -121,6 +121,7 @@ var actionTitles = map[string]string{
 	"workspace": "工作区", "install_capability": "安装扩展能力", "build_environment": "搭建运行环境", "install_mcp": "接入 MCP", "run_command": "运行命令", "workspace_file": "传递文件",
 	"search_capabilities": "查找工具与技能", "load_skill": "阅读技能", "install_skill": "安装技能", "call_mcp_tool": "调用外部工具",
 	"browser":          "使用浏览器",
+	"generate_image":   "生成图片",
 	reactionTool:       "回应表情",
 	"organize_context": "整理思路", "delegate_work": "安排朋友协作", "close_responsibility": "结束临时分工", "cancel_work": "取消后续安排",
 	"web": "搜索与阅读网页", "search": "搜索网页", "read_page": "阅读网页", "save_artifact": "保存成果", "remember": "整理记忆",
@@ -179,6 +180,7 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		URL         string `json:"url"`
 		Title       string `json:"title"`
 		Text        string `json:"text"`
+		Prompt      string `json:"prompt"`
 	}
 	_ = json.Unmarshal(run.Arguments, &args)
 	var result struct {
@@ -241,6 +243,11 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		d.Detail = activityExcerpt(args.Query)
 	case "call_mcp_tool":
 		d.Detail = activityExcerpt(args.ID)
+	case "generate_image":
+		d.Detail = activityExcerpt(args.Prompt)
+		if run.Status == "succeeded" {
+			d.Status = "已生成"
+		}
 	case "browser":
 		step := browserActivity(run)
 		d.Title = step.Label

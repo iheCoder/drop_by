@@ -1,0 +1,888 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23086759%27 rx=%278%27/%3E%3Crect x=%276%27 y=%278%27 width=%2720%27 height=%2716%27 rx=%273%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272.2%27/%3E%3Ccircle cx=%2712%27 cy=%2713.5%27 r=%272%27 fill=%27%23ffd27d%27/%3E%3Cpath d=%27M8 22l5.5-5.5 3.5 3.5 3-3 4 5%27 fill=%27none%27 stroke=%27white%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E">
+<title>原生生图 · 需求与技术设计方案 | Drop By</title>
+<style>
+:root{
+  --ink:#17353b;--teal:#086759;--pine:#0b5349;--paper:#faf9f5;--card:#ffffff;
+  --mist:#e7f2ec;--soft:#f1f6f3;--line:#d5dfd9;--muted:#526a6d;--rust:#a34121;
+  --rust-bg:#f8ebe3;--amber:#9a5b13;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+  scroll-padding-top:28px;accent-color:var(--teal);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.85 system-ui,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+main{max-width:1230px;margin:auto;display:grid;grid-template-columns:224px minmax(0,1fr);gap:5.5%;padding:0 4% 8%}
+aside{align-self:start;position:sticky;top:0;padding:44px 0;max-height:100vh;overflow:auto}
+article{min-width:0}
+a{color:var(--teal);text-underline-offset:4px}
+nav{margin:18px 0}
+nav a{display:block;text-decoration:none;color:#476063;padding:6px 10px;font-size:14px;border-left:2px solid var(--line);transition:.15s}
+nav a.active,nav a:hover{color:var(--teal);background:#e3efe9;border-color:var(--teal)}
+small,.k,aside strong,h4{font:600 13px/1.65 var(--mono);letter-spacing:.05em;color:var(--teal)}
+header{padding:48px 0 22px}
+h1,h2,h3{line-height:1.34;text-wrap:balance}
+h1,h2{font-family:"Songti SC","Noto Serif CJK SC",Georgia,serif}
+h1{font-size:clamp(34px,4.2vw,56px);letter-spacing:-.025em;margin:18px 0 16px}
+h2{font-size:clamp(25px,2.9vw,35px);margin:8px 0 20px}
+h3{margin:28px 0 10px;font-size:20px}
+h4{margin:16px 0 6px}
+.lead{font-size:18px;max-width:41em;color:#2c4d52;margin:0 0 20px}
+p{margin:10px 0 16px}
+section{border-top:1px solid var(--line);padding:38px 0}
+button,input,select{font:inherit;font-size:13px;border:1px solid #bfcfc7;border-radius:8px;padding:7px 11px;background:#fff;color:var(--ink);max-width:100%}
+button,summary,select{cursor:pointer}
+button:hover,select:hover{border-color:var(--teal);color:var(--teal)}
+button[aria-pressed=true]{background:var(--teal);color:#fff;border-color:var(--teal)}
+aside input{width:100%;margin-bottom:8px}
+aside button{margin:4px 4px 4px 0}
+#status{font-size:13px;color:var(--muted);margin-top:6px}
+#hits{margin:6px 0 10px}
+#hits a{display:block;font-size:13px;padding:3px 0}
+b,strong{color:var(--ink)}
+.hl{color:var(--teal);font-weight:650}
+code,pre,td:first-child{font:13.5px/1.72 var(--mono);overflow-wrap:anywhere}
+code{background:#e6f0ea;color:#124d45;padding:2px 5px;border-radius:4px}
+pre{white-space:pre-wrap;margin:14px 0;background:#132f35;color:#ebf5f0;padding:20px 22px;border-radius:11px;font-size:13.5px;line-height:1.8;position:relative}
+pre button{float:right;margin:0 0 8px 12px;background:transparent;color:#d6ede6;border-color:#688b87;padding:4px 10px;font-size:12px}
+pre button:hover{color:#fff;border-color:#fff}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.72;margin:18px 0;overflow-wrap:anywhere}
+td,th{text-align:left;vertical-align:top;padding:12px 11px;border-bottom:1px solid var(--line)}
+th{background:#e7efe9;color:var(--pine);font-weight:650}
+td:first-child{width:23%;color:#14554d;font-weight:600}
+tr:hover{background:#f0f5f1}
+.quote,.note,.status-banner{padding:16px 20px;border-left:3px solid var(--teal);background:#e6f1eb;border-radius:0 10px 10px 0;margin:18px 0}
+.note{border-color:var(--rust);background:var(--rust-bg)}
+.note b{color:var(--rust)}
+.status-banner{display:flex;align-items:baseline;justify-content:space-between;gap:14px;flex-wrap:wrap;background:#eff5f1;border-color:var(--pine);font-size:14.5px}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font:600 12px/1.6 var(--mono);background:var(--mist);color:var(--teal);border:1px solid #c3dcd1}
+.pill.warn{background:var(--rust-bg);color:var(--rust);border-color:#e5c3b5}
+.flow{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#446e68;color:#f3fbf7;border-radius:14px;overflow:hidden;margin:24px 0}
+.flow div{background:#123d40;padding:20px 22px;font-size:14.5px}
+.flow span{display:block;color:#b2e7ce;font:600 12.5px/1.6 var(--mono);letter-spacing:.04em}
+.flow strong{color:#fff;display:block;margin:6px 0 8px;font-size:18px}
+.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:18px 0}
+.cards.three{grid-template-columns:repeat(3,1fr)}
+.card{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:18px 20px}
+.card h3,.card h4{margin-top:4px}
+.card p:last-child{margin-bottom:0;font-size:14.5px}
+.switch{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.route{border:1px solid var(--line);border-radius:16px;background:var(--card);padding:22px 24px;margin:12px 0}
+.route-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.route-head b{font-size:18px;color:var(--teal)}
+.steps{counter-reset:st;list-style:none;padding:0;margin:14px 0 0;display:grid;gap:10px}
+.steps li{counter-increment:st;position:relative;padding:10px 14px 10px 46px;background:var(--soft);border-radius:10px;font-size:14.5px}
+.steps li:before{content:counter(st);position:absolute;left:12px;top:11px;width:24px;height:24px;line-height:24px;text-align:center;border-radius:50%;background:var(--teal);color:#fff;font:700 12px var(--mono)}
+.diagram{border:1px solid var(--line);border-radius:16px;background:#fff;padding:18px;margin:22px 0;overflow-x:auto}
+.diagram svg{width:100%;min-width:680px;height:auto;display:block}
+.diagram figcaption{margin-top:10px;font-size:13.5px;color:var(--muted)}
+details{border:1px solid var(--line);padding:12px 16px;border-radius:10px;background:#fff;margin:10px 0}
+summary{font-weight:650;color:var(--teal);padding:2px 0}
+details[open] summary{padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--line)}
+.calc{border:1px solid var(--line);border-radius:16px;background:#fff;padding:22px 24px;margin:20px 0}
+.calc-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:14px 0}
+.calc label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:4px}
+.calc select,.calc input[type=number]{width:100%}
+.calc-out{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.metric{background:var(--soft);border-radius:11px;padding:14px 16px}
+.metric span{display:block;font-size:12.5px;color:var(--muted)}
+.metric strong{display:block;font:700 22px/1.3 var(--mono);color:var(--teal);margin-top:4px}
+.metric.warn strong{color:var(--rust)}
+ul,ol{padding-left:1.35em}
+li{margin:7px 0}
+progress{position:fixed;top:0;left:0;height:4px;width:100%;border:0;appearance:none;z-index:20}
+progress::-webkit-progress-bar{background:transparent}
+progress::-webkit-progress-value{background:#bb5736}
+footer{font-size:14px;color:var(--muted);padding-top:24px;border-top:1px solid var(--line);margin-top:24px}
+footer a{margin-right:16px;display:inline-block}
+@media(max-width:900px){
+  main{display:block;padding:0 5% 10%}
+  aside{position:static;max-height:none;padding:18px 0 0}
+  nav{display:flex;overflow:auto;gap:4px;margin:10px 0}
+  nav a{flex:none;border-left:0;border-bottom:2px solid var(--line)}
+  header{padding:24px 0 12px}
+  .flow,.cards,.cards.three,.calc-grid,.calc-out{grid-template-columns:1fr}
+  td,th{padding:9px 6px;font-size:13.5px}
+  pre{padding:14px;font-size:13px}
+}
+@media print{
+  aside,button,progress,.switch,.calc-controls{display:none!important}
+  main{display:block;padding:0}
+  body{font-size:10.5pt;background:#fff}
+  pre,.flow div,.flow span,.flow strong,.route,.card,.calc{background:#fff;color:#111}
+  .flow{border:1px solid #bbb}
+  .route[hidden]{display:block!important}
+  details{border:0;padding:0}
+  summary,h2,h3,h4{break-after:avoid}
+  tr,.card,.route,.diagram,.calc{break-inside:avoid}
+  section{padding:14px 0}
+}
+</style>
+</head>
+<body>
+<progress value="0" max="1" aria-label="阅读进度"></progress>
+<main>
+<aside>
+  <strong>DROP BY　/　设计方案</strong>
+  <nav aria-label="章节目录"></nav>
+  <input id="find" type="search" placeholder="搜索全文与折叠项" aria-label="查找章节">
+  <div id="hits"></div>
+  <button id="toggle">全部展开</button>
+  <button id="print">打印 / PDF</button>
+  <div id="status" role="status"></div>
+</aside>
+
+<article>
+<header id="top">
+  <div class="k">原生生图　/　2026.12.23　/　需求、技术设计与落地复盘 · feat/image-generation (PR #10)</div>
+  <h1>让成员在聊天里自然画图</h1>
+  <p class="lead">图片不是外挂的绘图工作室，也不必每画一张都变成笨重的独立作品。它和文字、音频、视频一样，是聊天消息与作品里的原生资产——画得出来、自己先看得见、同伴接得住、改图不跑偏，也能带进工作区继续加工。</p>
+  <div class="flow">
+    <div><span>01　安静起草 · 先看再发</span><strong>画完先自己看一眼</strong>成员调生图后即时在视野里看到成品。画歪了悄悄调整，满意再用现有 Markdown 语法发进聊天或作品。</div>
+    <div><span>02　同伴看图 · 连续改图</span><strong>别人真看得见，改图不跑偏</strong>同群同伴通过视觉链路真实看见成员发的图；基于原图继续改时自动带上加密编辑状态，保持主体稳定。</div>
+    <div><span>03　持久资产 · 工作区互通</span><strong>站内永不失效，还能脚本再加工</strong>原图随本地 SQLite 持久保存，天然嵌入聊天、图集、文稿、HTML 作品，并可导入沙盒工作区拼图或排 PPT。</div>
+  </div>
+  <div class="status-banner">
+    <div><span class="pill">已完成实现与两轮审查修复</span>　已在分支 <code>feat/image-generation</code>（PR #10）完成实现及两轮代码审查全部修复，覆盖真实多轮 <code>memberAction</code> 视觉生命周期与计费边界 <code>-race</code> 回归、<code>go vet</code>、前端语法检查与双二进制构建；真实付费 OpenAI 接口与实机浏览体验待按需实测。</div>
+    <div>首期供应商：<code>OpenAI Images API</code>（架构预留多供应商扩展）</div>
+  </div>
+</header>
+
+<section id="positioning" data-nav="产品定位与边界">
+  <div class="k">01　/　为什么做与边界</div>
+  <h2>解决什么问题，不变成什么样子？</h2>
+  <p>在 Drop By 里，成员已经能搜索网页、操作浏览器、写 Markdown 文稿、做 HTML 互动应用，以及在 macOS 沙盒工作区里跑脚本。唯独在“视觉表达”上存在明显断层：想给聊到的点子配张草图、给游记或互动网页配原创插图、或者就着用户发来的照片改个视觉方案时，成员只能干巴巴用文字描述，或者贴容易失效的外链与简陋的手写 SVG。</p>
+  <p>如果去掉这项能力，群里的日常脑洞与共同创作会始终缺一块最直观的视觉媒介；而即便成员在工作区里自己装脚本生出图片，现有工作区导出也一律按强制下载文件处理（见 <a href="../internal/dropby/tool_workspace_file.go">tool_workspace_file.go</a> 与 <a href="../internal/dropby/web/app.js">app.js</a>），既无法在气泡里直接成图，也无法纳入周预算账本或被同伴看见。</p>
+
+  <h3>已确认的六项核心设计决定</h3>
+  <table>
+    <tr><th>维度</th><th>最终决定</th><th>直接理由</th></tr>
+    <tr><td>资产定位</td><td>作为聊天与作品中的<strong>原生图片资产</strong>，不作为与 Markdown/HTML 并列的第三种独立 Artifact。</td><td>和文字、音视频附件平级；在聊天里直接成图/图集，也能写进文稿和 HTML 作品，轻盈不冗余。</td></tr>
+    <tr><td>成员可用范围</td><td><strong>全员默认可用</strong>（按需发现的内置工具之一），自定义工具清单仍可单独开关。</td><td>与 <code>web</code>、<code>save_artifact</code>、<code>browser</code> 一致；不要求用户为每个成员逐一勾工具，是否爱画图由人格与语境决定。</td></tr>
+    <tr><td>首期接入路径</td><td>使用 <strong>OpenAI 独立 Images API</strong>（<code>/v1/images/generations</code> 与 <code>/v1/images/edits</code>），不走主模型 Responses 托管工具。</td><td>不挑成员主对话模型（Gemini/中转场景照常可用）；二进制不塞进对话历史；原生参数完整透传；状态与账本最干净。</td></tr>
+    <tr><td>发图语法</td><td>沿用 <code>send_message</code> 正文里的 <code>![说明](/api/generated-images/...)</code>。</td><td>与聊天附件、Markdown 文稿、HTML 作品写法完全统一，天然支持图文混排与多图图集。</td></tr>
+    <tr><td>多模型与连续改图</td><td><code>config.yaml</code> 支持配置<strong>多个生图模型</strong>供成员按需选用，并自动保存与衔接 OpenAI <code>encrypted_edit_state</code>。</td><td>提前为未来多供应商（如 Gemini 生图）铺平扩展接口；多轮改图自动保持画风和主体稳定，无需模型手抄密文。</td></tr>
+    <tr><td>工作区互通</td><td><code>workspace(action=import)</code> 首期支持直接导入站内生成图。</td><td>打通“AI 生图 → 沙盒脚本精确裁切、加字、拼长图或排进 PPT/PDF”的完整创作链路，改动极小。</td></tr>
+  </table>
+
+  <div class="cards">
+    <div class="card">
+      <small>必须守住的体验</small>
+      <h3>克制、连贯、真实</h3>
+      <p>不需要特殊命令或绘图面板，自然对话即可触发；成员先看成品再发，不拿废稿刷群；所有生图费用透明进周预算账本；触发安全过滤或预算不足时如实说明，绝不编造“画好了”。</p>
+    </div>
+    <div class="card">
+      <small>必须避免的反面体验</small>
+      <h3>不做“配图群”与“抽卡机”</h3>
+      <p>日常闲聊不鼓励每句硬配图；不设前端复杂参数面板或固定四宫格抽卡 UI；不写死画幅、质量或张数上限；群里没人 @ 时不让全员并发抢着画同一张图。</p>
+    </div>
+  </div>
+
+  <p class="note"><b>首期明确暂不做：</b>前端独立绘图页、图片局部涂抹蒙版（Inpainting）画板 UI、一键“设为成员/群头像”专用流程（可下载原图复用现有头像裁剪上传）、以及独立图库大页。上述能力等真实使用后再按需评估。</p>
+</section>
+
+<section id="experience" data-nav="体验推演与数据流">
+  <div class="k">02　/　使用体验</div>
+  <h2>四种真实场景下，会发生什么？</h2>
+  <p>切换下方四种典型使用场景，查看用户界面感受、成员决策过程与底层数据流转。离线推演，不发起真实请求。</p>
+
+  <div class="switch" id="scene-switch" role="group" aria-label="切换体验场景"></div>
+  <div id="scene-list" aria-live="polite">
+    <div class="route" data-label="01 聊着顺手出图">
+      <div class="route-head"><b>“把刚才说的雨夜旧书店做成复古票根会是什么样？”</b><span class="pill">文生图 · 先看再发</span></div>
+      <ol class="steps">
+        <li>群里聊到兴头上，成员觉得画出来比形容更直观，按需展开 <code>generate_image</code> 工具，结合语境选定偏快的草图档模型（如 <code>flare</code>）与合适的横版比例。</li>
+        <li>顶部与「最近行动」显示真实状态：<code>桃子 正在画图</code>；你和群里其他成员可以继续交流，界面不卡顿。</li>
+        <li>OpenAI 返回图片后，原图落入本地 <code>generated_images</code> 表，工具回执返回站内地址，同时程序在下一轮推理把图片像素直接挂进桃子的视野。</li>
+        <li>桃子检查成品：若发现票根上的文字画错，可以安静再改一版；满意后用 <code>send_message</code> 发一段话并附上 <code>![雨夜书店票根](/api/generated-images/...)</code>，聊天气泡直接渲染原图。</li>
+      </ol>
+    </div>
+
+    <div class="route" data-label="02 拿原图连续改图">
+      <div class="route-head"><b>“构图我很喜欢，把暖黄灯光换成雨夜青蓝，右下角留白放日期。”</b><span class="pill">以图改图 · 连续状态</span></div>
+      <ol class="steps">
+        <li>你直接回复上一条带图的消息，或口头指代刚画好的图。成员在上下文里能看到原图的站内地址，也通过视觉链路看清原图细节。</li>
+        <li>成员调用 <code>generate_image</code>，把原图地址放进 <code>images</code> 首位，并可切换至高精度改图档模型（如 <code>sunburst</code>），写清局部修改要求。</li>
+        <li>程序自动在库里查出首位生成图保存的 <code>encrypted_edit_state</code>，以 <code>multipart/form-data</code> 调用 <code>POST /v1/images/edits</code>（成员也可传 <code>continue_edit: false</code> 主动放弃旧状态以大改画风）。</li>
+        <li>新图作为一条独立的新资产落盘，旧图完好保留在原消息里供随时对比；成员验图满意后发出新版，你可以点开两张图对照或继续提下一轮意见。</li>
+      </ol>
+    </div>
+
+    <div class="route" data-label="03 同伴看图互评接力">
+      <div class="route-head"><b>成员 A 发出海报方案后，成员 B 真实“看见”它并接着改出一版极简风</b><span class="pill">跨成员视觉 · 多视角碰撞</span></div>
+      <ol class="steps">
+        <li>群聊沿用现有 <code>reply_wait_percent</code> 错落节奏，成员 A 先完成生图并发到群里，避免了多人同时闷头重复画图。</li>
+        <li>轮到成员 B 判断与接话时，扩展后的 <code>chat_vision</code> 自动把自 B 上次看完后新到达的消息图片（含 A 刚发出的 <code>/api/generated-images/...</code>）挂入 B 的视觉输入。</li>
+        <li>B 不是凭 A 的文字描述盲猜，而是真正看见了画面——指出“左上角标题和背景纹理撞色了”，并直接把 A 的图作为参考图调用 <code>generate_image</code>，改出一版留白更干净的对比方案。</li>
+        <li>两张方案自然留在同一段对话流里，你点选对比、敲定方向，甚至把最终选定的图引用进群白板或作品里。</li>
+      </ol>
+    </div>
+
+    <div class="route" data-label="04 作品配图与工作区加工">
+      <div class="route-head"><b>“帮我把这份周末漫游路线做成图文攻略，顺便排成可下载的 PDF 小册子。”</b><span class="pill">作品复用 · 工作区互通</span></div>
+      <ol class="steps">
+        <li>成员先用 <code>generate_image</code> 画出封面和 3 张站点插图，自己逐张看图验收风格统一。</li>
+        <li>制作在线阅读版时，成员直接调用 <code>save_artifact</code>，把站内地址写进 Markdown 的 <code>![说明](/api/generated-images/...)</code> 或 HTML 互动页的 <code>&lt;img src="..."&gt;</code>，本地加载、永不失效。</li>
+        <li>制作可打印小册子时，成员调用 <code>workspace(action=import)</code> 把这 4 张生成图直接导进沙盒工作区，用脚本精准裁切尺寸、叠加清晰中文字体与二维码，排版生成 PDF 后再 <code>export</code> 发回聊天下载。</li>
+      </ol>
+    </div>
+  </div>
+
+  <h3>整体架构与数据流转</h3>
+  <figure class="diagram">
+    <svg viewBox="0 0 920 350" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="原生生图整体数据流图">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M1 1.5L8.5 5 1 8.5z" fill="#086759"/>
+        </marker>
+        <marker id="arr-rust" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M1 1.5L8.5 5 1 8.5z" fill="#a34121"/>
+        </marker>
+      </defs>
+      <rect x="0" y="0" width="920" height="350" rx="12" fill="#fcfdfb"/>
+      <!-- Column 1: Member Action -->
+      <rect x="20" y="34" width="175" height="114" rx="12" fill="#e7f2ec" stroke="#086759" stroke-width="1.5"/>
+      <text x="36" y="60" fill="#086759" font-size="12" font-family="ui-monospace,monospace" font-weight="700">1. 成员行动</text>
+      <text x="36" y="84" fill="#17353b" font-size="15" font-weight="700">调用 generate_image</text>
+      <text x="36" y="106" fill="#466366" font-size="12.5">按需展开 · 原生参数</text>
+      <text x="36" y="125" fill="#466366" font-size="12.5">可选参考图 images[]</text>
+
+      <!-- Budget box below Col 1 -->
+      <rect x="20" y="196" width="175" height="116" rx="12" fill="#f8ebe3" stroke="#a34121" stroke-width="1.4"/>
+      <text x="36" y="222" fill="#a34121" font-size="12" font-family="ui-monospace,monospace" font-weight="700">账本与控制</text>
+      <text x="36" y="246" fill="#17353b" font-size="14.5" font-weight="700">usage_calls 事务账本</text>
+      <text x="36" y="268" fill="#6a4538" font-size="12.5">动态保守预留 → 按实结算</text>
+      <text x="36" y="287" fill="#6a4538" font-size="12.5">noReplay · 尊重停止研究</text>
+
+      <!-- Column 2: OpenAI Images API -->
+      <rect x="248" y="34" width="194" height="114" rx="12" fill="#132f35"/>
+      <text x="266" y="60" fill="#9ee5c5" font-size="12" font-family="ui-monospace,monospace" font-weight="700">2. OpenAI Images API</text>
+      <text x="266" y="84" fill="#ffffff" font-size="14.5" font-weight="700">/v1/images/generations</text>
+      <text x="266" y="106" fill="#ffffff" font-size="14.5" font-weight="700">/v1/images/edits</text>
+      <text x="266" y="128" fill="#b7d8d2" font-size="12">返回 b64_json + usage + state</text>
+
+      <!-- Column 3: Local SQLite Store -->
+      <rect x="494" y="34" width="186" height="146" rx="12" fill="#ffffff" stroke="#086759" stroke-width="1.8"/>
+      <text x="510" y="60" fill="#086759" font-size="12" font-family="ui-monospace,monospace" font-weight="700">3. 本地持久资产</text>
+      <text x="510" y="84" fill="#17353b" font-size="15" font-weight="700">generated_images</text>
+      <text x="510" y="106" fill="#466366" font-size="12.5">BLOB 原图 · MIME · 尺寸</text>
+      <text x="510" y="125" fill="#466366" font-size="12.5">encrypted_edit_state</text>
+      <text x="510" y="146" fill="#086759" font-size="11.5" font-family="ui-monospace,monospace">/api/generated-images/...</text>
+      <text x="510" y="165" fill="#466366" font-size="12">tool_runs 只留轻量元信息</text>
+
+      <!-- Edit loop box -->
+      <rect x="248" y="210" width="432" height="102" rx="12" fill="#f1f6f3" stroke="#9ebcb2" stroke-dasharray="5 4" stroke-width="1.4"/>
+      <text x="266" y="236" fill="#086759" font-size="12" font-family="ui-monospace,monospace" font-weight="700">连续改图与权限核对闭环</text>
+      <text x="266" y="260" fill="#17353b" font-size="13.5">• 下次传入 /api/generated-images/... 时，核对参与关系与公开可见范围</text>
+      <text x="266" y="282" fill="#17353b" font-size="13.5">• 首位为生成图且未关闭 continue_edit → 自动随 multipart 带上 encrypted_edit_state</text>
+      <text x="266" y="301" fill="#526a6d" font-size="12">• 同样接受聊天上传图 /api/chat-images/... 与浏览器截图 tool_run_id</text>
+
+      <!-- Column 4: 4 Consumers -->
+      <rect x="726" y="20" width="174" height="68" rx="10" fill="#e7f2ec" stroke="#b5d3c7"/>
+      <text x="740" y="45" fill="#086759" font-size="12.5" font-weight="700">A. 作者即时看图</text>
+      <text x="740" y="66" fill="#355559" font-size="12">tool_images 挂载 InputImage</text>
+      <text x="740" y="81" fill="#355559" font-size="11.5">不满意悄悄重画，不刷屏</text>
+
+      <rect x="726" y="100" width="174" height="72" rx="10" fill="#e7f2ec" stroke="#b5d3c7"/>
+      <text x="740" y="125" fill="#086759" font-size="12.5" font-weight="700">B. 聊天与同伴视觉</text>
+      <text x="740" y="145" fill="#355559" font-size="12">send_message 正文成图/图集</text>
+      <text x="740" y="162" fill="#355559" font-size="11.5">chat_vision 让同伴真看见</text>
+
+      <rect x="726" y="184" width="174" height="66" rx="10" fill="#e7f2ec" stroke="#b5d3c7"/>
+      <text x="740" y="209" fill="#086759" font-size="12.5" font-weight="700">C. 作品原生配图</text>
+      <text x="740" y="229" fill="#355559" font-size="12">Markdown 与 HTML 同源引用</text>
+      <text x="740" y="244" fill="#355559" font-size="11.5">本地持久，永不外链失效</text>
+
+      <rect x="726" y="262" width="174" height="68" rx="10" fill="#e7f2ec" stroke="#b5d3c7"/>
+      <text x="740" y="287" fill="#086759" font-size="12.5" font-weight="700">D. 沙盒工作区加工</text>
+      <text x="740" y="307" fill="#355559" font-size="12">workspace(import) 直接读取</text>
+      <text x="740" y="322" fill="#355559" font-size="11.5">裁切 · 拼长图 · 排 PPT/PDF</text>
+
+      <!-- Arrows -->
+      <path d="M195 90H244" stroke="#086759" stroke-width="2" fill="none" marker-end="url(#arr)"/>
+      <path d="M442 90H490" stroke="#086759" stroke-width="2" fill="none" marker-end="url(#arr)"/>
+      <path d="M107 148V192" stroke="#a34121" stroke-width="1.6" fill="none" marker-end="url(#arr-rust)"/>
+      <path d="M248 134L199 208" stroke="#a34121" stroke-width="1.4" stroke-dasharray="4 3" fill="none" marker-end="url(#arr-rust)"/>
+      <path d="M587 180V206" stroke="#086759" stroke-width="1.6" fill="none" marker-end="url(#arr)"/>
+      <path d="M345 210V152" stroke="#086759" stroke-width="1.6" fill="none" marker-end="url(#arr)"/>
+      <path d="M680 78L722 54" stroke="#086759" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+      <path d="M680 105L722 134" stroke="#086759" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+      <path d="M680 132L722 214" stroke="#086759" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+      <path d="M680 156L722 292" stroke="#086759" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+    </svg>
+    <figcaption>核心原则：图片字节只存在本地 <code>generated_images</code> 表中，不进入工作窗口 JSON 与 <code>tool_runs.result</code>；仅在需要看图（作者验图、同伴读新图、主动回读）或发起改图请求时按需读取原件。</figcaption>
+  </figure>
+</section>
+
+<section id="config" data-nav="配置与多模型选型">
+  <div class="k">03　/　配置架构</div>
+  <h2>多模型可自选，面向多供应商预留扩展</h2>
+  <p>参照 <code>config.yaml</code> 中既有的 <code>models.providers</code> 与 <code>search.openai</code> 风格，新增顶层 <code>image</code> 配置段。生图配置直接引用 <code>models.providers</code> 里已经写好的接入点，无需重复填写密钥和代理；同时也允许你为生图单独建一个 provider 条目（例如主对话走中转或 Gemini，生图走官方 OpenAI）。</p>
+  <p>为满足后续接入多家供应商的需要，配置采用<strong>具名模型清单 + 默认项</strong>的结构。成员在工具声明里会看到每个已配置生图选项的键名和简短说明（类似 <code>switch_mode</code>），平时用默认项，需要速度或高精度排版时自行选择。</p>
+
+<pre># config.example.yaml 新增配置段（示意）
+image:
+  # 默认生图档位，引用下方 models 中的键名；若仅配置了一个模型可省略。
+  default: flare
+  # 可选：生图单次请求超时，省略时沿用顶层 model_request_timeout（默认 5m）。
+  timeout: 3m
+  models:
+    flare:
+      description: 速度快，适合日常聊着顺手出草图、接梗配图和快速试风格。
+      api: openai_images          # 首期支持 openai_images；后续可扩展 gemini_images 等
+      provider: OpenAI            # 引用 models.providers 中的接入点名称
+      model: gpt-image-2.6-flare
+      options:                    # 仅作省略参数时的默认值，成员显式传入时以成员为准
+        output_format: png
+        quality: medium
+
+    sunburst:
+      description: 细节、文字排版与多轮改图一致性更强，适合精修海报、作品插图和连续改图。
+      api: openai_images
+      provider: OpenAI
+      model: gpt-image-2.6-sunburst
+      options:
+        output_format: png
+        quality: high</pre>
+
+  <h3>配置校验与启用边界</h3>
+  <ul>
+    <li><b>按需启用、零侵入：</b>旧配置省略 <code>image</code> 段，或所引用 provider 未配置有效 <code>api_key</code> 时，服务正常启动，生图工具自动收起，不影响现有聊天与探索。</li>
+    <li><b>严格字段校验：</b>延续 <a href="../internal/dropby/config.go">config.go</a> 的 <code>KnownFields(true)</code>；校验 <code>default</code> 必须指向已声明模型、<code>provider</code> 存在、<code>api</code> 为受支持协议（首期 <code>openai_images</code>），以及所选 <code>model</code> 在计费表中已登记费率（或显式提供自定义费率），避免启动后才出现无法预留预算的运行错误。</li>
+    <li><b>成员工具清单：</b>采用与 <code>browser</code> 相同的运行时展开策略（见 <a href="../internal/dropby/tool_catalog.go">tool_catalog.go</a>）：不改写数据库里已保存的老成员 <code>tools</code> 字段；凡使用默认工具清单的新老成员，只要 <code>image</code> 就绪且当前聊天未暂停研究，即可按需使用 <code>generate_image</code>；显式定制了工具清单的成员按清单中是否包含 <code>generate_image</code> 决定。</li>
+  </ul>
+</section>
+
+<section id="tool-contract" data-nav="工具契约与接口路由">
+  <div class="k">04　/　工具契约</div>
+  <h2>一个工具覆盖文生图与连续改图</h2>
+  <p>严格遵守 <a href="tool-contracts.md">tool-contracts.md</a>：<strong>工具声明、参数解析、实际请求必须一致；默认值只补省略参数，显式输入不得被悄悄截短或覆盖；原生参数与本地选项分开。</strong></p>
+  <p>新工具包落在 <code>internal/dropby/tools/image/</code>，通过 <code>tools.Deferred</code> 挂入按需发现目录（分组如 <code>creative_media</code>，简介说明支持根据文字描述画图，或基于聊天与浏览器中的已有图片继续修改）。普通闲聊请求无需背负冗长的生图参数定义，只有成员想画图时才展开声明。</p>
+
+  <details open>
+    <summary>工具声明草案 · generate_image 参数表</summary>
+    <table>
+      <tr><th>参数</th><th>归属</th><th>说明与契约要求</th></tr>
+      <tr><td><code>prompt</code></td><td>原生（必填）</td><td>画面描述或修改指令，原样传给 OpenAI，不擅自拼接固定画风前缀，不截短。</td></tr>
+      <tr><td><code>model</code></td><td>本地选型（可选）</td><td>对应 <code>config.yaml</code> 中 <code>image.models</code> 的键名（如 <code>flare</code> / <code>sunburst</code>），枚举按实际配置动态生成；省略用 <code>image.default</code>。</td></tr>
+      <tr><td><code>images</code></td><td>本地来源 → 原生 <code>image[]</code></td><td>可选字符串数组（最多 16 项，标明为 OpenAI 接口限制）。每项可填站内图片 URL（<code>/api/chat-images/...</code>、<code>/api/generated-images/...</code>）或浏览器截图的 <code>tool_run_id</code>。省略走 <code>generations</code>，传入走 <code>edits</code>。</td></tr>
+      <tr><td><code>mask</code></td><td>本地来源 → 原生 <code>mask</code></td><td>可选站内 PNG 透明遮罩地址，仅在传入 <code>images</code> 时有效；透明区域指示优先重绘范围。</td></tr>
+      <tr><td><code>continue_edit</code></td><td>本地执行选项（可选）</td><td>布尔值，默认 <code>true</code>。当 <code>images[0]</code> 是本机历史生成图且存在兼容的 <code>encrypted_edit_state</code> 时自动随请求附带；设为 <code>false</code> 可主动脱离旧状态以大幅重绘。</td></tr>
+      <tr><td><code>size</code></td><td>原生（可选）</td><td>输出尺寸，如 <code>"auto"</code>、<code>"1024x1024"</code>、<code>"1536x1024"</code>、<code>"1024x1536"</code>，或 <code>gpt-image-2+</code> 支持的 16 倍数自定义宽高（宽高均 ≤ 3840、长宽比 1:3～3:1）。不写死旧三档枚举。</td></tr>
+      <tr><td><code>quality</code></td><td>原生（可选）</td><td><code>"auto"</code>、<code>"low"</code>、<code>"medium"</code>、<code>"high"</code>、<code>"xhigh"</code>、<code>"max"</code>。省略时按配置默认或交由上游决定。</td></tr>
+      <tr><td><code>background</code></td><td>原生（可选）</td><td><code>"auto"</code>、<code>"transparent"</code>、<code>"opaque"</code>。选 <code>transparent</code> 时提示需搭配 <code>png</code> 或 <code>webp</code>。</td></tr>
+      <tr><td><code>output_format</code></td><td>原生（可选）</td><td>首期放行位图格式：<code>"png"</code>、<code>"jpeg"</code>、<code>"webp"</code>（省略默认按配置，建议 <code>png</code>）。不把可能含脚本的 <code>svg</code> 暴露为同源图片格式。</td></tr>
+      <tr><td><code>output_compression</code></td><td>原生（可选）</td><td>0～100 整数，仅 <code>jpeg</code> / <code>webp</code> 时透传给上游。</td></tr>
+      <tr><td><code>n</code></td><td>原生（可选）</td><td>生成张数（正整数，默认 1，不擅自锁死为 1；预留预算按实际 <code>n</code> 线性计入）。</td></tr>
+      <tr><td><code>moderation</code></td><td>原生（可选）</td><td><code>"auto"</code> 或 <code>"low"</code>，原样透传。</td></tr>
+    </table>
+  </details>
+
+  <h3>两条 HTTP 请求构造与编辑状态衔接</h3>
+  <div class="cards">
+    <div class="card">
+      <small>无 images 参数</small>
+      <h3>POST /v1/images/generations</h3>
+      <p>发送标准 <code>application/json</code>。将 <code>model</code>、<code>prompt</code> 与所有已选原生参数组装发出，响应中 <code>data[i].b64_json</code> 解码为原图字节入库。</p>
+    </div>
+    <div class="card">
+      <small>带 images 参数（1～16 张）</small>
+      <h3>POST /v1/images/edits</h3>
+      <p>发送 <code>multipart/form-data</code>，按传入顺序写入 <code>image</code> / <code>image[]</code> 文件段。仅在完全满足 OpenAI 连续改图条件（同接入点同模型、<code>n=1</code>、无 <code>mask</code>、共 ≤ 2 张图、且 <code>continue_edit != false</code>）时自动附带 <code>encrypted_edit_state</code>；否则降级为普通参考图编辑并在回执写明原因。</p>
+    </div>
+  </div>
+
+  <details>
+    <summary>工具回执与原始响应保存结构（示意）</summary>
+    <p>持久化在 <code>tool_runs.result</code> 中的 JSON 剥离了巨大的 <code>b64_json</code> 与 <code>encrypted_edit_state</code> 原文（它们存在 <code>generated_images</code> 表中），完整保留站内地址、尺寸、修正后的提示词、用量明细与上游未知扩展字段，成员可用 <code>external_recall</code> 按记录号回读。</p>
+<pre>{
+  "model_alias": "sunburst",
+  "provider": "OpenAI",
+  "model": "gpt-image-2.6-sunburst",
+  "endpoint": "edits",
+  "used_edit_state": true,
+  "references": ["/api/generated-images/tool_abc123/0"],
+  "images": [
+    {
+      "position": 0,
+      "url": "/api/generated-images/tool_def456/0",
+      "mime": "image/png",
+      "width": 1536,
+      "height": 1024,
+      "size_bytes": 1842910,
+      "has_edit_state": true
+    }
+  ],
+  "usage": {
+    "input_tokens": 1120,
+    "input_tokens_details": { "text_tokens": 96, "image_tokens": 1024 },
+    "output_tokens": 9216,
+    "total_tokens": 10336
+  },
+  "cost_usd_est": 0.2852,
+  "raw_meta": { "created": 1797872400, "background": "opaque", "quality": "high", "size": "1536x1024" }
+}</pre>
+  </details>
+
+  <h3>执行语义与异常边界</h3>
+  <ul>
+    <li><b>中断不自动重放（<code>noReplay</code>）：</b>参照 <a href="../internal/dropby/tool_catalog.go">tool_catalog.go</a>，进程中断或超时未收到回执时，恢复流程<strong>绝不自动发起第二次付费生图</strong>，返回未确认状态交由成员决定。</li>
+    <li><b>不做请求缓存：</b>生图具有天然随机性，“再画一张”就是期待新结果，不套用 <code>web</code> 的 5 分钟结果缓存。</li>
+    <li><b>活动态与停止语义：</b>请求执行期间推送 <code>正在画图</code> 活动态；用户说「停止研究 / 不用研究」时立即取消 <code>ctx</code> 断开在途请求并收起工具；用户说「先别聊」时阻止将结果发入公屏。</li>
+    <li><b>参数错误可修正：</b>例如模型把 <code>transparent</code> 配了 <code>jpeg</code>、或引用了无权限/不存在的图片地址、或上游返回 400 / 内容过滤，均作为工具观察结果如实返回错误文本，不强制结束整轮行动。</li>
+  </ul>
+</section>
+
+<section id="storage-and-serving" data-nav="存储、路由与前端呈现">
+  <div class="k">05　/　本地持久化与展示</div>
+  <h2>图片怎么存、怎么展示、怎么保证同源安全？</h2>
+  <p>Drop By 已有三类二进制载体：聊天上传图 <code>message_images</code>（绑定 <code>message_id</code>）、分块附件 <code>message_media_blocks</code>、工作区导出 <code>workspace_file_blocks</code>。生图既可能在发消息之前就产生（安静起草），又需要在改图时附带 <code>encrypted_edit_state</code>，因此新增一张独立表 <code>generated_images</code> 最干净。</p>
+
+<pre>CREATE TABLE IF NOT EXISTS generated_images (
+  run_id               TEXT    NOT NULL REFERENCES tool_runs(id) ON DELETE CASCADE,
+  position             INTEGER NOT NULL,
+  mime                 TEXT    NOT NULL,
+  width                INTEGER NOT NULL,
+  height               INTEGER NOT NULL,
+  size_bytes           INTEGER NOT NULL,
+  data                 BLOB    NOT NULL,
+  encrypted_edit_state TEXT    NOT NULL DEFAULT '',
+  provider             TEXT    NOT NULL DEFAULT '',
+  model                TEXT    NOT NULL DEFAULT '',
+  created_at           TEXT    NOT NULL,
+  PRIMARY KEY (run_id, position)
+);</pre>
+
+  <table>
+    <tr><th>存储方式对比</th><th>为什么选 <code>generated_images</code></th></tr>
+    <tr><td>不塞进 <code>tool_runs.result</code></td><td>单张高清 PNG 可达 2～6 MB，base64 会让 <code>tool_runs</code> 膨胀并拖慢 <code>external_recall</code>、SQL 查询与动态详情。</td></tr>
+    <tr><td>不直接写入 <code>message_images</code></td><td>成员生成图片时消息尚未发出（且可能不发、或仅放进作品）；独立主键 <code>(run_id, position)</code> 天然与“安静起草 / 公开分享分离”对齐。</td></tr>
+    <tr><td>原子事务提交</td><td>解码并校验图片宽高与真实 MIME 后，在同一事务中写入 <code>generated_images</code> 并更新 <code>tool_runs</code> 为 <code>succeeded</code>，避免出现“回执有 URL 但图没入库”的半截状态。</td></tr>
+  </table>
+
+  <h3>HTTP 站内路由与安全响应头</h3>
+  <ul>
+    <li>新增本机路由：<code>GET /api/generated-images/{run}/{position}</code>（位于 <a href="../internal/dropby/http.go">http.go</a>，沿用 <code>localOnly</code> 回环与 Host/Origin 校验）。</li>
+    <li>仅允许经服务端字节头实际解码确认的位图格式（<code>image/png</code>、<code>image/jpeg</code>、<code>image/webp</code>）内联返回，附带 <code>Content-Type</code>、<code>X-Content-Type-Options: nosniff</code> 与 <code>Cache-Control: private, max-age=3600</code>；若未来放开 <code>svg</code> 等矢量脚本格式，必须走 <code>Content-Disposition: attachment</code> 强制下载，绝不在聊天同源下执行脚本。</li>
+  </ul>
+
+  <h3>前端改动清单（最小侵入）</h3>
+  <ol>
+    <li><b>识别新站内图路径：</b>在 <a href="../internal/dropby/web/app.js">web/app.js</a> 的 <code>attachmentKind(path)</code> 中增加匹配 <code>/^\/api\/generated-images\/tool_[a-zA-Z0-9_-]+\/\d+$/</code> 并返回 <code>'image'</code>。</li>
+    <li><b>零重写复用既有渲染：</b><a href="../internal/dropby/web/media.js">web/media.js</a> 与 <a href="../internal/dropby/web/artifact-reader.js">web/artifact-reader.js</a> 全部依赖 <code>attachmentKind</code>，改动一行后，聊天单图气泡、同段多图图集、大图点击预览、Markdown 作品配图与 HTML 作品同源图片即自动生效。</li>
+    <li><b>行动详情可视化审计：</b>在 <a href="../internal/dropby/web/activity-detail.js">web/activity-detail.js</a> 登记 <code>generate_image</code> 的中文标签「生成图片」，展示当次使用的模型档位、提示词、参考图来源、生成缩略图（可点看原图与下载）以及估算费用。</li>
+    <li><b>全局搜索兼容：</b>聊天消息中的生成图随正文 Markdown 原文自然可搜（说明文字、前后文语境），首期无需额外重写搜索引擎。</li>
+  </ol>
+</section>
+
+<section id="vision-and-workspace" data-nav="视觉闭环与工作区互通">
+  <div class="k">06　/　视觉与工作区</div>
+  <h2>谁能真正看见图？怎么安全传进工作区？</h2>
+  <p>读完现有代码后，最容易被忽略但对体验影响最大的点在 <a href="../internal/dropby/chat_vision.go">chat_vision.go</a>：当前视觉挂载<strong>只读取最新一条 <code>author_id = "user"</code> 消息及其引用消息的 <code>msg.Images</code></strong>。如果不补齐，成员 A 发了张自己画的图，同群的成员 B 根本看不见。</p>
+
+  <h3>三层视觉挂载策略（既真看得见，又不撑爆上下文与缓存）</h3>
+  <div class="cards three">
+    <div class="card">
+      <small>层级 1 · 作者即时验收</small>
+      <h3>刚画完立刻看到</h3>
+      <p>扩展 <a href="../internal/dropby/tool_images.go">tool_images.go</a>，在组装模型请求时，为 <code>generate_image</code> 工具回执按需挂载本次生成的全部图片为 <code>InputImage</code>。工作窗口 JSON 仍只存轻量回执，不存像素字节。</p>
+    </div>
+    <div class="card">
+      <small>层级 2 · 同伴看新图</small>
+      <h3>新到消息与引用图自动入眼</h3>
+      <p>扩展 <a href="../internal/dropby/chat_vision.go">chat_vision.go</a>：对本轮尚未看过的群/私聊新消息（含真人消息与同伴消息）及 <code>reply_to</code> 指向的旧消息，同时识别 <code>msg.Images</code> 与正文中的 <code>/api/generated-images/...</code>、<code>/api/chat-images/...</code>，去重后按序挂载。</p>
+    </div>
+    <div class="card">
+      <small>层级 3 · 旧图按需回看</small>
+      <h3>历史旧图不每轮重复烧费</h3>
+      <p>已读过的旧轮次经 <code>completedHistory</code> 标为 <code>VisionRetired</code> 后退回为纯文字与站内 URL，避免每轮重复塞入历史像素破坏 prompt cache。成员后续想重看旧图细节时，通过 <code>external_recall</code> 读回原 <code>generate_image</code> 记录（或显式 <code>reply_to</code> 引用旧消息），像素即重新挂入视野并在该轮结束后再次退场。</p>
+    </div>
+  </div>
+
+  <h3>图片访问与引用的权限隔离矩阵</h3>
+  <p>无论是 <code>generate_image(images=[...])</code> 改图、同伴视觉挂载，还是 <code>workspace(action=import)</code> 导入沙盒，全部走同一套服务端只读解析器（扩展 <a href="../internal/dropby/tool_workspace_file.go">tool_workspace_file.go</a> 的 <code>attachmentReader</code>），严禁成员仅凭猜测 ID 偷读未公开的草图：</p>
+  <table>
+    <tr><th>图片来源</th><th>调用者是原作者</th><th>同群同伴</th><th>未参与该群的其他成员</th></tr>
+    <tr><td>刚生成、尚未发进任何聊天的草图</td><td>允许（即时验图、继续改图、导入工作区）</td><td>拒绝（未公开草稿归本人）</td><td>拒绝</td></tr>
+    <tr><td>原作者已在群 A 正文或作品中分享的生成图</td><td>允许</td><td>允许（可看图、改图、导入工作区）</td><td>拒绝（未参与群 A）</td></tr>
+    <tr><td>原作者把该图跨群分享到群 B 后</td><td>允许</td><td>群 A 与群 B 成员均允许</td><td>未参与群 A/B 仍拒绝</td></tr>
+    <tr><td>用户上传的 <code>/api/chat-images/...</code></td><td colspan="2">凡参与原消息所在聊天的成员均允许</td><td>拒绝</td></tr>
+  </table>
+  <p class="note"><b>视觉格式兼容细节：</b>当前 <code>chat_image.go</code> 仅接收 PNG/JPEG，而 OpenAI 生图还支持 WebP。扩展统一图片读取与 <code>InputImage</code> 装配链路时，同时放行 <code>image/png</code>、<code>image/jpeg</code> 与 <code>image/webp</code>（OpenAI Responses 与 Gemini GenerateContent 视觉输入均原生支持这三种格式），默认输出仍设为 <code>png</code> 以兼顾透明背景与最高兼容性。</p>
+
+  <h3>工作区互通（<code>workspace(action=import)</code>）</h3>
+  <p>在 <code>attachmentReader</code> 中增加 <code>/api/generated-images/{run_id}/{position}</code> 分支，复用现有的临时文件写入 + 原子重命名机制和上述权限校验 SQL。成员即可把刚生成的插图直接导进 <code>$WORK_DIR</code>、<code>$PERSONAL_DIR</code> 或 <code>$SHARED_DIR</code>：</p>
+  <ul>
+    <li><b>精确后期加工：</b>用 Python / Pillow / ImageMagick 精准裁切比例、叠加清晰中文字体、加水印或压体积，不再为一点排版微调反复花钱重画。</li>
+    <li><b>多图合成与文档交付：</b>把多张原创插图拼成四格漫画/长图，或直接嵌进脚本生成的 PPTX、PDF、EPUB 后，通过现有 <code>workspace(action=export)</code> 交付下载。</li>
+  </ul>
+</section>
+
+<section id="billing" data-nav="计价、预留与账本">
+  <div class="k">07　/　费用治理</div>
+  <h2>按 token 精准结算，请求前动态保守预留</h2>
+  <p>与 <a href="model-pricing.md">model-pricing.md</a> 和 <a href="../internal/dropby/usage.go">usage.go</a> 保持完全一致的财务纪律：<strong>发起外部请求前必须在事务内完成预算预留；收到完整 <code>usage</code> 后按实际用量结算并释放多余预留；用量缺失或中断状态不明时保留保守预留，绝不假装免费。</strong></p>
+
+  <h3>OpenAI GPT-Image 标准 token 费率（2026 年 12 月核对）</h3>
+  <table>
+    <tr><th>模型 ID</th><th>文本输入（每 1M）</th><th>图片输入（每 1M）</th><th>图片输出（每 1M）</th><th>缓存输入（文 / 图）</th></tr>
+    <tr><td><code>gpt-image-2.6-flare</code></td><td>$5.00</td><td>$8.00</td><td>$30.00</td><td>$1.25 / $2.00</td></tr>
+    <tr><td><code>gpt-image-2.6-sunburst</code></td><td>$5.00</td><td>$8.00</td><td>$30.00</td><td>$1.25 / $2.00</td></tr>
+    <tr><td><code>gpt-image-2.5-flare</code></td><td>$5.00</td><td>$8.00</td><td>$30.00</td><td>$1.25 / $2.00</td></tr>
+    <tr><td><code>gpt-image-2.5-sunburst</code></td><td>$5.00</td><td>$8.00</td><td>$30.00</td><td>$1.25 / $2.00</td></tr>
+  </table>
+  <p>与旧版按张固定计价不同，GPT-Image 按实际消耗的文本输入 token、参考图输入 token 和输出图像 token 结算（整数纳美元计算，最终向上取整到微美元 <code>cost_micros</code>），以 <code>purpose = "image_generation"</code> 写入 <code>usage_calls</code>，自动受每周总预算与 <code>exploration_share</code> 自主探索额度约束。</p>
+
+  <h3>请求前保守预留估算（可交互试算）</h3>
+  <p>由于输出图像 token 随尺寸、画质和张数大幅变化，预留金额按本次请求参数动态计算：<code>预留 = 文本估算 + 参考图估算 + n × 单张画质面积上限 × 输出单价</code>（省略 <code>size</code> / <code>quality</code> 时按配置默认值或保守档位 <code>high</code> 预留，成功返回 <code>usage</code> 后立即退回差额）。在下面切换参数可直观查看预留量级：</p>
+
+  <div class="calc">
+    <div class="k">交互试算器　/　仅说明预留公式与量级，最终以响应 usage 结算</div>
+    <div class="calc-grid calc-controls">
+      <div>
+        <label for="c-model">生图模型档位</label>
+        <select id="c-model">
+          <option value="flare">flare (gpt-image-2.6-flare)</option>
+          <option value="sunburst">sunburst (gpt-image-2.6-sunburst)</option>
+        </select>
+      </div>
+      <div>
+        <label for="c-size">输出尺寸（size）</label>
+        <select id="c-size">
+          <option value="1024x1024">1024 × 1024（方图 · 1.0×）</option>
+          <option value="1536x1024">1536 × 1024（横图 · 1.5×）</option>
+          <option value="1024x1536">1024 × 1536（竖图 · 1.5×）</option>
+          <option value="1920x1088">1920 × 1088（自定义宽屏 · 2.0×）</option>
+          <option value="2048x2048">2048 × 2048（高分方图 · 4.0×）</option>
+        </select>
+      </div>
+      <div>
+        <label for="c-quality">画质（quality）</label>
+        <select id="c-quality">
+          <option value="low">low（快速草图）</option>
+          <option value="medium" selected>medium（日常默认）</option>
+          <option value="high">high（高清细节）</option>
+          <option value="xhigh">xhigh（超高细节）</option>
+          <option value="max">max（最高档位）</option>
+        </select>
+      </div>
+      <div>
+        <label for="c-n">生成张数（n）</label>
+        <input id="c-n" type="number" min="1" max="10" value="1">
+      </div>
+      <div>
+        <label for="c-refs">参考图数量（images[]）</label>
+        <input id="c-refs" type="number" min="0" max="16" value="0">
+      </div>
+      <div>
+        <label for="c-chars">提示词大致字数</label>
+        <input id="c-chars" type="number" min="10" max="8000" step="50" value="120">
+      </div>
+    </div>
+    <div class="calc-out">
+      <div class="metric"><span>预估输出图像 token（上限）</span><strong id="out-tok">—</strong></div>
+      <div class="metric warn"><span>请求前事务保守预留</span><strong id="out-res">—</strong></div>
+      <div class="metric"><span>典型实际结算参考</span><strong id="out-typ">—</strong></div>
+    </div>
+    <p id="calc-note" style="margin:12px 0 0;font-size:13.5px;color:var(--muted)"></p>
+  </div>
+
+  <h3>失败与异常时的结算规则</h3>
+  <ul>
+    <li><b>本地校验未通过 / 明确未发出：</b>不进入外部调用或按 <code>send_phase = 'prepared'</code> 零费用释放预留。</li>
+    <li><b>上游返回错误且明确无用量（如参数 400）：</b>沿用现有账本规则零费用释放预留，并返回原始错误供成员修正。</li>
+    <li><b>上游返回带有效 <code>usage</code> 的部分失败或内容过滤：</b>按实际 <code>usage</code> 结算，不凭猜测免单。</li>
+    <li><b>超时、断网、无 <code>usage</code> 或用量字段矛盾：</b>标记 <code>status = 'unknown'</code>，保留保守预留，不自动重试。</li>
+  </ul>
+</section>
+
+<section id="modules-and-risks" data-nav="模块拆分与风险">
+  <div class="k">08　/　工程落地蓝图</div>
+  <h2>代码归属与六个需要提前防住的坑</h2>
+  <p>遵循 <a href="tool-contracts.md">tool-contracts.md</a> 的代码归属约定：新工具包独立维护声明、参数校验和 OpenAI Images 协议拼装，不直接依赖引擎或数据库；由 <code>internal/dropby</code> 负责衔接权限、事务库、视觉挂载与账本。</p>
+
+  <table>
+    <tr><th>模块 / 文件</th><th>变动类型</th><th>职责边界</th></tr>
+    <tr><td><code>internal/dropby/tools/image/</code></td><td>新增包</td><td>工具声明生成（按配置注入模型枚举与说明）、参数解析、OpenAI <code>generations</code> / <code>edits</code> 请求构造、响应解码、费率表与预留/结算计算。</td></tr>
+    <tr><td><code>internal/dropby/tool_image_gen.go</code></td><td>新增</td><td>串联 <code>Toolbox</code>：权限核对与参考图读取、事务预留、HTTP 执行与 <code>send_phase</code> 记录、图片格式解码校验、原子写库、精简回执构造。</td></tr>
+    <tr><td><code>internal/dropby/config.go</code> &amp; <code>config.example.yaml</code></td><td>扩展</td><td>解析与校验 <code>image</code> 配置段（<code>default</code>、<code>timeout</code>、<code>models</code> 列表与 provider 引用）。</td></tr>
+    <tr><td><code>internal/dropby/store.go</code> &amp; <code>http.go</code></td><td>扩展</td><td>初始化 <code>generated_images</code> 表；新增 <code>GET /api/generated-images/{run}/{position}</code> 站内读图路由。</td></tr>
+    <tr><td><code>internal/dropby/tool_catalog.go</code></td><td>扩展</td><td>在 <code>memberTools</code> 与 <code>Toolbox.available</code> 登记 <code>generate_image</code>（延迟发现、<code>noReplay</code>、<code>正在画图</code> 标签、<code>ResearchPaused</code> 收起）。</td></tr>
+    <tr><td><code>internal/dropby/tool_images.go</code> &amp; <code>chat_vision.go</code></td><td>扩展</td><td>作者即时看图与 <code>external_recall</code> 回读挂图；同伴读取新到聊天消息与引用消息中的生成图/上传图。</td></tr>
+    <tr><td><code>internal/dropby/tool_workspace_file.go</code></td><td>扩展</td><td><code>attachmentReader</code> 增加 <code>/api/generated-images/...</code> 读取与跨聊天权限校验，支持 <code>workspace(action=import)</code>。</td></tr>
+    <tr><td><code>internal/dropby/web/app.js</code> &amp; <code>activity-detail.js</code></td><td>小改</td><td><code>attachmentKind</code> 放行站内生成图；行动详情展示中文名、模型、提示词、缩略图与费用。</td></tr>
+  </table>
+
+  <h3>提前识别的六项边界与风险</h3>
+  <details open>
+    <summary>01　连续改图状态（<code>encrypted_edit_state</code>）的适用条件与降级</summary>
+    <p>OpenAI 要求连续改图须同时满足：同接入点同模型、<code>n=1</code>、无 <code>mask</code>、无 <code>markup</code>、除主图外最多 1 张额外参考图（共 ≤ 2 张），且非流式模式。程序在附带前严格核对这几项条件；任一项不满足（例如成员要出 3 张方案对比或换了模型）时，自动降级为普通参考图编辑并在回执中记录 <code>edit_state_skipped_reason</code>，不阻断成员的正常多图或换模型创作；首期尚未支持的 <code>markup</code> 直接在参数校验阶段明确拒绝。</p>
+  </details>
+  <details>
+    <summary>02　同伴看图会不会让群聊多轮对话的输入 token 飙升？</summary>
+    <p>控制的关键在“只对尚未看过的增量新图自动挂载”。成员 A 发图后，B 下一轮接话时把图送进 B 的视觉输入一次；再往后的轮次里，这张图在 B 的工作窗口中退回为普通文字与站内 URL，不再反复传像素字节，既守住费用也保住 prompt cache 前缀。真要再细看细节时，B 仍可用 <code>external_recall</code> 按需回读。</p>
+  </details>
+  <details>
+    <summary>03　部分兼容中转站可能不支持 <code>/v1/images/edits</code> 或不返回 <code>usage</code></summary>
+    <p>因为生图配置支持独立指向任意 <code>models.providers</code> 条目，主对话用中转站时，生图可以单独配直连 OpenAI 官方地址。若所选接入点确实未返回 <code>usage</code>，严格按账本契约保留保守预留并提示「费用待确认」，不按零元误结算。</p>
+  </details>
+  <details>
+    <summary>04　高清大图耗时较长（30～90 秒），期间用户插话或暂停怎么办？</summary>
+    <p>遵循现有 <code>revision</code> 与 <code>ctx</code> 取消机制：用户发送“停止研究”或插话使当前工作被取消时，立即中止 HTTP 请求；即便上游响应晚到，过时修订也无法发布消息或改写记忆。同时因 <code>send_phase</code> 已进入发送阶段，未确认计费的请求保留保守预留，不自动重发。</p>
+  </details>
+  <details>
+    <summary>05　SQLite 体积随生成图增长</summary>
+    <p>单张 PNG 约 1～4 MB，对本机单用户 SQLite 在数百到数千张规模下完全可控（且独立表不扫描进消息列表查询，不拖慢聊天加载）。后续若图量极大，可平滑演进为本地数据目录文件存储，对外保持同一套 <code>/api/generated-images/{run}/{position}</code> 路由不变。</p>
+  </details>
+  <details>
+    <summary>06　模型在自主探索里反复画图烧预算</summary>
+    <p>自主后台工作继承自主计费归属，统一受 <code>budget.exploration_share</code>（默认周预算 40%）和滚动窗口 <code>exploration_window_share</code>（默认 8 小时内 25%）限制，加上动态保守预留，不会出现后台一夜刷空周额度的失控情况。</p>
+  </details>
+</section>
+
+<section id="verification" data-nav="验收与测试计划">
+  <div class="k">09　/　如何验收</div>
+  <h2>实现完成后，怎么证明真的做对了？</h2>
+  <p>遵循 <a href="tool-contracts.md">tool-contracts.md</a> 的最小验收原则：<strong>确定性回归全部用本地模拟供应商核对实际 HTTP 请求、数据库原件、模型下一次实际收到的输入和账本，不为了常规验收大量调用付费模型；体验自然度再通过少量真实模型样本单独观察。</strong></p>
+
+  <h3>一、后端离线确定性测试（本地 Mock HTTP + 真实 SQLite）</h3>
+  <ol>
+    <li><b>配置与动态声明：</b>未配 <code>image</code> 时工具不可见；配多模型后，工具声明动态包含各模型键名与说明；未登记费率的未知模型在启动校验拦截；<code>ResearchPaused</code> 时收起工具。</li>
+    <li><b>实际请求核对（不只测 Schema）：</b>
+      <ul>
+        <li>纯文生图发送 JSON 到 <code>/v1/images/generations</code>，省略参数走配置默认，显式传入自定义 <code>size</code>、<code>quality</code>、<code>n</code>、<code>background</code>、<code>output_format</code> 时原样透传；</li>
+        <li>改图发送 <code>multipart/form-data</code> 到 <code>/v1/images/edits</code>，核对多张 <code>image[]</code> 顺序与二进制字节一致；</li>
+        <li>连续改图自动附带首位生成图的 <code>encrypted_edit_state</code>；显式 <code>continue_edit: false</code> 时不附带。</li>
+      </ul>
+    </li>
+    <li><b>视觉闭环核对（检查下一次真实模型输入）：</b>
+      <ul>
+        <li>作者调用 <code>generate_image</code> 后，紧接着的下一次模型请求包含刚生成图片的 <code>InputImage</code>，而持久工作窗口 JSON 中不包含原图 base64；</li>
+        <li>成员 A 通过 <code>send_message</code> 发图后，同群成员 B 的下一次模型请求实际携带了 A 的图片像素，再下一轮不再重复携带；</li>
+        <li>通过 <code>external_recall</code> 回读旧生图记录时，能读回原图 <code>InputImage</code> 与完整 <code>raw_meta</code>。</li>
+      </ul>
+    </li>
+    <li><b>权限隔离与工作区互通：</b>成员 B 无法用 URL 引用或通过 <code>workspace(action=import)</code> 读取成员 A 尚未分享的草图；A 在群里发出后，B 可正常改图与导入工作区并逐字节一致；未参与该群的成员 C 仍被拒绝。</li>
+    <li><b>账本与故障恢复：</b>核对 <code>usage</code> 精准结算与差额释放、缺 <code>usage</code> 保留保守预留、参数 400 零费释放、进程中断恢复不重放（<code>noReplay</code>），以及超自主预算占比时事务拦截。</li>
+  </ol>
+
+  <h3>二、浏览器端界面回归</h3>
+  <ul>
+    <li>成员发送含单张与多张 <code>/api/generated-images/...</code> 的消息，核对气泡成图、图集排版、点击大图预览与下载可用，无控制台错误。</li>
+    <li>Markdown 与 HTML 作品引用同一站内生成图地址，预览页正确加载且无损坏链接。</li>
+    <li>打开「最近行动」详情，核对「生成图片」记录展示模型档位、提示词、缩略图、参考图与费用，且站内路由带 <code>X-Content-Type-Options: nosniff</code>。</li>
+  </ul>
+
+  <h3>三、真实模型小样本体验验收（功能通过 ≠ 体验有趣）</h3>
+  <ul>
+    <li><b>克制性：</b>普通闲聊不乱画图；明确要图或画面感极强时自然展开工具并先看图再发。</li>
+    <li><b>连续改图：</b>连改两轮（例如换色调、改局部物体），核对 <code>encrypted_edit_state</code> 确实带来可见的主体一致性。</li>
+    <li><b>群聊看图碰撞：</b>成员 A 发图后，成员 B 的评论能具体落到画面细节上，而不是空泛夸奖，并可顺手改出对比图。</li>
+    <li><b>实测记录：</b>单独记录真实调用耗时、图片体积、单张实际费用与是否出现废稿重画，作为后续调优默认档位（<code>flare</code> / <code>sunburst</code>）与预留系数的依据。</li>
+  </ul>
+</section>
+
+<section id="pitfalls" data-nav="落地复盘与踩坑记录">
+  <div class="k">10　/　工程复盘</div>
+  <h2>实现与两轮审查中踩过的坑，以及最终解法</h2>
+  <p>这部分记录 <code>feat/image-generation</code>（PR #10）从初版实现到两轮外部代码审查过程中实际暴露的问题、当时为什么会踩坑，以及最终如何落到代码与测试上，方便日后维护或接入第二家生图供应商（如 Gemini 生图）时直接对照，不重蹈覆辙。</p>
+
+  <table>
+    <tr><th>问题</th><th>发现阶段</th><th>根因简述</th><th>最终落点</th></tr>
+    <tr><td>视觉退场标志被 <code>completedHistory</code> 删除</td><td>第一轮 → 第二轮审查（P1）</td><td>先是按“无真人消息就兜底重挂”导致群聊反复带图；改为按“无工具调用的 <code>assistant</code> 消息”切分后，又忽略了真实运行时 <code>completedHistory</code> 会主动剥离 <code>{"outcome":...}</code>，导致 <code>lastCompleted=-1</code> 反而重挂全窗口历史图。</td><td><code>ChatMessage.VisionRetired</code> 由 <code>completedHistory</code> 统一打标；新增真实多轮 <code>memberAction</code> 回归测试</td></tr>
+    <tr><td>连续改图条件核对不全与 Mock 失真</td><td>第一轮审查（P1）</td><td>只检查了供应商和模型，漏掉 <code>n=1</code>、无 <code>mask</code>、无 <code>markup</code>、最多 1 张额外参考图（共 ≤ 2 张），且初版测试模拟了 <code>n=2</code> 返回编辑状态。</td><td>严格核对全部条件，不满足时降级为普通参考图编辑并写明 <code>edit_state_skipped_reason</code>；拦截未实现的 <code>markup</code></td></tr>
+    <tr><td>原生透传字段破坏协议或绕过状态</td><td>第一轮审查（P1）</td><td>无差别透传未知原生参数时，<code>stream: true</code> / <code>partial_images</code> 会让上游返回 SSE 流导致 JSON 解码失败（钱花了图拿不到）；手传 <code>encrypted_edit_state</code> 会绕过 <code>continue_edit: false</code>。</td><td>仅在 <code>Prepare</code> 与启动校验精确拦截 5 个协议/内部字段，其余普通原生参数继续透传</td></tr>
+    <tr><td>计费异常丢图，以及伪 <code>usage</code> 误结算</td><td>第一轮 + 第二轮审查（P1/P2）</td><td>用量明细不一致时在写库前直接返回错误导致有效图片丢失；<code>usage</code> 为 <code>{}</code>、<code>output_tokens: 0</code> 或 JSON <code>null</code> 时，Go 反序列化零值会被当成可信用量结算。</td><td>图片落盘与计费解耦；强制要求非 <code>null</code> 整数且有图时 <code>output_tokens &gt; 0</code>，否则复用 <code>cost_status: "unconfirmed"</code></td></tr>
+    <tr><td>跨聊天分享后同伴无法 <code>external_recall</code>，以及 SQLite 嵌套查询死锁</td><td>第一轮审查（P2）+ 修复中实测</td><td>初版回读先按“原生成会话”过滤，导致私聊画图发群后同伴回读不到；修复时若在打开的 <code>rows.Next()</code> 循环里嵌套 <code>QueryRow</code>，会在单连接池（<code>MaxOpenConns=1</code>）上死锁。</td><td>用单一 <code>generatedImageRunVisibleSQL</code> 内联进 <code>WHERE</code> 子句，统一按作者与实际分享范围鉴权</td></tr>
+    <tr><td>只读 SQL 直接读出图片字节与编辑状态</td><td>第一轮审查（P1）</td><td><code>external_recall</code> 支持只读 SQL，<code>SELECT * FROM generated_images</code> 会把大体积 BLOB 与 OpenAI 加密编辑状态直接送进文本上下文，也绕过草图隔离。</td><td>在 <code>recall_sql.go</code> Authorizer 精确拦截 <code>generated_images.data</code> 与 <code>encrypted_edit_state</code>，其余元信息列照常可查</td></tr>
+    <tr><td>Multipart 上传缺失真实图片 MIME</td><td>初版实现阶段</td><td>Go <code>CreateFormFile</code> 写死 <code>application/octet-stream</code>，不符合 OpenAI <code>/v1/images/edits</code> 对每张参考图显式图片 MIME 的要求。</td><td>改用 <code>CreatePart</code> 写入实测解码得到的 <code>image/png</code> / <code>jpeg</code> / <code>webp</code>，单图 <code>image</code>、多图 <code>image[]</code></td></tr>
+  </table>
+
+  <h3>逐项拆解与经验教训</h3>
+
+  <details open>
+    <summary>01　视觉生命周期为什么连续栽了两回？<code>completedHistory</code> 与“假测试”的教训</summary>
+    <p><b>背景与演进：</b>旧版 <a href="../internal/dropby/chat_vision.go">chat_vision.go</a> 原本只在最新消息块没有真人发言时向前找最后一条真人消息重挂。到了多成员群聊，真人发完一张海报后，成员们自己连续聊四五轮无关话题（期间没有新真人消息），那张海报就会每一轮都被重新编码进模型输入。</p>
+    <p><b>第一次误修：</b>第一轮修复试图在 <code>attachVision</code> 与 <code>retiredGeneratedReceipt</code> 里扫描“最近一条没有 <code>ToolCalls</code> 的 <code>assistant</code> 消息”作为上一轮结束标志。看起来逻辑自洽，单元测试也全绿了。</p>
+    <p><b>为什么真实运行会彻底失效：</b>Drop By 的 <a href="../internal/dropby/member_activity.go">member_activity.go</a> 在写入 <code>working_contexts</code> 以及 <a href="../internal/dropby/working_context.go">working_context.go</a> 的 <code>loadWorkingContext</code> 读取时，都会调用 <code>completedHistory()</code>，主动剥离带 <code>{"outcome":...}</code> 的 <code>assistant</code> 收尾消息（防止上一轮行动决定干扰下一轮）。真实跑两轮 <code>memberAction</code> 后，两轮之间<strong>根本不存在</strong>无工具调用的 <code>assistant</code> 消息，导致 <code>lastCompleted</code> 一直为 <code>-1</code>，反而把整个工作窗口里的旧图全重挂了一遍；而初版测试用的是普通文本 <code>"构图不错"</code> 并直接调 <code>attachVision</code>，没走真实 <code>memberAction</code>，完美掩盖了 bug。</p>
+    <p><b>最终解法：</b>不再事后从消息列表里“猜”轮次边界，而是在 <a href="../internal/dropby/model/model.go">model.go</a> 的 <code>ChatMessage</code> 上新增与 <code>PendingDelivery</code> 同级的纯本地标记 <code>VisionRetired</code>（不进入 <code>Content</code>、不发给供应商、不影响前缀缓存）：</p>
+    <ul>
+      <li><code>completedHistory()</code> 在一次行动真正收尾（以及读历史旧库窗口）时，给所有消息块和含 <code>generated_image_run_id</code> 的回执打上 <code>VisionRetired = true</code>；</li>
+      <li><code>refreshScene</code>、<code>orderMemberWindow</code>、<code>retainActionSource</code> 搬运消息块时透传该标记；</li>
+      <li><code>attachVision</code> 与 <code>attachBrowserImages</code> 只给 <code>!VisionRetired</code> 的当轮消息块与生成图回执挂载像素——同轮多步工具循环、断点恢复、中途插话持续可见，跨轮自动退场；需要重看旧图时通过 <code>reply_to</code> 或 <code>external_recall</code> 按需重新挂载。</li>
+      <li>新增 <code>TestVisionLifecycleAcrossRealMemberActions</code>，通过真实 <code>HTTPModel</code> + <code>NewEngine</code> + 多轮 <code>memberAction</code> + SQLite <code>working_contexts</code>，逐次核对发往 <code>/v1/responses</code> 的原始请求体中 <code>visionInputCount</code> 和图片 base64。</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>02　OpenAI 连续编辑状态（<code>encrypted_edit_state</code>）的真实 API 契约</summary>
+    <p><b>坑点：</b>OpenAI Images API 的 <code>encrypted_edit_state</code> 并非“只要传入上一次生成图就能附带”，官方明确限定了同时满足多项前提：<code>n=1</code>、不使用 <code>mask</code> 或 <code>markup</code>、非流式（无 <code>stream</code> / <code>partial_images</code>）、除主编辑图外最多 1 张额外参考图（即总数 ≤ 2 张），且同供应商同模型系列。如果成员说“按这张海报给我出 3 个配色版本”（<code>n=3</code>）还自动附带旧状态，上游请求会直接报错；同时初版 mock 测试甚至模拟了 <code>n=2</code> 各自返回 <code>encrypted_edit_state</code>，导致测试与真实上游契约脱节。</p>
+    <p><b>最终解法：</b>在 <a href="../internal/dropby/tool_image_gen.go">tool_image_gen.go</a> 中，自动附带编辑状态前逐项检查 <code>continue_edit</code>、供应商、模型、<code>n==1</code>、无 <code>mask</code>、<code>len(refs) &lt;= 2</code>。任一条件不满足时<strong>不阻断创作</strong>，而是平滑降级为普通参考图编辑并在回执里写明 <code>edit_state_skipped_reason</code>；在 <a href="../internal/dropby/tools/image/tools.go">tools.go</a> 中直接明确拒绝首期未实现的 <code>markup</code>，避免穿透后与编辑状态冲突或发成无效文本表单字段。</p>
+  </details>
+
+  <details>
+    <summary>03　参数透传的边界：保留扩展自由，只拦协议破坏项</summary>
+    <p><b>坑点：</b>为了不写死庞大的参数白名单（遵守 <a href="tool-contracts.md">tool-contracts.md</a>），未声明的原生参数会被透传给 OpenAI。但如果成员传了 <code>stream: true</code> 或非零 <code>partial_images</code>，OpenAI 会成功扣费生图并返回 SSE 事件流，而客户端按普通 JSON 解析会直接报错，造成“钱花了图没拿到”；此外若透传了调用方自填的 <code>encrypted_edit_state</code>，即便显式设置了 <code>continue_edit: false</code> 也会被绕过。</p>
+    <p><b>最终解法：</b>不做僵化白名单，只在 <code>Prepare()</code> 和 <code>ValidateDefaultOptions()</code> 里精确拦截 5 个改变响应协议或由 Drop By 管理的字段：<code>stream</code>（允许 <code>false</code> 并剥离，拒绝 <code>true</code>）、<code>partial_images</code>（拒绝非零）、<code>encrypted_edit_state</code>、<code>response_format</code>（仅允许 <code>b64_json</code>）、<code>markup</code>。其余所有上游新增普通参数继续原样透传。</p>
+  </details>
+
+  <details>
+    <summary>04　图片交付与计费结算解耦，严防 <code>{}</code>、<code>0</code> 与 <code>null</code> 伪用量</summary>
+    <p><b>坑点：</b>初版存在三个计费边界漏洞：</p>
+    <ul>
+      <li><b>有效图片因账单异常丢失：</b>当 OpenAI 已经成功返回有效图片，但 <code>usage.input_tokens_details</code> 子项之和与总输入矛盾时，原代码在写入 <code>generated_images</code> 之前就返回了错误，导致已付费生成的图片白白丢掉。</li>
+      <li><b>空对象 <code>{}</code> 误结为零元：</b>Go 将 <code>{}</code> 反序列化进 <code>Usage</code> 结构体不报错，得到全零字段后被当成“有可信用量”按 0 美元结算。</li>
+      <li><b>部分零值或 <code>null</code> 误结：</b>有图返回却收到 <code>{"input_tokens": 100, "output_tokens": 0}</code>，或者字段值为 JSON <code>null</code>（Go 反序列化成 <code>int</code> 零值且不报错），仍会被误按极小费用结算。</li>
+    </ul>
+    <p><b>最终解法：</b>在 <a href="../internal/dropby/tools/image/openai.go">openai.go</a> 用指针探测结构体校验 <code>input_tokens</code> 与 <code>output_tokens</code> 必须同时存在、非 <code>null</code> 且非负；只要成功交付了图片（<code>len(resp.Images) &gt; 0</code>），就额外要求 <code>output_tokens &gt; 0</code>。在 <a href="../internal/dropby/tool_image_gen.go">tool_image_gen.go</a> 中，无论 <code>usage</code> 缺失、无效还是明细自相矛盾，都<strong>先把有效图片原子落盘并交付给成员</strong>，账本复用已有的 <code>status = 'unknown'</code> 与回执 <code>cost_status: "unconfirmed"</code> 保留保守预留；仅当无图返回的失败响应确实带有合法 <code>usage</code>（如内容过滤只消耗了输入 token）时才按实际用量结算。</p>
+  </details>
+
+  <details>
+    <summary>05　跨聊天分享回读、SQLite 单连接死锁与只读 SQL 列保护</summary>
+    <p><b>跨聊天分享回读失败：</b>成员 A 在私聊生成的图分享到群聊后，同群同伴 B 可以看图、改图、导入工作区，但调用 <code>external_recall</code> 却查不到原记录。原因是 <a href="../internal/dropby/tool_reads.go">tool_reads.go</a> 先要求调用者参与生图记录的“原始会话”，把私聊记录提前过滤掉了。最终改为通过共享 SQL 片段 <code>generatedImageRunVisibleSQL</code>，统一以“原作者或已分享到调用者参与的聊天/作品”判定可见性。</p>
+    <p><b>SQLite 单连接池死锁：</b>修改回读逻辑时曾短暂在 <code>rows.Next()</code> 循环内嵌套调用 <code>s.db.QueryRow</code> 核对权限，测试直接挂死。原因是 <code>OpenStore</code> 将 SQLite 连接池设为 <code>SetMaxOpenConns(1)</code>，外层 <code>rows</code> 未关闭前内层查询永远拿不到连接。教训：所有权限判断优先合并进单条 SQL 的 <code>WHERE</code> 子句，或先完整读出并关闭 <code>rows</code> 后再二次查询。</p>
+    <p><b>只读 SQL 与二进制/密文列边界：</b><code>external_recall</code> 允许只读 SQL，若不限制列读取，模型一句 <code>SELECT * FROM generated_images</code> 就会把大体积图片字节与 <code>encrypted_edit_state</code> 塞进文本上下文，也会绕过未分享草图边界。因此在 <a href="../internal/dropby/recall_sql.go">recall_sql.go</a> 的 SQLite Authorizer 中精确拒绝 <code>generated_images.data</code> 与 <code>generated_images.encrypted_edit_state</code> 两列的读权限，同时保持 <code>run_id</code>、<code>width</code>、<code>height</code>、<code>model</code> 等元信息列可正常检索。</p>
+  </details>
+
+  <details>
+    <summary>06　Multipart MIME 细节与“为什么存 SQLite 而不是对象存储”</summary>
+    <p><b>Multipart 图片段 MIME：</b>Go 标准库 <code>multipart.Writer.CreateFormFile</code> 默认发送 <code>Content-Type: application/octet-stream</code>，而 OpenAI <code>/v1/images/edits</code> 要求每个参考图文件段携带真实图片类型。我们在 <a href="../internal/dropby/tools/image/openai.go">openai.go</a> 中改用 <code>CreatePart</code> 按字节头解码后的真实 MIME 写入 <code>image/png</code> / <code>image/jpeg</code> / <code>image/webp</code>，同时按参考图张数区分单图 <code>image</code> 与多图 <code>image[]</code>。</p>
+    <p><b>为什么存进本地 SQLite：</b>Drop By 是本机单用户桌面/本地服务应用，既有的聊天上传图（<code>message_images</code>）与工作区导出块（<code>workspace_file_blocks</code>）也都存在 SQLite 里。把生成图放进独立的 <code>generated_images</code> 表可以保证：零外部依赖、单文件迁移备份、以及“图片字节入库 + <code>tool_runs</code> 置为成功”在同一 SQLite 事务内原子提交，绝不会出现数据库有记录但磁盘文件丢失或反之的半成品。且因为 <code>generated_images</code> 是独立表，普通聊天列表查询不会扫描 BLOB；将来若图库增长到数万张，也只需在服务端把读写切到数据目录磁盘文件，对外站内 URL（<code>/api/generated-images/{run}/{position}</code>）保持完全不变。</p>
+  </details>
+
+  <footer>
+    <a href="demand/drop_by%20产品需求说明%20v0.1.md">产品需求说明 v0.1</a>
+    <a href="tool-contracts.md">工具接入约定</a>
+    <a href="model-pricing.md">模型费用估算</a>
+    <a href="tool-skills.html">工具与技能复盘</a>
+    <a href="user-memory.html">记忆系统档案</a>
+    <a href="#top">回到开头 ↑</a>
+    <p>Drop By · 原生生图需求、技术设计与落地复盘　/　2026 年 12 月 23 日，分支 <code>feat/image-generation</code>（PR #10）。两轮审查问题已全部修复并补充离线回归测试，真实模型体验与耗时费用待配置本机 Key 后实测。</p>
+  </footer>
+</section>
+</article>
+</main>
+
+<script>
+const $=s=>document.querySelector(s),all=s=>Array.from(document.querySelectorAll(s));
+const sections=all('article > section'),ds=all('details');
+
+// 目录与滚动进度
+sections.forEach((s,i)=>{
+  const a=document.createElement('a');
+  a.href='#'+s.id;
+  a.textContent=String(i+1).padStart(2,'0')+'　'+s.dataset.nav;
+  $('nav').append(a);
+});
+function scrollState(){
+  const pos=Math.max(0,sections.filter(s=>s.getBoundingClientRect().top<160).length-1);
+  all('nav a').forEach((a,i)=>a.classList.toggle('active',i===pos));
+  $('progress').value=scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight);
+}
+addEventListener('scroll',scrollState,{passive:true});
+scrollState();
+
+// 代码块复制按钮
+all('pre').forEach(p=>{
+  const text=p.textContent;
+  const b=document.createElement('button');
+  b.type='button';
+  b.textContent='复制';
+  p.prepend(b);
+  b.onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText(text);
+      b.textContent='已复制';
+      setTimeout(()=>b.textContent='复制',1500);
+    }catch{
+      const r=document.createRange();
+      r.selectNodeContents(p);r.setStartAfter(b);
+      getSelection().removeAllRanges();getSelection().addRange(r);
+      $('#status').textContent='已选中代码块，请手动复制';
+    }
+  };
+});
+
+// 全部展开/收起 + 打印自动展开
+$('#toggle').onclick=()=>{
+  const open=ds.some(d=>!d.open);
+  ds.forEach(d=>d.open=open);
+  $('#toggle').textContent=open?'全部收起':'全部展开';
+};
+let priorDetails;
+window.onbeforeprint=()=>{priorDetails=ds.map(d=>d.open);ds.forEach(d=>d.open=true)};
+window.onafterprint=()=>{if(priorDetails)ds.forEach((d,i)=>d.open=priorDetails[i])};
+$('#print').onclick=()=>window.print();
+
+// 全文检索（含折叠项）
+const entries=sections.map(s=>s.textContent.toLowerCase());
+$('#find').oninput=e=>{
+  const q=e.target.value.trim().toLowerCase(),h=$('#hits');
+  h.replaceChildren();$('#status').textContent='';
+  if(!q)return;
+  sections.forEach((s,i)=>{
+    if(!entries[i].includes(q))return;
+    const a=document.createElement('a');
+    a.textContent=s.dataset.nav+' ↗';
+    a.href='#'+s.id;
+    a.onclick=ev=>{
+      ev.preventDefault();
+      s.querySelectorAll('details').forEach(d=>{if(d.textContent.toLowerCase().includes(q))d.open=true});
+      scenes.forEach((r,idx)=>{
+        if(s.contains(r)&&r.hidden&&r.textContent.toLowerCase().includes(q))selectScene(idx);
+      });
+      const el=[...s.querySelectorAll('h2,h3,p,li,td,summary,pre')].find(n=>n.textContent.toLowerCase().includes(q))||s;
+      el.scrollIntoView({block:'center'});
+      el.animate([{outline:'3px solid #bb5736'},{outline:'3px solid transparent'}],2200);
+    };
+    h.append(a);
+  });
+  if(!h.children.length)h.textContent='没有匹配章节';
+};
+
+// 四种场景交互推演器
+const sceneBox=$('#scene-switch'),scenes=all('#scene-list .route');
+function selectScene(index){
+  scenes.forEach((el,i)=>{
+    el.hidden=i!==index;
+    sceneBox.children[i]?.setAttribute('aria-pressed',String(i===index));
+  });
+}
+scenes.forEach((el,i)=>{
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.textContent=el.dataset.label;
+  btn.onclick=()=>selectScene(i);
+  sceneBox.append(btn);
+});
+selectScene(0);
+
+// 交互式预算预留试算器（基于 OpenAI GPT-Image 2.6 标准单价：$5 text in / $8 img in / $30 img out per 1M）
+const sizeFactor={'1024x1024':1.0,'1536x1024':1.5,'1024x1536':1.5,'1920x1088':2.0,'2048x2048':4.0};
+const qualityBase={low:[1200,700],medium:[3600,2200],high:[8500,7024],xhigh:[12500,10000],max:[17500,14500]};
+function updateCalc(){
+  const sz=$('#c-size').value,ql=$('#c-quality').value,model=$('#c-model').value;
+  const n=Math.max(1,Math.min(10,parseInt($('#c-n').value||'1',10)));
+  const refs=Math.max(0,Math.min(16,parseInt($('#c-refs').value||'0',10)));
+  const chars=Math.max(10,Math.min(8000,parseInt($('#c-chars').value||'120',10)));
+  const area=sizeFactor[sz]||1.0;
+  const [outUpperPerImg,outTypPerImg]=qualityBase[ql]||qualityBase.medium;
+  const outUpper=Math.round(n*outUpperPerImg*area);
+  const outTyp=Math.round(n*outTypPerImg*area);
+  const textInUpper=Math.ceil(chars*1.5);
+  const imgInUpper=refs*2048;
+  const reserveUSD=(textInUpper*5+imgInUpper*8+outUpper*30)/1e6;
+  const typUSD=(Math.ceil(chars*0.8)*5+refs*1024*8+outTyp*30)/1e6;
+  $('#out-tok').textContent=outUpper.toLocaleString('en-US')+' tok';
+  $('#out-res').textContent='$'+reserveUSD.toFixed(4);
+  $('#out-typ').textContent='≈ $'+typUSD.toFixed(4);
+  $('#calc-note').textContent=`当前试算：${model} · ${sz} · quality=${ql} · ${n} 张 · ${refs} 张参考图。文本与参考图输入按保守 token 上限计入预留；上游返回真实 usage 后立即按实结算并退回多预留余额。`;
+}
+['#c-model','#c-size','#c-quality','#c-n','#c-refs','#c-chars'].forEach(sel=>$(sel).addEventListener('input',updateCalc));
+updateCalc();
+</script>
+</body>
+</html>

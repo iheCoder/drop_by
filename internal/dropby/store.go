@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS tool_runs(id TEXT PRIMARY KEY, work_id TEXT NOT NULL 
  result TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, call_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS workspace_file_blocks(run_id TEXT NOT NULL REFERENCES tool_runs(id) ON DELETE CASCADE,
  offset INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(run_id,offset));
+CREATE TABLE IF NOT EXISTS generated_images(run_id TEXT NOT NULL REFERENCES tool_runs(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL,mime TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,size_bytes INTEGER NOT NULL,
+ data BLOB NOT NULL,encrypted_edit_state TEXT NOT NULL DEFAULT '',provider TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL,PRIMARY KEY(run_id,position));
 CREATE TABLE IF NOT EXISTS artifacts(id TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL,
  title TEXT NOT NULL, content TEXT NOT NULL, source_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id,version));
 CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, cost_micros INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0);
@@ -188,6 +192,12 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 	if _, err = db.Exec(`UPDATE tool_runs SET status='unconfirmed',
 	    result='{"browser":{"execution":"unconfirmed"},"error":"浏览器操作因服务退出中断，结果未确认"}'
 	    WHERE name='browser' AND status='running' AND result=''`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err = db.Exec(`UPDATE tool_runs SET status='unconfirmed',
+	    result='{"error":"生图请求因服务退出中断，结果未确认"}'
+	    WHERE name='generate_image' AND status='running' AND result=''`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -308,7 +318,7 @@ func (s *Store) CreateConversation(name, kind string, ids []string, interval tim
 
 func (s *Store) Conversation(id string) (Conversation, error) {
 	var c Conversation
-	e := s.db.QueryRow(`SELECT id,name,kind,revision,discussion_paused,research_paused,guidance,updated_at,avatar FROM conversations WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Revision, &c.DiscussionPaused, &c.ResearchPaused, &c.Guidance, &c.UpdatedAt, &c.Avatar)
+	e := s.db.QueryRow(`SELECT id,name,kind,revision,discussion_paused,research_paused,guidance,updated_at,avatar,archived_at FROM conversations WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Revision, &c.DiscussionPaused, &c.ResearchPaused, &c.Guidance, &c.UpdatedAt, &c.Avatar, &c.ArchivedAt)
 	if e != nil {
 		return c, e
 	}
@@ -525,6 +535,13 @@ func (s *Store) addUserMessage(m Message, stopRevision *int64) error {
 		return e
 	}
 	defer tx.Rollback()
+	var archivedAt string
+	if e = tx.QueryRow(`SELECT archived_at FROM conversations WHERE id=?`, m.ConversationID).Scan(&archivedAt); e != nil {
+		return e
+	}
+	if archivedAt != "" {
+		return errGroupArchived
+	}
 	if m.ReplyTo != "" {
 		var exists int
 		e = tx.QueryRow(`SELECT count(*) FROM messages WHERE id=? AND conversation_id=?`, m.ReplyTo, m.ConversationID).Scan(&exists)
@@ -668,8 +685,12 @@ func (s *Store) Publish(m Message, revision int64, actionID ...string) error {
 
 func publishMessage(tx *sql.Tx, m Message) error {
 	var paused bool
-	if e := tx.QueryRow(`SELECT discussion_paused FROM conversations WHERE id=?`, m.ConversationID).Scan(&paused); e != nil {
+	var archivedAt string
+	if e := tx.QueryRow(`SELECT discussion_paused, archived_at FROM conversations WHERE id=?`, m.ConversationID).Scan(&paused, &archivedAt); e != nil {
 		return e
+	}
+	if archivedAt != "" {
+		return errGroupArchived
 	}
 	if paused && m.AuthorID != "system" {
 		return ErrStale

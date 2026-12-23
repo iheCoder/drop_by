@@ -8,6 +8,7 @@ import (
 	"drop_by/internal/dropby/tools/browser"
 	"drop_by/internal/dropby/tools/chat"
 	"drop_by/internal/dropby/tools/discovery"
+	imgtool "drop_by/internal/dropby/tools/image"
 	"drop_by/internal/dropby/tools/mcptools"
 	"drop_by/internal/dropby/tools/member"
 	"drop_by/internal/dropby/tools/memory"
@@ -27,6 +28,7 @@ func defaultMemberTools() []string {
 // 向成员介绍自己、描述协作者和实际声明工具时都使用同一份结果。
 func (t *Toolbox) memberTools(m Member, c Conversation) []string {
 	enabled := t.browser != nil && !c.ResearchPaused
+	imageEnabled := t.Config.ImageReady() && !c.ResearchPaused
 	var result []string
 	for _, name := range m.Tools {
 		switch name {
@@ -40,11 +42,19 @@ func (t *Toolbox) memberTools(m Member, c Conversation) []string {
 			if !enabled {
 				continue
 			}
+		case imgtool.ToolName:
+			if !imageEnabled {
+				continue
+			}
 		}
 		result = append(result, name)
 	}
-	if enabled && t.Config.Browser.Enabled && (slices.Equal(m.Tools, defaultMemberTools()) || slices.Equal(m.Tools, []string{"search", "read_page", "save_artifact"})) {
+	isDefault := slices.Equal(m.Tools, defaultMemberTools()) || slices.Equal(m.Tools, []string{"search", "read_page", "save_artifact"})
+	if enabled && t.Config.Browser.Enabled && isDefault {
 		result = append(result, "browser")
+	}
+	if imageEnabled && isDefault && !slices.Contains(result, imgtool.ToolName) {
+		result = append(result, imgtool.ToolName)
 	}
 	return result
 }
@@ -152,7 +162,7 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		memberTool{chat.Card(), withArgs((*toolUse).card), "正在处理互动卡片", idempotent})
 	optional := t.memberTools(m, c)
 	if all {
-		optional = []string{"web", "browser"}
+		optional = []string{"web", "browser", imgtool.ToolName}
 	}
 	for _, name := range optional {
 		switch name {
@@ -161,6 +171,9 @@ func (t *Toolbox) catalog(m Member, c Conversation, w Work, all bool) []memberTo
 		case "web":
 			search, fetch := t.webAccess(m)
 			list = append(list, memberTool{web.Definition(t.Config.Search.Provider, all || search, fetch || all && t.Config.Search.FetchProvider != "none"), inCurrentRoom((*toolUse).web), "正在搜索网页", reread})
+		case imgtool.ToolName:
+			models, _, def := t.Config.ImageModelOptions()
+			list = append(list, memberTool{imgtool.Definition(models, def), inCurrentRoom((*toolUse).generateImage), "正在画图", noReplay})
 		}
 	}
 	list = append(list,

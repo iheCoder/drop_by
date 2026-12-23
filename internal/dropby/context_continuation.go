@@ -336,7 +336,9 @@ func retainActionSource(history, live []ChatMessage) ([]ChatMessage, []ChatMessa
 				} else {
 					kept[i].Content = prefix + asJSON(remaining)
 				}
-				return kept, appendDeliveredMessages(nil, []Message{message})
+				goal := appendDeliveredMessages(nil, []Message{message})
+				goal[0].VisionRetired = item.VisionRetired
+				return kept, goal
 			}
 		}
 	}

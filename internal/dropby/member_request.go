@@ -36,6 +36,7 @@ func orderMemberWindow(messages []ChatMessage, forCompaction bool) ([]ChatMessag
 			if len(originals) > 0 {
 				history = appendDeliveredMessages(history, originals)
 				history[len(history)-1].PendingDelivery = item.PendingDelivery
+				history[len(history)-1].VisionRetired = item.VisionRetired
 			}
 			continue
 		}
@@ -44,6 +45,7 @@ func orderMemberWindow(messages []ChatMessage, forCompaction bool) ([]ChatMessag
 			if len(originals) > 0 {
 				history = appendDeliveredMessages(history, originals)
 				history[len(history)-1].PendingDelivery = item.PendingDelivery
+				history[len(history)-1].VisionRetired = item.VisionRetired
 			}
 			continue
 		}

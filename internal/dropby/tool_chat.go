@@ -23,13 +23,6 @@ func (u *toolUse) send(a chat.SendArgs) (any, error) {
 }
 
 func (u *toolUse) card(a chat.CardArgs) (any, error) {
-	if a.Kind == "question" && a.MessageID == "" {
-		room, err := u.targetRoom(a.ConversationID)
-		if err != nil {
-			return nil, err
-		}
-		return u.box.sendQuestion(u.ctx, room, u.member, u.work, messageIDForRun(u.run.ID), a.Text, a.Options)
-	}
 	return u.box.chatCard(u.ctx, u.room, u.member, u.work, messageIDForRun(u.run.ID), a)
 }
 
@@ -43,7 +36,7 @@ func (u *toolUse) readConversation(args chat.ReadArgs) (any, error) {
 		rows, err := t.Store.db.QueryContext(ctx, `SELECT c.id,c.name,m.id,json_extract(m.data,'$.name')
  FROM participants mine JOIN conversations c ON c.id=mine.conversation_id
  JOIN participants p ON p.conversation_id=c.id JOIN members m ON m.id=p.member_id
- WHERE mine.member_id=? ORDER BY c.updated_at DESC,c.id,m.id`, m.ID)
+ WHERE mine.member_id=? AND c.archived_at='' ORDER BY c.updated_at DESC,c.id,m.id`, m.ID)
 		if err != nil {
 			return nil, err
 		}

@@ -34,10 +34,14 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 生成图跨聊天分享后（如私聊或个人探索生图再发进群），回读资格以作者身份或实际分享到的
+	// 聊天参与关系为准，不再要求调用者参与原生成会话，与看图、改图和工作区导入保持一致。
 	query := `SELECT id,work_id,conversation_id,member_id,name,arguments,result,created_at,reread_at,status
- FROM tool_runs WHERE id<>? AND ((conversation_id='' AND member_id=?) OR conversation_id IN
- (SELECT conversation_id FROM participants WHERE member_id=?))`
-	args := []any{u.run.ID, member, member}
+ FROM tool_runs t WHERE t.id<>? AND (
+  (t.name<>'generate_image' AND ((t.conversation_id='' AND t.member_id=?) OR t.conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)))
+  OR (t.name='generate_image' AND ` + generatedImageRunVisibleSQL + `)
+ )`
+	args := []any{u.run.ID, member, member, member, member}
 	for _, f := range []struct{ column, value string }{{"id", a.ID}, {"work_id", a.WorkID}, {"member_id", a.MemberID}, {"conversation_id", a.ConversationID}, {"status", a.Status}} {
 		if f.value != "" {
 			query += " AND " + f.column + "=?"
@@ -80,6 +84,9 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 				item["browser_image_id"] = r.ID
 			}
 		}
+		if r.Name == "generate_image" && r.Status == "succeeded" && a.ID != "" && !a.Structure && (a.Path == "" || a.Path == "/result") {
+			item["generated_image_run_id"] = r.ID
+		}
 		fields := []recallField{toolField("/arguments", arguments)}
 		if result != "" {
 			fields = append(fields, toolField("/result", result))
@@ -116,6 +123,7 @@ func (u *toolUse) externalRecall(a records.ReadArgs) (any, error) {
 			}
 			if item["found"] == false {
 				delete(item, "browser_image_id")
+				delete(item, "generated_image_run_id")
 			}
 			return item, nil
 		}

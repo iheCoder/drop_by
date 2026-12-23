@@ -107,6 +107,7 @@ OpenAI 官方地址默认启用托管发现。其他 Responses 接入点可通�
 | `artifact` | 保存和修改作品 | `tool_artifact.go` |
 | `records` | 整理上下文、按字段或位置回读工具记录 | `tool_records.go` |
 | `web` | 公开搜索和读页、请求参数和缓存 | `tool_web.go` |
+| `image` | OpenAI Images API 文生图、多图改图、连续改图状态与 token 计价 | `tool_image_gen.go`、`generated_image.go`、`image_config.go` |
 | `browser` | 本地浏览器、标签页、同批失败处理、截图与行动解析 | `tool_sessions.go`、`tool_images.go`、`browser_activity.go` |
 | `discovery`、`market` | 本机能力检索、在线查询、技能读取和安装 | `tool_discovery.go`、`skills.go`、`installations.go` |
 | `workspace` | 命令执行、文件导入导出、环境安装 | `tool_workspace.go`、`tool_workspace_file.go`、`environments.go` |

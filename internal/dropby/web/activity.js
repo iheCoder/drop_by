@@ -86,6 +86,7 @@ function factIcon(label) {
     case '搜索': case '复用搜索': return 'search';
     case '查看缓存': case '阅读': return 'file-text';
     case '网页': case '浏览': case '点击': return 'globe';
+    case '生成图片': return 'image';
     case '提问': case '回复': case '消息': return 'messages-square';
     case '失败': case '未完成': case '结果未确认': return 'triangle-alert';
     case '笔记': case '保存了笔记': return 'sticky-note';

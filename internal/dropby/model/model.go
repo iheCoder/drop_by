@@ -29,6 +29,7 @@ type ChatMessage struct {
 	ToolCalls       []ToolCall        `json:"tool_calls,omitempty"`
 	ToolCallID      string            `json:"tool_call_id,omitempty"`
 	PendingDelivery bool              `json:"pending_delivery,omitempty"` // 已进入断点、尚未交给正常生成的原话或工具回执。
+	VisionRetired   bool              `json:"vision_retired,omitempty"`   // 已在先前完成的行动中看过，不再自动重复挂载图片像素。
 }
 
 // 声明在模型输入里有确定的位置，但本身并不是一段新的聊天或一次工具执行。

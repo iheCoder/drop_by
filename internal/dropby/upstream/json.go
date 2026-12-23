@@ -17,7 +17,12 @@ import (
 )
 
 func PostJSON(ctx context.Context, client *http.Client, endpoint, key string, body []byte, out any, raw *string) error {
-	return postJSON(ctx, client, endpoint, "Authorization", "Bearer "+key, key, body, out, raw)
+	return postBody(ctx, client, endpoint, "Authorization", "Bearer "+key, key, "application/json", body, out, raw)
+}
+
+// PostMultipart 与 PostJSON 共用连接追踪、超时、脱敏与 400 无用量判定，供图片编辑等表单接口使用。
+func PostMultipart(ctx context.Context, client *http.Client, endpoint, key, contentType string, body []byte, out any, raw *string) error {
+	return postBody(ctx, client, endpoint, "Authorization", "Bearer "+key, key, contentType, body, out, raw)
 }
 
 // Gemini 原生端点使用自己的密钥请求头。HTTP 客户端默认会在跳转时复制
@@ -25,16 +30,16 @@ func PostJSON(ctx context.Context, client *http.Client, endpoint, key string, bo
 func PostJSONWithAPIKey(ctx context.Context, client *http.Client, endpoint, header, key string, body []byte, out any, raw *string) error {
 	local := *client
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return postJSON(ctx, &local, endpoint, header, key, key, body, out, raw)
+	return postBody(ctx, &local, endpoint, header, key, key, "application/json", body, out, raw)
 }
 
-func postJSON(ctx context.Context, client *http.Client, endpoint, header, credential, key string, body []byte, out any, raw *string) error {
+func postBody(ctx context.Context, client *http.Client, endpoint, header, credential, key, contentType string, body []byte, out any, raw *string) error {
 	req, e := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if e != nil {
 		return &Failure{Stage: "创建请求失败", Cause: e, NotSent: true}
 	}
 	req.Header.Set(header, credential)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	if ctx.Err() != nil {
 		return &Failure{Stage: ctx.Err().Error(), Cause: ctx.Err(), NotSent: true}
 	}

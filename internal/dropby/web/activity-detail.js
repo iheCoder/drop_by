@@ -67,7 +67,7 @@ function activityFiles(tools) {
 const toolNamesForDetail = {
   workspace:'工作区', install_capability:'安装扩展能力', build_environment:'搭建运行环境', install_mcp:'接入 MCP', run_command:'运行命令', workspace_file:'传递文件',
   search_capabilities:'查找工具与技能', load_skill:'阅读技能', install_skill:'安装技能', call_mcp_tool:'调用外部工具',
-  browser:'使用浏览器', web:'搜索与阅读网页', search:'搜索网页', read_page:'阅读网页', send_message:'发送消息',
+  browser:'使用浏览器', generate_image:'生成图片', web:'搜索与阅读网页', search:'搜索网页', read_page:'阅读网页', send_message:'发送消息',
   send_private:'发起私聊', ask_question:'提问', remember:'保存笔记', save_artifact:'保存作品',
   whiteboard:'群白板', schedule_work:'管理后续', schedule_exploration:'安排后续', schedule_followup:'安排后续', cancel_work:'取消后续',
   apply_instruction:'更新约定', delegate_work:'安排协作', close_responsibility:'结束分工',
@@ -92,7 +92,7 @@ function activityDiagnostics(d) {
   const trace = errors.map(e => `<details class="technical-record"><summary>输入计数失败<small>${escapeHTML(activityTime(e.at))}</small></summary>${technicalCode(e.output || '未保存服务商响应')}</details>`).join('');
   const steps = tools.map(t => {
     const title = t.name === 'schedule_work' ? ({list:'查看后续安排',cancel:'取消后续安排'}[t.arguments?.action] || '安排后续') : toolNamesForDetail[t.name] || t.name;
-    const context = t.arguments?.url || t.arguments?.query || t.arguments?.title;
+    const context = t.arguments?.url || t.arguments?.query || t.arguments?.title || (t.arguments?.prompt ? String(t.arguments.prompt).slice(0, 48) : '');
     return `<details class="technical-record"><summary><span>${escapeHTML(title)}<small>${escapeHTML(activityTime(t.created_at))}${context ? ' · '+escapeHTML(context) : ''}</small></span>
       ${t.status === 'failed' ? `<em>${escapeHTML(stepFailure(t))}</em>` : ''}</summary>
       ${technicalJSON({status:t.status,arguments:t.arguments})}${technicalCode(t.result)}</details>`;
@@ -177,6 +177,39 @@ function pageHost(value) {
   catch { return value; }
 }
 
+function imageSteps(d) {
+  const runs = (d.tools || []).filter(t => t.name === 'generate_image');
+  if (!runs.length) return '';
+  const failed = runs.filter(t => t.status === 'failed');
+  let totalImages = 0;
+  const rows = runs.map(t => {
+    let data = null;
+    try { data = JSON.parse(t.result); } catch {}
+    const imgs = Array.isArray(data?.images) ? data.images.filter(im => attachmentKind(im?.url || '') === 'image') : [];
+    totalImages += imgs.length;
+    const meta = [
+      data?.model_alias || t.arguments?.model,
+      data?.endpoint === 'edits' ? (data?.used_edit_state ? '连续改图' : '参考图改图') : (data?.endpoint ? '文生图' : ''),
+      typeof data?.cost_micros === 'number' ? '$' + (data.cost_micros / 1e6).toFixed(4) : (data?.cost_status === 'unconfirmed' ? '费用待确认' : '')
+    ].filter(Boolean).join(' · ');
+    const outcome = t.status === 'succeeded' ? '' : stepFailure(t) || (t.status === 'running' ? '进行中' : '未完成');
+    const prompt = t.arguments?.prompt || '';
+    const thumbs = imgs.length ? `<div class="activity-images">${imgs.map((im, idx) =>
+      `<a class="activity-thumb" href="${escapeHTML(im.url)}" target="_blank" rel="noopener noreferrer" title="查看原图">
+        <img src="${escapeHTML(im.url)}" alt="生成图片 ${idx + 1}" loading="lazy">
+        ${im.width && im.height ? `<span>${im.width}×${im.height}</span>` : ''}
+      </a>`).join('')}</div>` : '';
+    const refs = Array.isArray(data?.references) && data.references.length ?
+      `<p class="journal-url">参考图 · ${data.references.map(r => escapeHTML(r)).join(' · ')}</p>` : '';
+    return `<div class="activity-image-run"><p class="journal-url">${escapeHTML(prompt)}${outcome ? ` <small>${escapeHTML(outcome)}</small>` : ''}</p>${meta ? `<p class="journal-url"><small>${escapeHTML(meta)}</small></p>` : ''}${refs}${thumbs}</div>`;
+  }).join('');
+  const firstPrompt = runs[0].arguments?.prompt || '';
+  const title = totalImages > 0 ? `生成了 ${totalImages} 张图片` : '尝试生成图片';
+  const preview = firstPrompt ? stepPreview(firstPrompt) : '';
+  const warning = failed.length ? `<span class="journal-warning">${activityIcon('triangle-alert')}${escapeHTML(totalImages > 0 ? '部分生图未完成' : '生图未完成')}</span>` : '';
+  return activityStep('image', title, rows, preview + warning);
+}
+
 function savedPiece(save) {
   const title = escapeHTML(save.title);
   // 老回执有时只有标题，个人草稿也不一定已分享到当前聊天。没有可读版本时保留保存事实。
@@ -197,14 +230,14 @@ function activityDetailBody(d) {
     `<div class="journal-source"><span>${d.reply_reference ? '回复' : '来自'} ${escapeHTML(authorName(source.author_id))} · ${escapeHTML(activityTime(source.at))}</span>${sourceLink(source.id)}</div>` :
     `<h4>${d.reply_reference ? '回复的消息' : '从这条消息开始'}</h4>${activityQuote(source)}`;
 
-  let steps = requestSteps(d,'search') + requestSteps(d,'read_page');
+  let steps = requestSteps(d,'search') + requestSteps(d,'read_page') + imageSteps(d);
   const note = facts.find(f => f.label === '笔记');
   if (note || d.status === '保存了笔记' || d.tools?.some(t => t.name === 'remember' && t.status === 'succeeded')) {
     steps += activityStep('sticky-note', '保存了笔记', '', note ? stepPreview(note.text) : '');
   }
   if (d.saves?.length) steps += activityStep('download','保存了作品','',d.saves.map(savedPiece).join(''));
   for (const f of facts) {
-    if (f.message_excerpt || ['搜索','复用搜索','查看缓存','阅读','网页','笔记','失败','保存'].includes(f.label)) continue;
+    if (f.message_excerpt || ['搜索','复用搜索','查看缓存','阅读','网页','笔记','失败','保存','生成图片'].includes(f.label)) continue;
     if (f.label === '未完成' && f.text === '阅读网页' && d.tools?.some(t=>t.name==='read_page' && t.status==='failed')) continue;
     if (f.label === '提问' && replies.some(m => m.question)) continue;
     steps += activityStep(factIcon(f.label), f.label, '', stepPreview([f.text,f.more].filter(Boolean).join(' · ')));

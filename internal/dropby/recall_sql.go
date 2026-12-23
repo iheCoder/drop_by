@@ -97,7 +97,14 @@ func (s *Store) queryRecallSQL(ctx context.Context, query string) (recallTable, 
 
 func recallSQLAccess(action sqlite.AuthorizerActionCode, table, function, schema, _ string) sqlite.AuthorizerReturnCode {
 	switch action {
-	case sqlite.AuthSelect, sqlite.AuthRecursive, sqlite.AuthRead:
+	case sqlite.AuthSelect, sqlite.AuthRecursive:
+		return sqlite.AuthorizerOK
+	case sqlite.AuthRead:
+		// 禁止经由只读 SQL 将图片原始二进制 BLOB 或加密编辑状态直接读入模型文本上下文。
+		if strings.EqualFold(table, "generated_images") &&
+			(strings.EqualFold(function, "data") || strings.EqualFold(function, "encrypted_edit_state")) {
+			return sqlite.AuthorizerDeny
+		}
 		return sqlite.AuthorizerOK
 	case sqlite.AuthPragma:
 		// 允许查看数据库结构，包括带表名或索引名的 PRAGMA。

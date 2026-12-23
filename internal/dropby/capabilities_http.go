@@ -75,6 +75,8 @@ func (a *API) capabilities(w http.ResponseWriter, r *http.Request) {
 			item.Enabled = box.Config.Capabilities.Workspace.Enabled || len(box.Config.Capabilities.MCP) > 0
 		case "browser":
 			item.Enabled = box.browser != nil
+		case "generate_image":
+			item.Enabled = box.Config.ImageReady()
 		case "web":
 			item.Enabled = box.Config.SearchReady() || box.Config.fetchReady()
 		}

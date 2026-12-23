@@ -67,8 +67,7 @@
 }
 .activity-entry + .activity-entry { margin-top:5px }
 .activity-entry:hover,.activity-entry:focus-visible { background:#eaf3f8aa; box-shadow:0 3px 16px -13px #274d7155 }
-.activity-entry time { color:var(--journal-sub); font-size:var(--time); line-height:1.6; position:relative; font-variant-numeric:tabular-nums }
-.activity-entry time:after { content:""; width:5px; height:5px; background:#8193a0; border-radius:50%; right:-4px; top:.65em; position:absolute }
+.activity-entry time { color:var(--journal-sub); font-size:var(--time); line-height:1.6; font-variant-numeric:tabular-nums }
 .journal-copy { display:flex; flex-direction:column; gap:10px; min-width:0; line-height:1.55; overflow-wrap:anywhere }
 .journal-copy .activity-byline { font-size:15px; color:var(--journal-ink) }
 .journal-copy .activity-byline .avatar.small { width:28px; height:28px; flex-basis:28px }
@@ -79,6 +78,7 @@
 .journal-icon.icon-download { color:#dc7905 }
 .journal-icon.icon-messages-square,.journal-icon.icon-circle-check { color:#16965e }
 .journal-icon.icon-search,.journal-icon.icon-globe { color:#267dde }
+.journal-icon.icon-image { color:#1a8a78 }
 .journal-icon.icon-file-text { color:#7366db }
 .journal-icon.icon-sticky-note { color:#ba8109 }
 .journal-icon.icon-calendar-clock { color:#5065c3 }
@@ -172,7 +172,6 @@
   }
   @container(min-width:390px) {
     .activity-entry { --time:16px; --mark:30px; --cover:71px; grid-template-columns:59px minmax(0,1fr); gap:20px; font-size:17px }
-    .activity-entry time:after { right:0 }
   }
 }
 @container(max-width:340px) {
@@ -267,3 +266,9 @@ wake-wave span.visible { opacity:1 }
   #activity-context .near article { padding:15px }
   #activity-context .near article p { margin-top:10px }
 }
+
+.activity-image-run + .activity-image-run { margin-top:12px; padding-top:10px; border-top:1px solid var(--journal-rule) }
+.activity-images { display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:8px; margin-top:8px }
+.activity-thumb { display:block; position:relative; border-radius:10px; overflow:hidden; border:1px solid var(--journal-rule); background:#f1f6f8 }
+.activity-thumb img { display:block; width:100%; aspect-ratio:1/1; object-fit:cover }
+.activity-thumb span { position:absolute; right:5px; bottom:5px; padding:1px 5px; border-radius:5px; background:rgb(19 40 56 / 72%); color:#fff; font:11px/1.4 ui-monospace,monospace }

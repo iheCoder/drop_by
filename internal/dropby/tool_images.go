@@ -1,6 +1,7 @@
 package dropby
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -89,19 +90,76 @@ func browserImageSources(msg ChatMessage) []browserImageSource {
 	return sources
 }
 
+type generatedImageSource struct {
+	receiptID string
+	runID     string
+}
+
+func generatedImageSources(msg ChatMessage) []generatedImageSource {
+	if !strings.Contains(msg.Content, "generated_image_run_id") {
+		return nil
+	}
+	var sources []generatedImageSource
+	add := func(receipt toolReceipt) {
+		if receipt.Status != "succeeded" || receipt.ID == "" {
+			return
+		}
+		var result struct {
+			RunID  string `json:"generated_image_run_id"`
+			Source string `json:"tool_run_id"`
+			Name   string `json:"name"`
+		}
+		if json.Unmarshal(receipt.Result, &result) != nil || result.RunID == "" {
+			return
+		}
+		if result.RunID == receipt.ID || (result.Name == "generate_image" && result.RunID == result.Source) {
+			sources = append(sources, generatedImageSource{receiptID: receipt.ID, runID: result.RunID})
+		}
+	}
+	read := func(content string) {
+		var receipt toolReceipt
+		if json.Unmarshal([]byte(content), &receipt) == nil {
+			add(receipt)
+		}
+	}
+	if msg.Role == "tool" {
+		read(msg.Content)
+	} else if body, ok := strings.CutPrefix(msg.Content, organizedContextPrefix); ok && msg.Role == "user" && len(msg.ResponseItems) == 0 {
+		var org organizedContext
+		if json.Unmarshal([]byte(body), &org) == nil {
+			for _, run := range org.ToolRuns {
+				if run.Name == "generate_image" || run.Name == "external_recall" {
+					add(run.receipt())
+				}
+			}
+		}
+	} else {
+		for _, item := range readOrganizedReceipts(msg) {
+			if item.Name == "generate_image" || item.Name == "external_recall" {
+				read(item.Result)
+			}
+		}
+	}
+	return sources
+}
+
 // 只在组装供应商请求时按回执顺序恢复原图，避免把图片字节写回工作窗口。
 func (s *Store) attachBrowserImages(history []ChatMessage) ([]ChatMessage, error) {
 	copied := false
 	for i, msg := range history {
 		sources := browserImageSources(msg)
-		if len(sources) == 0 {
+		var genSources []generatedImageSource
+		if !msg.VisionRetired {
+			genSources = generatedImageSources(msg)
+		}
+		if len(sources) == 0 && len(genSources) == 0 {
 			continue
 		}
 		if !copied {
 			history = append([]ChatMessage(nil), history...)
 			copied = true
 		}
-		images := make([]model.InputImage, 0, len(sources))
+		images := make([]model.InputImage, 0, len(sources)+len(genSources))
 		for _, source := range sources {
 			id := source.imageID
 			// 搜索等外部工具也能返回同名字段。以数据库中的实际调用和回读目标为准，
@@ -124,7 +182,32 @@ func (s *Store) attachBrowserImages(history []ChatMessage) ([]ChatMessage, error
 			}
 			images = append(images, model.InputImage{Label: "浏览器截图 " + id, MIME: mime, Data: data})
 		}
-		history[i].Images = images
+		for _, source := range genSources {
+			var viewer string
+			err := s.db.QueryRow(`SELECT receipt.member_id
+				FROM tool_runs receipt
+				JOIN tool_runs image ON image.id=?1 AND image.name='generate_image' AND image.status='succeeded'
+				WHERE receipt.id=?2 AND ((receipt.name='generate_image' AND receipt.id=?1)
+				OR (receipt.name='external_recall' AND receipt.status='succeeded' AND json_extract(receipt.result,'$.generated_image_run_id')=?1))`,
+				source.runID, source.receiptID).Scan(&viewer)
+			if err == sql.ErrNoRows {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("核对生成图片记录 %s: %w", source.runID, err)
+			}
+			genImgs, err := s.loadGeneratedImagesForRun(context.Background(), source.runID, viewer)
+			if err != nil {
+				return nil, fmt.Errorf("读取生成图片 %s: %w", source.runID, err)
+			}
+			for _, im := range genImgs {
+				label := fmt.Sprintf("生成图片 %d：%s（%d×%d）", im.Position+1, generatedImageURL(im.RunID, im.Position), im.Width, im.Height)
+				images = append(images, model.InputImage{Label: label, MIME: im.MIME, Data: im.Data})
+			}
+		}
+		if len(images) > 0 {
+			history[i].Images = append(append([]model.InputImage(nil), history[i].Images...), images...)
+		}
 	}
 	return history, nil
 }
