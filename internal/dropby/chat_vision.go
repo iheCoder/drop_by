@@ -5,11 +5,36 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"image/jpeg"
+	"image/png"
 	"strconv"
 
 	"drop_by/internal/dropby/model"
 	"drop_by/internal/observe"
 )
+
+const visionPNGCompressThreshold = 256 * 1024
+
+// 仅在送入模型视觉请求时压缩大体积不透明 PNG，避免数 MB 的 Base64 拖慢 input_tokens
+// 与 WebSocket 帧传输甚至触发代理断连；数据库原件、页面展示、改图与工作区导入均保持无损原图。
+func prepareVisionImage(mimeType string, data []byte) (string, []byte) {
+	if mimeType != "image/png" || len(data) <= visionPNGCompressThreshold {
+		return mimeType, data
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return mimeType, data
+	}
+	type opaquer interface{ Opaque() bool }
+	if op, ok := img.(opaquer); !ok || !op.Opaque() {
+		return mimeType, data
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 82}); err != nil || buf.Len() >= len(data) {
+		return mimeType, data
+	}
+	return "image/jpeg", buf.Bytes()
+}
 
 // Keep binaries out of the working window. Hydrate images only when assembling a
 // provider request: active incoming message blocks (both human and peer messages,
@@ -122,7 +147,8 @@ func (s *Store) hydrateMessagesVision(batch []Message) ([]model.InputImage, erro
 				if src.quoted || im.URL == "" {
 					label += " " + url
 				}
-				images = append(images, model.InputImage{Label: label, MIME: im.MIME, Data: data[i]})
+				vMIME, vData := prepareVisionImage(im.MIME, data[i])
+				images = append(images, model.InputImage{Label: label, MIME: vMIME, Data: vData})
 			}
 		}
 		// 识别消息正文中嵌入的站内生成图，让同伴和回复者真实看见成员发出的图。
@@ -139,7 +165,8 @@ func (s *Store) hydrateMessagesVision(batch []Message) ([]model.InputImage, erro
 			}
 			seenImg[ref.URL] = true
 			label := fmt.Sprintf("消息 %s 中的生成图片：%s（%d×%d）", msg.ID, ref.URL, im.Width, im.Height)
-			images = append(images, model.InputImage{Label: label, MIME: im.MIME, Data: im.Data})
+			vMIME, vData := prepareVisionImage(im.MIME, im.Data)
+			images = append(images, model.InputImage{Label: label, MIME: vMIME, Data: vData})
 		}
 		// 若成员在正文里直接引用了同群的聊天上传图链接，同样按当前房间校验后挂载。
 		for _, m := range chatImagePathRE.FindAllStringSubmatch(msg.Body, -1) {
@@ -169,7 +196,8 @@ func (s *Store) hydrateMessagesVision(batch []Message) ([]model.InputImage, erro
 			}
 			seenImg[url] = true
 			label := fmt.Sprintf("消息 %s 引用的图片：%s %s", msg.ID, name, url)
-			images = append(images, model.InputImage{Label: label, MIME: mimeType, Data: data})
+			vMIME, vData := prepareVisionImage(mimeType, data)
+			images = append(images, model.InputImage{Label: label, MIME: vMIME, Data: vData})
 		}
 	}
 	return images, nil

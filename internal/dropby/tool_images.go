@@ -180,6 +180,7 @@ func (s *Store) attachBrowserImages(history []ChatMessage) ([]ChatMessage, error
 			if err != nil {
 				return nil, err
 			}
+			// 浏览器截图常含细小 UI 文字与线条，保留原始 PNG 不做有损压缩。
 			images = append(images, model.InputImage{Label: "浏览器截图 " + id, MIME: mime, Data: data})
 		}
 		for _, source := range genSources {
@@ -202,7 +203,8 @@ func (s *Store) attachBrowserImages(history []ChatMessage) ([]ChatMessage, error
 			}
 			for _, im := range genImgs {
 				label := fmt.Sprintf("生成图片 %d：%s（%d×%d）", im.Position+1, generatedImageURL(im.RunID, im.Position), im.Width, im.Height)
-				images = append(images, model.InputImage{Label: label, MIME: im.MIME, Data: im.Data})
+				vMIME, vData := prepareVisionImage(im.MIME, im.Data)
+				images = append(images, model.InputImage{Label: label, MIME: vMIME, Data: vData})
 			}
 		}
 		if len(images) > 0 {

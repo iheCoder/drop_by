@@ -1224,3 +1224,60 @@ image:
 		t.Fatalf("step8(B T2) 同伴 B 进入下一无关轮次后不应重复挂载旧图: count=%d", visionInputCount(inputs[7]))
 	}
 }
+
+func TestPrepareVisionImageCompressesLargeOpaquePNG(t *testing.T) {
+	// 1. 小图保持原样，避免多余重编码。
+	small := testPNGBytes(t, 32, 32, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	if mime, out := prepareVisionImage("image/png", small); mime != "image/png" || !bytes.Equal(out, small) {
+		t.Fatalf("小 PNG 不应被重编码: mime=%s len=%d->%d", mime, len(small), len(out))
+	}
+
+	// 2. 构造超过 256KB 的大不透明 PNG（带高频纹理以模拟真实照片/插画），应转为明显更小的 JPEG。
+	makeNoisyPNG := func(transparent bool) []byte {
+		const w, h = 640, 480
+		img := stdimage.NewNRGBA(stdimage.Rect(0, 0, w, h))
+		var seed uint32 = 0x12345678
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				seed = seed*1664525 + 1013904223
+				a := uint8(255)
+				if transparent && x == 0 && y == 0 {
+					a = 128
+				}
+				img.SetNRGBA(x, y, color.NRGBA{
+					R: uint8((x*3 + int(seed>>24)) & 0xff),
+					G: uint8((y*5 + int(seed>>16)) & 0xff),
+					B: uint8(((x + y) + int(seed>>8)) & 0xff),
+					A: a,
+				})
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	opaquePNG := makeNoisyPNG(false)
+	if len(opaquePNG) <= visionPNGCompressThreshold {
+		t.Fatalf("测试样本过小：%d", len(opaquePNG))
+	}
+	mime, compressed := prepareVisionImage("image/png", opaquePNG)
+	if mime != "image/jpeg" || len(compressed) >= len(opaquePNG)/2 {
+		t.Fatalf("大不透明 PNG 应转为显著更小的 JPEG：mime=%s len=%d->%d", mime, len(opaquePNG), len(compressed))
+	}
+	cfg, format, err := stdimage.DecodeConfig(bytes.NewReader(compressed))
+	if err != nil || format != "jpeg" || cfg.Width != 640 || cfg.Height != 480 {
+		t.Fatalf("压缩后的视觉图尺寸或格式异常：format=%s %dx%d err=%v", format, cfg.Width, cfg.Height, err)
+	}
+
+	// 3. 含真实透明像素的大 PNG 保持无损 PNG，不丢失透明通道。
+	alphaPNG := makeNoisyPNG(true)
+	if len(alphaPNG) <= visionPNGCompressThreshold {
+		t.Fatalf("透明样本过小：%d", len(alphaPNG))
+	}
+	if aMime, aOut := prepareVisionImage("image/png", alphaPNG); aMime != "image/png" || !bytes.Equal(aOut, alphaPNG) {
+		t.Fatalf("含透明像素的大 PNG 应保留原样：mime=%s len=%d->%d", aMime, len(alphaPNG), len(aOut))
+	}
+}

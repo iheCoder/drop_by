@@ -1,8 +1,10 @@
 /* 正文沿用原站字色和气泡，媒体在自己的容器里随分栏缩放。 */
-.message-content:has(.frames,.film,.whole-page){width:536px}
+.message-content:has(.frames.grid,.frames.three,.film,.whole-page){width:536px}
 .message-content:has(.song){width:435px}
-.message-bubble:has(.frames,.film,.whole-page,.song){width:100%;padding:11px 14px 14px}
-.markdown:has(.frames,.song,.film){container-type:inline-size}
+.message-content:has(.frames:not(.grid,.three)){max-width:min(80%,536px)}
+.message-bubble:has(.frames.grid,.frames.three,.film,.whole-page,.song){width:100%}
+.message-bubble:has(.frames,.film,.whole-page,.song){padding:11px 14px 14px}
+.markdown:has(.frames.grid,.frames.three,.song,.film){container-type:inline-size}
 .markdown :is(.frames,.song,.film,.whole-page){margin:11px 0;line-height:1.4;text-align:left;max-width:100%}
 .markdown :is(.frames,.song,.film,.whole-page):last-child{margin-bottom:0}
 .markdown :is(.frames,.song,.film,.whole-page):first-child{margin-top:0}
@@ -92,6 +94,7 @@ a.peek-body,.markdown a.peek-body{display:flex;flex-direction:column;color:var(-
  #dock{left:50%;bottom:136px;translate:-50% 0;max-width:94vw}
  body:has(.artifact-open) #dock{bottom:80px}
  #loupe footer{font-size:12px;gap:13px}
+ .message-content:has(.frames:not(.grid,.three)){max-width:calc(100% - 42px)}
  .message-bubble:has(.frames,.film,.whole-page,.song){padding:10px}
 }
 @media(prefers-reduced-motion:reduce){.song.playing:before,#dock,#linkpeek{animation:none}}
@@ -106,8 +109,10 @@ a.peek-body,.markdown a.peek-body{display:flex;flex-direction:column;color:var(-
 .markdown .frames.grid{grid-template-columns:repeat(2,minmax(0,1fr));aspect-ratio:auto}
 .frames.grid>*{aspect-ratio:1.55}
 .frames>a{display:grid;place-items:center;overflow-wrap:anywhere;padding:12px}
-.frames:not(.grid,.three) button img{object-fit:contain}
-.frames:not(.grid,.three){background:#dfe9ee}
+.frames:not(.grid,.three){display:block;width:fit-content;max-width:100%;aspect-ratio:auto;background:transparent}
+.frames:not(.grid,.three) button{display:block;max-width:100%;border-radius:15px;overflow:hidden;background:transparent}
+.markdown .frames:not(.grid,.three) button img{position:static;width:auto;height:auto;max-width:100%;max-height:min(480px,65dvh);object-fit:contain;border-radius:15px}
+.frames:not(.grid,.three)>a{background:#dfe9ee;border-radius:15px}
 .markdown .song .credit,.markdown .film-row a,.markdown .songtitle strong,#dock strong,.peek-body strong,.peek-body small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .markdown .song .credit,.markdown .film-row a,.markdown .whole-page .peek-body,.markdown .frames>a{color:#24656c}
 .markdown .credit .icon{display:inline;width:12px;height:12px}
