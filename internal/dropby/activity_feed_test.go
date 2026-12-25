@@ -61,7 +61,7 @@ func checkMemberActivityPages(t *testing.T, secondAt string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordTool(ToolRun{ID: "tool_search", WorkID: w.ID, ConversationID: group.ID, MemberID: first.ID, Name: "search", Arguments: json.RawMessage(`{"query":"蓝色自行车设计","count":7}`), Result: `{"content":"完整搜索结果"}`, Status: "succeeded", CreatedAt: now()}); err != nil {
+	if err := s.RecordTool(ToolRun{ID: "tool_search", WorkID: w.ID, ConversationID: group.ID, MemberID: first.ID, Name: "search", Arguments: json.RawMessage(`{"query":"蓝色自行车设计","count":7}`), Result: `{"content":"完整搜索结果"}`, Status: "succeeded", CreatedAt: "2026-01-01T00:00:00.000Z"}); err != nil {
 		t.Fatal(err)
 	}
 	// 同一次回复中既安排了一件事，又取消了另一件。两条结果都应在列表可见。
@@ -70,7 +70,7 @@ func checkMemberActivityPages(t *testing.T, secondAt string) {
 		{ID: "tool_cancel", Name: "cancel_work", Arguments: json.RawMessage(`{"instruction":"不再查轮胎"}`)},
 	} {
 		tool.WorkID, tool.ConversationID, tool.MemberID = w.ID, group.ID, first.ID
-		tool.Status, tool.Result, tool.CreatedAt = "succeeded", `{}`, now()
+		tool.Status, tool.Result, tool.CreatedAt = "succeeded", `{}`, "2026-01-01T00:00:00.000Z"
 		if err := s.RecordTool(tool); err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +237,7 @@ func TestActivityIncludesLegacyDeliveriesAndUnlinkedMessages(t *testing.T) {
 		t.Fatalf("同一行动的两条消息只应合成一张卡片: %d %s", r.Code, r.Body)
 	}
 	first, second := page.Entries[0], page.Entries[1]
-	if first.WorkID != work.ID || first.MemberID != m.ID || first.Title != "发送消息" || first.At != "2026-11-10T02:00:00Z" || len(first.Facts) != 1 || first.Facts[0].More != "共 2 条" || second.WorkID != "msg_legacy" || second.Title != "回复消息" || second.Trigger != "" {
+	if first.WorkID != work.ID || first.MemberID != m.ID || first.Title != "发送消息" || first.At != "2026-11-10T02:01:00Z" || len(first.Facts) != 1 || first.Facts[0].More != "共 2 条" || second.WorkID != "msg_legacy" || second.Title != "回复消息" || second.Trigger != "" {
 		t.Fatalf("旧消息的分类、来源或发送时间有误: %+v", page)
 	}
 	r = preferenceRequest(h, http.MethodGet, base+"/"+work.ID+"?member="+m.ID, nil)
@@ -436,5 +436,360 @@ func TestActivityReadingMatchesSharedVersion(t *testing.T) {
 		if save.Readable != (save.Version == available[0].Version) {
 			t.Fatalf("阅读入口与可读的版本不符: %+v", save)
 		}
+	}
+}
+
+func TestActivityFloatsByLatestActionAndShowsWorkspaceModeRecallAndLiveState(t *testing.T) {
+	s, _, liang := fixture(t)
+	lin := Member{ID: "member_lin", Name: "林知微", CreatedAt: now()}
+	if err := s.AddMember(lin); err != nil {
+		t.Fatal(err)
+	}
+	group, err := s.CreateConversation("研究群", "group", []string{liang.ID, lin.ID}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := userMessage(group, "@梁野 重新做一次深入调研")
+	w := Work{ID: "work_deep", ConversationID: group.ID, Kind: "chat", SourceID: source.ID, Status: "running", CreatedAt: "2026-12-24T16:38:02Z"}
+	if err := s.Guard(group.ID, group.Revision, func(tx *sql.Tx) error {
+		if err := insertMessage(tx, source); err != nil {
+			return err
+		}
+		if err := insertWork(tx, w); err != nil {
+			return err
+		}
+		// 梁野先发开场认领，林知微后发回复并结束；随后梁野切深度研究并在工作区持续执行。
+		if err := insertMessage(tx, Message{ID: "msg_liang_open", workID: w.ID, ConversationID: group.ID, AuthorID: liang.ID, Body: "这个锅我背，重新做。", CreatedAt: "2026-12-24T16:38:11Z"}); err != nil {
+			return err
+		}
+		if err := insertMessage(tx, Message{ID: "msg_lin_done", workID: w.ID, ConversationID: group.ID, AuthorID: lin.ID, Body: "我补了一份行业数据交给梁野。", CreatedAt: "2026-12-24T16:38:28Z"}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO participation VALUES(?,?,?,?,?,?)`, w.ID, lin.ID, "act", "已完成补充", true, "2026-12-24T16:39:00Z")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveAction(actionCheckpoint{ID: "msg_cp", WorkID: w.ID, MemberID: liang.ID, Revision: group.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []ToolRun{
+		{ID: "tool_mode", Name: "switch_mode", Arguments: json.RawMessage(`{"mode":"research"}`), Result: `{"mode":"research"}`, Status: "succeeded", CreatedAt: "2026-12-24T16:38:18Z"},
+		{ID: "tool_ws_1", Name: "workspace", Arguments: json.RawMessage(`{"command":"cat > readlp.py <<'PY'\nprint(1)\nPY"}`), Result: `{"exit_code":0,"stdout":"绝密长输出不应进入列表"}`, Status: "succeeded", CreatedAt: "2026-12-24T16:42:00Z"},
+		{ID: "tool_ext_1", Name: "external_recall", Arguments: json.RawMessage(`{"member_id":"member_lin"}`), Result: `{"count":3}`, Status: "succeeded", CreatedAt: "2026-12-24T16:42:41Z"},
+		{ID: "tool_ext_2", Name: "external_recall", Arguments: json.RawMessage(`{"sql":"SELECT secret_col FROM tool_runs"}`), Result: `{"rows":[]}`, Status: "succeeded", CreatedAt: "2026-12-24T16:42:50Z"},
+		{ID: "tool_ext_3", Name: "external_recall", Arguments: json.RawMessage(`{"id":"tool_ws_1","path":"/result"}`), Result: `{}`, Status: "succeeded", CreatedAt: "2026-12-24T16:43:00Z"},
+		{ID: "tool_rec_1", Name: "recall", Arguments: json.RawMessage(`{"types":["whiteboard","artifact"]}`), Result: `{"count":1}`, Status: "succeeded", CreatedAt: "2026-12-24T16:43:05Z"},
+		{ID: "tool_ws_2", Name: "workspace", Arguments: json.RawMessage(`{"command":"python3 readlp.py\n# second line"}`), Result: `{}`, Status: "running", CreatedAt: "2026-12-24T16:43:23Z"},
+	} {
+		run.WorkID, run.ConversationID, run.MemberID = w.ID, group.ID, liang.ID
+		if err := s.RecordTool(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	e := NewEngine(s, nil, testConfig())
+	finishLive := e.beginActivity(Activity{WorkID: w.ID, ConversationID: group.ID, MemberID: liang.ID, Kind: "tools", Label: "正在运行命令"})
+	h := NewHandler(e)
+	path := "/api/conversations/" + group.ID + "/activity"
+
+	r := preferenceRequest(h, http.MethodGet, path, nil)
+	if r.Code != 200 {
+		t.Fatalf("列表请求失败: %d %s", r.Code, r.Body)
+	}
+	if strings.Contains(r.Body.String(), "绝密长输出") || strings.Contains(r.Body.String(), "secret_col") {
+		t.Fatalf("列表泄露了原始工作区输出或 SQL: %s", r.Body)
+	}
+	var page struct{ Entries []activityEntry }
+	if err := json.Unmarshal(r.Body.Bytes(), &page); err != nil || len(page.Entries) != 2 {
+		t.Fatalf("列表条数异常: %v %s", err, r.Body)
+	}
+	// 梁野虽然首条消息更早，但最近行动在 16:43:23，应自然浮到最上面；林知微已结束不应被标为进行中。
+	first, second := page.Entries[0], page.Entries[1]
+	if first.MemberID != liang.ID || !first.Running || first.Status != "正在运行命令" {
+		t.Fatalf("运行中的梁野未自然上浮或状态不对: %+v", first)
+	}
+	if second.MemberID != lin.ID || second.Running {
+		t.Fatalf("同工作下已结束的同伴被误标为进行中: %+v", second)
+	}
+	wantFacts := map[string]func(activityFact) bool{
+		"切换模式": func(f activityFact) bool { return f.Text == "深入研究模式" },
+		"工作区":  func(f activityFact) bool { return f.Count == 1 && f.More == "进行中" && f.Text == "python3 readlp.py" },
+		"核对材料": func(f activityFact) bool {
+			return f.Count == 3 && strings.Contains(f.Text, "查看林知微的记录") && strings.Contains(f.Text, "筛选工具记录") && strings.Contains(f.Text, "回读工具结果")
+		},
+		"回顾": func(f activityFact) bool { return f.Count == 1 && strings.Contains(f.Text, "白板") },
+	}
+	for label, check := range wantFacts {
+		if !slices.ContainsFunc(first.Facts, func(f activityFact) bool { return f.Label == label && check(f) }) {
+			t.Fatalf("缺少或错误的 %s 摘要: %+v", label, first.Facts)
+		}
+	}
+
+	// 梁野跑完并导出文件、发出最终三连发结论；卡片应继续排第一，且摘录切到最新批次首条。
+	finishLive()
+	if _, err := s.db.Exec(`UPDATE tool_runs SET status='succeeded',result='{"exit_code":0,"stdout":"ok"}' WHERE id='tool_ws_2'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordTool(ToolRun{ID: "tool_export", WorkID: w.ID, ConversationID: group.ID, MemberID: liang.ID, Name: "workspace", Arguments: json.RawMessage(`{"action":"export","path":"Go-social.xlsx"}`), Result: `{"name":"Go-social.xlsx","path":"Go-social.xlsx","url":"/api/workspace-files/tool_export"}`, Status: "succeeded", CreatedAt: "2026-12-24T16:53:52Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Guard(group.ID, group.Revision, func(tx *sql.Tx) error {
+		for _, m := range []Message{
+			{ID: "msg_final", Body: "重查完了。核心结论在这里。", CreatedAt: "2026-12-24T16:54:42.100Z"},
+			{ID: "msg_final_2", Body: "第二段筛选细节。", CreatedAt: "2026-12-24T16:54:42.200Z"},
+			{ID: "msg_final_3", Body: "第三段尾部补充。", CreatedAt: "2026-12-24T16:54:42.300Z"},
+		} {
+			m.workID, m.ConversationID, m.AuthorID = w.ID, group.ID, liang.ID
+			if err := insertMessage(tx, m); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM action_checkpoints WHERE work_id=? AND member_id=?`, w.ID, liang.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE work SET status='done' WHERE id=?`, w.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO participation VALUES(?,?,?,?,?,?)`, w.ID, liang.ID, "act", "已完成调研", true, "2026-12-24T16:55:00Z")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r = preferenceRequest(h, http.MethodGet, path, nil)
+	page.Entries = nil
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &page) != nil || len(page.Entries) != 2 {
+		t.Fatalf("完成后列表异常: %d %s", r.Code, r.Body)
+	}
+	done := page.Entries[0]
+	if done.MemberID != liang.ID || done.At != "2026-12-24T16:54:42.300Z" || done.Running || done.Status != "已回复" {
+		t.Fatalf("完成后梁野未保持顶部或状态未收敛: %+v", done)
+	}
+	if !slices.ContainsFunc(done.Facts, func(f activityFact) bool { return f.Label == "导出文件" && f.Text == "Go-social.xlsx" }) {
+		t.Fatalf("完成后未展示导出文件: %+v", done.Facts)
+	}
+	if !slices.ContainsFunc(done.Facts, func(f activityFact) bool {
+		return f.Label == "回复" && f.MessageExcerpt && f.Text == "重查完了。核心结论在这里。" && f.More == "共 4 条"
+	}) {
+		t.Fatalf("多批次回复摘录未取最新批次首条: %+v", done.Facts)
+	}
+	detailReq := preferenceRequest(h, http.MethodGet, path+"/"+w.ID+"?member="+liang.ID, nil)
+	if detailReq.Code != 200 || !strings.Contains(detailReq.Body.String(), "绝密长输出") || !strings.Contains(detailReq.Body.String(), "secret_col") {
+		t.Fatalf("详情应保留完整工具回执以供技术细节查看: %d %s", detailReq.Code, detailReq.Body)
+	}
+}
+
+func TestActivityShowsThinkingBeforeToolsAndMatchesByWorkID(t *testing.T) {
+	s, _, liang := fixture(t)
+	group, err := s.CreateConversation("思考测试群", "group", []string{liang.ID}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 场景 1：梁野已进入正式思考并有断点，但尚未发消息、也未调用任何工具。
+	wChat := Work{ID: "work_chat_thinking", ConversationID: group.ID, Kind: "chat", Status: "running", CreatedAt: "2026-12-25T01:00:00Z"}
+	wResearch := Work{ID: "work_research_other", ConversationID: group.ID, MemberID: liang.ID, Kind: "research", Status: "running", CreatedAt: "2026-12-25T01:00:05Z"}
+	if err := s.Guard(group.ID, group.Revision, func(tx *sql.Tx) error {
+		if err := insertWork(tx, wChat); err != nil {
+			return err
+		}
+		return insertWork(tx, wResearch)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveAction(actionCheckpoint{ID: "msg_cp_think", WorkID: wChat.ID, MemberID: liang.ID, Revision: group.Revision}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := NewEngine(s, nil, testConfig())
+	// 实时活动只绑定到 wResearch，不应串到 wChat 上；排序和展示时间沿用持久化工作时间，不随思考起止跳动。
+	finishResearch := e.beginActivity(Activity{WorkID: wResearch.ID, ConversationID: group.ID, MemberID: liang.ID, Kind: "think", Label: "正在整理思路"})
+	defer finishResearch()
+	h := NewHandler(e)
+
+	r := preferenceRequest(h, http.MethodGet, "/api/conversations/"+group.ID+"/activity", nil)
+	var page struct{ Entries []activityEntry }
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &page) != nil || len(page.Entries) != 2 {
+		t.Fatalf("仅有断点或实时思考时也应出现行动卡片: %d %s", r.Code, r.Body)
+	}
+	byWork := map[string]activityEntry{}
+	for _, entry := range page.Entries {
+		byWork[entry.WorkID] = entry
+	}
+	if got := byWork[wChat.ID]; !got.Running || got.Status != "进行中" || got.Title != "进行中" || got.At != wChat.CreatedAt {
+		t.Fatalf("只有断点的聊天工作不应串用另一项工作的实时标签: %+v", got)
+	}
+	if got := byWork[wResearch.ID]; !got.Running || got.Status != "正在整理思路" || got.At != wResearch.CreatedAt {
+		t.Fatalf("按 WorkID 绑定的实时思考卡片状态或持久化时间不对: %+v", got)
+	}
+}
+
+func TestActivityThinkingDoesNotShiftPersistentOrder(t *testing.T) {
+	s, _, liang := fixture(t)
+	group, err := s.CreateConversation("单调排序群", "group", []string{liang.ID}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 08:00 搜过网页；08:10 群里发生了更新的行动；随后 08:00 的工作继续思考但最终不再发消息。
+	wEarly := Work{ID: "work_early_search", ConversationID: group.ID, MemberID: liang.ID, Kind: "research", Status: "running", CreatedAt: "2026-12-25T07:59:00Z"}
+	wNewer := Work{ID: "work_newer_reply", ConversationID: group.ID, Kind: "chat", Status: "done", CreatedAt: "2026-12-25T08:09:50Z"}
+	if err := s.Guard(group.ID, group.Revision, func(tx *sql.Tx) error {
+		if err := insertWork(tx, wEarly); err != nil {
+			return err
+		}
+		if err := insertWork(tx, wNewer); err != nil {
+			return err
+		}
+		return insertMessage(tx, Message{ID: "msg_newer", workID: wNewer.ID, ConversationID: group.ID, AuthorID: liang.ID, Body: "后面的新消息", CreatedAt: "2026-12-25T08:10:00Z"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordTool(ToolRun{ID: "tool_early_search", WorkID: wEarly.ID, ConversationID: group.ID, MemberID: liang.ID, Name: "search", Arguments: json.RawMessage(`{"query":"早先搜索"}`), Result: `{}`, Status: "succeeded", CreatedAt: "2026-12-25T08:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := NewEngine(s, nil, testConfig())
+	finishThink := e.beginActivity(Activity{WorkID: wEarly.ID, ConversationID: group.ID, MemberID: liang.ID, Kind: "think", Label: "正在思考"})
+	h := NewHandler(e)
+
+	// 思考中：实时状态显示“正在思考”，但排序和时间戳仍按持久化搜索时间 08:00，排在 08:10 之后。
+	r := preferenceRequest(h, http.MethodGet, "/api/conversations/"+group.ID+"/activity", nil)
+	var page struct{ Entries []activityEntry }
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &page) != nil || len(page.Entries) != 2 {
+		t.Fatalf("思考中列表异常: %d %s", r.Code, r.Body)
+	}
+	if page.Entries[0].WorkID != wNewer.ID || page.Entries[1].WorkID != wEarly.ID || !page.Entries[1].Running || page.Entries[1].Status != "正在思考" || page.Entries[1].At != "2026-12-25T08:00:00Z" {
+		t.Fatalf("实时思考不应改变持久化排序位置或时间: %+v", page.Entries)
+	}
+
+	// 思考结束且无新消息/工具：状态收尾，位置和时间仍稳定停在 08:00，不会回退丢卡。
+	finishThink()
+	if _, err := s.db.Exec(`UPDATE work SET status='done' WHERE id=?`, wEarly.ID); err != nil {
+		t.Fatal(err)
+	}
+	r = preferenceRequest(h, http.MethodGet, "/api/conversations/"+group.ID+"/activity", nil)
+	page.Entries = nil
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &page) != nil || len(page.Entries) != 2 {
+		t.Fatalf("思考结束后列表异常: %d %s", r.Code, r.Body)
+	}
+	if page.Entries[0].WorkID != wNewer.ID || page.Entries[1].WorkID != wEarly.ID || page.Entries[1].Running || page.Entries[1].At != "2026-12-25T08:00:00Z" {
+		t.Fatalf("思考结束后排序位置或时间发生变化: %+v", page.Entries)
+	}
+}
+
+func TestActivityShowsRunningSearchReadImageParamsAndMissingToolContracts(t *testing.T) {
+	s, _, liang := fixture(t)
+	groupA, err := s.CreateConversation("主群", "group", []string{liang.ID}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupB, err := s.CreateConversation("另一个群", "group", []string{liang.ID}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 场景 2：先回复「我去看看」，接着正在搜网页、批量读网页、生图。
+	src := userMessage(groupA, "帮我看看 Go 就业现状")
+	wLive := Work{ID: "work_live_search", ConversationID: groupA.ID, Kind: "chat", SourceID: src.ID, Status: "running", CreatedAt: "2026-12-25T01:10:00Z"}
+	if err := s.Guard(groupA.ID, groupA.Revision, func(tx *sql.Tx) error {
+		if err := insertMessage(tx, src); err != nil {
+			return err
+		}
+		if err := insertWork(tx, wLive); err != nil {
+			return err
+		}
+		return insertMessage(tx, Message{ID: "msg_go_look", workID: wLive.ID, ConversationID: groupA.ID, AuthorID: liang.ID, Body: "我去看看", CreatedAt: "2026-12-25T01:10:02Z"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []ToolRun{
+		{ID: "tool_run_search", Name: "web", Arguments: json.RawMessage(`{"type":"search","query":"Go 程序员就业现状 2026"}`), Status: "running", Result: `{}`, CreatedAt: "2026-12-25T01:10:05Z"},
+		{ID: "tool_run_batch_read", Name: "web", Arguments: json.RawMessage(`{"urls":["https://v2ex.com/t/1259419"]}`), Status: "running", Result: `{}`, CreatedAt: "2026-12-25T01:10:06Z"},
+		{ID: "tool_run_img", Name: "generate_image", Arguments: json.RawMessage(`{"prompt":"Go 岗位城市分布图"}`), Status: "running", Result: `{}`, CreatedAt: "2026-12-25T01:10:07Z"},
+	} {
+		run.WorkID, run.ConversationID, run.MemberID = wLive.ID, groupA.ID, liang.ID
+		if err := s.RecordTool(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 场景 3：search_capabilities、跨群 recall/external_recall、新版 remember (changes)、chat_card。
+	wCap := Work{ID: "work_cap", ConversationID: groupA.ID, Kind: "chat", Status: "done", CreatedAt: "2026-12-25T01:05:00Z"}
+	wCrossRecall := Work{ID: "work_cross_recall", ConversationID: groupA.ID, Kind: "chat", Status: "done", CreatedAt: "2026-12-25T01:06:00Z"}
+	wRemember := Work{ID: "work_remember_new", ConversationID: groupA.ID, Kind: "chat", Status: "done", CreatedAt: "2026-12-25T01:07:00Z"}
+	wCard := Work{ID: "work_chat_card", ConversationID: groupA.ID, Kind: "chat", Status: "done", CreatedAt: "2026-12-25T01:08:00Z"}
+	if err := s.Guard(groupA.ID, groupA.Revision, func(tx *sql.Tx) error {
+		for _, w := range []Work{wCap, wCrossRecall, wRemember, wCard} {
+			if err := insertWork(tx, w); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []ToolRun{
+		{ID: "tool_cap", WorkID: wCap.ID, Name: "search_capabilities", Arguments: json.RawMessage(`{"query":"Excel 表格","kind":"skill"}`), Result: `{"items":[]}`, Status: "succeeded", CreatedAt: "2026-12-25T01:05:01Z"},
+		{ID: "tool_cross_rec", WorkID: wCrossRecall.ID, Name: "recall", Arguments: json.RawMessage(asJSON(map[string]any{"conversation_id": groupB.ID, "types": []string{"message"}})), Result: `{"records":[]}`, Status: "succeeded", CreatedAt: "2026-12-25T01:06:01Z"},
+		{ID: "tool_cross_ext", WorkID: wCrossRecall.ID, Name: "external_recall", Arguments: json.RawMessage(asJSON(map[string]any{"conversation_id": groupB.ID, "id": "tool_old"})), Result: `{"records":[]}`, Status: "succeeded", CreatedAt: "2026-12-25T01:06:02Z"},
+		{ID: "tool_rem_new", WorkID: wRemember.ID, Name: "remember", Arguments: json.RawMessage(`{"changes":[{"action":"upsert","body":"希望行动面板简洁清晰，不要像管理后台。","kind":"stated"}]}`), Result: `{"changes":[{"id":"understanding_1","action":"upsert","revision":1,"kind":"stated"}]}`, Status: "succeeded", CreatedAt: "2026-12-25T01:07:01Z"},
+		{ID: "tool_card_poll", WorkID: wCard.ID, Name: "chat_card", Arguments: json.RawMessage(`{"kind":"poll","text":"周末去哪玩","options":["爬山","看展"]}`), Result: `{"message_id":"msg_poll_1","kind":"poll"}`, Status: "succeeded", CreatedAt: "2026-12-25T01:08:01Z"},
+	} {
+		run.ConversationID, run.MemberID = groupA.ID, liang.ID
+		if err := s.RecordTool(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	e := NewEngine(s, nil, testConfig())
+	finishSearch := e.beginActivity(Activity{WorkID: wLive.ID, ConversationID: groupA.ID, MemberID: liang.ID, Kind: "tools", Label: "正在搜索网页"})
+	defer finishSearch()
+	h := NewHandler(e)
+
+	r := preferenceRequest(h, http.MethodGet, "/api/conversations/"+groupA.ID+"/activity", nil)
+	var page struct{ Entries []activityEntry }
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &page) != nil || len(page.Entries) != 5 {
+		t.Fatalf("五项真实行动均应出现在行动列表: %d %s", r.Code, r.Body)
+	}
+	byWork := map[string]activityEntry{}
+	for _, entry := range page.Entries {
+		byWork[entry.WorkID] = entry
+	}
+
+	live := byWork[wLive.ID]
+	if !live.Running || live.Status != "正在搜索网页" {
+		t.Fatalf("运行中搜索状态不对: %+v", live)
+	}
+	for label, check := range map[string]func(activityFact) bool{
+		"搜索":   func(f activityFact) bool { return f.Count == 0 && f.More == "进行中" && f.Text == "Go 程序员就业现状 2026" },
+		"阅读":   func(f activityFact) bool { return f.Count == 0 && f.More == "进行中" && f.Text == "v2ex.com/t/1259419" },
+		"生成图片": func(f activityFact) bool { return f.More == "进行中" && f.Text == "Go 岗位城市分布图" },
+	} {
+		if !slices.ContainsFunc(live.Facts, func(f activityFact) bool { return f.Label == label && check(f) }) {
+			t.Fatalf("运行中缺少 %s 实际参数: %+v", label, live.Facts)
+		}
+	}
+
+	if capEntry := byWork[wCap.ID]; capEntry.Title != "查找工具与技能" || !slices.ContainsFunc(capEntry.Facts, func(f activityFact) bool {
+		return f.Label == "查找能力" && f.Count == 1 && f.Text == "Excel 表格"
+	}) {
+		t.Fatalf("search_capabilities 未正确展示: %+v", capEntry)
+	}
+	if recEntry := byWork[wCrossRecall.ID]; !slices.ContainsFunc(recEntry.Facts, func(f activityFact) bool {
+		return f.Label == "回顾" && f.Count == 1 && f.Text == "聊天消息"
+	}) || !slices.ContainsFunc(recEntry.Facts, func(f activityFact) bool {
+		return f.Label == "核对材料" && f.Count == 1 && f.Text == "回读工具结果"
+	}) {
+		t.Fatalf("跨群 recall / external_recall 被误过滤: %+v", recEntry)
+	}
+	if remEntry := byWork[wRemember.ID]; remEntry.Title != "更新关于我" || !slices.ContainsFunc(remEntry.Facts, func(f activityFact) bool {
+		return f.Label == "关于我" && strings.Contains(f.Text, "希望行动面板简洁清晰")
+	}) {
+		t.Fatalf("新版 remember (changes) 回执未接入: %+v", remEntry)
+	}
+	if cardEntry := byWork[wCard.ID]; cardEntry.Title != "发起投票" || !slices.ContainsFunc(cardEntry.Facts, func(f activityFact) bool {
+		return f.Label == "发起投票" && f.Text == "周末去哪玩"
+	}) {
+		t.Fatalf("chat_card 未正确展示: %+v", cardEntry)
 	}
 }

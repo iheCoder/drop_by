@@ -130,6 +130,8 @@ var actionTitles = map[string]string{
 	"whiteboard": "群白板", "read_work": "查看进展", "external_recall": "核对材料",
 	"read_domain_profile": "查看领域画像",
 	"switch_mode":         "切换模式",
+	"artifact_app":        "使用网页作品",
+	"chat_card":           "互动卡片",
 }
 
 func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
@@ -181,6 +183,10 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		Title       string `json:"title"`
 		Text        string `json:"text"`
 		Prompt      string `json:"prompt"`
+		Mode        string `json:"mode"`
+		Command     string `json:"command"`
+		Path        string `json:"path"`
+		Environment string `json:"environment"`
 	}
 	_ = json.Unmarshal(run.Arguments, &args)
 	var result struct {
@@ -188,6 +194,9 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		Status  string `json:"status"`
 		Error   string `json:"error"`
 		Message string `json:"message"`
+		Mode    string `json:"mode"`
+		Name    string `json:"name"`
+		Path    string `json:"path"`
 		Pending []Work `json:"pending_work"`
 	}
 	_ = json.Unmarshal([]byte(run.Result), &result)
@@ -247,6 +256,29 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 		d.Detail = activityExcerpt(args.Prompt)
 		if run.Status == "succeeded" {
 			d.Status = "已生成"
+		}
+	case "switch_mode":
+		mode := firstValue(result.Mode, args.Mode)
+		d.Detail = modeDisplayName(mode)
+		if run.Status == "succeeded" {
+			d.Status = "已切换"
+		}
+	case "workspace", "run_command", "workspace_file":
+		switch {
+		case args.Action == "export":
+			d.Title = "导出文件"
+			d.Detail = firstValue(result.Name, args.Path, result.Path)
+			if run.Status == "succeeded" {
+				d.Status = "已导出"
+			}
+		case args.Action == "import":
+			d.Title = "导入文件"
+			d.Detail = firstValue(result.Name, args.Path, result.Path)
+			if run.Status == "succeeded" {
+				d.Status = "已导入"
+			}
+		default:
+			d.Detail = workspaceCommandSummary(args.Command, args.Environment)
 		}
 	case "browser":
 		step := browserActivity(run)
@@ -362,8 +394,24 @@ func (s *Store) actionSummary(run ToolRun) (ActivitySummary, error) {
 			d.Status = "已提问"
 		}
 	case "remember":
+		var changes struct {
+			Changes []struct {
+				Action string `json:"action"`
+				Body   string `json:"body"`
+				Reason string `json:"reason"`
+			} `json:"changes"`
+		}
+		if json.Unmarshal(run.Arguments, &changes) == nil && len(changes.Changes) > 0 {
+			c0 := changes.Changes[0]
+			d.Detail = activityExcerpt(firstValue(c0.Body, c0.Reason, rememberActionLabel(c0.Action)))
+		}
 		if run.Status == "succeeded" {
 			d.Status = "已记录"
+		}
+	case "chat_card":
+		d.Detail = activityExcerpt(args.Text)
+		if run.Status == "succeeded" {
+			d.Status = "已处理"
 		}
 	case "send_private":
 		if run.Status == "succeeded" {

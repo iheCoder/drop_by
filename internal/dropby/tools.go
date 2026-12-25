@@ -147,7 +147,7 @@ func (t *Toolbox) execute(ctx context.Context, c Conversation, m Member, w Work,
 			kind = "think"
 		}
 
-		defer t.Activity(Activity{ConversationID: c.ID, MemberID: m.ID, Kind: kind, Label: tool.label})()
+		defer t.Activity(Activity{WorkID: w.ID, ConversationID: c.ID, MemberID: m.ID, Kind: kind, Label: tool.label})()
 	}
 	toolStep := beginTool(ctx, run.ID, call.Function.Name, call.Function.Arguments, existed)
 	// 已完成的调用已在上面返回。中断后真正重新读取时才更新读取时间。

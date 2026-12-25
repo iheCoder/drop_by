@@ -28,7 +28,7 @@ func activityScopeMember(c Conversation) string {
 	return ""
 }
 
-const listedActivityTools = `'whiteboard','browser','generate_image','web','search','read_page','save_artifact','send_message','send_private','ask_question','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm'`
+const listedActivityTools = `'whiteboard','browser','generate_image','web','search','read_page','save_artifact','send_message','send_private','ask_question','chat_card','schedule_work','schedule_exploration','schedule_followup','cancel_work','delegate_work','close_responsibility','apply_instruction','set_wakeup_rhythm','workspace','run_command','workspace_file','switch_mode','external_recall','recall','search_capabilities','call_mcp_tool','install_capability','install_skill','install_mcp','build_environment','load_skill','artifact_app'`
 
 type activityKey struct {
 	At         string
@@ -67,6 +67,7 @@ type activityEntry struct {
 	Facts    []activityFact `json:"facts"`
 	Saves    []activitySave `json:"saves,omitempty"`
 	Failed   bool           `json:"failed,omitempty"`
+	Running  bool           `json:"running,omitempty"`
 	Status   string         `json:"status,omitempty"`
 	SourceID string         `json:"source_id,omitempty"`
 }
@@ -127,7 +128,7 @@ func (s *Store) activityPlans(c Conversation) ([]Work, error) {
 // Start from real deliveries in this room and give each message exactly one
 // owner card. A stored work ID wins over a legacy receipt or observation.
 // Messages without a verified link are still actions in their own right.
-func (s *Store) activityKeys(c Conversation, before activityKey, only string, limit int, deliveriesJSON string) ([]activityKey, error) {
+func (s *Store) activityKeys(c Conversation, before activityKey, only string, limit int, deliveriesJSON, activeJSON string) ([]activityKey, error) {
 	rows, err := s.db.Query(`
 WITH scope AS MATERIALIZED (
  SELECT w.id,w.created_at,w.member_id,w.status
@@ -154,11 +155,28 @@ WITH scope AS MATERIALIZED (
  FROM room_messages m LEFT JOIN work w ON w.id=m.work_id AND m.work_id<>''
  LEFT JOIN receipts r ON r.id=m.id LEFT JOIN observed o ON o.id=m.id
 ), received AS (
- SELECT card_id,author_id,min(julianday(created_at)) AS position,json_group_array(id) AS messages
+ SELECT card_id,author_id,max(julianday(created_at)) AS position,json_group_array(id) AS messages
  FROM linked WHERE :only='' OR card_id=:only GROUP BY card_id,author_id
+), tool_activity AS (
+ SELECT w.id,t.member_id,max(julianday(t.created_at)) AS position
+ FROM scope w JOIN tool_runs t ON t.work_id=w.id
+ WHERE (t.conversation_id=:room OR t.conversation_id='')
+  AND t.name IN (`+listedActivityTools+`,'remember')
+  AND (t.name IN ('recall','external_recall') OR NOT json_valid(t.arguments) OR coalesce(json_extract(t.arguments,'$.conversation_id'),'') IN ('',:room))
+  AND NOT (t.name='send_message' AND json_valid(t.arguments) AND json_extract(t.arguments,'$.reaction') IS NOT NULL)
+ GROUP BY w.id,t.member_id
+), active_runs AS (
+ SELECT w.id,ac.member_id
+ FROM scope w JOIN action_checkpoints ac ON ac.work_id=w.id
+ WHERE w.status='running'
+ UNION
+ SELECT w.id,json_extract(e.value,'$.member_id')
+ FROM json_each(:active) e
+ JOIN scope w ON w.id=json_extract(e.value,'$.work_id')
+ WHERE w.status='running'
 ), owners AS (
- SELECT w.id,t.member_id FROM scope w JOIN tool_runs t ON t.work_id=w.id
- WHERE (t.conversation_id=:room OR t.conversation_id='') AND t.name IN (`+listedActivityTools+`,'remember')
+ SELECT id,member_id FROM tool_activity
+ UNION SELECT id,member_id FROM active_runs
  UNION SELECT w.id,p.member_id FROM scope w JOIN participation p ON p.work_id=w.id
  WHERE p.action IN ('speak','act','error')
  UNION SELECT w.id,w.member_id FROM scope w WHERE w.status='failed' AND w.member_id<>''
@@ -168,15 +186,21 @@ WITH scope AS MATERIALIZED (
  UNION ALL SELECT w.id,'' FROM scope w WHERE w.status='failed'
  AND NOT EXISTS(SELECT 1 FROM owners o WHERE o.id=w.id)
 ), ordered AS (
- SELECT strftime('%Y-%m-%dT%H:%M:%fZ',coalesce(r.position,julianday(w.created_at))) AS position,
+ SELECT strftime('%Y-%m-%dT%H:%M:%fZ',
+  CASE
+   WHEN r.position IS NULL AND ta.position IS NULL THEN julianday(w.created_at)
+   ELSE max(coalesce(r.position,0),coalesce(ta.position,0))
+  END) AS position,
         k.id,k.member_id,w.id IS NOT NULL AS local_work,coalesce(r.messages,'[]') AS messages
- FROM keys k LEFT JOIN scope w ON w.id=k.id LEFT JOIN received r ON r.card_id=k.id AND r.author_id=k.member_id
+ FROM keys k LEFT JOIN scope w ON w.id=k.id
+ LEFT JOIN received r ON r.card_id=k.id AND r.author_id=k.member_id
+ LEFT JOIN tool_activity ta ON ta.id=k.id AND ta.member_id=k.member_id
 )
 SELECT position,id,member_id,local_work,messages FROM ordered
 WHERE :at='' OR position<:at OR (position=:at AND (id>:id OR (id=:id AND member_id>:member)))
 ORDER BY position DESC,id,member_id LIMIT :limit`,
 		sql.Named("room", c.ID), sql.Named("personal", activityScopeMember(c)), sql.Named("only", only),
-		sql.Named("deliveries", deliveriesJSON), sql.Named("at", before.At), sql.Named("id", before.WorkID),
+		sql.Named("deliveries", deliveriesJSON), sql.Named("active", activeJSON), sql.Named("at", before.At), sql.Named("id", before.WorkID),
 		sql.Named("member", before.Member), sql.Named("limit", limit))
 	if err != nil {
 		return nil, err
@@ -194,18 +218,38 @@ ORDER BY position DESC,id,member_id LIMIT :limit`,
 }
 
 type activityArgs struct {
-	Action      string   `json:"action"`
-	Type        string   `json:"type"`
-	ID          string   `json:"id"`
-	Query       string   `json:"query"`
-	URL         string   `json:"url"`
-	Title       string   `json:"title"`
-	Instruction string   `json:"instruction"`
-	Text        string   `json:"text"`
-	RoomID      string   `json:"conversation_id"`
-	Options     []string `json:"options"`
-	Member      string   `json:"member_id"`
-	Prompt      string   `json:"prompt"`
+	Action       string          `json:"action"`
+	Type         string          `json:"type"`
+	ID           string          `json:"id"`
+	Query        string          `json:"query"`
+	URL          string          `json:"url"`
+	URLs         []string        `json:"urls"`
+	Title        string          `json:"title"`
+	Instruction  string          `json:"instruction"`
+	Text         string          `json:"text"`
+	RoomID       string          `json:"conversation_id"`
+	Options      []string        `json:"options"`
+	Member       string          `json:"member_id"`
+	Prompt       string          `json:"prompt"`
+	Mode         string          `json:"mode"`
+	Command      string          `json:"command"`
+	Path         string          `json:"path"`
+	Name         string          `json:"name"`
+	Kind         string          `json:"kind"`
+	Environment  string          `json:"environment"`
+	Tools        []string        `json:"tools"`
+	Types        []string        `json:"types"`
+	SQL          int             `json:"sql"`
+	Keyword      json.RawMessage `json:"keyword"`
+	Pattern      string          `json:"pattern"`
+	OnlineQuery  string          `json:"online_query"`
+	Hint         string          `json:"hint"`
+	MessageID    string          `json:"message_id"`
+	Option       *int            `json:"option"`
+	Entry        string          `json:"entry"`
+	ChangeBody   string          `json:"change_body"`
+	ChangeAction string          `json:"change_action"`
+	ChangeCount  int             `json:"change_count"`
 }
 
 type activityReceipt struct {
@@ -218,9 +262,15 @@ type activityReceipt struct {
 	Work       struct {
 		ID string `json:"id"`
 	} `json:"work"`
-	Status string                     `json:"status"`
-	Reused bool                       `json:"reused"`
-	Memory *struct{ ID, Body string } `json:"memory"`
+	Status       string                     `json:"status"`
+	Reused       bool                       `json:"reused"`
+	Mode         string                     `json:"mode"`
+	Name         string                     `json:"name"`
+	Path         string                     `json:"path"`
+	Kind         string                     `json:"kind"`
+	ChangeCount  int                        `json:"change_count"`
+	ChangeAction string                     `json:"change_action"`
+	Memory       *struct{ ID, Body string } `json:"memory"`
 }
 
 func (s *Store) actionTools(c Conversation, k activityKey, detail bool) ([]ToolRun, error) {
@@ -235,11 +285,26 @@ ORDER BY rowid`
 SELECT id,work_id,conversation_id,member_id,name,
  CASE WHEN name='browser' THEN arguments WHEN json_valid(arguments) THEN json_object(
   'action',json_extract(arguments,'$.action'),'id',json_extract(arguments,'$.id'),'query',json_extract(arguments,'$.query'),'type',json_extract(arguments,'$.type'),
-  'url',json_extract(arguments,'$.url'),'title',json_extract(arguments,'$.title'),
+  'url',json_extract(arguments,'$.url'),'urls',json_extract(arguments,'$.urls'),'title',json_extract(arguments,'$.title'),
   'instruction',json_extract(arguments,'$.instruction'),'text',json_extract(arguments,'$.text'),
   'target',json_extract(arguments,'$.target'),'reaction',json_extract(arguments,'$.reaction'),
   'conversation_id',json_extract(arguments,'$.conversation_id'),
-  'options',json_extract(arguments,'$.options'),'member_id',json_extract(arguments,'$.member_id')) ELSE '{}' END,
+  'options',json_extract(arguments,'$.options'),'member_id',json_extract(arguments,'$.member_id'),
+  'prompt',substr(json_extract(arguments,'$.prompt'),1,200),
+  'mode',json_extract(arguments,'$.mode'),
+  'command',substr(json_extract(arguments,'$.command'),1,240),
+  'path',json_extract(arguments,'$.path'),'name',json_extract(arguments,'$.name'),'kind',json_extract(arguments,'$.kind'),
+  'environment',json_extract(arguments,'$.environment'),
+  'tools',json_extract(arguments,'$.tools'),'types',json_extract(arguments,'$.types'),
+  'sql',CASE WHEN json_extract(arguments,'$.sql') IS NOT NULL AND json_extract(arguments,'$.sql')<>'' THEN 1 END,
+  'keyword',json_extract(arguments,'$.keyword'),
+  'pattern',substr(json_extract(arguments,'$.pattern'),1,80),
+  'online_query',json_extract(arguments,'$.online[0].query'),'hint',json_extract(arguments,'$.hints[0]'),
+  'message_id',json_extract(arguments,'$.message_id'),'option',json_extract(arguments,'$.option'),
+  'entry',substr(json_extract(arguments,'$.entry'),1,120),
+  'change_body',substr(coalesce(json_extract(arguments,'$.changes[0].body'),json_extract(arguments,'$.changes[0].reason')),1,240),
+  'change_action',json_extract(arguments,'$.changes[0].action'),
+  'change_count',CASE WHEN json_type(arguments,'$.changes')='array' THEN json_array_length(arguments,'$.changes') END) ELSE '{}' END,
  CASE WHEN name='browser' AND json_valid(result) THEN json_object(
   'url',json_extract(result,'$.url'),'title',json_extract(result,'$.title'),'tab',json_extract(result,'$.tab'),
   'activity',json_extract(result,'$.activity'),'execution',json_extract(result,'$.execution'),
@@ -252,6 +317,10 @@ SELECT id,work_id,conversation_id,member_id,name,
   'artifact_id',json_extract(result,'$.artifact_id'),'version',CASE WHEN name='save_artifact' THEN json_extract(result,'$.version') END,'title',json_extract(result,'$.title'),
   'work_id',coalesce(json_extract(result,'$.work_id'),json_extract(result,'$.work.id')),
   'status',json_extract(result,'$.status'),'reused',CASE WHEN json_extract(result,'$.reused') THEN json('true') ELSE json('false') END,
+  'mode',json_extract(result,'$.mode'),'name',json_extract(result,'$.name'),'path',json_extract(result,'$.path'),
+  'kind',json_extract(result,'$.kind'),
+  'change_count',CASE WHEN json_type(result,'$.changes')='array' THEN json_array_length(result,'$.changes') END,
+  'change_action',json_extract(result,'$.changes[0].action'),
   'memory',CASE WHEN json_extract(result,'$.memory.id') IS NOT NULL THEN json_object('id',json_extract(result,'$.memory.id'),'body',substr(json_extract(result,'$.memory.body'),1,240)) END) ELSE '{}' END,
  status,created_at
 FROM tool_runs WHERE work_id=? AND member_id=? AND (conversation_id=? OR conversation_id='')
@@ -271,13 +340,15 @@ ORDER BY rowid`
 			return nil, err
 		}
 		// Explicitly targeted operations may have another room's arguments.
+		// recall / external_recall 的 conversation_id 是查阅范围，行动仍属于当前聊天。
 		var target struct {
 			Target   string
 			Reaction *reactionChange
 			Room     string `json:"conversation_id"`
 		}
 		json.Unmarshal([]byte(args), &target)
-		if (target.Room != "" && target.Room != c.ID) || (r.Name == "send_message" && target.Reaction != nil) || ((r.Name == "send_private" || target.Target == "private") && r.Status != "succeeded" && c.Kind != "direct") {
+		crossRoomTarget := r.Name != "recall" && r.Name != "external_recall" && target.Room != "" && target.Room != c.ID
+		if crossRoomTarget || (r.Name == "send_message" && target.Reaction != nil) || ((r.Name == "send_private" || target.Target == "private") && r.Status != "succeeded" && c.Kind != "direct") {
 			continue
 		}
 		if detail && !json.Valid([]byte(args)) {
@@ -306,6 +377,14 @@ ORDER BY rowid`
 					if page.Error != "" {
 						step.Status = "failed"
 					}
+					runs = append(runs, step)
+				}
+				continue
+			}
+			if len(input.URLs) > 0 {
+				for _, u := range input.URLs {
+					step := r
+					step.Arguments = json.RawMessage(asJSON(map[string]string{"url": u}))
 					runs = append(runs, step)
 				}
 				continue
@@ -347,6 +426,76 @@ ORDER BY m.seq`, room, member, member, idsJSON)
 	return messages, rows.Err()
 }
 
+func latestTimestamp(values ...string) string {
+	best := ""
+	var bestTime time.Time
+	hasTime := false
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, v)
+		if err == nil {
+			if !hasTime || t.After(bestTime) {
+				best = v
+				bestTime = t
+				hasTime = true
+			}
+		} else if !hasTime && v > best {
+			best = v
+		}
+	}
+	return best
+}
+
+func (a *API) memberLiveLabel(w Work, member string) string {
+	if a.engine == nil || w.ID == "" || member == "" {
+		return ""
+	}
+	ranks := map[string]int{"explore": 0, "read": 1, "think": 2, "tools": 3, "reply": 4}
+	bestRank := -1
+	bestLabel := ""
+	for _, act := range a.engine.currentActivities() {
+		if act.WorkID != w.ID || act.MemberID != member {
+			continue
+		}
+		rank, ok := ranks[act.Kind]
+		if !ok {
+			continue
+		}
+		if rank > bestRank {
+			bestRank = rank
+			bestLabel = act.Label
+		}
+	}
+	return bestLabel
+}
+
+func (a *API) activityActiveJSON(c Conversation) string {
+	if a.engine == nil {
+		return "[]"
+	}
+	type activeItem struct {
+		WorkID   string `json:"work_id"`
+		MemberID string `json:"member_id"`
+	}
+	var items []activeItem
+	for _, act := range a.engine.currentActivities() {
+		// 群聊快速判断是否参与的短暂 read 不提前造卡片；进入正式思考、工具、回复或探索后按工作精确入列。
+		if act.WorkID == "" || act.MemberID == "" || act.Kind == "read" {
+			continue
+		}
+		if act.ConversationID != c.ID && !(c.Kind == "direct" && act.ConversationID == "" && act.Kind == "explore") {
+			continue
+		}
+		items = append(items, activeItem{WorkID: act.WorkID, MemberID: act.MemberID})
+	}
+	if len(items) == 0 {
+		return "[]"
+	}
+	return asJSON(items)
+}
+
 func (a *API) loadActivity(c Conversation, k activityKey, events []observe.ActivityEvent, detail bool) (activityDetail, error) {
 	s := a.engine.Store
 	d := activityDetail{activityEntry: activityEntry{WorkID: k.WorkID, MemberID: k.Member, At: k.At}}
@@ -358,8 +507,12 @@ func (a *API) loadActivity(c Conversation, k activityKey, events []observe.Activ
 
 	// An incoming delivery from a different room exposes only the received
 	// messages. An unlinked historical message follows the same path.
-	if len(d.Messages) != 0 {
-		d.At = d.Messages[0].At
+	var latestAt string
+	for _, m := range d.Messages {
+		latestAt = latestTimestamp(latestAt, m.At)
+	}
+	if latestAt != "" {
+		d.At = latestAt
 	}
 	if k.LocalWork {
 		w, err := scanWork(s.db.QueryRow(`SELECT `+workColumns+` FROM work w WHERE w.id=? AND `+activityScope, k.WorkID, c.ID, activityScopeMember(c)))
@@ -367,7 +520,7 @@ func (a *API) loadActivity(c Conversation, k activityKey, events []observe.Activ
 			return d, err
 		}
 		d.Work = &w
-		if len(d.Messages) == 0 {
+		if latestAt == "" {
 			d.At = w.CreatedAt
 		}
 		switch {
@@ -417,6 +570,9 @@ func (a *API) loadActivity(c Conversation, k activityKey, events []observe.Activ
 	tools, err := s.actionTools(c, k, false)
 	if err != nil {
 		return d, err
+	}
+	for _, tool := range tools {
+		latestAt = latestTimestamp(latestAt, tool.CreatedAt)
 	}
 	w := d.Work
 	for _, event := range events {
@@ -468,9 +624,37 @@ func (a *API) loadActivity(c Conversation, k activityKey, events []observe.Activ
 	if decision == "error" && latestError != "" {
 		d.FailureReason = latestError
 	}
+	// 群聊里同一项工作由多位成员各自推进。只把本人仍有断点、在途工具或按工作精确匹配的实时活动标为进行中，
+	// 已经收尾的同伴保持已完成状态。排序和展示时间只取持久化的消息、工具或工作创建时间，不随思考起止回退。
+	var liveLabel string
+	if w.Status == "running" && !d.Failed && k.Member != "" {
+		hasRunningTool := slices.ContainsFunc(tools, func(t ToolRun) bool { return t.Status == "running" })
+		var hasCheckpoint bool
+		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM action_checkpoints WHERE work_id=? AND member_id=?)`, w.ID, k.Member).Scan(&hasCheckpoint); err != nil {
+			return d, err
+		}
+		liveLabel = a.memberLiveLabel(*w, k.Member)
+		d.Running = hasRunningTool || hasCheckpoint || liveLabel != "" || (w.MemberID != "" && w.MemberID == k.Member)
+	}
+	if latestAt != "" {
+		d.At = latestAt
+	}
 	err = s.activityCopy(c, &d, tools)
-	if err != nil || !detail {
+	if err != nil {
 		return d, err
+	}
+	if d.Running {
+		if liveLabel != "" {
+			d.Status = liveLabel
+		} else {
+			d.Status = "进行中"
+		}
+		if d.Title == "" {
+			d.Title = d.Status
+		}
+	}
+	if !detail {
+		return d, nil
 	}
 
 	// 聊天成果只列出最新可见版本。个人作品可能只分享过第一版，不能据此
@@ -502,15 +686,191 @@ func activityExcerptLine(body string) string {
 	return string(runes)
 }
 
-func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun) error {
-	var queries, pages, saves []string
-	var operation, preview, note string
-	var operations []activityFact
+func modeDisplayName(mode string) string {
+	switch strings.TrimSpace(mode) {
+	case "research":
+		return "深入研究模式"
+	case "quick_decision":
+		return "快速决定模式"
+	case "chat":
+		return "普通聊天模式"
+	default:
+		return strings.TrimSpace(mode)
+	}
+}
+
+func workspaceCommandSummary(command, env string) string {
+	for _, line := range strings.Split(command, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			runes := []rune(strings.Join(strings.Fields(trimmed), " "))
+			if len(runes) > 100 {
+				return string(runes[:100]) + "…"
+			}
+			return string(runes)
+		}
+	}
+	return strings.TrimSpace(env)
+}
+
+func (s *Store) externalRecallHint(args activityArgs) string {
+	switch {
+	case args.Member != "":
+		return "查看" + s.activityMember(args.Member) + "的记录"
+	case args.ID != "":
+		return "回读工具结果"
+	case args.SQL != 0:
+		return "筛选工具记录"
+	case len(args.Tools) > 0:
+		names := make([]string, 0, min(2, len(args.Tools)))
+		for _, name := range args.Tools {
+			label := actionTitles[name]
+			if label == "" {
+				label = name
+			}
+			if !slices.Contains(names, label) && len(names) < 2 {
+				names = append(names, label)
+			}
+		}
+		if len(names) > 0 {
+			return "查" + strings.Join(names, "、") + "记录"
+		}
+	case args.Pattern != "" || (len(args.Keyword) > 0 && string(args.Keyword) != "null" && string(args.Keyword) != `""` && string(args.Keyword) != "[]"):
+		return "按关键词检索记录"
+	}
+	return "检索工具记录"
+}
+
+func recallHint(args activityArgs) string {
+	if q := strings.TrimSpace(args.Query); q != "" {
+		return activityExcerptLine(q)
+	}
+	typeNames := map[string]string{
+		"artifact": "作品", "message": "聊天消息", "memory": "个人经历",
+		"user_context": "关于我", "work": "工作记录", "whiteboard": "白板",
+	}
+	var labels []string
+	for _, typ := range args.Types {
+		name := typeNames[typ]
+		if name == "" {
+			name = typ
+		}
+		if !slices.Contains(labels, name) && len(labels) < 3 {
+			labels = append(labels, name)
+		}
+	}
+	if len(labels) > 0 {
+		return strings.Join(labels, "、")
+	}
+	if args.ID != "" {
+		return "查看指定记录"
+	}
+	return "检索历史记录"
+}
+
+func messageBatchBase(id string) string {
+	parts := strings.Split(id, "_")
+	if len(parts) == 3 && parts[0] == "msg" && parts[2] != "" {
+		allDigits := true
+		for _, r := range parts[2] {
+			if r < '0' || r > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return parts[0] + "_" + parts[1]
+		}
+	}
+	return id
+}
+
+// 同一轮可能先回一句表态，随后再发最终结论（可能拆成多条连发气泡）。
+// 卡片摘录取最新一次发送批次的第一条，既体现最新交付，又不落到连发气泡的末尾段。
+func latestBatchPreview(messages []activityMessage) (string, *Question) {
 	var question *Question
+	var textMessages []activityMessage
+	for _, message := range messages {
+		if message.Question != nil {
+			if question == nil {
+				question = message.Question
+			}
+		} else if strings.TrimSpace(message.Body) != "" {
+			textMessages = append(textMessages, message)
+		}
+	}
+	if len(textMessages) == 0 {
+		return "", question
+	}
+	latestBase := messageBatchBase(textMessages[len(textMessages)-1].ID)
+	chosen := textMessages[len(textMessages)-1]
+	for i := len(textMessages) - 1; i >= 0; i-- {
+		if messageBatchBase(textMessages[i].ID) == latestBase {
+			chosen = textMessages[i]
+		} else {
+			break
+		}
+	}
+	return strings.SplitN(chosen.Body, "\n\n", 2)[0], question
+}
+
+func pageLocation(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	return strings.TrimPrefix(u.Host, "www.") + u.RequestURI()
+}
+
+func rememberActionLabel(action string) string {
+	switch strings.TrimSpace(action) {
+	case "forget":
+		return "按要求遗忘相关内容"
+	case "retire":
+		return "撤回原有判断"
+	case "archive":
+		return "归档过往情况"
+	case "upsert":
+		return "更新对你的了解"
+	default:
+		return ""
+	}
+}
+
+func capabilitySearchHint(args activityArgs) string {
+	if text := firstValue(strings.TrimSpace(args.Query), strings.TrimSpace(args.OnlineQuery), strings.TrimSpace(args.Hint)); text != "" {
+		return text
+	}
+	switch args.Kind {
+	case "skill":
+		return "查找技能"
+	case "tool":
+		return "查找工具"
+	default:
+		return "查找本机工具与技能"
+	}
+}
+
+func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun) error {
+	var queries, pages, saves, modes []string
+	var wsExports, wsImports, extRecallHints, recallHints, capHints, mcpNames, skillNames, appActions []string
+	var wsRunCount, extRecallCount, recallCount, capCount, mcpCount, skillCount, appCount int
+	var searchRunning, pageRunning, wsRunning, wsExportRunning, wsImportRunning bool
+	var extRecallRunning, recallRunning, capRunning, mcpRunning, skillRunning, appRunning, noteRunning bool
+	var runningQuery, runningPage, wsCommand, wsRunningCommand, wsRunningExport, wsRunningImport string
+	var runningCapHint, runningNote, operation, note string
+	var operations []activityFact
 	var haveNote, freshSearch, freshPage bool
 	artifactIDs := map[string]bool{}
 	var failedSteps []string
 	var browsed bool
+
+	appendHint := func(dst *[]string, value string, maxItems int) {
+		value = strings.TrimSpace(value)
+		if value != "" && !slices.Contains(*dst, value) && len(*dst) < maxItems {
+			*dst = append(*dst, value)
+		}
+	}
+	// 运行中与已完成共用同一份工具参数解析：进行中只展示正在做的对象，不提前计入完成次数。
 	for _, tool := range tools {
 		if tool.Name == "browser" {
 			d.Browser = append(d.Browser, browserActivity(tool))
@@ -521,10 +881,13 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		if tool.Status == "failed" && label != "" && !slices.Contains(failedSteps, label) {
 			failedSteps = append(failedSteps, label)
 		}
-		if tool.Status != "succeeded" {
+		if tool.Status != "succeeded" && tool.Status != "running" {
 			continue
 		}
-		failedSteps = slices.DeleteFunc(failedSteps, func(failed string) bool { return failed == label })
+		isRunning := tool.Status == "running"
+		if !isRunning {
+			failedSteps = slices.DeleteFunc(failedSteps, func(failed string) bool { return failed == label })
+		}
 		var args activityArgs
 		var receipt activityReceipt
 		json.Unmarshal(tool.Arguments, &args)
@@ -538,9 +901,137 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 			}
 		}
 		switch tool.Name {
+		case "switch_mode":
+			if mode := modeDisplayName(firstValue(receipt.Mode, args.Mode)); mode != "" && !slices.Contains(modes, mode) {
+				modes = append(modes, mode)
+			}
+		case "search":
+			query := strings.TrimSpace(args.Query)
+			if isRunning {
+				searchRunning = true
+				if query != "" {
+					runningQuery = query
+				}
+			} else {
+				if query != "" && !slices.Contains(queries, query) {
+					queries = append(queries, query)
+				}
+				freshSearch = freshSearch || !receipt.Reused
+			}
+		case "read_page":
+			loc := pageLocation(args.URL)
+			if isRunning {
+				pageRunning = true
+				if loc != "" {
+					runningPage = loc
+				}
+			} else if loc != "" {
+				page, _ := url.Parse(args.URL)
+				if !slices.Contains(pages, page.String()) {
+					pages = append(pages, page.String())
+				}
+				freshPage = freshPage || !receipt.Reused
+			}
+		case "workspace", "run_command", "workspace_file":
+			switch args.Action {
+			case "export":
+				name := firstValue(receipt.Name, args.Path, receipt.Path)
+				if isRunning {
+					wsExportRunning = true
+					if name != "" {
+						wsRunningExport = name
+					}
+				} else if name != "" && !slices.Contains(wsExports, name) {
+					wsExports = append(wsExports, name)
+				}
+			case "import":
+				name := firstValue(receipt.Name, args.Path, receipt.Path)
+				if isRunning {
+					wsImportRunning = true
+					if name != "" {
+						wsRunningImport = name
+					}
+				} else if name != "" && !slices.Contains(wsImports, name) {
+					wsImports = append(wsImports, name)
+				}
+			default:
+				cmd := workspaceCommandSummary(args.Command, args.Environment)
+				if isRunning {
+					wsRunning = true
+					if cmd != "" {
+						wsRunningCommand = cmd
+					}
+				} else {
+					wsRunCount++
+					if cmd != "" {
+						wsCommand = cmd
+					}
+				}
+			}
+		case "external_recall":
+			appendHint(&extRecallHints, s.externalRecallHint(args), 3)
+			if isRunning {
+				extRecallRunning = true
+			} else {
+				extRecallCount++
+			}
+		case "recall":
+			appendHint(&recallHints, recallHint(args), 3)
+			if isRunning {
+				recallRunning = true
+			} else {
+				recallCount++
+			}
+		case "search_capabilities":
+			hint := capabilitySearchHint(args)
+			if isRunning {
+				capRunning = true
+				runningCapHint = hint
+			} else {
+				capCount++
+				appendHint(&capHints, hint, 2)
+			}
+		case "call_mcp_tool":
+			appendHint(&mcpNames, firstValue(args.Name, args.ID), 2)
+			if isRunning {
+				mcpRunning = true
+			} else {
+				mcpCount++
+			}
+		case "load_skill":
+			appendHint(&skillNames, firstValue(args.Name, args.ID), 2)
+			if isRunning {
+				skillRunning = true
+			} else {
+				skillCount++
+			}
+		case "artifact_app":
+			appendHint(&appActions, args.Action, 2)
+			if isRunning {
+				appRunning = true
+			} else {
+				appCount++
+			}
+		case "install_capability", "install_skill", "install_mcp", "build_environment":
+			name := firstValue(args.Name, args.ID, args.Kind)
+			more := ""
+			if isRunning {
+				more = "进行中"
+			}
+			fact := activityFact{Label: "安装扩展能力", Text: activityExcerptLine(name), More: more}
+			if !slices.Contains(operations, fact) {
+				operations = append(operations, fact)
+			}
+			if operation == "" {
+				operation = "安装扩展能力"
+			}
 		case "generate_image":
 			prompt := strings.TrimSpace(args.Prompt)
-			operations = append(operations, activityFact{Label: "生成图片", Text: activityExcerptLine(prompt)})
+			more := ""
+			if isRunning {
+				more = "进行中"
+			}
+			operations = append(operations, activityFact{Label: "生成图片", Text: activityExcerptLine(prompt), More: more})
 			if operation == "" {
 				operation = "生成图片"
 			}
@@ -550,27 +1041,59 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 				if args.Action == "create" {
 					label = "新建白板"
 				}
-				operations = append(operations, activityFact{Label: label, Text: receipt.Title})
+				more := ""
+				if isRunning {
+					more = "进行中"
+				}
+				operations = append(operations, activityFact{Label: label, Text: firstValue(receipt.Title, args.Title), More: more})
 				if operation == "" {
 					operation = label
 				}
 			}
-		case "search":
-			query := strings.TrimSpace(args.Query)
-			if query != "" && !slices.Contains(queries, query) {
-				queries = append(queries, query)
+		case "chat_card":
+			var label, text string
+			if args.MessageID != "" {
+				switch {
+				case args.Option != nil:
+					label = "参与投票"
+				case strings.TrimSpace(args.Entry) != "":
+					label, text = "参与接龙", args.Entry
+				default:
+					label = "查看互动卡片"
+				}
+			} else {
+				kind := firstValue(args.Kind, receipt.Kind)
+				switch kind {
+				case "question":
+					if isRunning {
+						label, text = "提问", args.Text
+					}
+				case "poll":
+					label, text = "发起投票", args.Text
+				case "chain":
+					label, text = "发起接龙", args.Text
+				case "reveal":
+					label, text = "发布揭晓卡", args.Text
+				}
 			}
-			freshSearch = freshSearch || !receipt.Reused
-		case "read_page":
-			page, err := url.Parse(args.URL)
-			if err == nil && (page.Scheme == "https" || page.Scheme == "http") && page.Host != "" && !slices.Contains(pages, page.String()) {
-				pages = append(pages, page.String())
+			if label != "" {
+				more := ""
+				if isRunning {
+					more = "进行中"
+				}
+				fact := activityFact{Label: label, Text: activityExcerptLine(text), More: more}
+				if !slices.Contains(operations, fact) {
+					operations = append(operations, fact)
+				}
+				if operation == "" && label != "查看互动卡片" {
+					operation = label
+				}
 			}
-			freshPage = freshPage || !receipt.Reused
 		case "save_artifact":
-			title := receipt.Title
-			if title == "" {
-				title = args.Title
+			title := firstValue(receipt.Title, args.Title)
+			if isRunning {
+				operations = append(operations, activityFact{Label: "保存", Text: activityExcerptLine(title), More: "进行中"})
+				break
 			}
 			id := receipt.ArtifactID
 			if id == "" {
@@ -585,10 +1108,26 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 				}
 			}
 		case "remember":
+			// 兼容旧版 memory 回执与当前 changes 回执。
+			body := ""
 			if receipt.Memory != nil {
+				body = strings.SplitN(receipt.Memory.Body, "\n", 2)[0]
+			}
+			if body == "" && strings.TrimSpace(args.ChangeBody) != "" {
+				body = strings.SplitN(strings.TrimSpace(args.ChangeBody), "\n", 2)[0]
+			}
+			if body == "" {
+				body = rememberActionLabel(firstValue(receipt.ChangeAction, args.ChangeAction))
+			}
+			if isRunning {
+				noteRunning = true
+				if body != "" {
+					runningNote = body
+				}
+			} else if receipt.Memory != nil || receipt.ChangeCount > 0 || args.ChangeCount > 0 {
 				haveNote = true
 				if note == "" {
-					note = strings.SplitN(receipt.Memory.Body, "\n", 2)[0]
+					note = body
 				}
 			}
 		case "schedule_work", "schedule_exploration", "schedule_followup", "cancel_work", "delegate_work", "close_responsibility", "apply_instruction", "set_wakeup_rhythm":
@@ -601,26 +1140,30 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 				operation = label
 			}
 			plan, status := args.Instruction, ""
-			target := receipt.WorkID
-			if target == "" {
-				target = receipt.Work.ID
-			}
-			if tool.Name == "cancel_work" && target == "" {
-				target = args.ID
-			}
-			if target != "" {
-				job, err := scanWork(s.db.QueryRow(`SELECT `+workColumns+` FROM work w WHERE w.id=? AND `+activityScope, target, c.ID, activityScopeMember(c)))
-				if err == nil {
-					plan = job.Instruction
-					if job.Status == "done" {
-						status = "现已结束"
-					} else if job.Status == "stopped" {
-						status = "已取消"
-					} else if tool.Name == "cancel_work" {
-						status = workStatusText(job)
+			if isRunning {
+				status = "进行中"
+			} else {
+				target := receipt.WorkID
+				if target == "" {
+					target = receipt.Work.ID
+				}
+				if tool.Name == "cancel_work" && target == "" {
+					target = args.ID
+				}
+				if target != "" {
+					job, err := scanWork(s.db.QueryRow(`SELECT `+workColumns+` FROM work w WHERE w.id=? AND `+activityScope, target, c.ID, activityScopeMember(c)))
+					if err == nil {
+						plan = job.Instruction
+						if job.Status == "done" {
+							status = "现已结束"
+						} else if job.Status == "stopped" {
+							status = "已取消"
+						} else if tool.Name == "cancel_work" {
+							status = workStatusText(job)
+						}
+					} else if !errors.Is(err, sql.ErrNoRows) {
+						return err
 					}
-				} else if !errors.Is(err, sql.ErrNoRows) {
-					return err
 				}
 			}
 			fact := activityFact{Label: label, Text: activityExcerptLine(displayActivityText(plan)), More: status}
@@ -646,37 +1189,78 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 	addCount := func(label, text string, n int, unit string) {
 		d.Facts = append(d.Facts, activityFact{Label: label, Text: activityExcerptLine(text), Count: n, More: total(n, unit)})
 	}
-	if len(queries) > 0 {
+	addProgress := func(label, text string, done int, unit string, running bool) {
+		if done == 0 && !running {
+			return
+		}
+		more := total(done, unit)
+		if running {
+			more = "进行中"
+		}
+		d.Facts = append(d.Facts, activityFact{Label: label, Text: activityExcerptLine(text), Count: done, More: more})
+	}
+	if len(modes) > 0 {
+		add("切换模式", strings.Join(modes, " → "), "")
+	}
+	if len(queries) > 0 || searchRunning {
 		label := "搜索"
-		if !freshSearch {
+		if len(queries) > 0 && !freshSearch && !searchRunning {
 			label = "复用搜索"
 		}
-		addCount(label, queries[0], len(queries), "组")
+		text := runningQuery
+		if text == "" && len(queries) > 0 {
+			text = queries[0]
+		}
+		addProgress(label, text, len(queries), "组", searchRunning)
 	}
-	if len(pages) > 0 {
+	if len(pages) > 0 || pageRunning {
 		label := "阅读"
-		if !freshPage {
+		if len(pages) > 0 && !freshPage && !pageRunning {
 			label = "查看缓存"
 		}
-		var hosts []string
-		for _, page := range pages {
-			u, _ := url.Parse(page)
-			host := strings.TrimPrefix(u.Host, "www.")
-			if !slices.Contains(hosts, host) {
-				hosts = append(hosts, host)
+		location := runningPage
+		if location == "" && len(pages) > 0 {
+			var hosts []string
+			for _, page := range pages {
+				u, _ := url.Parse(page)
+				host := strings.TrimPrefix(u.Host, "www.")
+				if !slices.Contains(hosts, host) {
+					hosts = append(hosts, host)
+				}
+			}
+			first, _ := url.Parse(pages[0])
+			location = strings.Join(hosts[:min(2, len(hosts))], "、")
+			if len(pages) == 1 {
+				// Keep page identifiers such as ?id=123; drop the scheme for display.
+				location = hosts[0] + first.RequestURI()
 			}
 		}
-		first, _ := url.Parse(pages[0])
-		location := strings.Join(hosts[:min(2, len(hosts))], "、")
-		if len(pages) == 1 {
-			// Keep page identifiers such as ?id=123; drop the scheme for display.
-			location = hosts[0] + first.RequestURI()
-		}
-		addCount(label, location, len(pages), "个网页")
+		addProgress(label, location, len(pages), "个网页", pageRunning)
 	}
 	if len(d.Browser) > 0 {
 		d.Facts = append(d.Facts, browserFacts(d.Browser)...)
 	}
+	addProgress("工作区", firstValue(wsRunningCommand, wsCommand), wsRunCount, "次", wsRunning)
+	if len(wsImports) > 0 || wsImportRunning {
+		text := wsRunningImport
+		if text == "" && len(wsImports) > 0 {
+			text = wsImports[0]
+		}
+		addProgress("导入文件", text, len(wsImports), "个", wsImportRunning)
+	}
+	if len(wsExports) > 0 || wsExportRunning {
+		text := wsRunningExport
+		if text == "" && len(wsExports) > 0 {
+			text = wsExports[0]
+		}
+		addProgress("导出文件", text, len(wsExports), "个", wsExportRunning)
+	}
+	addProgress("核对材料", strings.Join(extRecallHints, "、"), extRecallCount, "次", extRecallRunning)
+	addProgress("回顾", strings.Join(recallHints, "、"), recallCount, "次", recallRunning)
+	addProgress("查找能力", firstValue(runningCapHint, strings.Join(capHints, "、")), capCount, "次", capRunning)
+	addProgress("外部工具", strings.Join(mcpNames, "、"), mcpCount, "次", mcpRunning)
+	addProgress("阅读技能", strings.Join(skillNames, "、"), skillCount, "次", skillRunning)
+	addProgress("使用作品", strings.Join(appActions, "、"), appCount, "次", appRunning)
 	if len(saves) > 0 {
 		addCount("保存", saves[0], len(saves), "件")
 	}
@@ -686,15 +1270,7 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 			d.Facts = append(d.Facts, fact)
 		}
 	}
-	for _, message := range d.Messages {
-		if message.Question != nil {
-			if question == nil {
-				question = message.Question
-			}
-		} else if preview == "" {
-			preview = strings.SplitN(message.Body, "\n\n", 2)[0]
-		}
-	}
+	preview, question := latestBatchPreview(d.Messages)
 	if question != nil {
 		more := fmt.Sprintf("%d 个选项", len(question.Options))
 		if preview == "" && len(d.Messages) > 1 {
@@ -703,6 +1279,9 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		add("提问", question.Text, more)
 	}
 	replied := len(d.Messages) != 0 && d.SourceID != ""
+	usedWorkspace := wsRunCount > 0 || wsRunning || len(wsExports) > 0 || wsExportRunning || len(wsImports) > 0 || wsImportRunning
+	usedSearch := len(queries) > 0 || searchRunning
+	usedRead := len(pages) > 0 || pageRunning
 	switch {
 	case d.Failed:
 		d.Title = "行动失败"
@@ -722,7 +1301,7 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		}
 	case question != nil:
 		d.Title = "提问"
-	case operation != "" && !(replied && (len(queries) > 0 || len(pages) > 0)):
+	case operation != "" && !(replied && (usedSearch || usedRead || usedWorkspace)):
 		d.Title = operation
 	case len(saves) > 0 && replied:
 		d.Title = "保存作品并回复"
@@ -730,19 +1309,23 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		d.Title = "保存作品并发消息"
 	case len(saves) > 0:
 		d.Title = "保存作品"
-	case len(queries) > 0 && replied:
+	case usedSearch && replied:
 		d.Title = "搜索并回复"
-	case len(pages) > 0 && replied:
+	case usedRead && replied:
 		d.Title = "阅读并回复"
-	case len(queries) > 0 && len(d.Messages) != 0:
+	case usedWorkspace && replied:
+		d.Title = "使用工作区并回复"
+	case usedSearch && len(d.Messages) != 0:
 		d.Title = "搜索并发消息"
-	case len(pages) > 0 && len(d.Messages) != 0:
+	case usedRead && len(d.Messages) != 0:
 		d.Title = "阅读并发消息"
-	case len(queries) > 0 && len(pages) > 0:
+	case usedWorkspace && len(d.Messages) != 0:
+		d.Title = "使用工作区并发消息"
+	case usedSearch && usedRead:
 		d.Title = "搜索与阅读"
-	case len(pages) > 0:
+	case usedRead:
 		d.Title = "阅读网页"
-	case len(queries) > 0:
+	case usedSearch:
 		d.Title = "搜索网页"
 	case browsed && replied:
 		d.Title = "浏览并回复"
@@ -750,13 +1333,47 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 		d.Title = "浏览并发消息"
 	case browsed:
 		d.Title = "使用浏览器"
+	case wsRunCount > 0 || wsRunning:
+		d.Title = "使用工作区"
+	case len(wsExports) > 0 || wsExportRunning:
+		d.Title = "导出文件"
+	case len(wsImports) > 0 || wsImportRunning:
+		d.Title = "导入文件"
+	case (extRecallCount > 0 || extRecallRunning) && replied:
+		d.Title = "核对材料并回复"
+	case extRecallCount > 0 || extRecallRunning:
+		d.Title = "核对材料"
+	case (recallCount > 0 || recallRunning) && replied:
+		d.Title = "回顾并回复"
+	case recallCount > 0 || recallRunning:
+		d.Title = "回顾"
+	case (capCount > 0 || capRunning) && replied:
+		d.Title = "查找工具与技能并回复"
+	case capCount > 0 || capRunning:
+		d.Title = "查找工具与技能"
+	case mcpCount > 0 || mcpRunning:
+		d.Title = "调用外部工具"
+	case skillCount > 0 || skillRunning:
+		d.Title = "阅读技能"
+	case appCount > 0 || appRunning:
+		d.Title = "使用网页作品"
+	case len(modes) > 0 && !replied && len(d.Messages) == 0:
+		d.Title = "切换模式"
 	case replied:
 		d.Title = "回复消息"
 	case len(d.Messages) != 0:
 		d.Title = "发送消息"
-	case haveNote:
-		d.Title = "保存笔记"
-		add("笔记", displayActivityText(note), "")
+	case haveNote || noteRunning:
+		d.Title = "更新关于我"
+		more := ""
+		if noteRunning {
+			more = "进行中"
+		}
+		noteText := firstValue(displayActivityText(firstValue(runningNote, note)), "更新对你的了解")
+		add("关于我", noteText, more)
+	}
+	if noteRunning && d.Title != "更新关于我" {
+		add("关于我", firstValue(displayActivityText(firstValue(runningNote, note)), "更新对你的了解"), "进行中")
 	}
 	// A delivered message stays visible even when this action also has search,
 	// reading, or other outcomes on the same card.
@@ -772,10 +1389,13 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 	}
 	if len(d.Errors) > 0 && !d.Failed && replied {
 		d.Status = "曾中断 · 已回复"
-	} else if replied && (len(queries) > 0 || len(pages) > 0) && d.Status == "" {
+	} else if replied && (usedSearch || usedRead || usedWorkspace) && d.Status == "" {
 		d.Status = "已回复"
-	} else if haveNote && d.Status == "" && d.Title != "保存笔记" {
-		d.Status = "保存了笔记"
+	} else if haveNote && d.Status == "" && d.Title != "更新关于我" {
+		d.Status = "更新了关于我"
+	}
+	if haveNote && d.Title != "更新关于我" && d.Status != "更新了关于我" && !noteRunning {
+		add("关于我", firstValue(displayActivityText(note), "更新对你的了解"), "")
 	}
 	if d.Title == "" {
 		// Waiting, stopped or failed tool steps can be inspected without implying
@@ -810,6 +1430,18 @@ func (s *Store) activityCopy(c Conversation, d *activityDetail, tools []ToolRun)
 					}
 				case "search":
 					add("搜索", args.Query, "")
+				case "workspace", "run_command", "workspace_file":
+					add("工作区", firstValue(args.Path, workspaceCommandSummary(args.Command, args.Environment)), "")
+				case "external_recall":
+					add("核对材料", s.externalRecallHint(args), "")
+				case "recall":
+					add("回顾", recallHint(args), "")
+				case "switch_mode":
+					add("切换模式", modeDisplayName(args.Mode), "")
+				case "search_capabilities":
+					add("查找能力", capabilitySearchHint(args), "")
+				case "chat_card":
+					add("互动卡片", firstValue(args.Text, args.Entry), "")
 				default:
 					add("内容", displayActivityText(args.Instruction), "")
 				}
@@ -869,10 +1501,11 @@ func (a *API) activityPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deliveries := a.activityDeliveryJSON(c)
+	active := a.activityActiveJSON(c)
 	entries := []activityEntry{}
 	next := ""
 	for len(entries) <= activityPageSize {
-		keys, err := s.activityKeys(c, before, "", activityPageSize+1, deliveries)
+		keys, err := s.activityKeys(c, before, "", activityPageSize+1, deliveries, active)
 		if err != nil {
 			a.fail(w, err)
 			return
@@ -911,7 +1544,7 @@ func (a *API) activityRecord(w http.ResponseWriter, r *http.Request) {
 		respond(w, 404, map[string]string{"error": "聊天不存在"})
 		return
 	}
-	keys, err := a.engine.Store.activityKeys(c, activityKey{}, r.PathValue("work"), -1, a.activityDeliveryJSON(c))
+	keys, err := a.engine.Store.activityKeys(c, activityKey{}, r.PathValue("work"), -1, a.activityDeliveryJSON(c), a.activityActiveJSON(c))
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -952,7 +1585,7 @@ func (a *API) replyFailureNotice(c Conversation, messages []Message, works []Wor
 		if work.SourceID != latest.ID || work.Status != "failed" || (work.Kind != "chat" && work.Kind != "followup") {
 			continue
 		}
-		keys, err := a.engine.Store.activityKeys(c, activityKey{}, work.ID, -1, a.activityDeliveryJSON(c))
+		keys, err := a.engine.Store.activityKeys(c, activityKey{}, work.ID, -1, a.activityDeliveryJSON(c), "[]")
 		if err != nil {
 			return nil, err
 		}

@@ -53,7 +53,7 @@ func (t *Toolbox) resolveDeliveryRoom(c Conversation, m Member, target string, p
 // 活动态播报 → Guard 事务（校验 ctx 与来源修订）→ 幂等发布（publishMessage + wakeConversation）→ 投递记账 → 广播。
 func (t *Toolbox) deliver(ctx context.Context, plan deliveryPlan, run func(tx *sql.Tx, emit func(Message) error, reuse func(string)) error) error {
 	if t.Activity != nil && plan.activity != "" {
-		defer t.Activity(Activity{ConversationID: plan.destination.ID, MemberID: plan.member.ID, Kind: "reply", Label: plan.activity})()
+		defer t.Activity(Activity{WorkID: plan.work.ID, ConversationID: plan.destination.ID, MemberID: plan.member.ID, Kind: "reply", Label: plan.activity})()
 	}
 	var bubbles []deliveredBubble
 	err := t.Store.Guard(plan.destination.ID, plan.destination.Revision, func(tx *sql.Tx) error {

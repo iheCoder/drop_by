@@ -44,7 +44,7 @@ func (e *Engine) groupInterest(ctx context.Context, c Conversation, m Member, w 
 	ctx = withUsageCall(ctx, workUsage(string(sceneQuickDecision), m.ID, c, w))
 	noteActor(ctx, m.ID, c.ID)
 	// 这是判断本人是否参与的真实阅读，即使最后选择旁听也会正常收起。
-	defer e.beginActivity(Activity{ConversationID: c.ID, MemberID: m.ID, Kind: "read", Label: "正在读群里的新消息"})()
+	defer e.beginActivity(Activity{WorkID: w.ID, ConversationID: c.ID, MemberID: m.ID, Kind: "read", Label: "正在读群里的新消息"})()
 	response, err := e.Model.Complete(ctx, messages, nil, true)
 	if err != nil {
 		return false, err

@@ -742,7 +742,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	noteActor(ctx, m.ID, c.ID)
 	// 个人活动只对外显示探索本身。它途中查了什么属于自己的现场。
 	personal := c.Kind == "personal"
-	arrival := Activity{MemberID: m.ID, ConversationID: c.ID, Kind: "read", Label: observationLabel(c, w)}
+	arrival := Activity{WorkID: w.ID, MemberID: m.ID, ConversationID: c.ID, Kind: "read", Label: observationLabel(c, w)}
 	if personal {
 		arrival.Kind, arrival.Label = "explore", "正在自由探索"
 	} else if w.Kind == "research" || w.Kind == "revisit" {
@@ -964,7 +964,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			modelCtx = context.WithValue(modelCtx, windowPressureKey{}, &cp.Pressure)
 			r, err = func() (ChatMessage, error) {
 				if !personal {
-					defer e.beginActivity(Activity{ConversationID: c.ID, MemberID: m.ID, Kind: "think", Label: "正在思考"})()
+					defer e.beginActivity(Activity{WorkID: w.ID, ConversationID: c.ID, MemberID: m.ID, Kind: "think", Label: "正在思考"})()
 				}
 				return e.completeMemberModel(modelCtx, c, &seen, &messages, defs)
 			}()

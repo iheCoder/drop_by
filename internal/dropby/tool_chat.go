@@ -65,7 +65,7 @@ func (u *toolUse) readConversation(args chat.ReadArgs) (any, error) {
 		return nil, err
 	}
 	if t.Activity != nil {
-		defer t.Activity(Activity{ConversationID: room.ID, MemberID: m.ID, Kind: "read", Label: "正在看聊天近况"})()
+		defer t.Activity(Activity{WorkID: u.work.ID, ConversationID: room.ID, MemberID: m.ID, Kind: "read", Label: "正在看聊天近况"})()
 	}
 	room.Avatar = ""
 	page := map[string]any{}

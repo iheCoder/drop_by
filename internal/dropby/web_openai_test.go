@@ -387,7 +387,7 @@ func TestOpenAIWebNative(t *testing.T) {
 				}
 			}
 			list, err := s.actionTools(c, activityKey{WorkID: work.ID, Member: m.ID}, false)
-			if err != nil || len(list) != 4 || list[0].Name != "search" || !strings.Contains(string(list[0].Arguments), "改写二") || list[1].Name != "read_page" {
+			if err != nil || len(list) != 5 || list[0].Name != "search" || !strings.Contains(string(list[0].Arguments), "改写二") || list[1].Name != "read_page" || list[4].Name != "external_recall" {
 				t.Fatal(list, err)
 			}
 		})
