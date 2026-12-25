@@ -388,6 +388,7 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   $('work-count').textContent = roomData.plans?.length || '';
   renderMemberPresence();
   if (panelView === 'activity') void refreshActivityHead();
+  if (panelView === 'activity-detail') void refreshActivityDetail();
   if (panelView === 'status') refreshStatus();
   if (panelView.startsWith('evidence:')) {
     const run=data.tool_runs.find(r=>r.id===panelView.slice(9));

@@ -82,27 +82,64 @@ function activityPlainText(value) {
 }
 function factIcon(label) {
   switch (label) {
-    case '保存': return 'download';
-    case '搜索': case '复用搜索': return 'search';
+    case '保存': case '导出文件': return 'download';
+    case '导入文件': return 'upload';
+    case '搜索': case '复用搜索': case '查找能力': return 'search';
     case '查看缓存': case '阅读': return 'file-text';
     case '网页': case '浏览': case '点击': return 'globe';
     case '生成图片': return 'image';
-    case '提问': case '回复': case '消息': return 'messages-square';
+    case '切换模式': return 'activity';
+    case '核对材料': case '回顾': return 'history';
+    case '阅读技能': return 'notebook';
+    case '提问': case '回复': case '消息': case '发起投票': case '参与投票': case '发起接龙': case '参与接龙': case '发布揭晓卡': case '查看互动卡片': case '互动卡片': return 'messages-square';
     case '失败': case '未完成': case '结果未确认': return 'triangle-alert';
-    case '笔记': case '保存了笔记': return 'sticky-note';
+    case '笔记': case '保存了笔记': case '关于我': case '更新关于我': case '更新了关于我': return 'sticky-note';
     case '安排后续': case '取消后续': case '调整自主活动': return 'calendar-clock';
     default: return 'wrench';
   }
 }
-function activityFactLine(f) {
-  let title = f.label, detail = f.text, more = f.more;
-  if (f.count) {
-    if (f.label === '搜索') title = `搜索了 ${f.count} 组关键词`;
-    if (f.label === '阅读') title = `阅读了 ${f.count} 个网页`;
-    if (f.label === '查看缓存') title = `查看了 ${f.count} 个缓存网页`;
-    if (f.label === '复用搜索') title = `复用了 ${f.count} 组搜索结果`;
-    more = '';
+function factHeadline(f) {
+  if (!f.count && f.more === '进行中') {
+    switch (f.label) {
+      case '搜索': return '正在搜索';
+      case '阅读': return '正在阅读网页';
+      case '工作区': return '正在工作区运行';
+      case '核对材料': return '正在核对材料';
+      case '回顾': return '正在回顾记录';
+      case '查找能力': return '正在查找工具与技能';
+      case '生成图片': return '正在生成图片';
+      case '导出文件': return '正在导出文件';
+      case '导入文件': return '正在导入文件';
+      case '外部工具': return '正在调用外部工具';
+      case '阅读技能': return '正在阅读技能';
+      case '使用作品': return '正在操作作品';
+      case '保存': return '正在保存作品';
+      case '关于我': return '正在更新关于我';
+    }
   }
+  if (!f.count) return f.label;
+  switch (f.label) {
+    case '搜索': return `搜索了 ${f.count} 组关键词`;
+    case '阅读': return `阅读了 ${f.count} 个网页`;
+    case '查看缓存': return `查看了 ${f.count} 个缓存网页`;
+    case '复用搜索': return `复用了 ${f.count} 组搜索结果`;
+    case '工作区': return `在工作区运行了 ${f.count} 次`;
+    case '核对材料': return `核对了 ${f.count} 次材料`;
+    case '回顾': return `回顾了 ${f.count} 次记录`;
+    case '查找能力': return `查找了 ${f.count} 次工具与技能`;
+    case '外部工具': return `调用了 ${f.count} 次外部工具`;
+    case '阅读技能': return `阅读了 ${f.count} 次技能`;
+    case '使用作品': return `操作了 ${f.count} 次作品`;
+    case '导出文件': return f.count > 1 ? `导出了 ${f.count} 个文件` : '导出文件';
+    case '导入文件': return f.count > 1 ? `导入了 ${f.count} 个文件` : '导入文件';
+    default: return f.label;
+  }
+}
+function activityFactLine(f) {
+  const title = factHeadline(f);
+  const detail = f.text;
+  const redundantMore = (f.count && f.more?.startsWith('共 ')) || (!f.count && f.more === '进行中' && title.startsWith('正在'));
+  const more = redundantMore ? '' : f.more;
   const note = [detail,more].filter(Boolean).join(' · ');
   return `<span class="journal-fact">${activityIcon(factIcon(f.label))}<span><strong>${escapeHTML(title)}</strong>
     ${note ? `<small title="${escapeHTML(note)}">${escapeHTML(note)}</small>` : ''}</span></span>`;
@@ -127,8 +164,9 @@ function activityFacts(entry) {
     } else html += activityFactLine(f);
   }
   if (excerpt && !save) html += activityExcerpt(excerpt);
-  if (!html && !entry.failed) html = activityFactLine({label:entry.title});
-  if (entry.status === '保存了笔记') html += `<span class="journal-fact journal-note">${activityIcon('sticky-note')}<strong>保存了笔记</strong></span>`;
+  if (!html && !entry.failed && !entry.running) html = activityFactLine({label:entry.title});
+  if (entry.running) html += `<span class="journal-live">${escapeHTML(entry.status || '进行中')}</span>`;
+  else if (entry.status === '更新了关于我' || entry.status === '保存了笔记') html += `<span class="journal-fact journal-note">${activityIcon('sticky-note')}<strong>更新了关于我</strong></span>`;
   else if (entry.status && entry.status !== '已回复') html += `<small>${escapeHTML(entry.status)}</small>`;
   const failure = facts.find(f => f.label === '失败');
   if (failure || entry.failed) {
@@ -144,6 +182,7 @@ function activityRow(entry) {
   const day = chatDateLabel(new Date(entry.at), new Date());
   const hint = [entry.trigger, entry.title].filter(Boolean).join(' · ');
   return `<button type="button" class="activity-entry" data-action="activity-record" data-day="${escapeHTML(day)}"
+      data-at="${escapeHTML(entry.at)}" data-running="${entry.running ? '1' : ''}"
       data-id="${escapeHTML(entry.work_id)}" data-member="${escapeHTML(entry.member_id)}" title="${escapeHTML(hint)}">
     <time datetime="${escapeHTML(entry.at)}">${escapeHTML(timeLabel(entry.at))}</time>
     <span class="journal-copy">${activityMember(entry.member_id)}${activityFacts(entry)}</span></button>`;
@@ -155,7 +194,19 @@ function activityDay(row, previous) {
 }
 
 let activityFeed = null;
+let activityRefreshTimer;
+function scheduleActivityRefresh() {
+  if (!activityFeed || (panelView !== 'activity' && panelView !== 'activity-detail')) return;
+  clearTimeout(activityRefreshTimer);
+  activityRefreshTimer = setTimeout(() => {
+    activityRefreshTimer = undefined;
+    if (panelView === 'activity') void refreshActivityHead();
+    else if (panelView === 'activity-detail') void refreshActivityDetail();
+  }, 220);
+}
 function disposeActivity() {
+  clearTimeout(activityRefreshTimer);
+  activityRefreshTimer = undefined;
   activityFeed?.observer?.disconnect();
   activityFeed = null;
   $('inspector').classList.remove('journal','drill');
@@ -209,13 +260,13 @@ function showActivity() {
   void loadActivityPage(feed);
 }
 async function loadActivityPage(feed) {
-  if (feed !== activityFeed || panelView !== 'activity' || feed.room !== selected || feed.recent.hidden || feed.loading || feed.refreshing || (feed.loaded && !feed.next)) return;
+  if (feed !== activityFeed || panelView !== 'activity' || (typeof selected !== 'undefined' && feed.room !== selected) || feed.recent.hidden || feed.loading || feed.refreshing || (feed.loaded && !feed.next)) return;
   feed.loading = true;
   feed.observer.unobserve(feed.end);
   feed.status.textContent = '正在读取行动…';
   try {
     const page = await api(`/api/conversations/${encodeURIComponent(feed.room)}/activity${feed.next ? '?before='+encodeURIComponent(feed.next) : ''}`);
-    if (feed !== activityFeed || feed.room !== selected) return;
+    if (feed !== activityFeed || (typeof selected !== 'undefined' && feed.room !== selected)) return;
     let day = feed.rows.lastElementChild?.dataset.day;
     for (const entry of page.entries) {
       const key = activityEntryKey(entry);
@@ -233,30 +284,79 @@ async function loadActivityPage(feed) {
     feed.status.textContent = '暂时无法读取行动。向下滚动可再试一次。';
   } finally {
     feed.loading = false;
+    if (feed === activityFeed && panelView === 'activity' && feed.loaded && feed.refreshQueued) {
+      void refreshActivityHead();
+    }
   }
 }
 // Refresh the visible head after a chat update without throwing away pages
 // already loaded below it or replacing a row the user is about to open.
 async function refreshActivityHead() {
   const feed = activityFeed;
-  if (!feed?.loaded || feed.loading || feed.refreshing || panelView !== 'activity') return;
+  if (!feed || panelView !== 'activity') return;
+  if (feed.loading || feed.refreshing) { feed.refreshQueued = true; return; }
+  if (!feed.loaded) return;
   feed.refreshing = true;
+  feed.refreshQueued = false;
   try {
     const path = `/api/conversations/${encodeURIComponent(feed.room)}/activity`;
-    let page = await api(path);
-    const incoming = [...page.entries];
-    // A burst of new actions can span pages. Read through to a known row so a
-    // refresh cannot leave a gap between the new head and the retained pages.
-    while (feed.seen.size && page.next && !page.entries.some(e=>feed.seen.has(activityEntryKey(e)))) {
-      if (activityFeed !== feed || panelView !== 'activity') return;
-      page = await api(path+'?before='+encodeURIComponent(page.next));
-      incoming.push(...page.entries);
-    }
+    const runningRows = [...feed.rows.querySelectorAll('.activity-entry[data-running="1"]')];
+    let page;
+    const incoming = [];
+    const incomingKeys = new Set();
+    try {
+      page = await api(path);
+      for (const entry of page.entries) {
+        incoming.push(entry);
+        incomingKeys.add(activityEntryKey(entry));
+      }
+      let reachedKnown = !feed.seen.size || page.entries.some(e => feed.seen.has(activityEntryKey(e)));
+      const needMoreForRunning = () => {
+        if (!runningRows.length || !page.entries.length) return false;
+        let oldestUnresolvedMs = Infinity;
+        for (const row of runningRows) {
+          const key = row.dataset.id + ':' + row.dataset.member;
+          if (incomingKeys.has(key)) continue;
+          const ms = Date.parse(row.dataset.at || '');
+          if (Number.isNaN(ms)) return true;
+          if (ms < oldestUnresolvedMs) oldestUnresolvedMs = ms;
+        }
+        if (oldestUnresolvedMs === Infinity) return false;
+        const tailMs = Date.parse(page.entries.at(-1).at || '');
+        return Number.isNaN(tailMs) || tailMs >= oldestUnresolvedMs;
+      };
+      // A burst of new actions can span pages, and an earlier running card may sit
+      // on a loaded lower page. Read through until we meet a known row and cover
+      // every currently displayed running card.
+      while (page.next && (!reachedKnown || needMoreForRunning())) {
+        if (activityFeed !== feed || panelView !== 'activity') return;
+        page = await api(path + '?before=' + encodeURIComponent(page.next));
+        for (const entry of page.entries) {
+          incoming.push(entry);
+          incomingKeys.add(activityEntryKey(entry));
+        }
+        if (page.entries.some(e => feed.seen.has(activityEntryKey(e)))) reachedKnown = true;
+      }
+    } catch { return; /* A refresh error leaves the currently readable list in place. */ }
     if (activityFeed !== feed || panelView !== 'activity') return;
-    const rows = new Map([...feed.rows.querySelectorAll('.activity-entry')].map(row=>[row.dataset.id+':'+row.dataset.member, row]));
+    const rows = new Map([...feed.rows.querySelectorAll('.activity-entry')].map(row => [row.dataset.id + ':' + row.dataset.member, row]));
+    const staleKeys = new Set();
+    for (const [key, row] of rows) {
+      if (!incomingKeys.has(key) && (row.dataset.running === '1' || !page.next)) {
+        staleKeys.add(key);
+      }
+    }
     const content = feed.recent;
-    const anchor = content.scrollTop > 0 && [...rows.values()].find(row=>row.getBoundingClientRect().bottom > content.getBoundingClientRect().top);
+    const anchor = content.scrollTop > 0 ? [...rows.entries()].find(([key, row]) => !staleKeys.has(key) && row.getBoundingClientRect().bottom > content.getBoundingClientRect().top)?.[1] : null;
     const anchorTop = anchor?.getBoundingClientRect().top;
+    let lostFocus = false;
+    for (const key of staleKeys) {
+      const row = rows.get(key);
+      if (document.activeElement === row) lostFocus = true;
+      row.remove();
+      rows.delete(key);
+      feed.seen.delete(key);
+    }
     // 新行动可能跨午夜，先保留按钮和锚点，按合并后的实际顺序重新插入日期。
     feed.rows.querySelectorAll('.journal-date').forEach(el => el.remove());
     let next = feed.rows.firstElementChild;
@@ -264,30 +364,41 @@ async function refreshActivityHead() {
     for (const entry of incoming) {
       const key = activityEntryKey(entry);
       temp.innerHTML = activityRow(entry);
+      const fresh = temp.content.firstElementChild;
       let row = rows.get(key);
       if (!row) {
-        row = temp.content.firstElementChild;
+        row = fresh;
         feed.seen.add(key);
-      } else if (row.innerHTML !== temp.content.firstElementChild.innerHTML) {
-        row.innerHTML = temp.content.firstElementChild.innerHTML;
+      } else if (row.innerHTML !== fresh.innerHTML) {
+        row.innerHTML = fresh.innerHTML;
       }
-      row.dataset.day = temp.content.firstElementChild.dataset.day;
-      row.title = temp.content.firstElementChild.title;
+      row.dataset.day = fresh.dataset.day;
+      row.dataset.at = fresh.dataset.at;
+      row.dataset.running = fresh.dataset.running;
+      row.title = fresh.title;
       if (row === next) next = next.nextElementSibling;
       else feed.rows.insertBefore(row, next);
     }
     let day;
-    for (const row of feed.rows.querySelectorAll('.activity-entry')) day = activityDay(row,day);
-    if (anchor) content.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
-    if (!rows.size && page.next) {
+    for (const row of feed.rows.querySelectorAll('.activity-entry')) day = activityDay(row, day);
+    if (anchor?.isConnected) content.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+    if (lostFocus) $('panel-title').focus({preventScroll:true});
+    const lastRendered = feed.rows.lastElementChild;
+    const lastIncomingKey = incoming.length ? activityEntryKey(incoming.at(-1)) : '';
+    if (!page.next) {
+      feed.next = '';
+      feed.observer.unobserve(feed.end);
+    } else if (!rows.size || (lastRendered && lastRendered.dataset.id + ':' + lastRendered.dataset.member === lastIncomingKey)) {
       feed.next = page.next;
       feed.observer.observe(feed.end);
     }
     feed.status.textContent = feed.seen.size ? '' : '还没有行动记录。';
-  } catch { /* A refresh error leaves the currently readable list in place. */ }
-  finally {
+  } finally {
     feed.refreshing = false;
-    if (feed === activityFeed && panelView === 'activity') activityScrolled();
+    if (feed === activityFeed && panelView === 'activity') {
+      if (feed.refreshQueued) void refreshActivityHead();
+      else activityScrolled();
+    }
   }
 }
 function activityScrolled() {
@@ -314,12 +425,71 @@ async function openActivityRecord(work, actor, invoker) {
   $('panel-back').hidden = false;
   $('panel-title').focus({preventScroll:true});
   content.scrollTop = 0;
+  feed.detail = {work, actor: actor || '', el: detail, signature: '', loaded: false, running: false, refreshing: false, refreshQueued: false};
+  await refreshActivityDetail();
+}
+async function refreshActivityDetail() {
+  const feed = activityFeed, active = feed?.detail;
+  if (!active || panelView !== 'activity-detail' || (typeof selected !== 'undefined' && feed.room !== selected) || !active.el.isConnected) return;
+  if (active.refreshing) { active.refreshQueued = true; return; }
+  active.refreshing = true;
+  active.refreshQueued = false;
   try {
-    const d = await api(`/api/conversations/${encodeURIComponent(feed.room)}/activity/${encodeURIComponent(work)}?member=${encodeURIComponent(actor || '')}`);
-    if (activityFeed !== feed || panelView !== 'activity-detail' || !detail.isConnected) return;
-    detail.innerHTML = activityDetailBody(d);
+    const d = await api(`/api/conversations/${encodeURIComponent(feed.room)}/activity/${encodeURIComponent(active.work)}?member=${encodeURIComponent(active.actor)}`);
+    if (activityFeed !== feed || feed.detail !== active || panelView !== 'activity-detail' || !active.el.isConnected) return;
+    const signature = JSON.stringify(d);
+    if (active.loaded && signature === active.signature) return;
+    const wasLoaded = active.loaded;
+    active.loaded = true;
+    active.running = Boolean(d.running);
+    active.signature = signature;
+    if (!wasLoaded) {
+      active.el.innerHTML = activityDetailBody(d);
+      return;
+    }
+    const content = $('panel-content');
+    const scrollTop = content.scrollTop;
+    const openKeys = new Set([...active.el.querySelectorAll('details[data-step-key][open]')].map(el => el.dataset.stepKey));
+    const techOpen = active.el.querySelector('details.activity-technical')?.open || false;
+    const openTechSteps = new Set([...active.el.querySelectorAll('details.activity-technical details[data-tech-key][open]')].map(el => el.dataset.techKey));
+    active.el.innerHTML = activityDetailBody(d);
+    for (const el of active.el.querySelectorAll('details[data-step-key]')) {
+      if (openKeys.has(el.dataset.stepKey)) el.open = true;
+    }
+    const tech = active.el.querySelector('details.activity-technical');
+    if (tech && techOpen) {
+      tech.open = true;
+      for (const box of tech.querySelectorAll(':scope > .activity-code')) {
+        if (!box.querySelector('code span')) highlightRecord(box);
+      }
+      for (const el of tech.querySelectorAll('details[data-tech-key]')) {
+        if (openTechSteps.has(el.dataset.techKey)) {
+          el.open = true;
+          for (const box of el.querySelectorAll(':scope > .activity-code')) {
+            if (!box.querySelector('code span')) highlightRecord(box);
+          }
+        }
+      }
+    }
+    content.scrollTop = scrollTop;
   } catch (error) {
-    if (activityFeed === feed && detail.isConnected) detail.textContent = error.message || '无法读取行动详情。';
+    if (activityFeed !== feed || feed.detail !== active || panelView !== 'activity-detail' || !active.el.isConnected) return;
+    if (!active.loaded) {
+      active.el.textContent = error.message || '无法读取行动详情。';
+    } else if (active.running && error?.message === '行动记录不存在') {
+      active.running = false;
+      const live = active.el.querySelector('.journal-status.journal-live');
+      if (live) {
+        live.classList.remove('journal-live');
+        live.textContent = '已结束（未发出消息）';
+      }
+    }
+    /* 其余后台刷新失败保留当前可读详情。 */
+  } finally {
+    active.refreshing = false;
+    if (activityFeed === feed && feed.detail === active && active.refreshQueued && panelView === 'activity-detail') {
+      void refreshActivityDetail();
+    }
   }
 }
 function backToActivity() {
@@ -327,6 +497,7 @@ function backToActivity() {
   if (!feed || panelView !== 'activity-detail') return;
   const content = $('panel-content');
   content.querySelector('.activity-detail')?.remove();
+  feed.detail = null;
   panelView = 'activity';
   $('panel-title').textContent = '行动';
   $('inspector').classList.remove('drill');
@@ -336,6 +507,7 @@ function backToActivity() {
   feed.recent.scrollTop = feed.top;
   (feed.invoker?.isConnected ? feed.invoker : $('panel-title')).focus({preventScroll:true});
   if (!feed.loaded || feed.next) feed.observer.observe(feed.end);
+  void refreshActivityHead();
 }
 // 从行动进入阅读器时暂存两个已有页面，原生折叠项、加载过的历史和阅读位置都随之保留。
 // 正常关闭详情或切换会话仍由 showPanel / closePanel 丢弃这次浏览状态。

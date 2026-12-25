@@ -82,6 +82,9 @@
 .journal-icon.icon-file-text { color:#7366db }
 .journal-icon.icon-sticky-note { color:#ba8109 }
 .journal-icon.icon-calendar-clock { color:#5065c3 }
+.journal-icon.icon-activity { color:#16847a }
+.journal-icon.icon-history { color:#617889 }
+.journal-icon.icon-upload,.journal-icon.icon-notebook { color:#5a7294 }
 .journal-icon.icon-triangle-alert { color:#d35b13 }
 .journal-fact small,.journal-words { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin-top:2px }
 .journal-quote { color:#304456; line-height:1.62; gap:5px }
@@ -125,7 +128,10 @@
 .journal-step details + .step-preview { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
 .journal-url { margin:7px 0; font-size:14px }
 .journal-url a { color:#196387 }
+.journal-url code { font:13px/1.55 "SF Mono",Menlo,monospace; color:var(--journal-ink) }
+.journal-url time { display:block; font-size:.86em; color:var(--journal-sub); font-variant-numeric:tabular-nums }
 .journal-step .journal-url small { color:#a54414 }
+.journal-step .journal-url small.journal-live { color:#25786b }
 .journal .activity-quote { padding:7px 0; margin:6px 0; border:0; background:none }
 .journal .activity-quote blockquote { color:#344959 }
 .journal .activity-quote .markdown { padding:0 }
@@ -137,6 +143,8 @@
 .journal-warning { --mark:16px; border-radius:8px; background:#fff1dc; display:inline-flex; align-items:center; padding:4px 8px; color:#9d3a05; font-weight:550; font-size:14px; gap:5px }
 .journal-complete { --mark:25px; display:flex; align-items:center; padding:9px 13px; background:#e7f9f1; min-height:44px; color:#09643b; font-size:1.08em; font-weight:600; gap:10px; border-radius:12px }
 .journal-status { color:var(--journal-sub); font-size:14px }
+.journal-live { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:500; color:#25786b }
+.journal-live::before { content:""; flex:none; width:6px; height:6px; border-radius:100%; background:#3bb191; box-shadow:0 0 0 4px #31a58918 }
 
 /* 长回执可在代码块里单独滚动，复制按钮在滚动范围之外。 */
 .technical-record > summary { display:flex; align-items:center; gap:8px; color:var(--journal-ink); font-size:16px; font-weight:600; min-height:42px; list-style:none }

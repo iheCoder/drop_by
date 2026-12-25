@@ -10,6 +10,8 @@ const presenceKinds = {
   explore: {rank:0, decoration:'<i class="orbit-frames"></i>'}
 };
 let presenceSnapshot = null;
+let lastPresenceRoom = '';
+let lastPresenceSignature = '';
 const portraitMarkup = new WeakMap();
 
 function setPortraitMarkup(host, html) {
@@ -77,6 +79,12 @@ function renderMemberPresence() {
   const conversation = roomData?.conversation;
   if (!conversation || conversation.id !== selected) return;
   const shown = visibleMemberActions(conversation);
+  const presenceSignature = [...shown.entries()].map(([id, a]) => `${id}:${a.kind}:${a.label}`).join('|');
+  if (lastPresenceRoom === conversation.id && lastPresenceSignature !== presenceSignature && (panelView === 'activity' || panelView === 'activity-detail')) {
+    scheduleActivityRefresh();
+  }
+  lastPresenceRoom = conversation.id;
+  lastPresenceSignature = presenceSignature;
   // 和头像共用此会话可见的行动，不把其他聊天中的活动当成在线状态。
   if (panelView === 'status') updateStatusLabels(shown);
   $('show-status').classList.toggle('has-activity', shown.size > 0);

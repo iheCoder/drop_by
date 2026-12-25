@@ -10,14 +10,14 @@
   const icon = () => '';
   const coverImage = () => '';
   const roomData = {conversation: {kind: 'group'}};
-  const dateLabel = () => '', timeLabel = () => '';
+  const dateLabel = () => '', timeLabel = () => '', chatDateLabel = () => '今天';
   const escapeHTML = text => {
     const span = document.createElement('span');
     span.textContent = text;
     return span.innerHTML;
   };
-  let panelView = 'activity';
-  const api = async () => ({title: '行动失败', failed: true, work: {id: 'work-example'}, failure_reason: '示例'});
+  let panelView = 'activity', panelRequest = 0;
+  let api = async () => ({title: '行动失败', failed: true, work: {id: 'work-example'}, failure_reason: '示例'});
 </script>
 <script src="../web/activity-detail.js"></script>
 <script src="../web/activity.js"></script>
@@ -55,6 +55,153 @@
     const pieces = panel.querySelectorAll('.saved-piece');
     if (pieces.length !== 1 || pieces[0].dataset.version !== '1' || !panel.textContent.includes('第 2 版')) {
       throw Error('没有按版次展示阅读入口');
+    }
+
+    // 工作区命令可展开核对，核对材料以轻量聚合呈现，运行中不提前出现完成标记。
+    const authorName = () => '梁野', avatar = () => '', member = () => ({}), browserTimeline = () => '', richText = t => escapeHTML(t || '');
+    window.authorName = authorName; window.avatar = avatar; window.member = member; window.browserTimeline = browserTimeline; window.richText = richText;
+    panel.innerHTML = activityDetailBody({
+      title: '使用工作区并回复', member_id: 'm1', trigger: '消息触发', at: '2026-12-24T16:43:23Z',
+      running: true, status: '正在运行命令', work: {id: 'w1', status: 'running'},
+      facts: [
+        {label: '切换模式', text: '深入研究模式'},
+        {label: '工作区', text: 'python3 readlp.py', count: 2, more: '进行中'},
+        {label: '核对材料', text: '查看林知微的记录、筛选工具记录', count: 3, more: '共 3 次'},
+        {label: '回复', text: '重查完了。', message_excerpt: true}
+      ],
+      messages: [{id: 'msg_1', author_id: 'm1', body: '重查完了。', at: '2026-12-24T16:38:11Z'}],
+      tools: [
+        {id: 't1', name: 'workspace', status: 'succeeded', created_at: '2026-12-24T16:42:00Z', arguments: {command: 'cat > readlp.py <<PY\nprint(1)\nPY'}, result: '{"exit_code":0}'},
+        {id: 't2', name: 'workspace', status: 'running', created_at: '2026-12-24T16:43:23Z', arguments: {command: 'python3 readlp.py'}, result: '{}'}
+      ]
+    });
+    if (!panel.textContent.includes('深入研究模式') || !panel.textContent.includes('核对了 3 次材料') || !panel.querySelector('.journal-live')) {
+      throw Error('详情未正确呈现模式、核对材料或进行中状态');
+    }
+    if (panel.querySelector('.journal-complete')) {
+      throw Error('进行中的行动不应提前显示完成标记');
+    }
+    const wsDetails = panel.querySelector('details[data-step-key="workspace"]');
+    if (!wsDetails) throw Error('缺少可展开的工作区步骤');
+    wsDetails.querySelector('summary').click();
+    if (!wsDetails.querySelector('code')?.checkVisibility()) {
+      throw Error('展开工作区步骤后无法看到命令');
+    }
+
+    // 运行中的网页搜索在卡片与详情中均应展示实际关键词，不误显示“尝试搜索”。
+    panel.innerHTML = activityFactLine({label: '搜索', text: 'Go 就业现状', count: 0, more: '进行中'});
+    if (!panel.textContent.includes('正在搜索') || !panel.textContent.includes('Go 就业现状')) {
+      throw Error('列表卡片未展示正在搜索的关键词');
+    }
+    panel.innerHTML = requestSteps({tools:[{name:'web',status:'running',
+      arguments:{type:'search',query:'Go 就业现状'}, result:'{}'}]}, 'search');
+    if (!panel.textContent.includes('正在搜索') || !panel.textContent.includes('Go 就业现状')) {
+      throw Error('详情未展示正在搜索的关键词');
+    }
+
+    // 静默结束后，不仅第一页的进行中卡片要移除，排到第二页的较早进行中卡片也要随翻页同步并移除；
+    // 已完成的普通历史卡片仍保留。
+    panel.innerHTML = '<div id="activity-overview"><div id="activity-recent"><div id="activity-rows"></div><p id="activity-page-status"></p><div id="activity-end"></div></div></div>';
+    panelView = 'activity';
+    const rowsEl = $('activity-rows'), statusEl = $('activity-page-status'), endEl = $('activity-end');
+    const quietCard = {work_id: 'w_quiet', member_id: 'm1', at: '2026-12-25T01:05:00Z', title: '正在思考', running: true, status: '正在思考', facts: []};
+    const doneCard = {work_id: 'w_done', member_id: 'm2', at: '2026-12-25T01:00:00Z', title: '回复消息', running: false, facts: [{label:'回复', text:'好了', message_excerpt:true}]};
+    const olderPageRunning = {work_id: 'w_old_bg', member_id: 'm3', at: '2026-12-25T00:50:00Z', title: '进行中', running: true, status: '进行中', facts: []};
+    const olderPageDone = {work_id: 'w_old_done', member_id: 'm4', at: '2026-12-25T00:40:00Z', title: '回复消息', running: false, facts: [{label:'回复', text:'旧回复', message_excerpt:true}]};
+    rowsEl.innerHTML = activityRow(quietCard) + activityRow(doneCard) + activityRow(olderPageRunning) + activityRow(olderPageDone);
+    activityFeed = {
+      room: 'room-example', overview: $('activity-overview'), recent: $('activity-recent'), rows: rowsEl, status: statusEl, end: endEl,
+      next: '2026-12-25T00:40:00Z|w_old_done|m4', loaded: true, loading: false, refreshing: false,
+      seen: new Set([activityEntryKey(quietCard), activityEntryKey(doneCard), activityEntryKey(olderPageRunning), activityEntryKey(olderPageDone)]),
+      observer: {observe() {}, unobserve() {}, disconnect() {}}, top: 0
+    };
+    api = async path => {
+      if (!path.includes('before=')) return {entries: [doneCard], next: '2026-12-25T01:00:00Z|w_done|m2'};
+      return {entries: [olderPageDone], next: '2026-12-25T00:40:00Z|w_old_done|m4'};
+    };
+    await refreshActivityHead();
+    if (rowsEl.querySelector('[data-id="w_quiet"]') || activityFeed.seen.has('w_quiet:m1')) {
+      throw Error('第一页静默结束的进行中卡片仍残留在列表中');
+    }
+    if (rowsEl.querySelector('[data-id="w_old_bg"]') || activityFeed.seen.has('w_old_bg:m3')) {
+      throw Error('第二页静默结束的较早进行中卡片仍残留在列表中');
+    }
+    if (!rowsEl.querySelector('[data-id="w_done"]') || !rowsEl.querySelector('[data-id="w_old_done"]')) {
+      throw Error('误删了已完成的正常历史卡片');
+    }
+    // 首次加载列表期间收到状态刷新请求时，不能直接忽略，应在加载结束后自动补刷一次最新列表。
+    rowsEl.innerHTML = '';
+    activityFeed = {
+      room: 'room-example', overview: $('activity-overview'), recent: $('activity-recent'), rows: rowsEl, status: statusEl, end: endEl,
+      next: '', loaded: false, loading: false, refreshing: false, refreshQueued: false,
+      seen: new Set(), observer: {observe() {}, unobserve() {}, disconnect() {}}, top: 0
+    };
+    let listCalls = 0, resolveFirstList;
+    const firstListPromise = new Promise(resolve => { resolveFirstList = resolve; });
+    api = () => {
+      listCalls++;
+      if (listCalls === 1) return firstListPromise;
+      return Promise.resolve({entries: [doneCard], next: ''});
+    };
+    const initialLoad = loadActivityPage(activityFeed);
+    void refreshActivityHead();
+    if (listCalls !== 1 || !activityFeed.refreshQueued) {
+      throw Error('首次加载期间的刷新未排队: calls=' + listCalls);
+    }
+    resolveFirstList({entries: [quietCard, doneCard], next: ''});
+    await initialLoad;
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    if (listCalls !== 2 || rowsEl.querySelector('[data-id="w_quiet"]') || !rowsEl.querySelector('[data-id="w_done"]')) {
+      throw Error('首次加载结束后未补刷掉已静默结束的卡片: calls=' + listCalls);
+    }
+    // 当房间内唯一卡片静默结束（无下一页）时，应彻底清空并显示空态。
+    api = async () => ({entries: [], next: ''});
+    await refreshActivityHead();
+    if (rowsEl.querySelectorAll('.activity-entry').length !== 0 || statusEl.textContent !== '还没有行动记录。') {
+      throw Error('无下一页时未清理已消失卡片: ' + statusEl.textContent);
+    }
+
+    // 首次打开详情与并发推送刷新必须串行，不能因为后发请求先回导致界面倒退回“正在思考”。
+    let calls = 0;
+    let resolveFirst;
+    const firstPromise = new Promise(resolve => { resolveFirst = resolve; });
+    api = () => {
+      calls++;
+      if (calls === 1) return firstPromise;
+      return Promise.resolve({
+        title: '回复消息', member_id: 'm1', trigger: '消息触发', at: '2026-12-25T01:06:00Z',
+        running: false, work: {id: 'w_race', status: 'done'},
+        facts: [{label: '回复', text: '已完成回复', message_excerpt: true}],
+        messages: [{id: 'msg_done', author_id: 'm1', body: '已完成回复', at: '2026-12-25T01:06:00Z'}]
+      });
+    };
+    const openTask = openActivityRecord('w_race', 'm1');
+    // 首次请求尚未返回时触发刷新：应排队而非并发发出第二个请求。
+    void refreshActivityDetail();
+    if (calls !== 1) throw Error('首次加载期间产生了并发详情请求: ' + calls);
+    resolveFirst({
+      title: '正在思考', member_id: 'm1', trigger: '消息触发', at: '2026-12-25T01:05:00Z',
+      running: true, status: '正在思考', work: {id: 'w_race', status: 'running'}, facts: []
+    });
+    await openTask;
+    // 排队的第二次刷新在微任务链上接续执行，无需 setTimeout（避免 headless --dump-dom 提前截断）。
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    if (calls !== 2 || !panel.querySelector('.journal-complete') || panel.querySelector('.journal-live')) {
+      throw Error('详情刷新顺序异常或未收敛到完成态: calls=' + calls);
+    }
+
+    // 停留在运行中详情页时若成员静默结束（后端返回 404），应收敛运行态文案而非卡在“正在思考”。
+    backToActivity();
+    api = async () => ({
+      title: '正在思考', member_id: 'm1', trigger: '消息触发', at: '2026-12-25T01:07:00Z',
+      running: true, status: '正在思考', work: {id: 'w_silent_detail', status: 'running'}, facts: []
+    });
+    await openActivityRecord('w_silent_detail', 'm1');
+    if (!panel.querySelector('.journal-status.journal-live')) throw Error('未显示运行中详情状态');
+    api = async () => { throw new Error('行动记录不存在'); };
+    await refreshActivityDetail();
+    if (panel.querySelector('.journal-live') || !panel.textContent.includes('已结束（未发出消息）')) {
+      throw Error('详情页在记录静默结束后仍停留在进行中');
     }
     $('result').textContent = '通过';
   }
