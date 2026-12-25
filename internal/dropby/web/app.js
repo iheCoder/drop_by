@@ -251,6 +251,7 @@ function renderSidebar() {
 }
 function renderWelcome() {
   $('main').classList.remove('is-archived');
+  $('start-call').hidden = true;
   $('welcome').hidden = false; $('chat-body').hidden = true; $('composer-wrap').hidden = true; $('archived-bar').hidden = true; $('show-boards').hidden = true; $('show-artifacts').hidden = true; $('show-activity').hidden = true; $('show-status').hidden = true;
   $('room-title').textContent = '有空，来坐坐'; $('room-subtitle').textContent = '从认识一位朋友开始';
   renderHeaderPeople(null); delete $('chat-header').dataset.kind; $('room-details').disabled = true;
@@ -364,6 +365,7 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   roomData = data;
   const c = data.conversation, id = c.id;
   $('chat-header').dataset.kind=c.kind;
+  $('start-call').hidden = c.kind !== 'direct';
   const archived = Boolean(data.conversation.archived_at);
   $('main').classList.toggle('is-archived', archived);
   $('chat-header').classList.toggle('room-archived', archived);
@@ -665,6 +667,7 @@ function editProfile(id) {
   showWorkspace('编辑朋友', '', `<form id="profile-form" data-id="${m.id}">
     <section class="friend-edit-portrait">${avatarEditor(m,m.name+'的头像')}</section>
     <label class="field"><span>名字</span><input name="name" maxlength="24" required value="${escapeHTML(m.name)}" autocomplete="off"></label>
+    ${voiceChoice(m)}
     <label class="field"><span class="friend-field-name">${friendGlyph('fingerprint')}自我介绍与特质</span><textarea name="profile" rows="8">${escapeHTML(m.profile)}</textarea><small class="field-hint">这就是 TA 交流和行动时使用的人物说明。性格、兴趣、判断和相处方式，都可以直接调整。</small></label>
     <div data-domain-profiles hidden>${domains.map(domainProfileStore).join('')}</div>
     <div data-domain-view></div>
@@ -672,7 +675,7 @@ function editProfile(id) {
   </form>`, 'edit-profile');
   renderDomainEditor();
   // 只提交用户实际改过的字段，避免头像修改覆盖同时从聊天中学到的新偏好。
-  profileBaseline = {name:m.name.trim(),profile:m.profile.trim(),domain_profiles:domains,profile_revision:m.profile_revision || 0,color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
+  profileBaseline = {voice:m.voice || '',name:m.name.trim(),profile:m.profile.trim(),domain_profiles:domains,profile_revision:m.profile_revision || 0,color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
 }
 
 // 历史按需读取。恢复先放回同一个编辑器，用户仍可修改，保存仍基于当前版本。
@@ -831,7 +834,7 @@ document.addEventListener('submit', async event => {
       const m = await post('/api/members', {name:data.get('name').trim(),direction:data.get('direction').trim(),color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon});
       await openDirect(m.id); $('message-input').focus();
     } else if (form.id === 'profile-form') {
-      const values = {name:data.get('name').trim(),profile:data.get('profile').trim(),color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
+      const values = {voice:data.get('voice'),name:data.get('name').trim(),profile:data.get('profile').trim(),color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
       const changes = Object.fromEntries(Object.entries(values).filter(([key,value]) => value !== profileBaseline?.[key]));
       const collected = collectDomainProfiles(form);
       if (collected.error) {
@@ -875,7 +878,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     // 纸墙和放大的纸使用原生浮层，让 Escape 只关闭最上面的一层。
     if (document.querySelector('.wb-menu:popover-open,.wb-wall:popover-open,.wb-wall[open],.wb-zoom[open]')) return;
-    if ($('crop-dialog').open || $('chat-image-viewer').open) return;
+    if ($('voice-call').open || $('crop-dialog').open || $('chat-image-viewer').open) return;
     if (closeTransient(true)) { event.preventDefault(); return; }
     if (!$('mention-options').hidden) $('mention-options').hidden = true;
     else if (panelView === 'activity-detail') backToActivity();

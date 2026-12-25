@@ -2,7 +2,7 @@
 
 const usageWeekdays=['周日','周一','周二','周三','周四','周五','周六'];
 const usageGroups={member:'成员',purpose:'用途',matter:'事项'};
-const usagePurposes={chat:'日常交流',research:'研究与探索',personality:'人物整理',user_memory:'整理对你的了解',compact:'上下文压缩',search:'网页搜索',read_page:'网页读取',image_generation:'生成图片',control:'指令理解',preferences:'偏好设置',model:'模型调用'};
+const usagePurposes={voice:'语音通话',chat:'日常交流',research:'研究与探索',personality:'人物整理',user_memory:'整理对你的了解',compact:'上下文压缩',search:'网页搜索',read_page:'网页读取',image_generation:'生成图片',control:'指令理解',preferences:'偏好设置',model:'模型调用'};
 const usageOutcomes={not_sent:'确认未发出，已释放预留',invalid_response:'模型响应解析失败',incomplete:'模型未完成输出',tool_calls:'生成了工具调用',no_message:'未生成消息正文',generated_message:'生成了消息正文',released:'预留已释放',empty:'没有可用结果，本次免费'};
 const usagePageSize=2;
 let usageView;
@@ -158,7 +158,7 @@ function usageRecord(row,daily,open) {
   const time=(daily?'':usageDateLabel(row.day)+' ')+row.started_at.slice(11,16);
   const tokens=n=>n.toLocaleString('zh-CN');
   const external=(row.purpose==='search' || row.purpose==='read_page') && !row.web_search_calls && !row.input_tokens && !row.output_tokens;
-  let usage=!settled ? '等待核实' : external ? '1 次外部请求' :
+  let usage=!settled ? '等待核实' : row.purpose==='voice' ? '计费 '+tokens(row.voice_seconds || 0)+' 秒' : external ? '1 次外部请求' :
     `输入 ${tokens(row.input_tokens)} · 输出 ${tokens(row.output_tokens)} tokens${row.cached_tokens?'<br>缓存读取 '+tokens(row.cached_tokens):''}${row.cache_write_tokens?'<br>缓存写入 '+tokens(row.cache_write_tokens):''}${row.reasoning_tokens!=null?'<br>其中推理 '+tokens(row.reasoning_tokens)+' tokens':''}`;
   if (settled && row.web_search_calls) usage+='<br>含 '+tokens(row.web_search_calls)+' 次网页搜索';
   const room=state.conversations.find(c=>c.id===row.conversation_id);

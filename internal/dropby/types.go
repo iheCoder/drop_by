@@ -18,6 +18,7 @@ type Member struct {
 	Color           string          `json:"color"`
 	Avatar          string          `json:"avatar,omitempty"`
 	AvatarIcon      string          `json:"avatar_icon,omitempty"`
+	Voice           string          `json:"voice,omitempty"` // 下次接通时使用，不参与人格版本。
 	Questions       []Question      `json:"questions"`
 	Answers         []string        `json:"answers"`
 	Tools           []string        `json:"tools"`

@@ -46,7 +46,14 @@ type capabilityConfig struct {
 	MCP       map[string]mcptools.Config `yaml:"mcp_servers"`
 }
 
+type voiceSettings struct {
+	Provider        string        `yaml:"provider"`
+	SpeechEagerness string        `yaml:"speech_eagerness"`
+	ConnectTimeout  time.Duration `yaml:"connect_timeout"`
+}
+
 type Config struct {
+	Voice                  voiceSettings
 	Capabilities           capabilityConfig
 	Browser                browser.Config
 	Window                 windowPolicy
@@ -72,6 +79,7 @@ type Config struct {
 }
 
 type configFile struct {
+	Voice voiceSettings `yaml:"voice"`
 	// 试用版旧字段只在读入 YAML 时识别，避免升级后无法启动。
 	Capabilities struct {
 		Options            capabilityConfig `yaml:",inline"`
@@ -112,7 +120,7 @@ type configFile struct {
 		BaseURL  *string        `yaml:"base_url"`
 		APIKey   *string        `yaml:"api_key"`
 	} `yaml:"search"`
-	Image imageSettings `yaml:"image"`
+	Image  imageSettings `yaml:"image"`
 	Budget struct {
 		WeeklyUSD              *float64 `yaml:"weekly_usd"`
 		TemporaryUSD           *float64 `yaml:"temporary_usd"`
@@ -168,6 +176,7 @@ func readConfigFile(file io.Reader) (configFile, error) {
 
 func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 	c := Config{
+		Voice:                 raw.Voice,
 		Capabilities:          raw.Capabilities.Options,
 		Window:                raw.Window,
 		Models:                modelConfig{Providers: raw.Models.Providers, Scenes: make(map[modelScene]modelSettings), pools: make(map[modelScene][]modelCandidate)},

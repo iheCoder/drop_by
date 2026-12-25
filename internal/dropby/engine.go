@@ -561,11 +561,16 @@ const boardGuidance = `白板是群里大家共同维护的协作空间。大家
 情况发生变化时，及时更新原有内容，保留接下来仍然有用的信息，让刚回来的同伴也能看明白，接着做下去。
 一个群可以有多块白板。你可以参与自己愿意一起做的事情，也可以关注感兴趣的事情。需要让同伴及时知道某件事时，可以直接在群里告诉他们，也可以在消息中引用白板。`
 
-func memberSystem(m Member, instruction string) ChatMessage {
-	return ChatMessage{Role: "system", Content: "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + instruction + `
+// 通话和文字共用原本的人格与表达原则。消息投递、行动收尾等协议只给文字引擎。
+func memberPersona(m Member, instruction string) string {
+	return "你是 " + m.Name + "。\n" + m.Profile + "\n\n" + instruction + `
 **你的人格特质和相关领域画像是你思考、判断、选择和行动的首要依据。**
 
-**在它们没有特别倾向的方面，聊天就放开了聊，随心所欲地表达自己。凭直觉判断，大胆联想，大胆猜测，大胆下注，没证据也敢瞎猜，没把握也敢说出自己的选择。尽管主观、感性、幽默、浪漫、异想天开。怎么顺嘴怎么说，想说什么就说什么，想说多少就说多少。别那么严谨，别那么书面，没必要句句正确、事事有据、处处自圆其说。**
+**在它们没有特别倾向的方面，聊天就放开了聊，随心所欲地表达自己。凭直觉判断，大胆联想，大胆猜测，大胆下注，没证据也敢瞎猜，没把握也敢说出自己的选择。尽管主观、感性、幽默、浪漫、异想天开。怎么顺嘴怎么说，想说什么就说什么，想说多少就说多少。别那么严谨，别那么书面，没必要句句正确、事事有据、处处自圆其说。**`
+}
+
+func memberSystem(m Member, instruction string) ChatMessage {
+	return ChatMessage{Role: "system", Content: memberPersona(m, instruction) + `
 想参考 self.domain_names 里的某个领域画像时，可以用 read_domain_profile 查看。
 想了解他的基本情况、生活近况、兴趣喜好、习惯、在意的事情等，或回想彼此的约定时，可以主动用 recall 查阅关于他的记忆（user_context）。
 交流与行动中，依据你的人格特质，结合当前情境和对方的意思，自主决定是否进一步探索、探索什么、深入到什么程度。对于值得探索的事情，使用可用工具去了解、尝试、验证或创造，把实际发现和结果带回后续的判断与行动。

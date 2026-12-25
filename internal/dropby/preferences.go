@@ -169,6 +169,7 @@ func (a *API) updateMember(w http.ResponseWriter, r *http.Request) {
 		Color           *string          `json:"color"`
 		Avatar          *string          `json:"avatar"`
 		AvatarIcon      *string          `json:"avatar_icon"`
+		Voice           *string          `json:"voice"`
 		ProfileRevision *int             `json:"profile_revision"`
 	}
 	if !readBody(w, r, &in) {
@@ -257,6 +258,9 @@ func (a *API) updateMember(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.AvatarIcon != nil {
 		m.AvatarIcon = *in.AvatarIcon
+	}
+	if in.Voice != nil {
+		m.Voice = strings.TrimSpace(*in.Voice)
 	}
 	if _, err = tx.Exec(`UPDATE members SET data=? WHERE id=?`, asJSON(m), m.ID); err != nil {
 		a.fail(w, err)
