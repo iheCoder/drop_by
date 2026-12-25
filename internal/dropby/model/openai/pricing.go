@@ -11,6 +11,7 @@ import (
 // https://developers.openai.com/api/docs/models/gpt-6.1-terra
 // https://developers.openai.com/api/docs/models/gpt-6.1-sol
 // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
 // 单位为纳美元/token；最后统一向上取整到微美元，避免浮点累计与重复取整。
 type Price struct{ input, cachedInput, output int64 }
 
@@ -22,6 +23,8 @@ func PriceForModel(model string) (Price, error) {
 		return Price{1000, 50, 5000}, nil
 	case "gpt-6.1-sol", "gpt-6.2-sol":
 		return Price{2000, 100, 10000}, nil
+	case "gpt-6.3-astra":
+		return Price{8000, 400, 40000}, nil
 	default:
 		return Price{}, fmt.Errorf("模型 %q 尚未配置费率，未发起收费调用", model)
 	}
