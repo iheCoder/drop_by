@@ -224,3 +224,49 @@ func TestUserUnderstandingEditingHistoryKeepsEventAndSources(t *testing.T) {
 		})
 	}
 }
+
+func TestUserUnderstandingConfirmInferredPromotesToRequested(t *testing.T) {
+	s, room, _ := fixture(t)
+	handler := NewHandler(NewEngine(s, nil, testConfig()))
+	const body = "关注实时语音模型的新旧对比"
+	m := memoryStoreMessage(t, s, room, "这个新语音模型可以和上次那个对比一下", "2026-12-22T00:28:00Z")
+	memoryStoreApply(t, s, m, UserMemoryChange{Action: "upsert", Kind: "inferred", Body: body, SourceIDs: []string{m.ID}})
+	before := memoryStoreRead(t, s, now())[body]
+	if before.Kind != "inferred" {
+		t.Fatalf("初始应为 inferred：%+v", before)
+	}
+
+	path := "/api/profile/understanding/" + before.ID
+	// 原样提交且不带 confirm 时不产生修订，保持原类型。
+	resp := preferenceRequest(handler, http.MethodPatch, path, map[string]any{"revision": before.Revision, "body": body})
+	if resp.Code != http.StatusOK {
+		t.Fatal(resp.Body)
+	}
+	unchanged := memoryStoreRead(t, s, now())[body]
+	if unchanged.Kind != "inferred" || unchanged.Revision != before.Revision {
+		t.Fatalf("原样保存不应升级或增加版本：%+v", unchanged)
+	}
+
+	// 带 confirm:true 确认推测，应升为 requested 并保留原依据与依据时间。
+	resp = preferenceRequest(handler, http.MethodPatch, path, map[string]any{"revision": before.Revision, "confirm": true})
+	if resp.Code != http.StatusOK {
+		t.Fatal(resp.Body)
+	}
+	confirmed := memoryStoreRead(t, s, now())[body]
+	if confirmed.Kind != "requested" || confirmed.Revision != before.Revision+1 || confirmed.ObservedAt != before.ObservedAt ||
+		confirmed.CorrectedAt == "" || confirmed.Reason != "本人确认" || !slices.Equal(confirmed.SourceIDs, before.SourceIDs) {
+		t.Fatalf("确认推测后状态不正确：%+v", confirmed)
+	}
+
+	// 旧 revision 再次确认应返回冲突；最新版本重复确认应幂等不增版。
+	if conflict := preferenceRequest(handler, http.MethodPatch, path, map[string]any{"revision": before.Revision, "confirm": true}); conflict.Code != http.StatusConflict {
+		t.Fatalf("旧版本确认应返回冲突：%d", conflict.Code)
+	}
+	if again := preferenceRequest(handler, http.MethodPatch, path, map[string]any{"revision": confirmed.Revision, "confirm": true}); again.Code != http.StatusOK {
+		t.Fatal(again.Body)
+	}
+	after := memoryStoreRead(t, s, now())[body]
+	if after.Revision != confirmed.Revision {
+		t.Fatalf("已为 requested 时重复确认不应增加版本：%+v", after)
+	}
+}

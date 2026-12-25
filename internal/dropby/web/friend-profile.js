@@ -42,7 +42,7 @@ function capabilities(m) {
   const search=state.search_ready && m.tools?.some(name=>name==='web' || name==='search');
   const fetchPage=state.fetch_ready && m.tools?.some(name=>name==='web' || name==='read_page');
   if (search || fetchPage) entries.push(['globe-hemisphere-west',search && fetchPage ? '搜索与阅读' : search ? '网页搜索' : '阅读网页']);
-  entries.push(['brain','检索与记住经历'], ['calendar-check','定时跟进'], ['git-fork','白板协作']);
+  entries.push(['brain','查阅关于我与约定'], ['calendar-check','定时跟进'], ['git-fork','白板协作']);
   return `<section class="friend-skills"><h3>可以一起做</h3>
     <ul>${entries.map(([glyph,label]) => `<li>${friendGlyph(glyph)}<span>${label}</span></li>`).join('')}</ul>
   </section>`;
@@ -94,6 +94,10 @@ function fullProfile(id, position) {
   readingRequest++;
   renderFriendProfile(id, position);
 }
+function memoryDay(stamp) {
+  return new Date(stamp).toLocaleDateString('zh-CN',{year:new Date(stamp).getFullYear()===new Date().getFullYear()?undefined:'numeric',month:'short',day:'numeric'});
+}
+
 function renderFriendProfile(id, position) {
   const m = member(id);
   if (!m) return;
@@ -104,7 +108,6 @@ function renderFriendProfile(id, position) {
       <p id="friend-introduction" class="friend-prose">${escapeHTML(m.profile)}</p>
       <button type="button" class="quiet" aria-controls="friend-introduction" data-intro-toggle hidden>展开全文</button></section>
     ${focusBlock(id)}${capabilities(m)}${domainProfilesView(m.domain_profiles,true)}
-    <section class="member-recollections" data-memory-preview></section>
     ${friendControls(id)}
   </article>`, 'profile:'+id);
   const panel = $('panel-content');
@@ -118,15 +121,9 @@ function renderFriendProfile(id, position) {
   sheet.querySelectorAll('.friend-domain').forEach(row => {row.open = !!position?.domains.includes(row.dataset.domainName);});
   panel.dataset.profileSignature = JSON.stringify([m,roomData?.member_states?.find(s => s.member_id === id),state.personal_focus?.[id]]);
   panel.scrollTop = position?.top || 0;
-  const initialTop = panel.scrollTop;
-  loadMemoryPreview(id).then(() => {
-    if (!sheet.isConnected || !position) return;
-    // 等记忆占好高度再恢复页尾；已开始手动滚动时，以用户的位置为准。
-    if (panel.scrollTop === initialTop) panel.scrollTop = position.top;
-    if (position.focus && (document.activeElement === document.body || document.activeElement === $('panel-title') || document.activeElement === $('panel-back'))) {
-      sheet.querySelector(position.focus)?.focus({preventScroll:true});
-    }
-  });
+  if (position?.focus && (document.activeElement === document.body || document.activeElement === $('panel-title') || document.activeElement === $('panel-back'))) {
+    sheet.querySelector(position.focus)?.focus({preventScroll:true});
+  }
 }
 
 let historyOrigin;

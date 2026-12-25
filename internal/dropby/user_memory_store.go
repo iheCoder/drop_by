@@ -360,6 +360,10 @@ func markMemoryWithdrawal(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision int, body string, when UserUnderstandingTiming) error {
+	return s.editUserUnderstanding(ctx, id, revision, body, when, false)
+}
+
+func (s *Store) editUserUnderstanding(ctx context.Context, id string, revision int, body string, when UserUnderstandingTiming, confirm bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -375,16 +379,21 @@ func (s *Store) EditUserUnderstanding(ctx context.Context, id string, revision i
 	}
 	bodyChanged := body != u.Body
 	contentChanged := bodyChanged || when.TimeScope != u.TimeScope || when.ValidUntil != u.ValidUntil
-	if !contentChanged {
+	confirming := confirm && u.Kind != "requested"
+	if !contentChanged && !confirming {
 		return nil
 	}
 	if err = queueUserMemoryEvent(ctx, tx, id, "updated", "user"); err != nil {
 		return err
 	}
-	// 本人直接修改就是明确要求。订正历史和时间范围时保留原来的依据时间。
+	// 本人直接修改或确认即属明确要求。仅确认、订正历史或时间范围时保留原来的依据时间。
 	u = userUnderstandingAt(u, time.Now())
 	u.Kind, u.CorrectedAt = "requested", now()
-	u.Reason = "本人修正时间范围"
+	if confirming && !contentChanged {
+		u.Reason = "本人确认"
+	} else {
+		u.Reason = "本人修正时间范围"
+	}
 	if bodyChanged {
 		u.Body, u.Reason = body, "本人修正历史记述"
 		if !u.Historical {

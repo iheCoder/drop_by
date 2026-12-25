@@ -84,6 +84,7 @@ func (a *API) editUserUnderstanding(w http.ResponseWriter, r *http.Request) {
 		Body       *string `json:"body"`
 		TimeScope  *string `json:"time_scope"`
 		ValidUntil *string `json:"valid_until"`
+		Confirm    bool    `json:"confirm"`
 	}
 	if !readBody(w, r, &in) {
 		return
@@ -105,7 +106,7 @@ func (a *API) editUserUnderstanding(w http.ResponseWriter, r *http.Request) {
 	if in.ValidUntil != nil {
 		timing.ValidUntil = *in.ValidUntil
 	}
-	err = store.EditUserUnderstanding(ctx, current.ID, in.Revision, current.Body, timing)
+	err = store.editUserUnderstanding(ctx, current.ID, in.Revision, current.Body, timing, in.Confirm)
 	if err != nil {
 		a.userUnderstandingError(w, err)
 		return

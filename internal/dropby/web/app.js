@@ -547,7 +547,6 @@ function setPanelReturn(action, label = '返回行动') {
 function showPanel(title, description, body, view = '') {
   clearReadingUI();
   disposeActivity();
-  disposeMemoryList();
   setPanelReturn();
   closeTransient();
   const opening=$('inspector').hidden;
@@ -575,7 +574,6 @@ function closePanel(restoreFocus = false) {
   clearReadingUI();
   $('artifact-reading-actions').hidden = true; readerOrigin = null;
   disposeActivity();
-  disposeMemoryList();
   setPanelReturn();
   $('inspector').hidden=true; $('panel-content').replaceChildren(); document.querySelector('.app').classList.remove('panel-open','artifact-open','artifact-expanded');
   panelRequest++; panelView=''; syncPanelButtons(); avatarRequest++; avatarLoading=false; syncReaderBackground();
@@ -775,7 +773,6 @@ document.addEventListener('click', async event => {
     if (action === 'activity-record') await openActivityRecord(id, button.dataset.member, button);
     if (action === 'activity-back') backToActivity();
     if (action === 'copy-record') await copyTechnicalRecord(button);
-    if (action === 'memory-back') backToMemberMemories();
     if (action === 'profile-history-back') fullProfile(panelView.slice('profile-history:'.length),historyOrigin);
     if (action === 'artifacts') showArtifacts();
     if (action === 'preference') await askPreference(id,button);
