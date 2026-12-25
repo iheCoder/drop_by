@@ -1,14 +1,3 @@
-/* 私聊标题和原来的三个入口之间留出空白，窄屏允许名字缩短。 */
-#start-call { order:2; margin-left:auto; --ink:#207d68; --paper:#dbf3e8 }
-#start-call .icon { width:21px; height:21px; fill:#c5ecdb }
-#chat-header[data-kind=direct] #show-activity { margin-left:0 }
-.voice-choice>div { display:flex; gap:10px }
-.voice-choice select { min-width:0; flex:1; background:#fff; border:1px solid #d2dddd; padding:0 12px; border-radius:12px; color:var(--ink); font-size:14px }
-.voice-warning { color:var(--danger) }
-.voice-warning:empty { display:none }
-#preview-voice { padding:9px 14px; font-size:13px }
-#preview-voice .icon { width:17px; height:17px }
-
 /* 桌面保留朦胧的私聊背景；手机整屏铺开。用原头像的纸色与墨色调光。 */
 #voice-call {
   --speaking:0; --listening:0; --portrait-size:clamp(104px,18dvh,150px);
@@ -63,11 +52,6 @@
 }
 @media(max-width:540px) {
   #voice-call { width:100vw; max-width:none; height:100dvh; max-height:none; border:0; border-radius:0; padding: max(22px,env(safe-area-inset-top)) 22px max(36px,env(safe-area-inset-bottom)) }
-  #chat-header[data-kind=direct] .title-chevron {display:none}
-}
-@media(max-width:380px) {
-  :root .app #chat-header[data-kind=direct] .header-action { width:34px; min-width:34px }
-  #chat-header[data-kind=direct] { gap:1px; padding-inline:6px }
 }
 @media(max-height:580px) {
   #voice-call { padding:14px 20px; --portrait-size:72px; grid-template-rows:auto auto 1fr auto }
@@ -82,4 +66,113 @@
   #voice-call[open] { width:min(740px,100vw); height:100dvh; max-height:none; grid-template-columns:40% 60%; grid-template-rows:auto 1fr auto }
   .voice-top,.voice-controls {grid-column:1/-1}
   .voice-transcript {margin:10px 0}
+}
+
+/* 电话和发送始终并排。输入文字和附件时保留两个独立动作。 */
+#composer #start-call {
+  margin-inline-start:auto; width:39px; height:39px; border-radius:12px;
+  color:#216958; background:#def2ea;
+}
+#start-call .icon { width:20px; height:20px; fill:#b5e0d2 }
+#composer #start-call:not([hidden]) + #send { margin-inline-start:8px }
+@media (max-width:550px) {
+  #composer #start-call { width:40px; height:40px }
+}
+
+/* 资料里直接听当前声音。打开列表后两边分别负责播放和选择。 */
+.voice-summary,.voice-row { display:flex; align-items:center; gap:12px; padding-inline:10px; border-radius:16px }
+.voice-summary { border:1px solid #d2dfe2; background:white; padding-inline-end:14px }
+.voice-summary #choose-voice,.voice-row label {
+  align-self:stretch; display:flex; align-items:center; flex:1; min-width:0;
+  text-align:left; min-height:62px; cursor:pointer; gap:10px; padding:8px 0;
+}
+.voice-copy { display:grid; gap:3px; min-width:0; line-height:1.35 }
+.voice-copy strong { color:inherit; font-size:16px; font-weight:600 }
+.voice-copy small,.voice-more { color:#536e79; font-size:12px; font-weight:450 }
+.voice-more { margin-inline-start:auto; display:flex; align-items:center; gap:3px; color:#376364; font-size:13px }
+.voice-more .icon { width:15px; height:15px }
+.voice-sample {
+  display:grid; place-items:center; padding:0; width:40px; height:40px; flex:none;
+  background:#e5f3ee; color:#327266; border-radius:50%;
+}
+.voice-sample .icon { width:15px; height:15px; fill:currentColor }
+.voice-sample:not([data-playing]) .icon { margin-left:2px }
+.voice-warning { margin:0; font-size:13px; color:var(--danger) }
+.voice-warning:empty { display:none }
+
+/* 原生对话框管理焦点与取消。列表单独滚动，搜索、已选音色和完成按钮始终可见。 */
+#voice-picker {
+  width:min(432px,calc(100vw - 24px)); max-width:none; height:min(676px,92dvh); max-height:none;
+  margin:auto; background:#fcfefe; border:0; border-radius:26px; padding:20px 22px 16px;
+  color:#1e3742; overflow:hidden; box-shadow:0 30px 90px -32px #253f4b70;
+}
+#voice-picker[open] { display:flex; flex-direction:column }
+#voice-picker::backdrop { background:#27454a33; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px) }
+body:has(#voice-picker[open]) #workspace-page { visibility:hidden }
+body:has(#voice-picker[open]) #workspace-page::backdrop { background:none; backdrop-filter:none }
+#voice-picker header,#voice-picker footer,.voice-filter { display:flex; flex:none; align-items:center; gap:12px }
+#voice-picker header .avatar { flex:none; height:44px; width:44px; border-radius:15px }
+.voice-heading { min-width:0 }
+.voice-heading small { font-size:12px; color:#577380 }
+#voice-picker h2 {
+  margin:0; font:650 19px/1.45 var(--journal-face); letter-spacing:.015em; outline:0;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+#voice-cancel { margin-inline-start:auto; margin-right:-6px; color:#516d77 }
+.voice-filter { padding:0 12px; color:#607b84; gap:8px; background:#edf3f4; border-radius:12px; margin:16px 0 3px }
+.voice-filter .icon { width:17px; height:17px }
+.voice-filter:focus-within { box-shadow:0 0 0 2px #92beb9 }
+#voice-search { width:100%; padding:0; height:40px; border:0; outline:0; background:transparent; color:var(--island-ink); font-size:15px }
+#voice-search::placeholder { color:#5d757e }
+.voice-list {
+  overflow:auto; overscroll-behavior:contain; flex:1; scrollbar-width:thin; margin-inline:-10px;
+  padding:0 10px 14px; scroll-padding-bottom:14px;
+  mask-image:linear-gradient(black calc(100% - 15px),transparent);
+}
+.voice-list h3 { margin:17px 2px 6px; font:600 13px/20px var(--journal-face); color:#607a84 }
+#voice-empty { color:var(--island-secondary); text-align:center; margin:40px 0 }
+.voice-row { margin-bottom:2px; scroll-margin:6px }
+.voice-row label { position:relative; padding-right:4px }
+.voice-row label input {
+  margin:0 0 0 auto; appearance:none; flex:none; width:20px; height:20px;
+  border:1.5px solid #afc8cf; border-radius:50%; cursor:pointer;
+}
+.voice-row label .icon { display:none; position:absolute; right:7px; width:14px; height:14px; color:#fff; stroke-width:3 }
+.voice-row label input:checked + .icon { display:block }
+.voice-row:has(:checked) { background:#e5f3ef; color:#1b594f }
+.voice-row:nth-of-type(4n+3) .voice-sample { background:#f2eafa; color:#805d97 }
+.voice-row:nth-of-type(4n+4) .voice-sample { background:#f9f1df; color:#87612f }
+.voice-row:nth-of-type(4n+1) .voice-sample { background:#e8eefb; color:#526ca1 }
+.voice-row:has(:checked) .voice-sample:not([data-playing]) { background:white; color:#317666 }
+.voice-row input:checked,.voice-sample[data-playing],.voice-row .voice-sample[data-playing] {
+  border-color:#2e7566; background:#2e7566; color:#fff;
+}
+.voice-sample[data-playing] .icon { width:13px; height:13px }
+/* 进度由正在播的本地文件驱动，跨音色切换时从头开始。 */
+.voice-sample[data-playing] + label .voice-progress {
+  width:min(26%,86px); height:23px; margin-left:auto;
+  background:linear-gradient(to right,#367f70 var(--progress,0%),#cae0db 0);
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 87 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-width='2.5' d='M2 10v4M6 8v8M10 6v12M14 9v6M18 11v2M22 7v10M26 4v16M30 2v20M34 5v14M38 10v4M42 8v8M46 6v12M50 3v18M54 7v10M58 10v4M62 6v12M66 9v6M70 5v14M74 10v4M78 8v8M82 7v10M86 11v2'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+#voice-picker footer { padding-top:12px; color:#54717d; font-size:13px; border-top:1px solid #e2ebed }
+#voice-picker footer strong { color:#244c53; font-size:14px; margin-left:4px }
+#voice-apply { margin-left:auto; padding:10px 28px; min-height:40px; border-radius:12px; background:#315e63; color:white; font-size:15px }
+@media (hover:hover) {
+  #composer #start-call:hover { background:#c9ecdf }
+  .voice-row:not(:has(:checked)):hover,.voice-summary:hover { background:#f1f6f6 }
+  .voice-sample:hover,#voice-apply:hover { filter:brightness(.94) }
+}
+@media (max-width:540px) {
+  #voice-picker {
+    width:100%; height:min(80dvh,680px); margin:auto 0 0; border-radius:26px 26px 0 0;
+    padding:20px 18px max(14px,env(safe-area-inset-bottom));
+  }
+  #voice-search { font-size:16px }
+}
+@media (max-height:510px) {
+  #voice-picker { height:100dvh; padding-block:9px; border-radius:0 }
+  #voice-picker header .avatar { height:36px; width:36px }
+  .voice-heading small { display:none }
+  .voice-filter { margin-top:6px }
+  #voice-picker footer { padding-top:6px }
 }

@@ -98,25 +98,24 @@ func TestVoiceDirect(t *testing.T) {
 		}
 	}
 
-	// 试听用未保存的音色，不发送人格，也不改变正式拨号使用的设置。
+	// 无论页面版本，旧试听地址都不能再创建付费会话。正式通话是唯一一笔账。
 	r = preferenceRequest(handler, "POST", "/api/members/"+m.ID+"/voice-preview", map[string]string{"sdp": "offer", "voice": "bailin"})
-	if r.Code != 200 {
-		t.Fatal(r.Body.String())
+	if r.Code != http.StatusMethodNotAllowed && r.Code != http.StatusNotFound {
+		t.Fatalf("旧试听入口仍可调用：%d", r.Code)
 	}
-	raw = <-sessionBodies
-	saved, _ = s.Member(m.ID)
-	if !strings.Contains(raw, `"voice":"bailin"`) || strings.Contains(raw, m.Profile) || saved.Voice != "tanyang" {
-		t.Fatal("试听污染身份或音色", raw)
+	r = preferenceRequest(handler, "GET", "/voices/tanyang.mp3", nil)
+	if r.Code != http.StatusOK || r.Header().Get("Content-Type") != "audio/mpeg" || r.Body.Len() == 0 || len(sessionBodies) != 0 {
+		t.Fatal("试听应仅读取随程序发布的样音", r.Code, r.Body.Len(), len(sessionBodies))
 	}
 	var rows int
 	if err = s.db.QueryRow("SELECT (SELECT count(*) FROM messages)+(SELECT count(*) FROM work)").Scan(&rows); err != nil || rows != 0 {
 		t.Fatal(rows, err)
 	}
 	report, err := s.readUsageReport(t.Context(), time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour), time.Now())
-	if err != nil || len(report.Entries) != 2 {
+	if err != nil || len(report.Entries) != 1 {
 		t.Fatal(report, err)
 	}
-	charge := report.Entries[1]
+	charge := report.Entries[0]
 	if charge.VoiceSeconds != 22 || charge.CostMicros != 18333 || charge.Status != "settled" || charge.Purpose != "voice" || charge.MemberID != m.ID || charge.ConversationID != c.ID || charge.ReservedMicros != 0 {
 		t.Fatal(charge)
 	}

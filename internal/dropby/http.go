@@ -74,7 +74,6 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/activity", a.activityPage)
 	mux.HandleFunc("GET /api/conversations/{id}/activity/{work}", a.activityRecord)
 	mux.HandleFunc("POST /api/conversations/{id}/voice", a.voiceCall)
-	mux.HandleFunc("POST /api/members/{id}/voice-preview", a.voicePreview)
 	mux.HandleFunc("POST /api/conversations/{id}/messages", a.sendMessage)
 	mux.HandleFunc("GET /api/conversations/{id}/messages", a.messageHistory)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/card-entry", a.cardEntry)

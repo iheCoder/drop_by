@@ -47,14 +47,53 @@ window.addEventListener('DOMContentLoaded', async () => {
     await openRoom(room('group').id);
     check($('start-call').hidden,'群里显示了电话');
     await openRoom(room('direct').id);
-    check(!$('start-call').hidden,'私聊没有电话');
+    const phone = $('start-call');
+    check(!phone.hidden && phone.form === $('composer') && phone.type==='button' && phone.nextElementSibling===$('send'),'电话应在发送左边，不能提交草稿');
     editProfile(room('direct').member_ids[0]);
-    $('voice-select').value='tanyang';
+
+    // 程序点击无法取得音频播放手势。只替换播放时钟，每个文件仍从应用读取并由浏览器解码。
+    const NativeAudio = window.Audio, samples = [];
+    window.Audio = class {
+      constructor(src) { this.src=src; samples.push(this); }
+      async play() { this.paused=false; }
+      pause() { this.paused=true; }
+    };
+    $('choose-voice').click();
+    const picker = $('voice-picker');
+    const buttons = [...picker.querySelectorAll('.voice-sample')];
+    check(new Set(buttons.map(b=>b.dataset.voice)).size===39,'音色缺失或重复');
+    const files = buttons.map(button=>{
+      button.click();
+      const prev = samples.at(-2), current = samples.at(-1);
+      check(current.src==='/voices/'+button.dataset.voice+'.mp3' && !current.paused && (!prev || prev.paused),'切换试听时发生叠音或加载了错误文件');
+      return current.src;
+    });
+    check(!microphone && !posts && !channel && $('voice-selected').textContent==='Bailin','试听启动了通话或覆盖了原音色');
+    await Promise.all(files.map(async file=>{
+      const response=await original(file);
+      const clip=await audio.decodeAudioData(await response.arrayBuffer());
+      check(clip.duration>0 && clip.getChannelData(0).some(x=>Math.abs(x)>.01),'音频无声 '+file);
+    }));
+    const search=$('voice-search');
+    search.value='普通话 男声';
+    search.dispatchEvent(new Event('input'));
+    check(samples.at(-1).paused && picker.querySelectorAll('.voice-row:not([hidden])').length===1,'搜索未过滤列表或未停止隐藏的样音');
+    picker.querySelector('input[value=tanyang]').click();
+    $('voice-cancel').click();
+    await wait(()=>!picker.firstChild,'取消后列表未清理');
+    check($('profile-form').elements.voice.value==='' && $('workspace-page').open,'取消改动污染了资料草稿');
+    $('choose-voice').click();
+    picker.querySelector('input[value=tanyang]').click();
+    $('voice-apply').click();
+    window.Audio=NativeAudio;
+    check($('profile-form').elements.voice.value==='tanyang' && !member(room('direct').member_ids[0]).voice,'未保存就改动了角色');
     $('profile-form').requestSubmit();
     await wait(()=>!$('profile-form'),'保存失败');
     check(member(room('direct').member_ids[0]).voice==='tanyang','音色未保存');
 
     // 取消授权对话时不能让迟到的麦克风继续工作，也不应启动收费请求。
+    $('message-input').value='还没写好的消息';
+    $('message-input').dispatchEvent(new Event('input'));
     let grant;
     permission=()=>new Promise(resolve=>{grant=resolve;});
     $('start-call').click();
@@ -83,6 +122,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     check($('voice-lines').hidden,'字幕开关未生效');
     $('hang-up').click();
     check(!$('voice-call').open && microphone.readyState==='ended' && !$('voice-lines').textContent && posts===1,'挂断未清理或重复拨号');
+    check($('message-input').value==='还没写好的消息','打电话把输入框草稿发出或清空了');
   } catch(e) { error=e.stack || String(e); }
   await audio.close();
   await original('/result?error='+encodeURIComponent(error),{method:'POST'});

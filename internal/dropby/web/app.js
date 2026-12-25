@@ -878,7 +878,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     // 纸墙和放大的纸使用原生浮层，让 Escape 只关闭最上面的一层。
     if (document.querySelector('.wb-menu:popover-open,.wb-wall:popover-open,.wb-wall[open],.wb-zoom[open]')) return;
-    if ($('voice-call').open || $('crop-dialog').open || $('chat-image-viewer').open) return;
+    if ($('voice-picker').open || $('voice-call').open || $('crop-dialog').open || $('chat-image-viewer').open) return;
     if (closeTransient(true)) { event.preventDefault(); return; }
     if (!$('mention-options').hidden) $('mention-options').hidden = true;
     else if (panelView === 'activity-detail') backToActivity();

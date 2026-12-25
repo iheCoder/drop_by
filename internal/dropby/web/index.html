@@ -60,6 +60,7 @@
   <script src="/whiteboards.js" defer></script>
   <script src="/search.js" defer></script>
   <link rel="stylesheet" href="/voice.css">
+  <script src="/voice-picker.js" defer></script>
   <script src="/voice.js" defer></script>
 </head>
 <body>
@@ -84,7 +85,6 @@
         <button class="chat-title" id="room-details" aria-controls="inspector" aria-expanded="false" aria-label="查看聊天详情"><span id="header-avatar" class="header-avatar"></span><span class="chat-title-copy"><span id="room-title" role="heading" aria-level="1">有空，来坐坐</span><span id="room-subtitle">从认识一位朋友开始</span></span><svg class="icon title-chevron" aria-hidden="true"><use href="/icons.svg#chevron-down"/></svg></button>
         <div id="header-members" class="avatar-stack" role="group" aria-label="群成员"></div>
         <span id="presence-announcement" class="sr-only" role="status" aria-atomic="true"></span>
-        <button class="icon-button header-action" id="start-call" hidden aria-label="语音通话" data-tip="语音通话"><svg class="icon" aria-hidden="true"><use href="/icons.svg#phone"/></svg></button>
         <button class="icon-button header-action" id="show-activity" aria-controls="inspector" aria-expanded="false" hidden aria-label="行动" data-tip="行动"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle class="tint" cx="12" cy="12" r="9"/><path d="M3 10a9.1 9.1 0 1 1 1 7M2.5 5.5V10H7"/><path class="part" d="M12 6.8V12l3.4 2.1"/></svg></button>
         <button class="icon-button header-action" id="show-status" aria-controls="inspector" aria-expanded="false" hidden aria-label="近况" data-tip="近况"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle class="tint line" cx="12" cy="7" r="4.2"/><path class="tint line" d="M3.8 20c0-4 3.3-6.4 8.2-6.4s8.2 2.4 8.2 6.4Z"/></svg><span id="work-count" class="header-count"></span></button>
         <button class="icon-button header-action" id="show-boards" aria-controls="inspector" aria-expanded="false" hidden aria-label="白板" data-tip="白板"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect class="tint line" x="2" y="3" width="20" height="15" rx="2"/><path d="M8 21h8M12 18v3M6 7.5h9M6 12h5"/></svg></button>
@@ -124,7 +124,7 @@
           <input type="file" id="image-file" multiple hidden>
           <label class="sr-only" for="message-input">写消息</label>
           <textarea id="message-input" rows="1" maxlength="8000" placeholder="说点什么…" spellcheck="false"></textarea>
-          <div class="composer-bottom"><button class="icon-button" type="button" id="open-cards" aria-label="发起互动" title="发起互动" aria-expanded="false" aria-controls="card-picker"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><use href="/island-material.svg#deck"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片、音视频或文件" title="添加图片、音视频或文件"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
+          <div class="composer-bottom"><button class="icon-button" type="button" id="open-cards" aria-label="发起互动" title="发起互动" aria-expanded="false" aria-controls="card-picker"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><use href="/island-material.svg#deck"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片、音视频或文件" title="添加图片、音视频或文件"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button type="button" class="icon-button" id="start-call" hidden aria-label="语音通话" title="语音通话"><svg class="icon" aria-hidden="true"><use href="/icons.svg#phone"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
           <div id="card-picker" role="group" aria-label="选择互动类型" hidden></div>
         </form>
       </footer>
@@ -175,6 +175,7 @@
       <p id="search-status" role="status"></p>
     </div>
   </dialog>
+  <dialog id="voice-picker" aria-labelledby="voice-picker-title"></dialog>
   <dialog id="voice-call" aria-labelledby="voice-name">
     <div class="voice-top"><span>语音通话</span><time id="voice-time"></time></div>
     <div class="voice-friend">

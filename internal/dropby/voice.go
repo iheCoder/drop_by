@@ -41,37 +41,16 @@ func (a *API) voiceCall(w http.ResponseWriter, r *http.Request) {
 	a.serveVoice(w, r, room.ID, m, offer.SDP)
 }
 
-// 试听使用相同的语音服务，但只送音色，不需要上传朋友资料或申请麦克风。
-func (a *API) voicePreview(w http.ResponseWriter, r *http.Request) {
-	var offer struct{ SDP, Voice string }
-	if !readBody(w, r, &offer) {
-		return
-	}
-	m, err := a.engine.Store.Member(r.PathValue("id"))
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	m.Voice = offer.Voice
-	a.serveVoice(w, r, "", m, offer.SDP)
-}
-
-func liveSession(m Member, settings voiceSettings, preview bool) map[string]any {
+func liveSession(m Member, settings voiceSettings) map[string]any {
 	session := map[string]any{
 		"model": liveModel, "store": false, "delegation": map[string]string{"type": "client"},
 		"audio":            map[string]any{"output": map[string]string{"voice": firstValue(m.Voice, "bailin")}},
 		"speech_eagerness": firstValue(settings.SpeechEagerness, "medium"),
 	}
-	if preview {
-		session["input"] = []any{map[string]any{"type": "message", "role": "developer", "content": []any{map[string]string{
-			"type": "input_text", "text": "这是一次音色试听。现在立即用自然的普通话说「喂，听得到吗？今天想聊点什么？」说完就停下来。",
-		}}}}
-	} else {
-		session["instructions"] = memberPersona(m, "") + `
+	session["instructions"] = memberPersona(m, "") + `
 你正在和朋友打电话，用自己平时的口气说话，默认说中文。
 Interruption policy: 对方插话时停下来听，话说到一半的停顿留给对方。
 Delegation policy: Do not delegate. 这通电话只有当下的交流，不能查阅过去的聊天或执行后台任务。`
-	}
 	return session
 }
 
@@ -115,7 +94,7 @@ func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m 
 	}
 	client := serviceClient(&http.Client{Timeout: timeout})
 	endpoint := provider.BaseURL + "/live/sessions"
-	body := map[string]any{"session": liveSession(m, cfg.Voice, room == ""), "transport": map[string]string{"type": "webrtc", "sdp": sdp}}
+	body := map[string]any{"session": liveSession(m, cfg.Voice), "transport": map[string]string{"type": "webrtc", "sdp": sdp}}
 	var answer liveAnswer
 	if ctx.Err() != nil {
 		return
