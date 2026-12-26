@@ -458,15 +458,21 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 			return err
 		}
 		if control.Research == "pause" {
-			// 暂停仍停止已有研究和预约。电话里的真人请求也借用这条队列，
-			// 不能让较早的暂停连后来的“记住”和“继续”都撤掉。按原话先后
-			// 判断，补录顺序只在发言同一时刻时用于区分。
+			// 暂停已有研究和预约，留下后来排队的真人委托。字幕迟到时，两项委托
+			// 可能暂时指向同一句话，直到各自开工前才校正。同一通电话优先比较
+			// 委托时间，跨通话、文字指令或时间无法区分时仍按原话先后判断。
 			if _, err := tx.Exec(`UPDATE work SET status='stopped'
- WHERE conversation_id=? AND id<>? AND kind IN ('research','revisit')
+ WHERE conversation_id=?1 AND id<>?2 AND kind IN ('research','revisit')
  AND status IN ('pending','running','waiting_budget','paused')
- AND NOT EXISTS (SELECT 1 FROM messages later JOIN messages pause ON pause.id=?
- WHERE work.voice_request_id=work.id AND later.id=work.source_id
- AND (rtrim(later.created_at,'Z'),later.seq)>(rtrim(pause.created_at,'Z'),pause.seq))`, c.ID, w.ID, w.SourceID); err != nil {
+ AND NOT EXISTS (
+   SELECT 1 FROM voice_requests queued
+   LEFT JOIN voice_requests pause ON pause.work_id=?2 AND pause.call_id=queued.call_id
+   WHERE work.voice_request_id=work.id AND queued.work_id=work.id
+   AND CASE WHEN queued.offset_ms>0 AND pause.offset_ms>0 AND queued.offset_ms<>pause.offset_ms
+     THEN queued.offset_ms>pause.offset_ms
+     ELSE (SELECT rtrim(created_at,'Z'),seq FROM messages WHERE id=work.source_id)
+        > (SELECT rtrim(created_at,'Z'),seq FROM messages WHERE id=?3)
+   END)`, c.ID, w.ID, w.SourceID); err != nil {
 				return err
 			}
 		}

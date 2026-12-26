@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -225,6 +226,133 @@ func testVoicePauseAndResume(t *testing.T, queued bool) {
 		}
 		if prior, err := s.ReadWork(c.ID, scheduled.ID); err != nil || prior.Status != "stopped" {
 			t.Fatal("原预约仍能执行", prior, err)
+		}
+	}
+}
+
+// 委托先到时，第二项暂时也指向“先暂停研究”。字幕在暂停生效前后补到都要
+// 能开工。模拟成员只使用实际请求里的来源编号，检查后续工具收到的是哪句话。
+func TestVoicePauseWithLateTranscript(t *testing.T) {
+	for _, tc := range []struct{ action, body, tool string }{
+		{"remember", "记住我喜欢桂花", "remember"},
+		{"resume", "还是继续研究吧", "apply_instruction"},
+	} {
+		for _, timing := range []string{"暂停生效前", "暂停生效后"} {
+			t.Run(tc.action+"/"+timing, func(t *testing.T) {
+				s, c, _, v := voiceFixture(t)
+				voicePart(t, s, v, "input", "先暂停研究", 100)
+				pause := voiceRequest(t, s, v, "pause", 1000)
+				next := voiceRequest(t, s, v, tc.action, 3200)
+				if next.SourceID != pause.SourceID {
+					t.Fatal("没有复现两项委托暂时引用同一句话的场景")
+				}
+
+				// 每次行动调用一次工具，收到回执后结束。两项工作走同一个成员队列。
+				called := map[string]bool{}
+				e := NewEngine(s, modelFunc(func(_ context.Context, in []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+					wire, _ := memberRequestMessages(in)
+					var input struct{ Trigger Work }
+					if err := json.Unmarshal([]byte(wire[len(wire)-1].Content), &input); err != nil {
+						return ChatMessage{}, err
+					}
+					w := input.Trigger
+					if called[w.ID] {
+						return jsonReply(Outcome{Outcome: "已处理"}), nil
+					}
+					called[w.ID] = true
+					action := "pause"
+					if w.ID == next.ID {
+						action = tc.action
+					}
+					var call ToolCall
+					if action == "remember" {
+						call = rememberCall(UserMemoryChange{Action: "upsert", Body: "喜欢桂花", Kind: "requested", SourceIDs: []string{w.SourceID}})
+					} else {
+						call = toolCall("apply_instruction", map[string]string{"source_id": w.SourceID, "research": action})
+					}
+					return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{call}}, nil
+				}), testConfig())
+
+				if timing == "暂停生效前" {
+					voicePart(t, s, v, "input", tc.body, 2400)
+				}
+				e.dispatch(t.Context())
+				e.wg.Wait()
+				if room, err := s.Conversation(c.ID); err != nil || !room.ResearchPaused {
+					t.Fatal("第一条暂停没有生效", err)
+				}
+				if timing == "暂停生效后" {
+					voicePart(t, s, v, "input", tc.body, 2400)
+				}
+				e.dispatch(t.Context())
+				e.wg.Wait()
+
+				job, err := s.ReadWork(c.ID, next.ID)
+				if err != nil || job.Status != "done" || job.Attempts != 1 {
+					t.Fatal("后续委托", job.Status, job.Attempts, err)
+				}
+				msg, err := s.contextSourceMessage("m.id=?", job.SourceID)
+				if err != nil || msg.Body != tc.body {
+					t.Fatal("开工时未校正原话", msg.Body, err)
+				}
+				runs, err := s.ToolRuns(c.ID, job.ID)
+				if err != nil || len(runs) != 1 || runs[0].Name != tc.tool || runs[0].Status != "succeeded" || !strings.Contains(string(runs[0].Arguments), asJSON(msg.ID)) {
+					t.Fatal("工具没有使用后一句原话", runs, err)
+				}
+				if tc.action == "remember" {
+					snapshot, err := s.UserMemorySnapshot(t.Context())
+					if err != nil || len(snapshot.Entries) != 1 || !slices.Equal(snapshot.Entries[0].SourceIDs, []string{msg.ID}) {
+						t.Fatal("记忆应只引用晚到的那句话", snapshot.Entries, err)
+					}
+				}
+				if room, err := s.Conversation(c.ID); err != nil || room.ResearchPaused != (tc.action == "remember") {
+					t.Fatal("记忆保留暂停状态，继续研究应解除暂停", err)
+				}
+			})
+		}
+	}
+}
+
+// 同一通电话才共用时间轴。等时、缺少时间点以及重拨后的委托按原话排序，
+// 按编号点名停止的工作仍由 stop_ids 负责，即使它排在暂停请求之后。
+func TestVoicePauseOrder(t *testing.T) {
+	s, c, m, v := voiceFixture(t)
+	voicePart(t, s, v, "input", "帮我查论文", 100)
+	prior := voiceRequest(t, s, v, "prior", 500)
+	voicePart(t, s, v, "input", "先暂停研究", 1100)
+	pause := voiceRequest(t, s, v, "pause", 2500)
+
+	// 早于暂停发出的委托也可能晚到，此时优先认委托时间。新电话从零计时。
+	voicePart(t, s, v, "input", "还有件事情", 2100)
+	earlier := voiceRequest(t, s, v, "earlier", 2300)
+	tied := voiceRequest(t, s, v, "tied", 2500)
+	missing := voiceRequest(t, s, v, "missing", 0)
+	named := voiceRequest(t, s, v, "named", 3000)
+	if err := s.endVoice(v, 4*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	next := voiceRecord{2, c.ID, m.ID, v.started.Add(5 * time.Second)}
+	if err := s.beginVoice(next); err != nil {
+		t.Fatal(err)
+	}
+	voicePart(t, s, next, "input", "继续吧", 100)
+	redial := voiceRequest(t, s, next, "redial", 400)
+
+	e := NewEngine(s, nil, testConfig())
+	call := toolCall("apply_instruction", map[string]any{"source_id": pause.SourceID, "research": "pause", "stop_ids": []string{named.ID}})
+	if result, err := e.Tools.Execute(t.Context(), c, m, pause, call); err != nil || !strings.Contains(result, "succeeded") {
+		t.Fatal(result, err)
+	}
+	for _, tc := range []struct {
+		job  Work
+		want string
+	}{
+		{prior, "stopped"}, {earlier, "stopped"}, {named, "stopped"},
+		{tied, "pending"}, {missing, "pending"}, {redial, "pending"},
+	} {
+		got, err := s.ReadWork(c.ID, tc.job.ID)
+		if err != nil || got.Status != tc.want {
+			t.Errorf("委托 %s 预期 %s，实际 %s，错误 %v", tc.job.ID, tc.want, got.Status, err)
 		}
 	}
 }
