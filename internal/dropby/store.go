@@ -27,7 +27,25 @@ type Store struct {
 	path        string
 	recallModel recallEncoderProcess
 	db          *sql.DB
+	userState   *sql.DB
 	lock        *os.File
+}
+
+// 聊天和用户进度各用自己的连接，文件创建时只允许当前用户读写。
+func openPrivateDB(path string) (*sql.DB, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = f.Close(); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -51,17 +69,10 @@ func OpenStore(dir string) (*Store, error) {
 		}
 	}()
 	path := filepath.Join(dir, "dropby.sqlite")
-	// 先创建为仅当前用户可读，避免聊天记录继承宽松的默认权限。
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	db, err := openPrivateDB(path)
 	if err != nil {
 		return nil, err
 	}
-	f.Close()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
 	s := &Store{activeUsage: make(map[int64]bool), db: db, path: path, lock: lock, recallModel: newRecallEncoder(dir)}
 	// 旧库中的散列由旧成员号和工作号导出。直接启动会把已执行的调用当成新行动。
 	// 首次切换先在独立副本上迁移记录和引用，再由正常服务打开迁好的库。
@@ -217,12 +228,17 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
+	s.userState, err = openUserState(dir)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("打开用户进度库: %w", err)
+	}
 	opened = true
 	return s, nil
 }
 func (s *Store) Close() error {
 	s.recallModel.close()
-	err := s.db.Close()
+	err := errors.Join(s.userState.Close(), s.db.Close())
 	if s.lock != nil {
 		s.lock.Close()
 	}

@@ -186,10 +186,11 @@ $('chat-body').addEventListener('scroll',()=>{
 },{passive:true});
 // 所有交互函数就绪后连接 SSE，快响应也不会早于浮层和裁剪初始化。
 const stream = new EventSource('/api/events');
-stream.addEventListener('ready', () => { $('connection-dot').className = 'ready'; $('connection-label').textContent = '已连接'; scheduleRefresh(); refreshReactions(); });
+stream.addEventListener('ready', () => { $('connection-dot').className = 'ready'; $('connection-label').textContent = '已连接'; scheduleRefresh(); refreshReactions(); userReads.sync(); });
+stream.addEventListener('user-state', userReads.sync);
 stream.addEventListener('change',scheduleRefresh);
 stream.addEventListener('presence', event => receivePresence(JSON.parse(event.data)));
 stream.addEventListener('reactions',event=>refreshReactions(JSON.parse(event.data).conversation_id));
 stream.onerror = () => { receivePresence([]); $('connection-dot').className = ''; $('connection-label').textContent = '正在重连'; };
-syncMessages();
-setInterval(() => syncMessages(true), messageCheckInterval);
+userReads.start().then(() => syncMessages());
+setInterval(() => { syncMessages(true); userReads.retry(); }, messageCheckInterval);

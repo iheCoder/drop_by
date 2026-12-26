@@ -18,8 +18,6 @@ let chatDay = new Date().toDateString();
 let domainEditorIndex = null, domainEditorFresh = false;
 let avatarRequest = 0, avatarLoading = false;
 const drafts = new Map();
-let seen = {};
-try { seen = JSON.parse(localStorage.getItem('dropby-seen') || '{}'); } catch { /* 损坏的本机已读标记不影响聊天数据。 */ }
 const notificationCursor = {};
 const avatarPresets = [['portrait-sky','晴空'],['portrait-cat','墨镜猫'],['portrait-traveler','旅人'],['cat','小猫'],['fox','狐狸'],['bear','小熊'],['rabbit','兔子'],['owl','猫头鹰'],['sprout','嫩芽'],['flower','花朵'],['sun','太阳'],['moon','月亮'],['cloud','云朵'],['ghost','小幽灵'],['orbit','星球']];
 const colors = [['jade','青绿'],['apricot','杏橙'],['blue','雾蓝'],['rose','玫瑰'],['violet','浅紫'],['moss','苔绿']];
@@ -504,9 +502,9 @@ function updateLatestButton() {
   const body = $('chat-body'), away = hasLater || body.scrollHeight - body.scrollTop - body.clientHeight >= 110;
   $('latest-messages').hidden = !away || !messages.length;
   const last = hasLater ? messages.at(-1)?.seq || 0 : latestLoadedSequence();
-  if (!away && selected && last > (seen[selected] || 0) && !document.hidden && body.getClientRects().length) {
-    seen[selected] = last;
-    localStorage.setItem('dropby-seen', JSON.stringify(seen));
+  if (!away && selected === roomData?.conversation.id && last > (seen[selected] || 0) &&
+      !(narrowReader.matches && !$('inspector').hidden) && userReads.visible(body)) {
+    userReads.chat(selected, last);
   }
 }
 function fetchMessagePage(room, before, signal) {
