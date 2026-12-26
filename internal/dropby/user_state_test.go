@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -84,6 +85,56 @@ func TestUserStateChat(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got.Chats, want) {
 		t.Fatalf("重启后进度不符: %v %v", got, err)
 	}
+}
+
+// 模拟进度文件已损坏后重启。只有进度接口应失败，聊天可以照常收发，
+// 原文件留给用户恢复。修复后同一个进程要能接收客户端补交的已读记录。
+func TestUserStateUnavailable(t *testing.T) {
+	s, room, _ := readTestRooms(t)
+	dir := filepath.Dir(s.path)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "user-state.sqlite")
+	if err := os.WriteFile(path, []byte("损坏的进度库"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("进度库损坏阻止了聊天启动: %v", err)
+	}
+	defer chat.Close()
+	h := NewHandler(NewEngine(chat, nil, testConfig()))
+	delta := userState{Chats: map[string]int64{room.ID: 3}}
+	for _, method := range []string{"GET", "POST"} {
+		if w := preferenceRequest(h, method, "/api/user-state", delta); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s 不应让客户端误以为已同步: %d %s", method, w.Code, w.Body.String())
+		}
+	}
+	endpoint := "/api/conversations/" + room.ID
+	if w := preferenceRequest(h, "POST", endpoint+"/messages", map[string]string{"body": "仍能发送"}); w.Code != http.StatusCreated {
+		t.Fatalf("发送失败: %d %s", w.Code, w.Body.String())
+	}
+	if w := preferenceRequest(h, "GET", endpoint, nil); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), "仍能发送") || !strings.Contains(w.Body.String(), "有新消息") {
+		t.Fatalf("未能回读新旧消息: %d %s", w.Code, w.Body.String())
+	}
+
+	if data, err := os.ReadFile(path); err != nil || string(data) != "损坏的进度库" {
+		t.Fatal("不应清空或覆盖损坏的文件", err)
+	}
+	if err := os.Rename(path, path+".bad"); err != nil {
+		t.Fatal(err)
+	}
+	requestUserState(t, h, &delta)
+	if got := requestUserState(t, h, nil); got.Chats[room.ID] != 3 {
+		t.Fatalf("进度库恢复后未能补交: %+v", got)
+	}
+}
+
+func TestUserStateSlowBrowser(t *testing.T) {
+	s, _, _ := readTestRooms(t)
+	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/user-state-slow.js")
 }
 
 func TestUserStateBrowser(t *testing.T) {

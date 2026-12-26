@@ -192,5 +192,7 @@ stream.addEventListener('change',scheduleRefresh);
 stream.addEventListener('presence', event => receivePresence(JSON.parse(event.data)));
 stream.addEventListener('reactions',event=>refreshReactions(JSON.parse(event.data).conversation_id));
 stream.onerror = () => { receivePresence([]); $('connection-dot').className = ''; $('connection-label').textContent = '正在重连'; };
-userReads.start().then(() => syncMessages());
+// 聊天和进度独立加载，进度库故障或请求超时也能直接打开会话。
+syncMessages();
+userReads.start();
 setInterval(() => { syncMessages(true); userReads.retry(); }, messageCheckInterval);

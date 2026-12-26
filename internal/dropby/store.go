@@ -27,6 +27,7 @@ type Store struct {
 	path        string
 	recallModel recallEncoderProcess
 	db          *sql.DB
+	userStateMu sync.Mutex // 只保护进度连接的首次打开和关闭，聊天不等这把锁。
 	userState   *sql.DB
 	lock        *os.File
 }
@@ -228,17 +229,17 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
-	s.userState, err = openUserState(dir)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("打开用户进度库: %w", err)
-	}
 	opened = true
 	return s, nil
 }
 func (s *Store) Close() error {
 	s.recallModel.close()
-	err := errors.Join(s.userState.Close(), s.db.Close())
+	err := s.db.Close()
+	s.userStateMu.Lock()
+	if s.userState != nil {
+		err = errors.Join(err, s.userState.Close())
+	}
+	s.userStateMu.Unlock()
 	if s.lock != nil {
 		s.lock.Close()
 	}

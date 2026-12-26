@@ -9,7 +9,7 @@ const userReads = (() => {
   const pending = new Map();
   const opened = {};
   let since = 0;
-  let legacy, running = false, again = false, retry = false, ready = false;
+  let legacy, running = false, again = false, retry = false;
 
   function advance(positions, id, value) {
     if (!Number.isSafeInteger(value) || value <= (positions[id] || 0)) return false;
@@ -93,8 +93,6 @@ const userReads = (() => {
         }
         apply(snapshot);
         retry = false;
-        // 首次恢复进度时，消息可能已经显示。只处理还在眼前的内容。
-        if (!ready) { ready = true; checkVisibleReads(); }
       } while (again);
     } catch (error) {
       if (!retry) console.warn('已读进度暂未同步，将在恢复连接后重试', error);
@@ -110,12 +108,12 @@ const userReads = (() => {
       if (!key.startsWith(prefix)) continue;
       try { pending.set(key, JSON.parse(key.slice(prefix.length))); } catch { /* 保留无法解析的本地记录。 */ }
     }
-    return sync();
+    sync();
   }
 
   function visible(element) {
-    // 被搜索弹窗或全屏作品盖住的聊天仍有尺寸。只有前台、实际露出的页面才推进。
-    return ready && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open], .sidebar.open') &&
+    // 只看内容是否实际露在前台。同步未就绪时也照常记录，由 pending 留到恢复后补交。
+    return !document.hidden && document.hasFocus() && !document.querySelector('dialog[open], .sidebar.open') &&
       !element.closest('[inert]') && element.getClientRects().length && getComputedStyle(element).visibility === 'visible';
   }
 
