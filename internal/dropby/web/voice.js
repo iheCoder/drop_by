@@ -1,14 +1,94 @@
 'use strict';
 
-(() => {
+const voiceUI = (() => {
   const dialog = $('voice-call');
+  const island = $('voice-island'), restore = $('voice-restore'), works=$('voice-works');
+  const smallMute=$('island-mute'), bars=[...island.querySelectorAll('i')];
   let active;
+  // 两种显示方式共用同一条音轨、字幕、计时器和挂断动作。关闭模态层只解除遮挡。
+  function minimize() {
+    if (!active || !dialog.open) return;
+    dialog.close();
+    island.hidden=false;
+    document.body.classList.add('voice-docked');
+    restore.focus({preventScroll:true});
+  }
+  function expand() {
+    if (!active || dialog.open) return;
+    island.hidden=true;
+    document.body.classList.remove('voice-docked');
+    dialog.showModal();
+    $('voice-lines').scrollTop=$('voice-lines').scrollHeight;
+  }
+  $('voice-collapse').onclick=minimize;
+  restore.onclick=expand;
+  smallMute.onclick=()=>$('voice-mute').click();
+  $('island-end').onclick=()=>active?.hangup();
+  // 打开本次电话实际分享的作品时只告知版本。拖选、翻页、切到其他私聊都不发正文。
+  function canDiscuss() {
+    return !!(active && active.room===selected && activePage && active.shared.has(activePage.id));
+  }
+  function refreshSelection() {
+    const shared=canDiscuss();
+    $('artifact-reading-actions').classList.toggle('in-call',shared);
+    $('voice-quote').hidden=$('voice-passage').hidden=!(shared && pickedPassage);
+  }
+  function readingChanged() {
+    refreshSelection();
+    if (!active?.call) return;
+    const tab=canDiscuss()?activePage:null;
+    const key=tab ? tab.id+':'+tab.version : '';
+    if (active.reading===key) return;
+    const session=active;
+    session.reading=key;
+    session.share(tab ? {id:tab.id,version:tab.version} : {}).catch(e=>{
+      if (session===active && key===session.reading) {
+        session.reading='';
+        toast(e.message);
+      }
+    });
+  }
+  async function shareSelection() {
+    if (!canDiscuss() || !pickedPassage) return;
+    const session=active, selection=pickedPassage;
+    const {id,version}=activePage;
+    try {
+      await session.share({id,version,text:selection.text});
+      if (active!==session || pickedPassage!==selection) return;
+      clearPickedPassage();
+      getSelection()?.removeAllRanges();
+      toast('已带入和'+session.name+'的通话');
+    } catch(e) { if(active===session)toast(e.message); }
+  }
+  $('voice-quote').onclick=$('voice-passage').onclick=shareSelection;
+  function addWork(a) {
+    const session=active;
+    if(session.shared.get(a.id)?.version===a.version)return;
+    session.shared.set(a.id,a);
+    works.hidden=false;
+    works.replaceChildren();
+    for (const report of session.shared.values()) {
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.innerHTML=icon('notebook')+'<span>'+escapeHTML(report.title)+'</span>'+icon('chevron-right');
+      btn.onclick=async()=>{
+        minimize();
+        try {
+          if(selected!==session.room && !await openRoom(session.room))return;
+          if(active===session)await openArtifact(report.id,report.version,btn,{});
+        } catch(e) {toast(e.message);}
+      };
+      works.prepend(btn);
+    }
+    readingChanged();
+  }
   $('start-call').onclick = () => {
+    if (active) { expand(); return; }
     const room = roomData?.conversation;
     if (room?.kind !== 'direct' || room.id !== selected) return;
     start(member(room.member_ids[0]), room.id);
   };
-  dialog.oncancel = e => { e.preventDefault(); active?.hangup(); };
+  dialog.oncancel = e => { e.preventDefault(); minimize(); };
   $('hang-up').onclick = () => active?.hangup();
   window.addEventListener('pagehide', () => active?.hangup());
 
@@ -16,7 +96,13 @@
   // 旧连接的回调不能关闭下一通电话。
   async function start(m, room) {
     if (!m || active) return;
-    active = { hangup };
+    // 按操作顺序送出打开、换版、选句，避免网络慢时把旧版本写回刚选择的段落。
+    let previous=Promise.resolve();
+    const session=active={hangup,room,name:m.name,reading:'',shared:new Map(),
+      share:payload=>previous=previous.catch(()=>{}).then(()=>{
+        if(active===session)return post(`${path}/${session.call}/reading`,payload);
+      })
+    };
     const controller = new AbortController();
     const sound = new Audio();
     sound.autoplay = true;
@@ -27,12 +113,20 @@
     const status = $('voice-status');
     const mute = $('voice-mute'), captions = $('voice-captions');
     const captionBox = $('voice-lines');
-    const speakers = new Map();
+    const speakers = new Map(), levels=Array(12).fill(0);
 
     dialog.className = m.color || 'jade';
     $('voice-name').textContent = m.name;
     $('voice-portrait').innerHTML = avatar(m);
     $('voice-time').textContent = '00:00';
+    $('island-time').textContent = '接通中';
+    $('island-name').textContent = m.name;
+    $('island-person').innerHTML = avatar(m);
+    restore.setAttribute('aria-label','展开和'+m.name+'的通话');
+    smallMute.disabled=true;
+    works.hidden=true;
+    works.replaceChildren();
+    $('start-call').ariaLabel=$('start-call').title='展开和'+m.name+'的通话';
     status.textContent = '正在打开麦克风…';
     $('voice-play').hidden = true;
     mute.disabled = true;
@@ -64,7 +158,7 @@
       mic.onended = () => hangup('麦克风已断开');
       pc.addTrack(mic, local);
       myVolume = meter(local);
-      mute.disabled = false;
+      mute.disabled = smallMute.disabled = false;
       status.textContent = '正在接通…';
 
       pc.ontrack = ({track,streams}) => {
@@ -114,7 +208,9 @@
           const event = JSON.parse(line);
           if (event.error) throw new Error(event.error);
           if (event.closed) { finish(); return; }
+          if (event.artifact && !ended) addWork(event.artifact);
           if (event.sdp && !ended) {
+            session.call=event.call_id;
             timeout = event.connect_ms;
             connectTimer = setTimeout(() => hangup('电话没有接通，请检查网络后重拨'), timeout);
             await pc.setRemoteDescription({type:'answer',sdp:event.sdp});
@@ -141,9 +237,10 @@
         clearTimeout(connectTimer);
         connected = true;
         began = performance.now();
+        $('island-time').textContent='00:00';
         clock = setInterval(() => {
           const s = Math.floor((performance.now()-began)/1000);
-          $('voice-time').textContent = [Math.floor(s/60),s%60].map(n=>String(n).padStart(2,'0')).join(':');
+          $('island-time').textContent=$('voice-time').textContent=callClock(s*1000);
         },1000);
         animate();
       }
@@ -187,6 +284,11 @@
       const now = performance.now();
       if (level > .06) lastVoice = now;
       if (pc.connectionState !== 'disconnected') {
+        if (!island.hidden) {
+          // 留下一小段真实响度变化，安静时收成一行小点。
+          levels.unshift(level);levels.pop();
+          bars.forEach((bar,i)=>bar.style.transform=`scaleY(${(.16+.84*levels[i*2]).toFixed(2)})`);
+        }
         dialog.style.setProperty('--speaking',level.toFixed(2));
         dialog.style.setProperty('--listening',mic.enabled ? myVolume().toFixed(2) : 0);
         const label = lastVoice && now-lastVoice<360 ? '正在说话' : mic.enabled ? '正在听' : '麦克风已静音';
@@ -195,6 +297,9 @@
       meterFrame = requestAnimationFrame(animate);
     }
     function renderMute(muted) {
+      smallMute.setAttribute('aria-pressed',String(muted));
+      smallMute.setAttribute('aria-label',smallMute.title=muted?'取消静音':'静音');
+      smallMute.innerHTML=icon(muted?'mic-off':'mic');
       mute.setAttribute('aria-pressed',String(muted));
       mute.innerHTML = icon(muted?'mic-off':'mic')+`<span>${muted?'取消静音':'静音'}</span>`;
     }
@@ -213,6 +318,11 @@
       if (ended) return;
       ended = true;
       active = null;
+      island.hidden=true;
+      document.body.classList.remove('voice-docked');
+      refreshSelection();
+      $('start-call').ariaLabel=$('start-call').title='语音通话';
+      works.replaceChildren();
       clearInterval(clock);
       clearTimeout(connectTimer);
       cancelAnimationFrame(meterFrame);
@@ -232,4 +342,5 @@
       } else release(finalized);
     }
   }
+  return {readingChanged,refreshSelection};
 })();

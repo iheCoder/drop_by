@@ -2,6 +2,7 @@ package dropby
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -48,7 +49,7 @@ func TestVoiceDirect(t *testing.T) {
 			defer conn.CloseNow()
 			for _, event := range []string{
 				`{"type":"session.usage.updated","usage":{"seconds":15}}`,
-				`{"type":"session.input_transcript.delta","delta":"这句仅限通话"}`,
+				`{"type":"session.input_transcript.delta","delta":"这句是电话原话"}`,
 				`{"type":"session.closed","reason":"close_requested","usage":{"seconds":22}}`,
 			} {
 				if err := conn.Write(t.Context(), websocket.MessageText, []byte(event)); err != nil {
@@ -108,8 +109,12 @@ func TestVoiceDirect(t *testing.T) {
 		t.Fatal("试听应仅读取随程序发布的样音", r.Code, r.Body.Len(), len(sessionBodies))
 	}
 	var rows int
-	if err = s.db.QueryRow("SELECT (SELECT count(*) FROM messages)+(SELECT count(*) FROM work)").Scan(&rows); err != nil || rows != 0 {
+	if err = s.db.QueryRow("SELECT count(*) FROM work").Scan(&rows); err != nil || rows != 0 {
 		t.Fatal(rows, err)
+	}
+	history, err := s.Messages(c.ID, 0, -1)
+	if err != nil || len(history) != 1 || history[0].VoiceCall == 0 || history[0].Body != "这句是电话原话" {
+		t.Fatal(history, err)
 	}
 	report, err := s.readUsageReport(t.Context(), time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour), time.Now())
 	if err != nil || len(report.Entries) != 1 {
@@ -195,7 +200,7 @@ func TestVoiceDisconnect(t *testing.T) {
 			defer conn.CloseNow()
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			err = s.watchVoice(ctx, conn, cfg, call, time.Now(), time.Second)
+			err = NewEngine(s, nil, cfg).watchVoice(ctx, conn, cfg, call, time.Now(), time.Second, voiceRecord{}, nil)
 			s.finishUsageCall(call, failureReason(err), err != nil)
 			var status string
 			if scanErr := s.db.QueryRow("SELECT status FROM usage_calls WHERE id=?", call.id).Scan(&status); scanErr != nil {
@@ -209,8 +214,15 @@ func TestVoiceDisconnect(t *testing.T) {
 }
 
 func TestVoiceBrowser(t *testing.T) {
-	s, _, m := fixture(t)
-	if _, err := s.CreateConversation(m.Name, "direct", []string{m.ID}, time.Hour); err != nil {
+	s, c, m, v := voiceFixture(t)
+	if err := s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
+		return insertArtifact(tx, Artifact{ID: "demo", ConversationID: c.ID, MemberID: m.ID, Title: "小屋", Version: 1, Content: "第一句。\n\n窗边摆了几盆薄荷。", Format: "markdown", CreatedAt: now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	voicePart(t, s, v, "input", "我想，我想看看", 0)
+	voicePart(t, s, v, "output", "看看什么？", 1200)
+	if err := s.endVoice(v, 3*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/voice-check.js")

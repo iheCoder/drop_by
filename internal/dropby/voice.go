@@ -2,6 +2,7 @@ package dropby
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +22,7 @@ const liveInitialSeconds = 15
 
 func voiceCost(seconds int64) int64 { return (seconds*50_000 + 30) / 60 }
 
-// 房间决定接电话的是谁。语音只读当前人格，不读取聊天、历史通话、记忆或工具，
-// 也不走 Submit，避免每句转写又触发普通回复或占住成员行动锁。
+// 只读私聊现场，不启动普通文字行动。语音与成员队列独立，只有实际委托才排队。
 func (a *API) voiceCall(w http.ResponseWriter, r *http.Request) {
 	room, err := a.engine.Store.Conversation(r.PathValue("id"))
 	if err != nil || room.Kind != "direct" || len(room.MemberIDs) != 1 {
@@ -50,7 +50,7 @@ func liveSession(m Member, settings voiceSettings) map[string]any {
 	session["instructions"] = memberPersona(m, "") + `
 你正在和朋友打电话，用自己平时的口气说话，默认说中文。
 Interruption policy: 对方插话时停下来听，话说到一半的停顿留给对方。
-Delegation policy: Do not delegate. 这通电话只有当下的交流，不能查阅过去的聊天或执行后台任务。`
+Delegation policy: 需要查阅过往、读领域画像、记住或订正事情、查资料、创作、发消息或安排任务时，委托后台的自己处理。可以继续聊，按实际回执告知结果。`
 	return session
 }
 
@@ -59,7 +59,7 @@ type liveAnswer struct {
 	Transport struct{ SDP string }
 }
 
-// 这条 HTTP 流只发建连凭据和最终状态。音频、双方的实时字幕由浏览器直接通过
+// 这条 HTTP 流发建连凭据、本通电话公开的作品入口和最终状态。音频、双方的实时字幕由浏览器直接通过
 // WebRTC 收发。服务端自己接收供应商回执，不接受浏览器上报的用量。
 func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m Member, sdp string) {
 	cfg, s := a.engine.Config, a.engine.Store
@@ -72,6 +72,16 @@ func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m 
 	if provider.apiKey == "" {
 		a.fail(w, fmt.Errorf("语音接入点 %s 未配置 API 密钥", name))
 		return
+	}
+
+	history, err := s.voiceHistory(room, m)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	session := liveSession(m, cfg.Voice)
+	if len(history) > 0 {
+		session["input"] = history
 	}
 
 	ctx := withUsageCall(r.Context(), usageCall{member: m.ID, room: room})
@@ -94,7 +104,7 @@ func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m 
 	}
 	client := serviceClient(&http.Client{Timeout: timeout})
 	endpoint := provider.BaseURL + "/live/sessions"
-	body := map[string]any{"session": liveSession(m, cfg.Voice), "transport": map[string]string{"type": "webrtc", "sdp": sdp}}
+	body := map[string]any{"session": session, "transport": map[string]string{"type": "webrtc", "sdp": sdp}}
 	var answer liveAnswer
 	if ctx.Err() != nil {
 		return
@@ -121,8 +131,6 @@ func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m 
 	created := time.Now()
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	stream := json.NewEncoder(w)
-	_ = stream.Encode(map[string]any{"sdp": answer.Transport.SDP, "connect_ms": timeout.Milliseconds()})
-	_ = http.NewResponseController(w).Flush()
 
 	// 即便用户在接通过程中挂断，也要尝试结束已经创建的会话、取回最终秒数。
 	dial, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
@@ -135,7 +143,27 @@ func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m 
 		return
 	}
 	defer conn.CloseNow()
-	err = s.watchVoice(ctx, conn, cfg, call, created, timeout)
+	// 接好旁路再开始传音，避免开头一句先于服务端订阅。
+	v := voiceRecord{call.id, room, m.ID, time.Now()}
+	if err = s.beginVoice(v); err != nil {
+		_ = wsjson.Write(dial, conn, map[string]string{"type": "session.close"})
+		a.fail(w, err)
+		return
+	}
+	_ = stream.Encode(map[string]any{"sdp": answer.Transport.SDP, "connect_ms": timeout.Milliseconds(), "call_id": call.id})
+	_ = http.NewResponseController(w).Flush()
+	err = a.engine.watchVoice(ctx, conn, cfg, call, created, timeout, v, func(artifact Artifact) {
+		_ = stream.Encode(map[string]any{"artifact": artifact})
+		_ = http.NewResponseController(w).Flush()
+	})
+	if saveErr := s.endVoice(v, time.Since(v.started)); saveErr != nil {
+		err = errors.Join(err, fmt.Errorf("保存通话转写：%w", saveErr))
+	} else {
+		select {
+		case a.engine.voiceReady <- struct{}{}:
+		default:
+		}
+	}
 	if err != nil {
 		_ = stream.Encode(map[string]string{"error": scrub(err.Error(), provider.apiKey)})
 		return
@@ -144,26 +172,53 @@ func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m 
 }
 
 type liveEvent struct {
-	Type   string
-	Usage  struct{ Seconds *int64 }
-	Reason string
+	reading    string
+	Type       string
+	EventID    string `json:"event_id"`
+	Delta      string
+	Start      int64 `json:"start_ms"`
+	End        int64 `json:"end_ms"`
+	Offset     int64 `json:"offset_ms"`
+	Delegation struct{ ID, Target string }
+	Usage      struct{ Seconds *int64 }
+	Reason     string
 }
 
-// 旁路也会收到音频副本和转写。只消费结束回执，不记录音频、字幕和重复的累计用量。
-func (s *Store) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Config, call usageReservation, created time.Time, timeout time.Duration) error {
+// 读取与续费、挂断分开，所有写入共用同一个事件循环。音频副本和累计秒数不落盘。
+func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Config, call usageReservation, created time.Time, timeout time.Duration, v voiceRecord, report func(Artifact)) error {
+	s := e.Store
+	changes, unsubscribe := e.Hub.Subscribe()
+	defer unsubscribe()
+	jobs := map[string]bool{}
+	reader := &voiceReader{v.room, make(chan struct{}), make(chan voiceSelection)}
+	e.voiceReaders.Store(v.id, reader)
+	defer e.voiceReaders.Delete(v.id)
+	defer close(reader.done)
+	var reading, page string
+	var lastShare int64
+	shared := map[string]bool{}
+	readCtx, cancelRead := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRead()
 	conn.SetReadLimit(-1)
-	finished := make(chan liveEvent, 1)
-	failed := make(chan error, 1)
+	events := make(chan liveEvent, 16)
+	var readErr error
 	go func() {
+		defer close(events)
 		for {
 			var event liveEvent
-			if err := wsjson.Read(context.Background(), conn, &event); err != nil {
-				failed <- err
+			if readErr = wsjson.Read(readCtx, conn, &event); readErr != nil {
 				return
 			}
-			if event.Type == "session.closed" {
-				finished <- event
-				return
+			switch event.Type {
+			case "session.input_transcript.delta", "session.output_transcript.delta", "session.closed", "session.delegation.created", "error":
+				select {
+				case events <- event:
+				case <-readCtx.Done():
+					return
+				}
+				if event.Type == "session.closed" {
+					return
+				}
 			}
 		}
 	}()
@@ -178,21 +233,95 @@ func (s *Store) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Config
 	var stopErr error
 	for {
 		select {
-		case event := <-finished:
+		case q := <-reader.updates:
+			// 选段是供随后的提问使用的背景。与研究答复不同，它不触发朗读。
+			text, err := s.voicePassage(v, q, shared)
+			if err == nil && text != "" {
+				send, cancel := context.WithTimeout(ctx, timeout)
+				err = voiceUpdate(send, conn, "", "thinking", text)
+				cancel()
+			}
+			if err == nil {
+				if q.Text == "" {
+					page = text
+					reading = text
+				} else {
+					reading = page + "\n" + text
+				}
+			}
+			q.result <- err
+			continue
+		case changed := <-changes:
+			if changed == v.room && len(jobs) > 0 && disconnected != nil {
+				send, cancel := context.WithTimeout(ctx, timeout)
+				sendErr := s.voiceUpdates(send, conn, v)
+				cancel()
+				if sendErr != nil {
+					slog.Warn("答复已保存在通话详情", "call_id", v.id, "error", sendErr)
+				}
+				items, err := s.voiceArtifacts(ctx, v, lastShare)
+				if err != nil {
+					slog.Warn("读取通话作品失败", "call_id", v.id, "error", err)
+				}
+				for _, item := range items {
+					lastShare = item.Seq
+					for _, a := range item.Artifacts {
+						shared[a.ID] = true
+						report(a)
+					}
+				}
+			}
+			continue
+		case event, ok := <-events:
+			if !ok {
+				return errors.Join(stopErr, fmt.Errorf("通话连接中断，最终用量待核实：%w", readErr))
+			}
+			switch event.Type {
+			case "session.input_transcript.delta", "session.output_transcript.delta":
+				if err := s.recordFragment(v, event); err != nil {
+					stopErr = errors.Join(stopErr, err)
+					slog.Error("保存通话片段失败", "call_id", v.id, "error", err)
+				}
+				continue
+			case "session.delegation.created":
+				id := event.Delegation.ID
+				if id == "" || jobs[id] {
+					continue
+				}
+				event.reading = reading
+				_, err := s.voiceWork(v, event)
+				if err != nil {
+					slog.Warn("通话委托未入队", "call_id", v.id, "error", err)
+					reason := "后台工作未能启动。"
+					if errors.Is(err, sql.ErrNoRows) {
+						reason = "还没收到对应转写，请对方再说一次。"
+					}
+					send, cancel := context.WithTimeout(ctx, timeout)
+					_ = voiceUpdate(send, conn, id, "commentary", reason)
+					cancel()
+				} else {
+					jobs[id] = true
+					e.Hub.Publish(v.room)
+				}
+				continue
+			case "error":
+				slog.Warn("语音服务返回事件错误", "call_id", v.id, "event_id", event.EventID)
+				continue
+			}
 			seconds := event.Usage.Seconds
 			if seconds == nil || *seconds < 0 {
 				return errors.New("通话已结束，未收到最终用量")
 			}
 			err := s.settleCall(call, voiceCost(*seconds), responseUsage{VoiceSeconds: *seconds}, event.Reason)
 			return errors.Join(stopErr, err)
-		case err := <-failed:
-			return fmt.Errorf("通话连接中断，最终用量待核实：%w", err)
 		case <-deadline:
 			return errors.New("通话已断开，未收到结束回执")
 		case <-disconnected:
 		case <-renew.C:
-			reserved, stopErr = s.extendVoice(cfg, call, reserved)
-			if stopErr == nil {
+			var renewErr error
+			reserved, renewErr = s.extendVoice(cfg, call, reserved)
+			stopErr = errors.Join(stopErr, renewErr)
+			if renewErr == nil {
 				renew.Reset(next())
 				continue
 			}

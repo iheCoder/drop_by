@@ -12,7 +12,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   const original = window.fetch;
   const audio = new AudioContext();
   try {
-    let channel, microphone, permission, posts = 0, onclose;
+    let channel, microphone, permission, posts = 0, onclose, shareWork;
+    const reading=[], transcriptQueries=[];
     const stream = () => {
       const source = audio.createMediaStreamDestination().stream;
       microphone = source.getAudioTracks()[0];
@@ -34,11 +35,17 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
     const emit = data => channel.onmessage({data:JSON.stringify(data)});
     window.fetch = (path,opts) => {
+      if (String(path).includes('/voice/1?q=')) transcriptQueries.push(new URL(path,location.href).searchParams.get('q'));
+      if (String(path).endsWith('/voice/2/reading')) {
+        reading.push(JSON.parse(opts.body));
+        return Promise.resolve(new Response('{"ok":true}'));
+      }
       if (!String(path).endsWith('/voice')) return original(path,opts);
       posts++;
       const encoder = new TextEncoder();
       return Promise.resolve(new Response(new ReadableStream({start(ctrl) {
-        ctrl.enqueue(encoder.encode('{"sdp":"answer","connect_ms":5000}\n'));
+        ctrl.enqueue(encoder.encode('{"sdp":"answer","call_id":2,"connect_ms":5000}\n'));
+        shareWork=()=>ctrl.enqueue(encoder.encode('{"artifact":{"id":"demo","version":1,"title":"小屋"}}\n'));
         onclose=()=>{ctrl.enqueue(encoder.encode('{"closed":true}\n'));ctrl.close();};
       }})));
     };
@@ -47,6 +54,44 @@ window.addEventListener('DOMContentLoaded', async () => {
     await openRoom(room('group').id);
     check($('start-call').hidden,'群里显示了电话');
     await openRoom(room('direct').id);
+    const cards = document.querySelectorAll('.call-record');
+    check(cards.length === 1 && !cards[0].open,'通话应折叠成一张卡片');
+    const card = cards[0];
+    card.querySelector('summary').click();
+    check(card.open && card.querySelectorAll('.call-turn').length===2 && card.innerText.includes('我想，我想看看'),'转写必须保留双方原话');
+    card.querySelector('summary').click();
+    const lineID=card.querySelector('.call-turn').dataset.line;
+    const focused=await openRoom(room('direct').id,{around:lineID});
+    check(focused?.id==='message-'+lineID && focused.closest('.call-reader'),'定位原句应自动打开完整转写');
+    $('call-find').click();
+    // 复现 Chrome 中文选词。最后一次 input 仍在组字，compositionend 后不一定再有 input。
+    const query=$('call-query'), result=$('call-hits');
+    const enter=(props={})=>query.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...props}));
+    query.dispatchEvent(new CompositionEvent('compositionstart'));
+    for (const text of ['kankan','看看']) {
+      query.value=text;
+      query.dispatchEvent(new InputEvent('input',{isComposing:true}));
+    }
+    enter({isComposing:true});
+    check(!transcriptQueries.length,'拼音或选词回车提前触发了搜索');
+    query.dispatchEvent(new CompositionEvent('compositionend',{data:'看看'}));
+    await wait(()=>result.textContent==='1 / 2','中文选词后没有搜索');
+    query.dispatchEvent(new InputEvent('input'));
+    check(transcriptQueries.join(',')==='看看' && document.querySelectorAll('.call-words mark').length===2,'中文搜索重复请求或漏标当前页的命中');
+    enter();
+    check(result.textContent==='2 / 2' && document.querySelector('.call-turn.found').textContent.includes('看看什么'),'回车未切到下一段');
+    enter({shiftKey:true});
+    check(result.textContent==='1 / 2','Shift + 回车未回到前一段');
+    $('call-next').click();
+    check(result.textContent==='2 / 2','下一处按钮未切换');
+    // 值已改变但尚未派发 input 时，回车也会查询新文字，不能跳到旧结果。
+    query.value='什么';enter();
+    await wait(()=>result.textContent==='1 / 1','回车没有执行新搜索');
+    query.value='不在原文中';query.dispatchEvent(new Event('input'));
+    await wait(()=>result.textContent==='无结果','无命中时没有反馈');
+    query.value='';query.dispatchEvent(new Event('input'));
+    check(!result.textContent && !document.querySelector('.call-words mark'),'清空后仍显示旧结果');
+    dismissPanel();
     const phone = $('start-call');
     check(!phone.hidden && phone.form === $('composer') && phone.type==='button' && phone.nextElementSibling===$('send'),'电话应在发送左边，不能提交草稿');
     editProfile(room('direct').member_ids[0]);
@@ -120,8 +165,37 @@ window.addEventListener('DOMContentLoaded', async () => {
           $('voice-lines').querySelector('.theirs span').textContent==='嗯','重叠字幕混淆了说话人');
     $('voice-captions').click();
     check($('voice-lines').hidden,'字幕开关未生效');
-    $('hang-up').click();
-    check(!$('voice-call').open && microphone.readyState==='ended' && !$('voice-lines').textContent && posts===1,'挂断未清理或重复拨号');
+    // 收起、静音、切群、重新展开与挂断始终是原来的那通电话。
+    $('voice-collapse').click();
+    check(!$('voice-island').hidden && !$('voice-call').open && microphone.enabled,'收起时断开音轨');
+    $('island-mute').click();
+    await openRoom(room('group').id);
+    check(!microphone.enabled && $('voice-mute').ariaPressed==='true','悬浮静音未同步');
+    $('voice-restore').click();
+    check($('voice-call').open && $('voice-lines').hidden && $('voice-lines').textContent.includes('接着说'),'展开丢失通话状态');
+    // 在别处收到本次电话的作品，点开回到原私聊并收起电话。选句后只有主动分享才送到语音里。
+    shareWork();
+    await wait(()=>$('voice-works').firstElementChild,'缺少通话作品入口');
+    $('voice-works').firstElementChild.click();
+    await wait(()=>activePage?.id==='demo' && reading.length,'通话作品没有打开');
+    check(selected===room('direct').id && !$('voice-island').hidden && reading[0].version===1 && !reading[0].text,'未回到原私聊或自动发出了正文');
+    document.querySelector('[data-action="pick-artifact-quote"]').click();
+    const block=[...document.querySelectorAll('[data-pick-block]')].find(el=>el.textContent.includes('薄荷'));
+    block.click();
+    check(!$('voice-passage').hidden && reading.length===1,'选择就发送了原文或没有选段入口');
+    $('voice-passage').click();
+    await wait(()=>!pickedPassage && reading.length===2,'选中的段落没有送入电话');
+    check(reading[1].text==='窗边摆了几盆薄荷。' && !artifactQuoteDraft,'选段不准确或泄漏到文字草稿');
+    dismissPanel();
+    await wait(()=>!activePage && reading.length===3,'关闭阅读器未取消作品关联');
+    check(!reading[2].id && !reading[2].text,'关闭阅读器仍在发送内容');
+    $('voice-restore').click();
+    $('voice-call').dispatchEvent(new Event('cancel',{cancelable:true}));
+    check(!$('voice-island').hidden,'Esc 未收起电话');
+    $('island-mute').click();
+    await openRoom(room('direct').id);
+    $('island-end').click();
+    check($('voice-island').hidden && !$('voice-call').open && microphone.readyState==='ended' && !$('voice-lines').textContent && posts===1,'挂断未清理或重复拨号');
     check($('message-input').value==='还没写好的消息','打电话把输入框草稿发出或清空了');
   } catch(e) { error=e.stack || String(e); }
   await audio.close();

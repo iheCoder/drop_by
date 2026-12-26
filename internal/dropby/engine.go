@@ -19,18 +19,20 @@ import (
 )
 
 type Engine struct {
-	Store       *Store
-	Model       Model
-	Config      Config
-	Tools       *Toolbox
-	Hub         *Hub
-	Observe     *observe.Log
-	mu          sync.Mutex
-	running     map[string]*runningWork
-	activities  map[*Activity]struct{}
-	wg          sync.WaitGroup
-	memberGates sync.Map
-	wakeReviews sync.Map
+	Store        *Store
+	Model        Model
+	Config       Config
+	Tools        *Toolbox
+	Hub          *Hub
+	Observe      *observe.Log
+	mu           sync.Mutex
+	running      map[string]*runningWork
+	activities   map[*Activity]struct{}
+	wg           sync.WaitGroup
+	memberGates  sync.Map
+	voiceReady   chan struct{}
+	voiceReaders sync.Map // 通话编号 → 这一通电话里的作品阅读事件
+	wakeReviews  sync.Map
 
 	shuffleGroup   func(int, func(int, int))
 	drawGroupWait  func(int) int
@@ -40,7 +42,7 @@ type Engine struct {
 func NewEngine(s *Store, m Model, c Config) *Engine {
 	e := &Engine{
 		Store: s, Model: m, Config: c, Hub: NewHub(),
-		running: map[string]*runningWork{}, activities: map[*Activity]struct{}{},
+		voiceReady: make(chan struct{}, 1), running: map[string]*runningWork{}, activities: map[*Activity]struct{}{},
 		shuffleGroup: rand.Shuffle, drawGroupWait: rand.IntN, drawGroupModel: rand.Float64,
 	}
 	e.Tools = newToolbox(s, m, c, e.Hub, e.beginActivity)
@@ -77,6 +79,9 @@ func (e *Engine) currentActivities() []Activity {
 
 // 服务拥有后台工作的生命周期，浏览器的 SSE 连接只负责查看，不控制任务存亡。
 func (e *Engine) Run(ctx context.Context) {
+	if e.Model != nil {
+		e.wg.Go(func() { e.runVoiceCleanup(ctx) })
+	}
 	if e.Model != nil && e.Config.Models.ready(sceneUserMemory) {
 		e.wg.Go(func() { e.runUserMemory(ctx) })
 	}
@@ -343,7 +348,7 @@ const identityRevisionRetry = "人物设定已更新；沿用最新人物说明�
 // Finish 只更新 running，因此已被显式停止或替代的工作不会被重新复活。
 func (e *Engine) reconsiderAfterStale(w Work) (bool, string, error) {
 	var status, latestHuman, savedResult string
-	err := e.Store.db.QueryRow(`SELECT status,coalesce((SELECT id FROM messages WHERE conversation_id=? AND author_id='user' ORDER BY seq DESC LIMIT 1),''),result FROM work WHERE id=?`, w.ConversationID, w.ID).Scan(&status, &latestHuman, &savedResult)
+	err := e.Store.db.QueryRow(`SELECT status,coalesce((SELECT id FROM messages WHERE conversation_id=? AND author_id='user' AND NOT EXISTS (SELECT 1 FROM voice_turns WHERE message_id=messages.id) ORDER BY seq DESC LIMIT 1),''),result FROM work WHERE id=?`, w.ConversationID, w.ID).Scan(&status, &latestHuman, &savedResult)
 	if err != nil {
 		return false, "", err
 	}
@@ -554,6 +559,9 @@ func actionSystem(c Conversation, w Work, m Member, instruction string) ChatMess
 	if groupReply(c, w) {
 		instruction += "\n" + chat.Guidance
 	}
+	if w.voiceCall != 0 {
+		return memberSystemWithDelivery(m, instruction, voiceDeliveryPrompt)
+	}
 	return memberSystem(m, instruction)
 }
 
@@ -569,14 +577,20 @@ func memberPersona(m Member, instruction string) string {
 **在它们没有特别倾向的方面，聊天就放开了聊，随心所欲地表达自己。凭直觉判断，大胆联想，大胆猜测，大胆下注，没证据也敢瞎猜，没把握也敢说出自己的选择。尽管主观、感性、幽默、浪漫、异想天开。怎么顺嘴怎么说，想说什么就说什么，想说多少就说多少。别那么严谨，别那么书面，没必要句句正确、事事有据、处处自圆其说。**`
 }
 
+const voiceDeliveryPrompt = `结束行动返回 JSON {"outcome":"实际行动结果","reply":"给对方的答复"}。reply 会交回这通电话，电话已经结束时转到原私聊。只想在电话里说的内容可以加上 "call_only":true。没有需要转达的内容可以省略 reply。想另外发送文字或作品时使用 send_message。运行故障和额度由界面呈现。`
+
 func memberSystem(m Member, instruction string) ChatMessage {
+	return memberSystemWithDelivery(m, instruction, `消息通过 send_message 发出。结束行动返回 JSON {"outcome":"实际行动结果"}。运行故障和额度由界面呈现。`)
+}
+
+func memberSystemWithDelivery(m Member, instruction, delivery string) ChatMessage {
 	return ChatMessage{Role: "system", Content: memberPersona(m, instruction) + `
 想参考 self.domain_names 里的某个领域画像时，可以用 read_domain_profile 查看。
 想了解他的基本情况、生活近况、兴趣喜好、习惯、在意的事情等，或回想彼此的约定时，可以主动用 recall 查阅关于他的记忆（user_context）。
 交流与行动中，依据你的人格特质，结合当前情境和对方的意思，自主决定是否进一步探索、探索什么、深入到什么程度。对于值得探索的事情，使用可用工具去了解、尝试、验证或创造，把实际发现和结果带回后续的判断与行动。
 wakeup 是你的长期自主活动节律。一次自主唤醒给你时间按自己的特质、兴趣和当下情况决定做什么：你可以自己探索、做事、与人交流，也可以什么都不做。是否分享、和谁分享，由你自己判断；不必为了这次唤醒刻意找话题或制造成果。
 用你平时说话的口气聊天。
-消息通过 send_message 发出。结束行动返回 JSON {"outcome":"实际行动结果"}。运行故障和额度由界面呈现。
+` + delivery + `
 工作窗口会延续。旧记录可按需回读，以最新现场为准。
 personal_focus 是你上次记下的近期关注。自己有了新兴趣、关心的重点变了，或已经放下某个方向时，用 set_personal_focus 更新。
 state 是在这段聊天里的当前感受或目标；省略沿用，空串清除。state_source_ids 可附来源。
@@ -641,7 +655,7 @@ func (e *Engine) sceneInput(c Conversation, m Member, w Work, before int64, afte
 	}
 	unread := []string{}
 	for i, message := range messages {
-		if message.Seq > seen {
+		if message.Seq > seen && message.VoiceCall == 0 {
 			unread = append(unread, message.ID)
 			// 旧窗口缺失时这里也有已读的原话，不能因为重新带了历史就再次点名。
 			if before == 0 {
@@ -672,6 +686,9 @@ func explicitStop(m Message) (discussion, research bool) {
 }
 
 type Outcome struct {
+	Reply          string `json:"reply,omitempty"`
+	CallOnly       bool   `json:"call_only,omitempty"`
+	voiceCall      int64
 	seen           int64
 	roomRevision   int64
 	ConversationID string   `json:"conversation_id,omitempty"`
@@ -796,6 +813,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 		input["latest_messages"] = filtered
 		ids := []string{}
 		for _, message := range filtered {
+			if message.VoiceCall != 0 {
+				continue
+			}
 			ids = append(ids, message.ID)
 		}
 		input["new_message_ids"] = ids
@@ -1002,6 +1022,15 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 					return out, err
 				}
 				out.Message = text
+			}
+			// 电话的直接答复由原通话接收。旧格式正文和普通纯文本也走同一路径，
+			// 主动发送的文字和作品仍由 send_message 独立交付。
+			if w.voiceCall != 0 {
+				out.voiceCall = w.voiceCall
+				if out.Reply == "" {
+					out.Reply = out.Message
+				}
+				out.Message = ""
 			}
 			// 旧格式的最终正文会直接进入发布事务。暂停已通过插话送达时，
 			// 版本和已读位置都可能没有变化，反复重排只会再拿到同一份未发稿。
@@ -1230,7 +1259,9 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 				fresh := withoutDelivered(withoutDelivered(arrived, deliveredBeforeOrganization), messages)
 				if len(fresh) > 0 {
 					for i := range fresh {
-						e.Store.attachRequestedSkills(&fresh[i])
+						if fresh[i].VoiceCall == 0 {
+							e.Store.attachRequestedSkills(&fresh[i])
+						}
 					}
 					messages = append(messages, ChatMessage{Role: "user", Content: "接续收到的聊天原文（author_id 标明说话者）：" + asJSON(fresh), PendingDelivery: true})
 				}

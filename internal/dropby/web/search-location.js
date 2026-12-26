@@ -124,7 +124,7 @@ function locateMessageMatch(node, hit, targets) {
     // 完成展开后才能计算答案在长消息里的真实高度。
     node.querySelector('.reveal-fold')?.getAnimations().forEach(animation => animation.finish());
   }
-  const body = node.querySelector('.relay-title, .message-bubble > .markdown:not(.media-attachment)') || node;
+  const body = node.querySelector('.call-words, .relay-title, .message-bubble > .markdown:not(.media-attachment)') || node;
   locateSearchTargets(targets, ({field, key}) => {
     switch (field) {
       case 'option': return node.querySelectorAll('.poll-label')[Number(key)];

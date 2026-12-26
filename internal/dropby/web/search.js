@@ -122,7 +122,12 @@
     }
     const chat = hit.type === 'chat';
     const path = `/api/conversations/${hit.room}/messages` + (chat ? '' : '?around=' + encodeURIComponent(hit.id));
-    const {messages} = await api(path,{signal});
+    let {messages} = await api(path,{signal});
+    const call = !chat && messages.find(m=>m.voice_time?.target===hit.id);
+    if (call) {
+      const detail = await api(`/api/conversations/${hit.room}/voice/${call.voice_call}?index&message=${encodeURIComponent(hit.id)}`,{signal});
+      messages = detail.turns.map(t=>({...t,created_at:new Date(Date.parse(call.voice_time.started)+t.start_ms).toISOString()}));
+    }
     const index = chat ? messages.length - 1 : messages.findIndex(m => m.id === hit.id);
     const focus = messages[index];
     const date = focus ? '　' + chatDateLabel(new Date(focus.created_at),new Date()) : '';

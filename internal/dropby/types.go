@@ -57,6 +57,10 @@ func (c Conversation) Archived() bool {
 }
 
 type Message struct {
+	// 同一次通话的原话有各自编号。来电记录只作为已经发生的交流，不触发文字回复。
+	VoiceCall      int64      `json:"voice_call,omitempty"`
+	VoiceTime      *voiceTime `json:"voice_time,omitempty"` // 只供聊天页展开转写
+	voiceClean     string
 	workID         string   // Only set at delivery; never exposed as part of a chat message.
 	inlineHTML     bool     // 随消息写入，读取时映射到该条消息分享的 HTML 上。
 	Seq            int64    `json:"seq"`
@@ -110,6 +114,7 @@ type Memory struct {
 // Work 是可以真正执行和恢复的工作，不代表兴趣的生命周期。
 // chat/explore 是一次事件触发的交流机会；research 是已安排的后台行动。
 type Work struct {
+	voiceCall        int64            // 仅由 voice_requests 的真实关联确定，不从自然语言猜测交付方式。
 	Display          *ActivitySummary `json:"display,omitempty"` // 仅 HTTP 展示派生，不写入数据库或模型上下文。
 	BudgetRequired   int64            `json:"-"`
 	ParentID         string           `json:"parent_id,omitempty"`

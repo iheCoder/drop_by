@@ -200,7 +200,7 @@ async function syncMessages(checkOnly = false) {
           const {last_seq} = await api(`/api/conversations/${room}/latest`, {signal});
           if (selected !== room) return;
           // 浏览历史片段时，末行本来就不是会话末尾。用侧栏已同步的序号检测新消息。
-          const known = hasLater ? state.conversations.find(c => c.id === room)?.last_seq : messages.at(-1)?.seq;
+          const known = hasLater ? state.conversations.find(c => c.id === room)?.last_seq : latestLoadedSequence();
           needsRefresh = roomData?.conversation.id !== room || last_seq > (known || 0);
         }
         if (needsRefresh) await refresh(signal);
@@ -408,7 +408,13 @@ async function displayConversation(data, sequence, reset, targetID = '') {
     if ($('panel-content').dataset.profileSignature !== signature) renderFriendProfile(id);
   }
   if (activePage) syncArtifact();
-  return renderMessages(reset, {targetID});
+  const call = targetID && messages.find(m=>m.voice_time?.target===targetID);
+  const target = renderMessages(reset, {targetID:call ? '' : targetID});
+  if (call) {
+    $('call-'+call.voice_call)?.scrollIntoView({block:'center',behavior:'instant'});
+    return openVoiceHistory(call,targetID);
+  }
+  return target;
 }
 
 function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
@@ -432,7 +438,7 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
       !prior.artifacts?.length && !m.artifacts?.length &&
       Math.floor(Date.parse(prior.created_at)/60000)===Math.floor(Date.parse(m.created_at)/60000);
   }
-  const lastHumanSeq = Math.max(0, ...messages.filter(m => m.author_id === 'user').map(m => m.seq));
+  const lastHumanSeq = Math.max(0, ...messages.filter(m => m.author_id === 'user' && !m.voice_call).map(m => m.seq));
   // 只展示公开消息明确分享的成果版本。安静研究保存的作品留在成果集合里，
   // 不因数据库多了一份草稿，就替角色自动在群里发布内容。
   closeMessageMenu();
@@ -440,12 +446,17 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
   const listOffsets = [...$('messages').querySelectorAll('.voter-fold:not([inert]) ul')].map(el => [el.id,el.scrollTop]);
   const voteFocus = document.activeElement.closest?.('[data-vote-option],.inline-voters')?.id;
   const relayPosition = rememberRelayPosition();
+  const expandedCalls = new Set([...$('messages').querySelectorAll('.call-record[open]')].map(el => el.id));
   const threadHTML = messages.length ? messages.map(m => {
     // 隐藏的旧预算记录不占用当天的分隔线。
     if (m.author_id === 'system' && m.id.startsWith('budget_')) return '';
     const date = chatDateLabel(new Date(m.created_at), today);
     const divider = date !== lastDate ? `<div class="date-divider">${date}</div>` : '';
     lastDate = date;
+    if (m.voice_call) {
+      previous = null;
+      return divider + voiceRecordCard(m, expandedCalls);
+    }
     if (m.author_id === 'system') {
       previous=null;
       if (m.body.startsWith('这次运行暂未完成')) return `${divider}<details class="system-message" id="message-${escapeHTML(m.id)}"><summary>${chatTimestamp(m.created_at, today, true)} 的一次行动中断了 · 查看当时记录</summary><p>${escapeHTML(m.body)}</p><button class="quiet" data-action="activity">查看动态</button></details>`;
@@ -482,10 +493,14 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
   updateLatestButton();
   return target;
 }
+// 卡片以第一句参与翻页，已读位置要覆盖最后一句，不能把电话中途的文字跳过去。
+function latestLoadedSequence() {
+  return messages.reduce((seq,m)=>Math.max(seq,m.seq,m.voice_time?.last_seq || 0),0);
+}
 function updateLatestButton() {
   const body = $('chat-body'), away = hasLater || body.scrollHeight - body.scrollTop - body.clientHeight >= 110;
   $('latest-messages').hidden = !away || !messages.length;
-  const last = messages.at(-1)?.seq || 0;
+  const last = hasLater ? messages.at(-1)?.seq || 0 : latestLoadedSequence();
   if (!away && selected && last > (seen[selected] || 0) && !document.hidden && body.getClientRects().length) {
     seen[selected] = last;
     localStorage.setItem('dropby-seen', JSON.stringify(seen));
@@ -499,6 +514,13 @@ async function jumpToMessage(id) {
   // 引用也可能来自当前历史片段之后。已有行直接定位，未加载的行按 ID 读取上下文。
   // 加载中的作品也不能盖住这次跳转。页面内定位不会经过 openRoom，
   // 因此在这里让先前的会话请求失效，不必重新请求已有的消息。
+  const preview = messages.find(m=>m.voice_time?.preview.some(line=>line.id===id));
+  if (preview) {
+    roomNavigation++;
+    readingRequest++;
+    $('call-'+preview.voice_call)?.scrollIntoView({block:'center',behavior:'instant'});
+    return openVoiceHistory(preview,id);
+  }
   let target = $(`message-${id}`);
   if (target) {
     roomNavigation++;
@@ -559,7 +581,8 @@ function showPanel(title, description, body, view = '') {
   $('artifact-reading-actions').hidden = true;
   if (!view.startsWith('artifact:')) readerOrigin = null;
   const app=document.querySelector('.app');
-  app.classList.toggle('artifact-open',view.startsWith('artifact:'));
+  app.classList.toggle('transcript-open',view==='transcript');
+  app.classList.toggle('artifact-open',view.startsWith('artifact:') || view==='transcript');
   if (!view.startsWith('artifact:')) app.classList.remove('artifact-expanded');
   $('panel-title').textContent=title;
   $('panel-content').innerHTML=`${description ? `<p class="panel-description">${escapeHTML(description)}</p>` : ''}${body}`;
@@ -574,12 +597,20 @@ function dismissPanel(restoreFocus = true) {
   closePanel(restoreFocus);
 }
 function closePanel(restoreFocus = false) {
+  // 分栏打开和关闭都会让长消息重新折行，返回时让这张通话卡留在原来的高度。
+  const callCard=panelView==='transcript' && $(document.querySelector('.call-reader')?.dataset.cardId);
+  const cardTop=callCard && !narrowReader.matches ? callCard.getBoundingClientRect().top : null;
   clearReadingUI();
   $('artifact-reading-actions').hidden = true; readerOrigin = null;
   disposeActivity();
   setPanelReturn();
-  $('inspector').hidden=true; $('panel-content').replaceChildren(); document.querySelector('.app').classList.remove('panel-open','artifact-open','artifact-expanded');
+  $('inspector').hidden=true; $('panel-content').replaceChildren(); document.querySelector('.app').classList.remove('panel-open','artifact-open','artifact-expanded','transcript-open');
   panelRequest++; panelView=''; syncPanelButtons(); avatarRequest++; avatarLoading=false; syncReaderBackground();
+  if (cardTop!=null) $('chat-body').scrollTop+=callCard.getBoundingClientRect().top-cardTop;
+  if (restoreFocus && callCard) {
+    callCard.querySelector(callCard.open?'.call-read':'summary').focus({preventScroll:true});
+    return;
+  }
   if(restoreFocus) (panelInvoker?.isConnected && panelInvoker.getClientRects().length ? panelInvoker : $('message-input')).focus();
 }
 
@@ -788,6 +819,7 @@ document.addEventListener('click', async event => {
     if (action === 'reply') { replyTo = messages.find(m => m.id === id); renderReply(); $('message-input').focus(); }
     if (action === 'clear-reply') { replyTo = null; renderReply(); }
     if (action === 'jump-message') await jumpToMessage(id);
+    if (action === 'voice-history') await openVoiceHistory(messages.find(m=>String(m.voice_call)===id));
     if (action === 'answer-question') {
       const question = messages.find(m => m.id === id);
       if (!question || question.question_status !== 'open' || sending) return;

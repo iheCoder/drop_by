@@ -54,7 +54,7 @@ func orderMemberWindow(messages []ChatMessage, forCompaction bool) ([]ChatMessag
 		if i > sceneAt {
 			_, originals, _ := messageBlock(item)
 			for _, message := range originals {
-				if !contains(newIDs, message.ID) {
+				if message.VoiceCall == 0 && !contains(newIDs, message.ID) {
 					newIDs = append(newIDs, message.ID)
 				}
 			}

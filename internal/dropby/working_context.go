@@ -94,7 +94,7 @@ type organizedReceipt struct {
 func (s *Store) contextSourceMessage(where string, args ...any) (Message, error) {
 	var msg Message
 	var quote, boards []byte
-	err := s.db.QueryRow(`SELECT m.conversation_id,m.seq,m.id,m.author_id,m.body,m.reply_to,m.created_at,`+artifactQuoteColumn+`,`+boardQuotesColumn+` FROM messages m WHERE `+where, args...).Scan(&msg.ConversationID, &msg.Seq, &msg.ID, &msg.AuthorID, &msg.Body, &msg.ReplyTo, &msg.CreatedAt, &quote, &boards)
+	err := s.db.QueryRow(`SELECT m.conversation_id,m.seq,m.id,m.author_id,m.body,coalesce((SELECT call_id FROM voice_turns WHERE message_id=m.id),0),m.reply_to,m.created_at,`+artifactQuoteColumn+`,`+boardQuotesColumn+` FROM messages m WHERE `+where, args...).Scan(&msg.ConversationID, &msg.Seq, &msg.ID, &msg.AuthorID, &msg.Body, &msg.VoiceCall, &msg.ReplyTo, &msg.CreatedAt, &quote, &boards)
 	if err == nil && len(boards) > 0 {
 		err = json.Unmarshal(boards, &msg.Whiteboards)
 	}
@@ -186,7 +186,7 @@ func withoutDelivered(messages []Message, history []ChatMessage) []Message {
 	known := contextMessages(history)
 	result := make([]Message, 0, len(messages))
 	for _, m := range messages {
-		if body, ok := known[m.ID]; !ok || body != m.Body {
+		if body, ok := known[m.ID]; !ok || (m.VoiceCall == 0 && body != m.Body) {
 			result = append(result, m)
 		}
 	}
@@ -247,7 +247,8 @@ func (e *Engine) actionInput(ctx context.Context, c Conversation, w Work, delive
 			// 跟聊沿用旧触发 ID 不代表重新收到原话。成员已整理掉的旧来由
 			// 也不再强行带回；新到期的研究/预约仍可交付一次其任务来源。
 			alreadyFollowed := w.Kind == "followup" && source.Seq <= seenBefore
-			if body, ok := known[source.ID]; !alreadyFollowed && (!ok || body != source.Body) {
+			// 同一句通话先后可能读到原文与整理稿，只需要交付一次。
+			if body, ok := known[source.ID]; !alreadyFollowed && (!ok || (source.VoiceCall == 0 && body != source.Body)) {
 				input[ref.field] = source
 				known[source.ID] = source.Body
 			}
@@ -315,7 +316,7 @@ func (e *Engine) refreshTaskOpening(ctx context.Context, c Conversation, w Work,
 		var prior Work
 		if fields != nil && json.Unmarshal(fields["trigger"], &prior) == nil && prior.ID == w.ID {
 			old = prior
-			if old.Instruction == "" {
+			if old.Instruction == "" && w.voiceCall == 0 {
 				var source Message
 				if json.Unmarshal(fields["trigger_message"], &source) == nil {
 					old.Instruction = source.Body
@@ -327,7 +328,8 @@ func (e *Engine) refreshTaskOpening(ctx context.Context, c Conversation, w Work,
 		kept = append(kept, msg)
 	}
 	oldInstruction := old.Instruction
-	if oldInstruction == "" {
+	// 电话只绑定原话，没有第二份任务指令。恢复时不能把转写正文当作一次改约。
+	if oldInstruction == "" && w.voiceCall == 0 {
 		oldInstruction = known[old.SourceID]
 	}
 	changed := old.ID == "" || old.SourceID != w.SourceID || oldInstruction != w.Instruction
@@ -621,13 +623,15 @@ func distinctMessageSources(history []ChatMessage, completed bool) []ChatMessage
 			kept := []Message{}
 			ids := []string{}
 			for _, message := range batch {
-				if body, exists := known[message.ID]; !exists || body != message.Body {
+				if body, exists := known[message.ID]; !exists || (message.VoiceCall == 0 && body != message.Body) {
 					// 行动结束只续接原话。技能正文不进入下一次行动的常驻历史。
 					if completed {
 						message.RequestedSkills = nil
 					}
 					kept = append(kept, message)
-					ids = append(ids, message.ID)
+					if message.VoiceCall == 0 {
+						ids = append(ids, message.ID)
+					}
 					known[message.ID] = message.Body
 				}
 			}

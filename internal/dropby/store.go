@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS generated_images(run_id TEXT NOT NULL REFERENCES tool
 CREATE TABLE IF NOT EXISTS artifacts(id TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL,
  title TEXT NOT NULL, content TEXT NOT NULL, source_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id,version));
 CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, cost_micros INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0);
-`)
+` + voiceSchema)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -204,6 +204,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 	// 进程退出不等于工作完成。只读网络行动可再次执行，已保存的工具记录会回到上下文。
 	_, err = db.Exec(`UPDATE work SET status='pending', result=CASE WHEN result='' THEN '上次运行因服务退出中断；继续前请检查已有工具结果和最新聊天。' ELSE result END WHERE status='running'`)
 	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.recoverVoice(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -367,7 +371,7 @@ func (s *Store) Conversations() ([]Conversation, error) {
 		if e != nil {
 			return nil, e
 		}
-		e = s.db.QueryRow(`SELECT CASE WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' WHEN mime LIKE 'video/%' THEN '[视频]' ELSE '[文件] '||name END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),(SELECT '[白板] '||json_extract(quotes,'$[0].title') FROM message_board_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
+		e = s.db.QueryRow(`SELECT CASE WHEN EXISTS(SELECT 1 FROM voice_turns WHERE message_id=messages.id) THEN '[语音通话]' WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' WHEN mime LIKE 'video/%' THEN '[视频]' ELSE '[文件] '||name END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),(SELECT '[白板] '||json_extract(quotes,'$[0].title') FROM message_board_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
@@ -388,7 +392,10 @@ func (s *Store) latestMessageSeq(ctx context.Context, room string) (int64, error
 }
 
 func (s *Store) Messages(room string, before int64, limit int) ([]Message, error) {
-	return s.messagesAfter(room, 0, before, limit)
+	if before <= 0 {
+		before = 1 << 62
+	}
+	return s.chatMessagePage(room, 0, before, limit, false)
 }
 
 // 行动读取按已交付位置续接；limit=-1 使用 SQLite 的无条数上限查询。
@@ -396,16 +403,31 @@ func (s *Store) messagesAfter(room string, after, before int64, limit int) ([]Me
 	if before <= 0 {
 		before = 1 << 62
 	}
-	return s.chatMessagePage(room, after, before, limit, false)
+	// 自动交付使用轻微整理后的说法。界面、主动读取和引用仍从 messages 取原文。
+	result, err := s.chatMessagePage(room, after, before, limit, false)
+	for i := range result {
+		if result[i].voiceClean != "" {
+			result[i].Body = result[i].voiceClean
+		}
+	}
+	return result, err
 }
 
 // 最近消息从末尾取；按成员给出的起点续读时从最早的新增开始取，避免漏掉中间的发言。
 func (s *Store) chatMessagePage(room string, after, before int64, limit int, forward bool) ([]Message, error) {
+	return s.queryChatPage(room, after, before, limit, forward, false)
+}
+
+func (s *Store) queryChatPage(room string, after, before int64, limit int, forward, cards bool) ([]Message, error) {
+	var visible string
+	if cards {
+		visible = voiceCardFilter
+	}
 	order := "DESC"
 	if forward {
 		order = "ASC"
 	}
-	rows, e := s.db.Query(`SELECT `+chatMessageColumns+` FROM (SELECT * FROM messages WHERE conversation_id=? AND seq>? AND seq<? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq `+order+` LIMIT ?) m LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY m.seq`, room, after, before, limit)
+	rows, e := s.db.Query(`SELECT `+chatMessageColumns+` FROM (SELECT * FROM messages WHERE conversation_id=? AND seq>? AND seq<? AND NOT (author_id='system' AND substr(id,1,7)='budget_') `+visible+` ORDER BY seq `+order+` LIMIT ?) m LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY m.seq`, room, after, before, limit)
 	if e != nil {
 		return nil, e
 	}
@@ -436,7 +458,7 @@ func (s *Store) attachChatMessageDetails(result []Message) error {
 // 列表和按 ID 回读共用消息解码，保留引用、问题和原始作者信息。
 const boardQuotesColumn = `(SELECT quotes FROM message_board_quotes WHERE message_id=m.id)`
 const artifactQuoteColumn = `(SELECT quote FROM message_artifact_quotes WHERE message_id=m.id)`
-const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)),
+const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,coalesce((SELECT call_id FROM voice_turns WHERE message_id=m.id),0),coalesce((SELECT clean FROM voice_turns WHERE message_id=m.id),''),m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)),
  (SELECT json_group_array(json_object('position',position,'name',name,'mime',mime,'size',size)) FROM (SELECT position,name,mime,size FROM message_media WHERE message_id=m.id ORDER BY position)),
  COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn + `,` + boardQuotesColumn + `,` + historicalCitations
 
@@ -444,7 +466,7 @@ func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	var m Message
 	var mentions, evidence, question, images, media, card, sources string
 	var quote, boards []byte
-	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote, &boards, &sources); e != nil {
+	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.VoiceCall, &m.voiceClean, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote, &boards, &sources); e != nil {
 		return m, e
 	}
 	if sources != "" && sources != "[]" {
@@ -551,6 +573,9 @@ func (s *Store) addUserMessage(m Message, stopRevision *int64) error {
 		if exists == 0 {
 			return fmt.Errorf("引用消息不属于当前聊天")
 		}
+	}
+	if e = s.flushRoomVoice(tx, m.ConversationID); e != nil {
+		return e
 	}
 	if e = insertMessage(tx, m); e != nil {
 		return e

@@ -55,6 +55,9 @@ func (s *Store) ReadWork(room, id string) (Work, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return w, fmt.Errorf("当前聊天没有这项工作")
 	}
+	if err == nil && w.Kind == "research" && room != "" {
+		err = s.db.QueryRow("SELECT coalesce((SELECT call_id FROM voice_requests WHERE work_id=?),0)", id).Scan(&w.voiceCall)
+	}
 	return w, err
 }
 

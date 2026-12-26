@@ -74,6 +74,8 @@ func NewHandler(engine *Engine) http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/activity", a.activityPage)
 	mux.HandleFunc("GET /api/conversations/{id}/activity/{work}", a.activityRecord)
 	mux.HandleFunc("POST /api/conversations/{id}/voice", a.voiceCall)
+	mux.HandleFunc("POST /api/conversations/{id}/voice/{call}/reading", a.voiceReading)
+	mux.HandleFunc("GET /api/conversations/{id}/voice/{call}", a.voiceTranscript)
 	mux.HandleFunc("POST /api/conversations/{id}/messages", a.sendMessage)
 	mux.HandleFunc("GET /api/conversations/{id}/messages", a.messageHistory)
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{message}/card-entry", a.cardEntry)
@@ -518,7 +520,8 @@ func (a *API) readMessagePage(w http.ResponseWriter, r *http.Request, room strin
 	var earlierLimit, laterLimit int
 	switch {
 	case around != "":
-		err := store.db.QueryRowContext(r.Context(), "SELECT seq FROM messages WHERE conversation_id=? AND id=?", room, around).Scan(&before)
+		err := store.db.QueryRowContext(r.Context(), `SELECT m.seq,m.id FROM messages m WHERE m.conversation_id=? AND m.id=coalesce(
+ (SELECT first.message_id FROM voice_turns t JOIN voice_turns first ON first.call_id=t.call_id WHERE t.message_id=? ORDER BY first.start_ms,first.rowid LIMIT 1),?)`, room, around, around).Scan(&before, &around)
 		if errors.Is(err, sql.ErrNoRows) {
 			respond(w, http.StatusNotFound, map[string]string{"error": "这条消息已无法找到。"})
 			return page, false
@@ -537,7 +540,10 @@ func (a *API) readMessagePage(w http.ResponseWriter, r *http.Request, room strin
 	}
 
 	if earlierLimit > 0 {
-		earlier, err := store.Messages(room, before, earlierLimit+1)
+		if before <= 0 {
+			before = math.MaxInt64
+		}
+		earlier, err := store.queryChatPage(room, 0, before, earlierLimit+1, false, true)
 		if err != nil {
 			a.fail(w, err)
 			return page, false
@@ -549,7 +555,7 @@ func (a *API) readMessagePage(w http.ResponseWriter, r *http.Request, room strin
 		page.Messages = earlier
 	}
 	if laterLimit > 0 {
-		later, err := store.chatMessagePage(room, after, math.MaxInt64, laterLimit+1, true)
+		later, err := store.queryChatPage(room, after, math.MaxInt64, laterLimit+1, true, true)
 		if err != nil {
 			a.fail(w, err)
 			return page, false
@@ -564,6 +570,10 @@ func (a *API) readMessagePage(w http.ResponseWriter, r *http.Request, room strin
 			later = later[:laterLimit]
 		}
 		page.Messages = append(page.Messages, later...)
+	}
+	if err := store.attachVoiceCards(page.Messages, around, query.Get("around")); err != nil {
+		a.fail(w, err)
+		return page, false
 	}
 	restoreVotedCards(page.Messages, "user")
 	return page, true

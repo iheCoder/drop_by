@@ -9,6 +9,7 @@ require (
 	github.com/dop251/goja v0.0.0-20261212145316-e10bf119a750
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/mozillazg/go-pinyin v0.21.0
+	github.com/tiktoken-go/tokenizer v0.10.0
 	github.com/yuin/goldmark v1.7.8
 	golang.org/x/net v0.62.0
 	gopkg.in/yaml.v3 v3.0.1
