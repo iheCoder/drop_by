@@ -55,7 +55,7 @@
         location.reload();
         return;
       }
-      const article = {id:'read', version:2, created_at:'2025-01-01'};
+      const article = {id:'read', version:2, created_at:new Date(Date.now()+1000).toISOString()};
       if (!seen[offline] || document.querySelector('[data-id="'+offline+'"] .unread') ||
           !readReplyNotices.has('old') || !readReplyNotices.has('recent') ||
           userReads.unseen(article) || !userReads.unseen({...article,version:3})) throw Error('刷新后没有恢复已知进度');

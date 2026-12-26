@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,14 +13,11 @@ import (
 
 func requestUserState(t *testing.T, h http.Handler, delta *userState) userState {
 	t.Helper()
-	method, body := "GET", ""
+	method := "GET"
 	if delta != nil {
-		method, body = "POST", asJSON(delta)
+		method = "POST"
 	}
-	r := httptest.NewRequest(method, "http://localhost/api/user-state", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	w := preferenceRequest(h, method, "/api/user-state", delta)
 	var result userState
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
 		t.Fatalf("读取用户进度: %d %s", w.Code, w.Body.String())
@@ -55,7 +51,12 @@ func TestUserStateChat(t *testing.T) {
 	ui, stopUI := engine.Hub.subscribe(engine.Hub.userState)
 	defer stopUI()
 
-	// 旧页面把甲群报为 1，乙群的旧 ID 和错误的跨群序号不能被当成真实进度。
+	// 首次打开由服务端确定提醒起点，随后换端、重启都不重置。
+	initial := requestUserState(t, h, nil)
+	if initial.Since <= 0 || initial.Chats == nil || initial.Artifacts == nil || initial.Notices == nil {
+		t.Fatalf("新进度库初始化异常: %+v", initial)
+	}
+	// 两个群的读序号独立，跨群、重复或迟到的回执都不能污染进度。
 	for _, delta := range []map[string]int64{
 		{a.ID: 3, "old": 1, b.ID: 3}, {b.ID: 2}, {a.ID: 1}, {a.ID: 3}, {a.ID: 999},
 	} {
@@ -81,9 +82,9 @@ func TestUserStateChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	got, err := reopened.readUserState()
-	if err != nil || !reflect.DeepEqual(got.Chats, want) {
-		t.Fatalf("重启后进度不符: %v %v", got, err)
+	got := requestUserState(t, NewHandler(NewEngine(reopened, nil, testConfig())), nil)
+	if got.Since != initial.Since || !reflect.DeepEqual(got.Chats, want) {
+		t.Fatalf("重启后进度不符: %+v", got)
 	}
 }
 
@@ -176,7 +177,15 @@ func TestUserStateArtifactsAndNotices(t *testing.T) {
 	}
 	engine := NewEngine(s, nil, testConfig())
 	h := NewHandler(engine)
-	// 从已安装的旧端导入，核对列表、历史版、搜索遮挡时的自动更新和真实失败入口。
+	// 已有服务从 2024 年开始提醒，第一版已经读过。
+	db, err := s.userStateDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE reading_start SET since=1704067200000 WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	requestUserState(t, h, &userState{Artifacts: map[string]int64{"paper": 1}})
 	runReaderBrowser(t, engine, "testdata/user-state-artifacts.js")
 	got := requestUserState(t, h, nil)
 	if got.Since != 1704067200000 || got.Artifacts["paper"] != 3 || len(got.Artifacts) != 1 ||
@@ -184,7 +193,7 @@ func TestUserStateArtifactsAndNotices(t *testing.T) {
 		t.Fatalf("阅读结果未正确持久化: %+v", got)
 	}
 	// 新装客户端、迟到的旧版、无效标识和重复提示都不应改写已有记录。
-	again := requestUserState(t, h, &userState{Since: 1800000000000, Artifacts: map[string]int64{"paper": 1, "old": 9, "unknown": 1}, Notices: []string{work.ID, "missing"}})
+	again := requestUserState(t, h, &userState{Since: 1600000000000, Artifacts: map[string]int64{"paper": 1, "old": 9, "unknown": 1}, Notices: []string{work.ID, "missing"}})
 	if !reflect.DeepEqual(got, again) {
 		t.Fatalf("迟到的旧进度覆盖了已读: %+v", again)
 	}

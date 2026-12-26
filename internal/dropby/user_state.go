@@ -2,9 +2,11 @@ package dropby
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"time"
 )
 
 // 进度属于使用者。成员的 recall 可以直接查询聊天库，独立打开此文件，
@@ -20,6 +22,7 @@ func (s *Store) userStateDB() (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开用户进度库: %w", err)
 	}
+	// 新库从第一次使用时开始提醒。已有库沿用原起点，换客户端不会改变它。
 	if _, err = db.Exec(`
 PRAGMA busy_timeout=5000;
 PRAGMA journal_mode=WAL;
@@ -27,7 +30,8 @@ CREATE TABLE IF NOT EXISTS chat_reads(conversation_id TEXT PRIMARY KEY, seq INTE
 CREATE TABLE IF NOT EXISTS artifact_reads(artifact_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS read_notices(work_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS reading_start(id INTEGER PRIMARY KEY, since INTEGER NOT NULL);
-`); err != nil {
+INSERT OR IGNORE INTO reading_start VALUES(1, ?);
+`, time.Now().UnixMilli()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("打开用户进度库: %w", err)
 	}
@@ -42,48 +46,20 @@ type userState struct {
 	Since     int64            `json:"since"`
 }
 
-// 首次导入和断线补交走同一路径。先按原 ID 和序号核对业务库，旧标识、
-// 别的群的序号或不存在的版次都不导入。未匹配项保留在原来的浏览器里。
-func (s *Store) mergeUserState(in userState) (bool, error) {
-	db, err := s.userStateDB()
-	if err != nil {
-		return false, err
-	}
-	// 聊天库只有一条连接。先读完并释放它，再写进度，避免进度库锁住时卡住收发。
-	rows, err := s.db.Query(`SELECT 'chat', j.key, j.value FROM json_each(?) j
-			JOIN messages m ON m.seq=j.value AND m.conversation_id=j.key
-		UNION ALL SELECT 'artifact', j.key, j.value FROM json_each(?) j
-			JOIN artifacts a ON a.id=j.key AND a.version=j.value
-		UNION ALL SELECT 'notice', j.value, 0 FROM json_each(?) j JOIN work w ON w.id=j.value`,
-		asJSON(in.Chats), asJSON(in.Artifacts), asJSON(in.Notices))
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	type marker struct {
-		kind, id string
-		value    int64
-	}
-	var matched []marker
-	for rows.Next() {
-		var m marker
-		if err := rows.Scan(&m.kind, &m.id, &m.value); err != nil {
-			return false, err
-		}
-		matched = append(matched, m)
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-
+// 在聊天库核对归属，查询结束后才写进度库。进度库写入慢时不会占着聊天连接。
+func (s *Store) markRead(db *sql.DB, in userState) (bool, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
 	changed := false
-	write := func(query string, args ...any) error {
-		result, err := tx.Exec(query, args...)
+	save := func(check, write string, args ...any) error {
+		var exists bool
+		if err := s.db.QueryRow(check, args...).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		result, err := tx.Exec(write, args...)
 		if err != nil {
 			return err
 		}
@@ -92,89 +68,63 @@ func (s *Store) mergeUserState(in userState) (bool, error) {
 		return err
 	}
 
-	for _, m := range matched {
-		switch m.kind {
-		case "chat":
-			err = write(`INSERT INTO chat_reads VALUES(?,?) ON CONFLICT(conversation_id)
-				DO UPDATE SET seq=excluded.seq WHERE seq<excluded.seq`, m.id, m.value)
-		case "artifact":
-			err = write(`INSERT INTO artifact_reads VALUES(?,?) ON CONFLICT(artifact_id)
-				DO UPDATE SET version=excluded.version WHERE version<excluded.version`, m.id, m.value)
-		case "notice":
-			// 只记看过的工作编号。原失败详情和任务的执行状态保持不变。
-			err = write("INSERT OR IGNORE INTO read_notices VALUES(?)", m.id)
-		}
-		if err != nil {
-			return false, fmt.Errorf("保存 %s %s 的已读进度: %w", m.kind, m.id, err)
+	// 迟到的旧页面不能倒退已读位置。查看失败提示只记录工作编号，不改动原任务。
+	for room, seq := range in.Chats {
+		if err := save("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND seq=?)",
+			`INSERT INTO chat_reads VALUES(?,?) ON CONFLICT(conversation_id)
+			 DO UPDATE SET seq=excluded.seq WHERE seq<excluded.seq`, room, seq); err != nil {
+			return false, err
 		}
 	}
-	// 保留最早启用提醒的时间。新装客户端的今天不能抹掉旧端昨天收到的未读作品。
-	if in.Since > 0 {
-		if err := write(`INSERT INTO reading_start VALUES(1,?) ON CONFLICT(id)
-			DO UPDATE SET since=excluded.since WHERE since>excluded.since`, in.Since); err != nil {
+	for id, version := range in.Artifacts {
+		if err := save("SELECT EXISTS(SELECT 1 FROM artifacts WHERE id=? AND version=?)",
+			`INSERT INTO artifact_reads VALUES(?,?) ON CONFLICT(artifact_id)
+			 DO UPDATE SET version=excluded.version WHERE version<excluded.version`, id, version); err != nil {
+			return false, err
+		}
+	}
+	for _, id := range in.Notices {
+		if err := save("SELECT EXISTS(SELECT 1 FROM work WHERE id=?)",
+			"INSERT OR IGNORE INTO read_notices VALUES(?)", id); err != nil {
 			return false, err
 		}
 	}
 	return changed, tx.Commit()
 }
 
-// 一条查询读同一份快照。只返回判断提醒所需的编号与位置，不带作品或聊天正文。
-func (s *Store) readUserState() (userState, error) {
-	out := userState{Chats: make(map[string]int64), Artifacts: make(map[string]int64), Notices: []string{}}
-	db, err := s.userStateDB()
-	if err != nil {
-		return out, err
-	}
-	rows, err := db.Query(`SELECT 'chat',conversation_id,seq FROM chat_reads
-		UNION ALL SELECT 'artifact',artifact_id,version FROM artifact_reads
-		UNION ALL SELECT 'notice',work_id,0 FROM read_notices
-		UNION ALL SELECT 'since','',since FROM reading_start`)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var kind, id string
-		var value int64
-		if err := rows.Scan(&kind, &id, &value); err != nil {
-			return out, err
-		}
-		switch kind {
-		case "chat":
-			out.Chats[id] = value
-		case "artifact":
-			out.Artifacts[id] = value
-		case "notice":
-			out.Notices = append(out.Notices, id)
-		case "since":
-			out.Since = value
-		}
-	}
-	return out, rows.Err()
-}
-
 func (a *API) userState(w http.ResponseWriter, r *http.Request) {
-	store := a.engine.Store
-	if r.Method == http.MethodPost {
-		var in userState
-		if !readBody(w, r, &in) {
-			return
-		}
-		changed, err := store.mergeUserState(in)
-		if err != nil {
-			a.fail(w, err)
-			return
-		}
-		if changed {
-			a.engine.Hub.publish(a.engine.Hub.userState, "")
-		}
+	var in userState
+	if r.Method == http.MethodPost && !readBody(w, r, &in) {
+		return
 	}
-
-	// 即使写入的是旧值，也返回最新进度。中途漏掉任意一次推送，重连仍能追上。
-	out, err := store.readUserState()
+	store := a.engine.Store
+	db, err := store.userStateDB()
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
-	respond(w, http.StatusOK, out)
+	changed := false
+	if r.Method == http.MethodPost {
+		changed, err = store.markRead(db, in)
+		if err != nil {
+			a.fail(w, err)
+			return
+		}
+	}
+
+	// 单次查询读出同一时刻的全部标记。没有聊天正文、作品内容或阅读段落。
+	var snapshot string
+	err = db.QueryRow(`SELECT json_object(
+		'chats', json((SELECT json_group_object(conversation_id,seq) FROM chat_reads)),
+		'artifacts', json((SELECT json_group_object(artifact_id,version) FROM artifact_reads)),
+		'notices', json((SELECT json_group_array(work_id) FROM read_notices)),
+		'since', (SELECT since FROM reading_start WHERE id=1))`).Scan(&snapshot)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if changed {
+		a.engine.Hub.publish(a.engine.Hub.userState, "")
+	}
+	respond(w, http.StatusOK, json.RawMessage(snapshot))
 }

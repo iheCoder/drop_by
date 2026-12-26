@@ -1,7 +1,4 @@
-// 模拟升级前的端。2024 年开始提醒，2020 年的历史文章没有显式已读版本。
-localStorage.setItem('dropby-artifact-since', '1704067200000');
-localStorage.setItem('dropby-artifact-read:paper', '1');
-localStorage.setItem('dropby-read-reply-notices', '["unmatched"]');
+// 阅读位置仍然由当前页面独立保存，不随已读版次上传。
 localStorage.setItem('dropby-artifact-place:old@1', '{"index":8,"scrolled":true}');
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -19,7 +16,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     await wait(() => roomData && !syncingMessages && !refreshTimer, '会话未打开');
     const initial = await snapshot();
     if (count() !== 1 || initial.artifacts.paper !== 1 || initial.artifacts.old || initial.notices.length ||
-        JSON.stringify(initial).includes('scrolled')) throw Error('导入改变了原有提醒或传输了阅读位置');
+        JSON.stringify(initial).includes('scrolled')) throw Error('未沿用服务端记录或传输了阅读位置');
     $('show-artifacts').click();
     await wait(() => panelView === 'artifacts' && !move, '作品列表未打开');
     if (count() !== 1 || document.querySelectorAll('.shelf-aside em').length !== 1) throw Error('列表清除了新版提醒');
@@ -44,8 +41,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     await wait(async () => (await snapshot()).notices.includes('work_failed'), '点击未确认失败提示');
     await refresh();
     if (document.querySelector('.work-notice') || !roomData.reply_notice) throw Error('已看提示重现或失败记录丢失');
-    if (JSON.parse(localStorage.getItem('dropby-artifact-place:old@1')).index !== 8 ||
-        !localStorage.getItem('dropby-read-reply-notices').includes('unmatched')) throw Error('本地旧记录被覆盖');
+    if (JSON.parse(localStorage.getItem('dropby-artifact-place:old@1')).index !== 8) throw Error('阅读位置被覆盖');
   } catch (e) { error = e.message; }
   await fetch('/result?error='+encodeURIComponent(error), {method:'POST'});
 });
