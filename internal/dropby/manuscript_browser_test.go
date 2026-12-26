@@ -78,6 +78,15 @@ func TestManuscriptBrowser(t *testing.T) {
 
 func runReaderBrowser(t *testing.T, engine *Engine, checkPath string) {
 	t.Helper()
+	check, err := os.ReadFile(checkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runReaderScript(t, engine, string(check))
+}
+
+func runReaderScript(t *testing.T, engine *Engine, check string) {
+	t.Helper()
 	var chrome string
 	for _, name := range []string{"chromium", "chromium-browser", "google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"} {
 		if path, err := exec.LookPath(name); err == nil {
@@ -93,15 +102,11 @@ func runReaderBrowser(t *testing.T, engine *Engine, checkPath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check, err := os.ReadFile(checkPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	done := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(strings.Replace(string(index), "</head>", "<script>"+string(check)+"</script></head>", 1)))
+		w.Write([]byte(strings.Replace(string(index), "</head>", "<script>"+check+"</script></head>", 1)))
 	})
 	mux.HandleFunc("POST /result", func(w http.ResponseWriter, r *http.Request) { done <- r.URL.Query().Get("error") })
 	mux.Handle("/", NewHandler(engine))

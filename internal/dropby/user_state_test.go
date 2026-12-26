@@ -193,3 +193,38 @@ func TestUserStateArtifactsAndNotices(t *testing.T) {
 		t.Fatalf("查看提示不应改变原任务: %s %s %v", status, detail, err)
 	}
 }
+
+// 浏览器真实刷新后进度服务不可用，验证最近确认的进度、旧键、待补交记录和后续批次。
+func TestUserStateReloadBrowser(t *testing.T) {
+	s, _, _ := readTestRooms(t)
+	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/user-state-reload.js")
+}
+
+// 只读备份可以与已读写入重叠。让第二个连接实际持有读事务，单纯打开连接不产生读锁。
+func TestUserStateDuringBackup(t *testing.T) {
+	s, a, _ := readTestRooms(t)
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	requestUserState(t, h, nil)
+	reader, err := sql.Open("sqlite", "file:"+filepath.Join(filepath.Dir(s.path), "user-state.sqlite")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	tx, err := reader.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var before int
+	if err := tx.QueryRow("SELECT count(*) FROM chat_reads").Scan(&before); err != nil || before != 0 {
+		t.Fatalf("读取备份快照: %d %v", before, err)
+	}
+	got := requestUserState(t, h, &userState{Chats: map[string]int64{a.ID: 3}})
+	if got.Chats[a.ID] != 3 {
+		t.Fatalf("备份期间未能推进已读: %+v", got)
+	}
+	var after int
+	if err := tx.QueryRow("SELECT count(*) FROM chat_reads").Scan(&after); err != nil || after != before {
+		t.Fatalf("并发写入改变了备份事务的快照: %d %v", after, err)
+	}
+}

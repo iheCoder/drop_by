@@ -40,6 +40,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     await wait(() => !dot(), '未收到另一端的已读变化');
     if (selected !== first || input.value !== '这一段还没有写完' || document.activeElement !== input ||
         node !== $('messages').lastElementChild || seen[first] !== last) throw Error('共享进度干扰了当前聊天');
+
+    // 技能页用 visibility 遮挡聊天。保持焦点和窗口尺寸不变，收到新消息后仅撤去遮挡。
+    $('capability-page').hidden = false;
+    await post('/api/conversations/'+first+'/messages',{body:'浏览技能时到达的消息'});
+    await wait(() => latestLoadedSequence() > last, '技能页后面的新消息未载入');
+    const latest = latestLoadedSequence();
+    if (seen[first] !== last) throw Error('技能页下方的消息被误读');
+    $('capability-page').hidden = true;
+    await wait(async () => (await snapshot()).chats[first] === latest, '关闭技能页未自动推进已读');
   } catch (e) { error = e.message; }
   await fetch('/result?error='+encodeURIComponent(error), {method:'POST'});
 });
