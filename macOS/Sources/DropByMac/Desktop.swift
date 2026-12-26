@@ -125,21 +125,32 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         }
     }
 
+    private var terminating = false
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if terminating { return .terminateLater }
         guard page.ready else { return .terminateNow }
-        // 页面内还有用户没发出的附件和引用，等 WebKit 把它们写到本机再退出。
+        terminating = true
         Task {
-            do {
-                try await page.saveAndHangUp()
-                sender.reply(toApplicationShouldTerminate: true)
-            } catch {
+            if let warning = await page.runForExit("return await window.saveDropBySession?.()", timeout: .seconds(5)) {
                 show()
-                let alert = NSAlert(error: error)
-                alert.messageText = "草稿未能保存，仍然退出？"
+                let alert = NSAlert()
+                alert.messageText = "仍然退出 Drop By？"
+                alert.informativeText = warning
                 alert.addButton(withTitle: "返回聊天")
                 alert.addButton(withTitle: "退出")
-                sender.reply(toApplicationShouldTerminate: alert.runModal() == .alertSecondButtonReturn)
+                if alert.runModal() != .alertSecondButtonReturn {
+                    terminating = false
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
             }
+            // 只有确定退出才挂断。让页面有机会发出结束通话的消息，异常页面不能拖住退出。
+            _ = await page.runForExit("""
+                document.getElementById('hang-up')?.click();
+                await window.finishDropBySubmission?.();
+                """, timeout: .seconds(1))
+            sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }

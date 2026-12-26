@@ -20,6 +20,21 @@ struct MacTests {
         #expect(route("http://127.0.0.1:8082/") == .browser)
     }
 
+    @Test func lateExitReply() async throws {
+        // 模拟页面长时间不回调。超时后仍能返回聊天，旧结果不能结束下一次请求。
+        _ = NSApplication.shared
+        let page = ChatPage()
+        page.view.loadHTMLString("<p>test</p>", baseURL: page.url)
+        for _ in 0..<200 {
+            if !page.view.isLoading && page.ready { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let warning = await page.runForExit("await new Promise(r => window.resumeSave = r)", timeout: .milliseconds(150))
+        #expect(warning?.contains("超时") == true)
+        let next = await page.runForExit("window.resumeSave(); return 'ok'", timeout: .seconds(2))
+        #expect(next == "ok")
+    }
+
     @Test func restoreAcrossWebViews() async throws {
         // 用两个真正的 WebKit 页面模拟正常退出和重开。只共用这次测试的临时站点数据。
         _ = NSApplication.shared
@@ -61,10 +76,17 @@ struct MacTests {
                 <script>
                 const $ = id => document.getElementById(id), drafts = new Map();
                 let selected = localStorage.getItem('dropby-room');
-                let replyTo, boardDraft, artifactQuoteDraft, files;
+                let replyTo, boardDraft, artifactQuoteDraft, files, pendingSubmission;
+                const roomData = {conversation:{id:selected}};
+                function restoreDraft(room) {
+                    const draft = drafts.get(room);
+                    $('message-input').value = draft.body;
+                    boardDraft = draft.boards;
+                    artifactQuoteDraft = draft.artifact;
+                    files = draft.images;
+                }
                 const skillPicker = {restore(){}};
-                function rememberReading(){} function rememberDraft(){} function sizeComposer(){}
-                function renderReply(){} function setImageDraft(f){files=f}
+                function rememberReading(){} function rememberDraft(){}
                 </script>
                 """, baseURL: url)
             for _ in 0..<200 {

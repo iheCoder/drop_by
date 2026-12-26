@@ -106,8 +106,27 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         view.evaluateJavaScript("document.getElementById('hang-up')?.click()")
     }
 
-    func saveAndHangUp() async throws {
-        _ = try await view.callAsyncJavaScript("await window.saveDropBySession?.()", in: nil, contentWorld: .page)
+    // WebContent 无响应时也必须能结束 AppKit 的 terminateLater。WebKit 的回调本身
+    // 不支持取消，超时后只放行一次，迟到的结果不能再次退出或挂断仍在进行的电话。
+    func runForExit(_ script: String, timeout: Duration) async -> String? {
+        await withCheckedContinuation { reply in
+            var finished = false
+            let timer = Task { @MainActor in
+                do { try await Task.sleep(for: timeout) } catch { return }
+                guard !finished else { return }
+                finished = true
+                reply.resume(returning: "页面响应超时，草稿保存或消息发送结果尚未确认。")
+            }
+            view.callAsyncJavaScript(script, in: nil, in: .page) { result in
+                guard !finished else { return }
+                finished = true
+                timer.cancel()
+                switch result {
+                case let .success(value): reply.resume(returning: value as? String)
+                case let .failure(error): reply.resume(returning: "未能保存本机草稿。\n" + error.localizedDescription)
+                }
+            }
+        }
     }
 
     // 作品内部的页面、视频嵌入都交还 WebKit。点开外链和原图用系统浏览器，
