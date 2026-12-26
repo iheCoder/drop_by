@@ -16,6 +16,9 @@ func openUserState(dir string) (*sql.DB, error) {
 	}
 	if _, err = db.Exec(`
 CREATE TABLE IF NOT EXISTS chat_reads(conversation_id TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS artifact_reads(artifact_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS read_notices(work_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS reading_start(id INTEGER PRIMARY KEY, since INTEGER NOT NULL);
 `); err != nil {
 		db.Close()
 		return nil, err
@@ -24,11 +27,14 @@ CREATE TABLE IF NOT EXISTS chat_reads(conversation_id TEXT PRIMARY KEY, seq INTE
 }
 
 type userState struct {
-	Chats map[string]int64 `json:"chats"`
+	Chats     map[string]int64 `json:"chats"`
+	Artifacts map[string]int64 `json:"artifacts"`
+	Notices   []string         `json:"notices"`
+	Since     int64            `json:"since"`
 }
 
-// 首次导入和断线补交走同一路径。消息序号跨会话分配，旧 ID、别的群的序号
-// 和尚未产生的消息都不能覆盖真实进度。跳过未匹配项，不影响其余有效记录。
+// 首次导入和断线补交走同一路径。先按原 ID 和序号核对业务库，旧标识、
+// 别的群的序号或不存在的版次都不导入。未匹配项保留在原来的浏览器里。
 func (s *Store) mergeUserState(in userState) (bool, error) {
 	tx, err := s.userState.Begin()
 	if err != nil {
@@ -36,42 +42,88 @@ func (s *Store) mergeUserState(in userState) (bool, error) {
 	}
 	defer tx.Rollback()
 	changed := false
-	for room, seq := range in.Chats {
-		var exists bool
-		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE seq=? AND conversation_id=?)`, seq, room).Scan(&exists); err != nil {
-			return false, fmt.Errorf("核对会话 %s 的消息 %d: %w", room, seq, err)
-		}
-		if !exists {
-			continue
-		}
-		result, err := tx.Exec(`INSERT INTO chat_reads VALUES(?,?)
-			ON CONFLICT(conversation_id) DO UPDATE SET seq=excluded.seq WHERE seq<excluded.seq`, room, seq)
+	write := func(query string, args ...any) error {
+		result, err := tx.Exec(query, args...)
 		if err != nil {
-			return false, err
+			return err
 		}
 		n, err := result.RowsAffected()
-		if err != nil {
+		changed = changed || n > 0
+		return err
+	}
+
+	// 一次核对整批旧记录，两个数据库仍然只通过各自的连接访问。
+	rows, err := s.db.Query(`SELECT 'chat', j.key, j.value FROM json_each(?) j
+			JOIN messages m ON m.seq=j.value AND m.conversation_id=j.key
+		UNION ALL SELECT 'artifact', j.key, j.value FROM json_each(?) j
+			JOIN artifacts a ON a.id=j.key AND a.version=j.value
+		UNION ALL SELECT 'notice', j.value, 0 FROM json_each(?) j JOIN work w ON w.id=j.value`,
+		asJSON(in.Chats), asJSON(in.Artifacts), asJSON(in.Notices))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, id string
+		var value int64
+		if err := rows.Scan(&kind, &id, &value); err != nil {
 			return false, err
 		}
-		changed = changed || n > 0
+		switch kind {
+		case "chat":
+			err = write(`INSERT INTO chat_reads VALUES(?,?) ON CONFLICT(conversation_id)
+				DO UPDATE SET seq=excluded.seq WHERE seq<excluded.seq`, id, value)
+		case "artifact":
+			err = write(`INSERT INTO artifact_reads VALUES(?,?) ON CONFLICT(artifact_id)
+				DO UPDATE SET version=excluded.version WHERE version<excluded.version`, id, value)
+		case "notice":
+			// 只记看过的工作编号。原失败详情和任务的执行状态保持不变。
+			err = write("INSERT OR IGNORE INTO read_notices VALUES(?)", id)
+		}
+		if err != nil {
+			return false, fmt.Errorf("保存 %s %s 的已读进度: %w", kind, id, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	// 保留最早启用提醒的时间。新装客户端的今天不能抹掉旧端昨天收到的未读作品。
+	if in.Since > 0 {
+		if err := write(`INSERT INTO reading_start VALUES(1,?) ON CONFLICT(id)
+			DO UPDATE SET since=excluded.since WHERE since>excluded.since`, in.Since); err != nil {
+			return false, err
+		}
 	}
 	return changed, tx.Commit()
 }
 
+// 一条查询读同一份快照。只返回判断提醒所需的编号与位置，不带作品或聊天正文。
 func (s *Store) readUserState() (userState, error) {
-	out := userState{Chats: make(map[string]int64)}
-	rows, err := s.userState.Query("SELECT conversation_id,seq FROM chat_reads")
+	out := userState{Chats: make(map[string]int64), Artifacts: make(map[string]int64), Notices: []string{}}
+	rows, err := s.userState.Query(`SELECT 'chat',conversation_id,seq FROM chat_reads
+		UNION ALL SELECT 'artifact',artifact_id,version FROM artifact_reads
+		UNION ALL SELECT 'notice',work_id,0 FROM read_notices
+		UNION ALL SELECT 'since','',since FROM reading_start`)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
-		var seq int64
-		if err := rows.Scan(&id, &seq); err != nil {
+		var kind, id string
+		var value int64
+		if err := rows.Scan(&kind, &id, &value); err != nil {
 			return out, err
 		}
-		out.Chats[id] = seq
+		switch kind {
+		case "chat":
+			out.Chats[id] = value
+		case "artifact":
+			out.Artifacts[id] = value
+		case "notice":
+			out.Notices = append(out.Notices, id)
+		case "since":
+			out.Since = value
+		}
 	}
 	return out, rows.Err()
 }

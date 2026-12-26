@@ -1,6 +1,7 @@
 package dropby
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -88,4 +89,56 @@ func TestUserStateChat(t *testing.T) {
 func TestUserStateBrowser(t *testing.T) {
 	s, _, _ := readTestRooms(t)
 	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/user-state-check.js")
+}
+
+func TestUserStateArtifactsAndNotices(t *testing.T) {
+	s, c, m := fixture(t)
+	source := userMessage(c, "这一条回复没有发出来")
+	work := Work{ID: "work_failed", ConversationID: c.ID, MemberID: m.ID, Kind: "chat", SourceID: source.ID,
+		Status: "failed", Result: "回复失败，保留详情", CreatedAt: now()}
+	// 两个版次都在提醒起点后，另一篇作品在此之前，没有显式已读记录。
+	err := s.Guard(c.ID, c.Revision, func(tx *sql.Tx) error {
+		if err := insertMessage(tx, source); err != nil {
+			return err
+		}
+		if err := insertWork(tx, work); err != nil {
+			return err
+		}
+		// 任务创建时没有结果，模拟执行失败后另行落库的原始原因。
+		if _, err := tx.Exec("UPDATE work SET result=? WHERE id=?", work.Result, work.ID); err != nil {
+			return err
+		}
+		for _, a := range []Artifact{
+			{ID: "old", Version: 1, CreatedAt: "2020-01-01T00:00:00Z"},
+			{ID: "paper", Version: 1, CreatedAt: "2025-01-01T00:00:00Z"},
+			{ID: "paper", Version: 2, CreatedAt: "2025-02-01T00:00:00Z"},
+		} {
+			a.ConversationID, a.MemberID, a.Title, a.Format, a.Content = c.ID, m.ID, "手稿", "markdown", "一段正文"
+			if err := insertArtifact(tx, a); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewEngine(s, nil, testConfig())
+	h := NewHandler(engine)
+	// 从已安装的旧端导入，核对列表、历史版、搜索遮挡时的自动更新和真实失败入口。
+	runReaderBrowser(t, engine, "testdata/user-state-artifacts.js")
+	got := requestUserState(t, h, nil)
+	if got.Since != 1704067200000 || got.Artifacts["paper"] != 3 || len(got.Artifacts) != 1 ||
+		!reflect.DeepEqual(got.Notices, []string{work.ID}) {
+		t.Fatalf("阅读结果未正确持久化: %+v", got)
+	}
+	// 新装客户端、迟到的旧版、无效标识和重复提示都不应改写已有记录。
+	again := requestUserState(t, h, &userState{Since: 1800000000000, Artifacts: map[string]int64{"paper": 1, "old": 9, "unknown": 1}, Notices: []string{work.ID, "missing"}})
+	if !reflect.DeepEqual(got, again) {
+		t.Fatalf("迟到的旧进度覆盖了已读: %+v", again)
+	}
+	var status, detail string
+	if err := s.db.QueryRow("SELECT status,result FROM work WHERE id=?", work.ID).Scan(&status, &detail); err != nil || status != work.Status || detail != work.Result {
+		t.Fatalf("查看提示不应改变原任务: %s %s %v", status, detail, err)
+	}
 }

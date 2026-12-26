@@ -1,22 +1,14 @@
 'use strict';
 const shell=document.querySelector('.app'), pane=$('panel-content'), topBar=$('inspector').querySelector('.panel-heading');
 const closeReader=topBar.querySelector('[data-action="close-panel"]');
-// 早期的客户端只记聊天已读。以本机首次启用的时间为起点，避免旧作品突然变成一堆未读。
-// 每篇独立记录已打开的最高版本，阅读位置按版本存放，切回旧版不会消去新版提醒。
+// 已打开的版本跨端共享。段落和相对偏移仍按版本留在当前客户端。
 const readingKey=a=>a.id+'@'+a.version;
-const readKey=id=>'dropby-artifact-read:'+id;
 const placeKey=a=>'dropby-artifact-place:'+readingKey(a);
-const startedKey='dropby-artifact-since';
-const readingSince=Number(localStorage.getItem(startedKey))||Date.now();
-localStorage.setItem(startedKey,String(readingSince));
-const unseen=a=>Date.parse(a.created_at)>readingSince && a.version>Number(localStorage.getItem(readKey(a.id)));
+const unseen=userReads.unseen;
 function readingPlace(a){
   try{return JSON.parse(localStorage.getItem(placeKey(a)));}
   catch{return null}
 }
-window.addEventListener('storage',event=>{
-  if(event.key?.startsWith('dropby-artifact-read:'))refreshBadges();
-});
 const displayTitle=s=>s.replace(/^《(.+)》$/,'$1');
 const resumeLabel=a=>readingPlace(a)?.scrolled?'继续阅读':a.format==='html'?'打开作品':'展开阅读';
 let activePage=null,move=null,readingRequest=0;
@@ -37,7 +29,16 @@ function refreshBadges(){
     if(el.closest('.message-artifacts')&&Number(el.dataset.version)<a.version)refreshArtifactCard(el,a);
     const unread=unseen(a);
     el.classList.toggle('unseen',unread);
-    if(!unread)el.querySelector('.shelf-aside em')?.remove();
+    const aside=el.querySelector('.shelf-aside');
+    if(aside){
+      const badge=aside.querySelector('em');
+      if(!unread)badge?.remove();
+      else if(!badge){
+        const label=document.createElement('em');
+        label.textContent=a.version>1?'已更新':'未读';
+        aside.prepend(label);
+      }
+    }
     const text=el.querySelector('.artifact-read');
     // 自动保存时新旧版回执可能交叉到达，保持“正在阅读”稳定。历史版不占用打开最新版的入口。
     const open=activePage?.id===a.id&&currentArtifactIndex===0;
@@ -142,14 +143,13 @@ function listMarkup(){
   return roomData.artifacts.map(a=>{
     const preview=artifactPreview(a),subtitle=preview?.excerpt;
     const kind=preview?.app?'互动应用':a.format==='html'?'网页作品':'文稿';
-    const state=unseen(a)?(a.version>1?'已更新':'未读'):'';
     return `<button type="button" class="artifact-card shelf-row${a.format==='html'?' shelf-web':''}" data-action="artifact" data-id="${escapeHTML(a.id)}" data-version="${a.version}">
       ${coverImage(a,preview)}
       <span class="shelf-text"><strong data-shared-title>${escapeHTML(displayTitle(a.title))}</strong>
       ${preview?.summary?'<span class="artifact-summary" data-summary="'+escapeHTML(preview.summary)+'"></span>':''}
       ${subtitle?'<span class="shelf-excerpt">'+escapeHTML(subtitle)+'</span>':''}
       <small>${escapeHTML(authorName(a.member_id))} · ${dateLabel(a.created_at)} · ${kind} · 第 ${a.version} 版</small></span>
-      <span class="shelf-aside">${state?'<em>'+state+'</em>':''}<span class="artifact-read"></span></span>
+      <span class="shelf-aside"><span class="artifact-read"></span></span>
     </button>`;
   }).join('')||'<div class="empty-note">这里还没有聊天成果。</div>';
 }
@@ -245,8 +245,7 @@ function presentArticle(a){
   const creator=currentVersions.at(-1).member_id;
   body.insertAdjacentHTML('beforebegin',`<header class="story-head"><h1 id="story-heading">${escapeHTML(title)}</h1><div>${avatar(creator==="user"?state.profile:member(creator),true)}${escapeHTML(authorName(creator))}<i></i>${dateLabel(a.created_at)}</div></header>`);
   pane.tabIndex=0;pane.scrollTop=0;
-  const key=readKey(a.id);
-  if(a.version>Number(localStorage.getItem(key)))localStorage.setItem(key,String(a.version));
+  userReads.article();
   refreshBadges();
 }
 // 段落与视口的相对距离共同定位，避免窗口宽度变化后仍然按照旧像素数滚动。
