@@ -65,6 +65,16 @@ go run ./cmd/observe
 
 不运行后台代理监控，不探测固定端口。自动代理脚本（PAC/WPAD）暂不执行；仅启用自动代理时需显式配置代理地址。
 
+## 私聊实时语音
+
+在私聊输入框旁点电话，允许浏览器使用麦克风。请从 localhost、127.0.0.1 或 HTTPS 页面打开。通话支持插话、静音和双方字幕。收起后可以边看作品边聊，选中内容再点「通话里聊这段」就能讨论原文。资料页可更换音色，试听播放随程序提供的中文样音，不发起通话。
+
+`voice.provider` 复用已有模型接入点的地址和凭据，需要该接入点支持 GPT-Live 的会话创建和控制连接。`voice.connect_timeout` 默认 30 秒，用于建连和等待回执，不限制通话时长。`voice.speech_eagerness` 控制停顿多久开始接话，默认 `medium`，可选 `low` 或 `high`。参见 [GPT-Live 会话设置](https://developers.openai.com/api/docs/guides/live-conversations)。
+
+电话沿用朋友的人格和原私聊。角色可以委托后台查资料、使用记忆、创作或安排后续。普通答复优先交给电话，挂断时还没转达的答复回到原私聊。主动分享的文字和作品单独送达。通话按秒结算，后台工作和挂断后的转写整理分别记账。Drop By 保存原始文字转写和轻整理稿，不保存通话录音。
+
+聊天中每通电话只占一张卡片。展开后可按时间和关键词查看原话。中文选词完成就搜，回车和 Shift + 回车切换命中。详见[语音开发手记和评审复盘](docs/private-voice.html)与[电话委托的工具规则](docs/tool-contracts.md#电话委托和文字请求)。
+
 ## 可选的本地浏览器
 
 启用后，成员可以在你已登录的 Chrome 中操作网页。它们共用账号和登录态，各有自己的标签组。页面文字、截图和输入会进入本地工具记录，模型会收到本次操作所需的网页内容。操作可能改变真实账号状态。当前没有独立 AI 审批或站点规则。
@@ -183,6 +193,7 @@ search:
 | `internal/dropby/whiteboard.go` | 群白板、个人参与和关注、版本与现场更新 |
 | `internal/dropby/request_context.go` | 整个模型请求的容量保护与可回读工具正文压缩 |
 | `internal/dropby/preferences.go` | 对话偏好、资料与头像编辑、可选问题 |
+| `internal/dropby/voice*.go`、`internal/dropby/web/voice*.js` | 通话连接、上下文、转写、后台委托、交付和阅读器 |
 | `internal/dropby/model_provider.go` | 按场景配置接上对应的模型协议 |
 | `internal/dropby/model/openai/` | OpenAI Responses 请求、解析、计数、压缩、缓存和 WebSocket |
 | `internal/dropby/model/gemini/` | Gemini GenerateContent 请求、工具续接、计数和官方费率 |
