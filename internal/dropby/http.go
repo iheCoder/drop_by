@@ -33,6 +33,8 @@ func NewHandler(engine *Engine) http.Handler {
 	a := &API{engine: engine}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/state", a.state)
+	mux.HandleFunc("GET /api/user-state", a.userState)
+	mux.HandleFunc("POST /api/user-state", a.userState)
 	mux.HandleFunc("GET /api/market", a.market)
 	mux.HandleFunc("GET /api/market/description", a.marketDescription)
 	mux.HandleFunc("GET /api/installations", a.installations)
@@ -820,6 +822,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	stream, closeStream := a.engine.Hub.Subscribe()
 	defer closeStream()
+	// 已读变化只更新各端的提示，不唤醒群聊、语音和正在执行的工作。
+	progress, closeProgress := a.engine.Hub.subscribe(a.engine.Hub.userState)
+	defer closeProgress()
 	apps, closeApps := a.engine.Hub.subscribe(a.engine.Hub.apps)
 	defer closeApps()
 	reactions, closeReactions := a.engine.Hub.SubscribeReactions()
@@ -844,6 +849,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case <-presence:
 			writePresence()
+			flusher.Flush()
+		case snapshot := <-progress:
+			fmt.Fprintf(w, "event: user-state\ndata: %s\n\n", snapshot)
 			flusher.Flush()
 		case key := <-apps:
 			fmt.Fprintf(w, "event: app-state\ndata: %s\n\n", key)

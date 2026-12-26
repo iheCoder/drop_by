@@ -8,6 +8,7 @@
 :root .room-button.selected{background:#c4dce080;box-shadow:inset 0 0 0 1px #afcdd13b}
 :root .room-button .room-preview{color:#57707a;font-size:13px}
 :root .room-button .room-time{font-size:11px;color:#627982}
+:root.loading-reads :is(.room-button .unread,.message-content > .work-notice){visibility:hidden}
 :root .room-button .unread{position:absolute;top:14px;left:52px;right:auto;bottom:auto;box-shadow:0 0 0 2px #f5fafb;background:#428887}
 :root .room-button{position:relative}
 :root .room-button .group-portrait{width:50px;flex-basis:50px}

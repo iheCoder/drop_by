@@ -500,7 +500,7 @@ async function flushEdits(s) {
           if (next.version > currentVersions[0].version) currentVersions.unshift(next);
           activePage = next;
           voiceUI.readingChanged();
-          localStorage.setItem(readKey(next.id), String(next.version));
+          userReads.article();
           $('save-copy').search = '?version=' + next.version;
           refreshBadges();
           if (s.dirty) rememberEdit(s);

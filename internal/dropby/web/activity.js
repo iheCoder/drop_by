@@ -9,12 +9,7 @@ function activityMember(id) {
     : '<span class="activity-byline">群聊</span>';
 }
 
-// Acknowledging a notice only changes its visibility on this device. Every
-// diagnostic keeps its original work ID across recovery and refresh.
-const readReplyNotices = new Set();
-try {
-  for (const id of JSON.parse(localStorage.getItem('dropby-read-reply-notices') || '[]')) readReplyNotices.add(id);
-} catch { /* The next notice can still be acknowledged in this page. */ }
+// 各端只同步这一次失败提示已查看，详情继续按原来的工作编号回看。
 function replyNoticeFor(message) {
   const notice = roomData?.reply_notice;
   if (!notice || notice.source_id !== message.id || readReplyNotices.has(notice.work_id)) return '';
@@ -23,11 +18,8 @@ function replyNoticeFor(message) {
 function openReplyNotice() {
   const notice = roomData?.reply_notice;
   if (!notice) return;
-  readReplyNotices.add(notice.work_id);
-  try { localStorage.setItem('dropby-read-reply-notices', JSON.stringify([...readReplyNotices])); }
-  catch { /* In-memory acknowledgement is enough until the next reload. */ }
+  userReads.notice(notice.work_id);
   showActivity();
-  renderMessages(false);
   openActivityRecord(notice.work_id, notice.member_id);
 }
 

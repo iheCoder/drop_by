@@ -15,3 +15,7 @@ output/design/
 /config*.yaml
 /config*.yml
 !/config.example.yaml
+
+/macOS/.build/
+/macOS/.swiftpm/
+/dist/
