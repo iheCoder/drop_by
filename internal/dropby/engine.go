@@ -458,8 +458,15 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 			return err
 		}
 		if control.Research == "pause" {
-			// 负责落实这句指示的委托还要把操作回执交回电话。其他研究照常停止。
-			if _, err := tx.Exec(`UPDATE work SET status='stopped' WHERE conversation_id=? AND id<>? AND kind IN ('research','revisit') AND status IN ('pending','running','waiting_budget','paused')`, c.ID, w.ID); err != nil {
+			// 暂停仍停止已有研究和预约。电话里的真人请求也借用这条队列，
+			// 不能让较早的暂停连后来的“记住”和“继续”都撤掉。按原话先后
+			// 判断，补录顺序只在发言同一时刻时用于区分。
+			if _, err := tx.Exec(`UPDATE work SET status='stopped'
+ WHERE conversation_id=? AND id<>? AND kind IN ('research','revisit')
+ AND status IN ('pending','running','waiting_budget','paused')
+ AND NOT EXISTS (SELECT 1 FROM messages later JOIN messages pause ON pause.id=?
+ WHERE work.voice_request_id=work.id AND later.id=work.source_id
+ AND (rtrim(later.created_at,'Z'),later.seq)>(rtrim(pause.created_at,'Z'),pause.seq))`, c.ID, w.ID, w.SourceID); err != nil {
 				return err
 			}
 		}
@@ -480,12 +487,12 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 					}
 					continue
 				}
-				if _, err := tx.Exec(`UPDATE work SET status=?,due_at=?,attempts=CASE WHEN ?='pending' THEN 0 ELSE attempts END,
-root_id=CASE WHEN ?='pending' THEN ? ELSE root_id END,
-original_source_id=coalesce(original_source_id,source_id),
-source_id=CASE WHEN ?='pending' THEN ? ELSE source_id END,
-autonomous=CASE WHEN ?='pending' THEN CASE WHEN kind='revisit' THEN 1 ELSE 0 END ELSE autonomous END
-WHERE id=? AND conversation_id=? AND kind IN ('research','revisit')`, status, time.Now().UnixMilli(), status, status, w.ID, status, w.SourceID, status, id, c.ID); err != nil {
+				// 只有明确恢复才换交付对象。文字请求没有电话委托，直接回到文字协议。
+				// 预约和子任务也继承 root_id，不能仅靠这个编号决定要不要向电话说话。
+				if _, err := tx.Exec(`UPDATE work SET status=?,due_at=?,attempts=0,
+root_id=?,voice_request_id=(SELECT work_id FROM voice_requests WHERE work_id=?),
+original_source_id=coalesce(original_source_id,source_id),source_id=?,autonomous=(kind='revisit')
+WHERE id=? AND conversation_id=? AND kind IN ('research','revisit')`, status, time.Now().UnixMilli(), w.ID, w.ID, w.SourceID, id, c.ID); err != nil {
 					return err
 				}
 			}
@@ -535,7 +542,7 @@ func (e *Engine) process(ctx context.Context, w Work) error {
 	}
 	// 电话委托借用成员的研究队列。暂停时仍可用同一套工具处理记忆和恢复指示，
 	// 搜索、创作等能力沿用暂停状态下的实际工具目录。
-	if c.ResearchPaused && w.voiceCall == 0 && (w.Kind == "research" || w.Kind == "revisit") {
+	if c.ResearchPaused && !w.voiceDelegation() && (w.Kind == "research" || w.Kind == "revisit") {
 		return nil
 	}
 	if c.DiscussionPaused && w.Kind != "research" && w.Kind != "explore" && w.Kind != "revisit" {
@@ -692,6 +699,7 @@ type Outcome struct {
 	Reply          string `json:"reply,omitempty"`
 	CallOnly       bool   `json:"call_only,omitempty"`
 	voiceCall      int64
+	voiceRequest   string
 	seen           int64
 	roomRevision   int64
 	ConversationID string   `json:"conversation_id,omitempty"`
@@ -784,7 +792,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	// 下方再统一读取工作，已开始的行动始终保留原来引用的消息编号。
 	if c.Kind == "direct" && (w.Kind == "chat" || w.voiceCall != 0) {
 		var starting string
-		if w.voiceCall != 0 && loadErr != nil {
+		if w.voiceDelegation() && loadErr != nil {
 			starting = w.ID
 		}
 		if err := e.Store.syncRoomVoice(c.ID, starting); err != nil {
@@ -1041,6 +1049,7 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 			// 主动发送的文字和作品仍由 send_message 独立交付。
 			if w.voiceCall != 0 {
 				out.voiceCall = w.voiceCall
+				out.voiceRequest = w.voiceRequest
 				if out.Reply == "" {
 					out.Reply = out.Message
 				}

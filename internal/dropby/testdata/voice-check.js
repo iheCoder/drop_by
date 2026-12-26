@@ -103,15 +103,15 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (!url.pathname.endsWith('/voice/1')) return fetchVoice(path,opts);
       if (url.searchParams.has('q')) {
         check(+url.searchParams.get('through')===page.last_seq+2,'搜索未绑定新索引');
-        return Response.json([3]);
+        return Response.json(url.searchParams.get('q')==='补录'?[0]:[3]);
       }
       const p=structuredClone(page);
-      p.duration_ms=0;
+      p.live=!finished; p.duration_ms=0;
       if (newer) {
         p.last_seq+=2;
         p.turns.unshift({id:'earlier',author_id:'user',body:'补录',start_ms:0});
         p.turns.push({id:'latest',author_id:'user',body:'灵动岛',start_ms:6600});
-        p.timeline.unshift([0,50,1]);p.timeline.push([6600,6900,1]);
+        p.timeline.unshift([0,50,1,p.last_seq-1]);p.timeline.push([6600,6900,1,p.last_seq]);
       }
       if (finished) {p.duration_ms=7000;p.replies=['工作已完成'];}
       return Response.json(p);
@@ -123,10 +123,80 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('call-query').dispatchEvent(new Event('input'));
     await wait(()=>document.querySelector('.call-turn.found mark')?.textContent==='灵动岛','新增转写未命中');
     check($('call-now').textContent==='00:06' && document.querySelector('.call-head small').textContent.includes('4 段'),'时间轴或计数未更新');
+    // 在拖动或查询在途时只通知一次挂断。阅读器必须自行补上结果，
+    // 通话结束时即使没有时长和新台词，也要同步结束状态。
+    const changed=()=>document.querySelector('.call-reader').dispatchEvent(new Event('callupdate'));
+    const ended=()=>document.querySelector('.call-scroll footer')?.textContent.includes('工作已完成');
+    const fetchTranscript=window.fetch;
+    let release;
+    window.fetch=async (path,opts)=>{
+      const res=await fetchTranscript(path,opts);
+      if (String(path).includes('/voice/1?q=') && !release) await new Promise(resolve=>{release=resolve});
+      return res;
+    };
+    $('call-query').value='补录';
+    $('call-query').dispatchEvent(new Event('input'));
+    await wait(()=>release,'未收到搜索请求');
     finished=true;
-    document.querySelector('.call-reader').dispatchEvent(new Event('callupdate'));
-    await wait(()=>document.querySelector('.call-scroll footer')?.textContent.includes('工作已完成'),'挂断后阅读器未显示答复');
+    changed();
+    release();
+    await wait(ended,'搜索期间丢掉挂断更新');
     dismissPanel();
+
+    // 真实 DOM 按页展开 170 段，第二处命中留在视口外，补录开头后仍
+    // 保持正在阅读的前文。时间条定位时保留选中的原话，不能靠数组下标。
+    const lines=Array.from({length:170},(_,i)=>({
+      id:'part'+i,seq:i+1,start_ms:2000*(i+1),author_id:'user',body:[12,100,158].includes(i)?'灵动岛':'其他段落'+i
+    }));
+    const before=liveCard.voice_time;
+    let last=lines.length, live=true;
+    liveCard.voice_time={...before,last_seq:last,live};
+    window.fetch=async(path,opts)=>{
+      const {pathname,searchParams:q}=new URL(path,location.href);
+      if (!pathname.endsWith('/voice/1')) return fetchVoice(path,opts);
+      const rows=lines.filter(line=>!q.has('through')||line.seq<=+q.get('through'));
+      if (q.has('q')) return Response.json(rows.flatMap((line,i)=>line.body.includes(q.get('q'))?[i]:[]));
+      const offset=q.has('index')?Math.max(0,rows.findIndex(x=>x.id===q.get('message'))-24):+q.get('offset');
+      return Response.json({live,last_seq:last,offset,turns:rows.slice(offset,offset+48),
+        timeline:rows.map(x=>[x.start_ms,x.start_ms+100,1,x.seq]),replies:live?[]:['工作已完成']});
+    };
+    const prepend=()=>{
+      lines.unshift({id:'late'+last,seq:++last,start_ms:0,author_id:'user',body:'补到开头'});
+      liveCard.voice_time.last_seq=last;
+      changed();
+    };
+    await openVoiceHistory(liveCard,'part100');
+    prepend();
+    await wait(()=>document.querySelector('.call-turn.found')?.dataset.turn==='101','新转写清掉了原话定位');
+    check(document.querySelector('.call-turn.found').dataset.line==='part100','更新后定位漂移');
+    $('call-find').click();
+    $('call-query').value='灵动岛';
+    $('call-query').dispatchEvent(new Event('input'));
+    await wait(()=>$('call-hits').textContent==='1 / 3' && document.querySelector('.call-turn.found')?.dataset.line==='part12','初次搜索未完成');
+    $('call-next').click();
+    await wait(()=>document.querySelector('.call-turn.found')?.dataset.line==='part100','第二个结果未定位');
+    const scroller=document.querySelector('.call-scroll');
+    scroller.scrollTop=0;
+    await wait(()=>scroller.querySelectorAll('.call-turn').length>=96,'没有载入上一页');
+    scroller.scrollTop=400;
+    const topLine=()=>[...scroller.querySelectorAll('.call-turn')].find(row=>row.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top)?.dataset.line;
+    const topID=topLine();
+    const anchorY=()=>scroller.querySelector(`[data-line="${topID}"]`)?.offsetTop-scroller.scrollTop;
+    const priorY=anchorY();
+    prepend();
+    await wait(()=>document.querySelector('.call-head small').textContent.includes('172 段'),'实时补录未更新');
+    check(anchorY()===priorY && $('call-hits').textContent==='2 / 3','刷新跳回首个结果或移走了前文');
+    $('call-next').click();
+    await wait(()=>document.querySelector('.call-turn.found')?.dataset.line==='part158','补录后找不到下一处');
+    const slider=$('call-seek');
+    slider.value=8000;slider.dispatchEvent(new Event('input'));
+    liveCard.voice_time.live=live=false;
+    changed();
+    slider.dispatchEvent(new Event('change'));
+    await wait(ended,'拖动期间错过零时长挂断');
+    check(voiceRecordCard({...liveCard,voice_time:{...liveCard.voice_time,duration_ms:0}},new Set()).includes('通话结束'),'零时长的电话仍显示通话中');
+    dismissPanel();
+    liveCard.voice_time=before;
     window.fetch=fetchVoice;
     const phone = $('start-call');
     check(!phone.hidden && phone.form === $('composer') && phone.type==='button' && phone.nextElementSibling===$('send'),'电话应在发送左边，不能提交草稿');

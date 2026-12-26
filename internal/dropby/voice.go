@@ -260,32 +260,35 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 			}
 		}
 	}
-	// 若委托先于第一段真人字幕，保留当时的阅读位置，下一段输入到达
-	// 再按委托时间关联；后面新说的话仍受原始时间点约束。
+	// 先到的委托保留当时的选段和时间点。只有仍缺原话时才继续等，
+	// 后一句先到不能使前一个问题失败。连接收尾仍会收到挂断前的事件。
 	var waiting []liveEvent
-	delegate := func(event liveEvent, wait bool) {
-		id := event.Delegation.ID
+	delegate := func(event liveEvent) {
 		_, err := s.voiceWork(v, event)
-		if errors.Is(err, sql.ErrNoRows) && wait {
+		if errors.Is(err, sql.ErrNoRows) {
 			waiting = append(waiting, event)
 			return
 		}
-		if err != nil {
-			slog.Warn("通话委托未入队", "call_id", v.id, "error", err)
-			reason := "后台工作未能启动。"
-			if errors.Is(err, sql.ErrNoRows) {
-				reason = "还没收到对应转写，请对方再说一次。"
-			}
-			send, cancel := context.WithTimeout(ctx, timeout)
-			_ = voiceUpdate(send, conn, id, "commentary", reason)
-			cancel()
-		} else {
+		if err == nil {
 			e.Hub.Publish(v.room)
+			return
 		}
+		slog.Warn("通话委托未入队", "call_id", v.id, "delegation", event.Delegation.ID, "error", err)
+		if disconnected == nil || ctx.Err() != nil {
+			stopErr = errors.Join(stopErr, errors.New("后台工作未能启动"))
+			return
+		}
+		send, cancel := context.WithTimeout(ctx, timeout)
+		_ = voiceUpdate(send, conn, event.Delegation.ID, "commentary", "后台工作未能启动。")
+		cancel()
 	}
 	for {
 		select {
 		case q := <-reader.updates:
+			if disconnected == nil || ctx.Err() != nil {
+				q.result <- errors.New("通话已结束")
+				continue
+			}
 			// 选段是供随后的提问使用的背景。与研究答复不同，它不触发朗读。
 			text, err := s.voicePassage(v, q, shared)
 			if err == nil && text != "" {
@@ -318,10 +321,16 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 					stopErr = errors.Join(stopErr, err)
 					slog.Error("保存通话片段失败", "call_id", v.id, "error", err)
 				} else if event.Type == "session.input_transcript.delta" && event.Delta != "" && len(waiting) > 0 {
-					for _, pending := range waiting {
-						delegate(pending, false)
+					// 每次只重试已可能匹配的委托。复用切片，每项最多放回一次。
+					pending := waiting
+					waiting = waiting[:0]
+					for _, req := range pending {
+						if req.Offset > 0 && event.Start > req.Offset {
+							waiting = append(waiting, req)
+							continue
+						}
+						delegate(req)
 					}
-					waiting = nil
 				}
 				continue
 			case "session.delegation.created":
@@ -331,7 +340,7 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 				}
 				event.reading = reading
 				jobs[id] = true
-				delegate(event, true)
+				delegate(event)
 				continue
 			case "error":
 				provider := cfg.Models.Providers[firstValue(cfg.Voice.Provider, defaultModelProvider)]

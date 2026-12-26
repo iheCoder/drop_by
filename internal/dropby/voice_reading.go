@@ -13,7 +13,7 @@ import (
 // 只取这通电话的委托在原私聊分享的新作品。即使已经切到别的聊天，入口仍能更新。
 func (s *Store) voiceArtifacts(ctx context.Context, v voiceRecord, after int64) ([]Message, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT m.id,m.seq,m.author_id,m.evidence
- FROM messages m JOIN voice_requests q ON m.work_id=q.work_id
+ FROM messages m JOIN voice_requests q ON m.voice_request_id=q.work_id
  WHERE q.call_id=? AND m.conversation_id=? AND m.author_id=? AND m.seq>? ORDER BY m.seq`, v.id, v.room, v.member, after)
 	if err != nil {
 		return nil, err

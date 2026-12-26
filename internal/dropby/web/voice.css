@@ -249,7 +249,7 @@ body:has(#voice-picker[open]) #workspace-page::backdrop { background:none; backd
 .track-rail input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer }
 .track-rail:focus-within { outline:2px solid #599b91; outline-offset:2px; border-radius:8px }
 .track-rail::after { content:''; position:absolute; left:var(--pos,0); transform:translateX(-50%); width:4px; height:14px; border-radius:5px; background:#285e5b; box-shadow:0 0 0 2px white; pointer-events:none }
-.call-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:24px clamp(16px,3vw,34px) max(24px,env(safe-area-inset-bottom)); scrollbar-width:thin; overflow-anchor:none }
+.call-scroll { position:relative; flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:24px clamp(16px,3vw,34px) max(24px,env(safe-area-inset-bottom)); scrollbar-width:thin; overflow-anchor:none }
 .call-scroll:focus { outline:none }
 .call-turn.found .call-words,.call-turn.highlight .call-words { border-color:#80b8b1; box-shadow:0 0 0 3px #9dd6cd38 }
 .call-turn mark { color:inherit; background:#fff0c6; border-radius:3px }

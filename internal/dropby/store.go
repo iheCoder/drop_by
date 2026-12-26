@@ -149,6 +149,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		db.Close()
 		return nil, err
 	}
+	if err = s.initVoiceDelivery(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = s.initWindowColumns(); err != nil {
 		db.Close()
 		return nil, err
@@ -522,7 +526,10 @@ func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	return m, nil
 }
 func insertMessage(tx *sql.Tx, m Message) error {
-	_, e := tx.Exec(`INSERT INTO messages(id,conversation_id,author_id,body,reply_to,mentions,evidence,notify,created_at,work_id,inline_html) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.ConversationID, m.AuthorID, m.Body, m.ReplyTo, asJSON(m.Mentions), asJSON(m.Evidence), m.Notify, m.CreatedAt, m.workID, m.inlineHTML)
+	// 发送时记下当轮委托。工作以后可能改由另一通电话继续，先前分享的作品不能跟着转移。
+	// 挂断时补发的回复自带当时的委托号，即使同项工作已经开始下一轮也不变。
+	_, e := tx.Exec(`INSERT INTO messages(id,conversation_id,author_id,body,reply_to,mentions,evidence,notify,created_at,work_id,inline_html,voice_request_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,coalesce(nullif(?,''),(SELECT voice_request_id FROM work WHERE id=?)))`, m.ID, m.ConversationID, m.AuthorID, m.Body, m.ReplyTo, asJSON(m.Mentions), asJSON(m.Evidence), m.Notify, m.CreatedAt, m.workID, m.inlineHTML, m.voiceRequest, m.workID)
 	if e != nil {
 		return e
 	}
@@ -785,17 +792,17 @@ func insertWork(tx *sql.Tx, w Work) error {
 	if w.RootID == "" {
 		w.RootID = w.ID
 	}
-	_, e := tx.Exec(`INSERT INTO work(id,conversation_id,member_id,kind,instruction,reason,source_id,status,due_at,created_at,root_id,autonomous,assigned_by,parent_id,first_speakers,context_sources) VALUES(?,nullif(?,''),?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, w.ID, w.ConversationID, w.MemberID, w.Kind, w.Instruction, w.Reason, w.SourceID, w.Status, w.DueAt, w.CreatedAt, w.RootID, w.Autonomous, w.AssignedBy, w.ParentID, asJSON(w.FirstSpeakers), asJSON(w.ContextSources))
+	_, e := tx.Exec(`INSERT INTO work(id,conversation_id,member_id,kind,instruction,reason,source_id,status,due_at,created_at,root_id,autonomous,assigned_by,parent_id,first_speakers,context_sources,voice_request_id) VALUES(?,nullif(?,''),?,?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,''))`, w.ID, w.ConversationID, w.MemberID, w.Kind, w.Instruction, w.Reason, w.SourceID, w.Status, w.DueAt, w.CreatedAt, w.RootID, w.Autonomous, w.AssignedBy, w.ParentID, asJSON(w.FirstSpeakers), asJSON(w.ContextSources), w.voiceRequest)
 	return e
 }
 
 const workColumns = `id,coalesce(conversation_id,''),member_id,kind,instruction,reason,source_id,status,due_at,attempts,result,created_at,root_id,autonomous,assigned_by,parent_id,first_speakers,budget_required,context_sources,coalesce(original_source_id,''),
- coalesce((SELECT call_id FROM voice_requests WHERE work_id=id),0)`
+ coalesce(voice_request_id,''),coalesce((SELECT call_id FROM voice_requests WHERE work_id=voice_request_id),0)`
 
 func scanWork(rows interface{ Scan(...any) error }) (Work, error) {
 	var w Work
 	var audience, sources string
-	e := rows.Scan(&w.ID, &w.ConversationID, &w.MemberID, &w.Kind, &w.Instruction, &w.Reason, &w.SourceID, &w.Status, &w.DueAt, &w.Attempts, &w.Result, &w.CreatedAt, &w.RootID, &w.Autonomous, &w.AssignedBy, &w.ParentID, &audience, &w.BudgetRequired, &sources, &w.OriginalSourceID, &w.voiceCall)
+	e := rows.Scan(&w.ID, &w.ConversationID, &w.MemberID, &w.Kind, &w.Instruction, &w.Reason, &w.SourceID, &w.Status, &w.DueAt, &w.Attempts, &w.Result, &w.CreatedAt, &w.RootID, &w.Autonomous, &w.AssignedBy, &w.ParentID, &audience, &w.BudgetRequired, &sources, &w.OriginalSourceID, &w.voiceRequest, &w.voiceCall)
 	decode(audience, &w.FirstSpeakers)
 	if e == nil {
 		e = json.Unmarshal([]byte(sources), &w.ContextSources)

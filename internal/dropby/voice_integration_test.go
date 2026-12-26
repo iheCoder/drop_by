@@ -152,6 +152,15 @@ func TestVoiceSupersededPreference(t *testing.T) {
 // 研究被暂停时仍然能记住真人交代的事情、恢复研究。暂停期间的工具按原有
 // 目录提供，不能开放搜索绕过原有控制，也不能把执行暂停指示的本人一起停掉。
 func TestVoicePauseAndResume(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		name := "依次交代"
+		if queued {
+			name = "暂停还没执行完就交代记忆和恢复"
+		}
+		t.Run(name, func(t *testing.T) { testVoicePauseAndResume(t, queued) })
+	}
+}
+func testVoicePauseAndResume(t *testing.T, queued bool) {
 	s, c, m, v := voiceFixture(t)
 	var w Work
 	var tool ToolCall
@@ -165,10 +174,30 @@ func TestVoicePauseAndResume(t *testing.T) {
 		sawReceipt = strings.Contains(asJSON(in), `\"status\":\"succeeded\"`)
 		return jsonReply(Outcome{Outcome: "处理完了", Reply: "好"}), nil
 	}), testConfig())
-	for i, action := range []string{"pause", "remember", "resume"} {
+	// 与真人委托同时存在的预约仍须停下。排队用例一次性提交三项，实际调度器
+	// 每次只取一项，确认较早的暂停没有把后两项从队列里撤掉。
+	scheduled := addWork(t, s, c, m, "research")
+	if _, err := s.db.Exec("UPDATE work SET due_at=? WHERE id=?", time.Now().Add(time.Hour).UnixMilli(), scheduled.ID); err != nil {
+		t.Fatal(err)
+	}
+	actions := []string{"pause", "remember", "resume"}
+	request := func(i int) Work {
 		at := int64(i * 2000)
 		voicePart(t, s, v, "input", []string{"先暂停研究", "请记得我喜欢桂花", "继续研究"}[i], at)
-		w = voiceRequest(t, s, v, action, at+300)
+		return voiceRequest(t, s, v, actions[i], at+300)
+	}
+	var pending []Work
+	if queued {
+		for i := range actions {
+			pending = append(pending, request(i))
+		}
+	}
+	for i, action := range actions {
+		if queued {
+			w = pending[i]
+		} else {
+			w = request(i)
+		}
 		if action == "remember" {
 			paused, err := s.Conversation(c.ID)
 			if err != nil {
@@ -193,6 +222,9 @@ func TestVoicePauseAndResume(t *testing.T) {
 		current, err := s.Conversation(c.ID)
 		if err != nil || current.ResearchPaused != (action != "resume") {
 			t.Fatal(action, current, err)
+		}
+		if prior, err := s.ReadWork(c.ID, scheduled.ID); err != nil || prior.Status != "stopped" {
+			t.Fatal("原预约仍能执行", prior, err)
 		}
 	}
 }

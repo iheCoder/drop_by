@@ -14,6 +14,11 @@ import (
 	"github.com/tiktoken-go/tokenizer/codec"
 )
 
+// 委托本身是一次真人请求。由它恢复的旧研究只按这次委托交付，仍是研究。
+func (w Work) voiceDelegation() bool {
+	return w.voiceRequest != "" && w.voiceRequest == w.ID
+}
+
 // 初次入队和真正执行之前使用同一个时间点找真人原话。转写可能迟于委托到达，
 // 后来切换话题说的新话则不能替换这次请求。
 const voiceSource = `SELECT t.message_id FROM voice_turns t JOIN messages m ON m.id=t.message_id
@@ -49,6 +54,7 @@ func (s *Store) voiceWork(v voiceRecord, event liveEvent) (string, error) {
 	if event.reading != "" {
 		w.Reason += "\n" + event.reading
 	}
+	w.voiceRequest = w.ID
 	if err = insertWork(tx, w); err != nil {
 		return "", err
 	}
@@ -65,7 +71,8 @@ func (s *Store) saveVoiceReply(tx *sql.Tx, v voiceRecord, work string, out Outco
 	if err := tx.QueryRow("SELECT state='live' FROM voice_calls WHERE id=? AND room=? AND member=?", v.id, v.room, v.member).Scan(&live); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("INSERT INTO voice_replies(work_id,body,call_only,delivery) VALUES(?,?,?,'pending')", work, out.Reply, out.CallOnly); err != nil {
+	if _, err := tx.Exec(`INSERT INTO voice_replies(request_id,work_id,body,call_only,delivery) VALUES(?,?,?,?,'pending')
+ ON CONFLICT(request_id,work_id) DO NOTHING`, out.voiceRequest, work, out.Reply, out.CallOnly); err != nil {
 		return err
 	}
 	if live {
@@ -75,25 +82,25 @@ func (s *Store) saveVoiceReply(tx *sql.Tx, v voiceRecord, work string, out Outco
 }
 
 // 只处理尚未转达的答复。进度或作品不能代替最终答复，只有同一成员
-// 在同一工作里发到原私聊的相同正文才算交过。已经交给连接的答复
+// 在同一轮、同一工作里发到原私聊的相同正文才算交过。已经交给连接的答复
 // 可能只听了一半，另在详情提供原文。只在电话说的内容不补发。
 func (s *Store) finishVoiceReplies(tx *sql.Tx, v voiceRecord) error {
-	rows, err := tx.Query(`SELECT r.work_id,r.body,r.call_only,
- EXISTS(SELECT 1 FROM messages m WHERE m.work_id=r.work_id AND m.author_id=? AND m.conversation_id=? AND m.body=r.body)
- FROM voice_replies r JOIN voice_requests q ON q.work_id=r.work_id
+	rows, err := tx.Query(`SELECT r.request_id,r.work_id,r.body,r.call_only,
+ EXISTS(SELECT 1 FROM messages m WHERE m.voice_request_id=r.request_id AND m.work_id=r.work_id AND m.author_id=? AND m.conversation_id=? AND m.body=r.body)
+ FROM voice_replies r JOIN voice_requests q ON q.work_id=r.request_id
  WHERE q.call_id=? AND r.delivery='pending' ORDER BY r.rowid`, v.member, v.room, v.id)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type reply struct {
-		work, body   string
-		only, shared bool
+		request, work, body string
+		only, shared        bool
 	}
 	var replies []reply
 	for rows.Next() {
 		var r reply
-		if err = rows.Scan(&r.work, &r.body, &r.only, &r.shared); err != nil {
+		if err = rows.Scan(&r.request, &r.work, &r.body, &r.only, &r.shared); err != nil {
 			return err
 		}
 		replies = append(replies, r)
@@ -110,7 +117,7 @@ func (s *Store) finishVoiceReplies(tx *sql.Tx, v voiceRecord) error {
 		case r.shared:
 			mode = "shared"
 		default:
-			msg := Message{ID: s.ids.New("msg"), workID: r.work, ConversationID: v.room, AuthorID: v.member, Body: r.body, CreatedAt: now()}
+			msg := Message{ID: s.ids.New("msg"), workID: r.work, voiceRequest: r.request, ConversationID: v.room, AuthorID: v.member, Body: r.body, CreatedAt: now()}
 			if err = publishMessage(tx, msg); errors.Is(err, ErrStale) || errors.Is(err, errGroupArchived) {
 				// 原聊天已暂停或归档时，仍须能结算并读到实际发生的通话。
 				mode = "detail"
@@ -118,7 +125,7 @@ func (s *Store) finishVoiceReplies(tx *sql.Tx, v voiceRecord) error {
 				return err
 			}
 		}
-		if _, err = tx.Exec("UPDATE voice_replies SET delivery=? WHERE work_id=?", mode, r.work); err != nil {
+		if _, err = tx.Exec("UPDATE voice_replies SET delivery=? WHERE request_id=? AND work_id=?", mode, r.request, r.work); err != nil {
 			return err
 		}
 	}
@@ -131,9 +138,9 @@ func (s *Store) voiceUpdates(ctx context.Context, conn *websocket.Conn, v voiceR
 	for {
 		var work, body, delegation string
 		err := s.db.QueryRowContext(ctx, `UPDATE voice_replies SET delivery='voice' WHERE rowid=(
- SELECT r.rowid FROM voice_replies r JOIN voice_requests q USING(work_id)
+ SELECT r.rowid FROM voice_replies r JOIN voice_requests q ON q.work_id=r.request_id
  WHERE q.call_id=? AND r.delivery='pending' ORDER BY r.rowid LIMIT 1)
- RETURNING work_id,body,(SELECT delegation FROM voice_requests q WHERE q.work_id=voice_replies.work_id)`, v.id).Scan(&work, &body, &delegation)
+ RETURNING work_id,body,(SELECT delegation FROM voice_requests q WHERE q.work_id=voice_replies.request_id)`, v.id).Scan(&work, &body, &delegation)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

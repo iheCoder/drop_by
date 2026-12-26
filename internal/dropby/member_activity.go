@@ -368,7 +368,7 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 		if _, err := tx.Exec(`DELETE FROM action_checkpoints WHERE work_id=? AND member_id=?`, w.ID, m.ID); err != nil {
 			return err
 		}
-		if w.Kind == "research" {
+		if w.Kind == "research" || out.voiceCall != 0 {
 			if out.voiceCall != 0 && strings.TrimSpace(out.Reply) != "" {
 				if err := e.Store.saveVoiceReply(tx, voiceRecord{id: out.voiceCall, room: c.ID, member: m.ID}, w.ID, out); err != nil {
 					return err

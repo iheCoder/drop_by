@@ -15,6 +15,7 @@ const voiceAnchor = `SELECT first.message_id FROM voice_turns first WHERE first.
 const voiceCardFilter = `AND NOT EXISTS(SELECT 1 FROM voice_turns t WHERE t.message_id=messages.id AND t.message_id<>(` + voiceAnchor + `))`
 
 type voiceTime struct {
+	Live     bool        `json:"live"`
 	Started  string      `json:"started"`
 	Duration int64       `json:"duration_ms"`
 	Last     int64       `json:"last_seq"`
@@ -37,8 +38,8 @@ func (s *Store) attachVoiceCards(messages []Message, anchor, target string) erro
 			continue
 		}
 		var card voiceTime
-		if err := s.db.QueryRow(`SELECT v.started,v.duration_ms,count(*),max(m.seq) FROM voice_calls v
- JOIN voice_turns t ON t.call_id=v.id JOIN messages m ON m.id=t.message_id WHERE v.id=? GROUP BY v.id`, m.VoiceCall).Scan(&card.Started, &card.Duration, &card.Count, &card.Last); err != nil {
+		if err := s.db.QueryRow(`SELECT v.state='live',v.started,v.duration_ms,count(*),max(m.seq) FROM voice_calls v
+ JOIN voice_turns t ON t.call_id=v.id JOIN messages m ON m.id=t.message_id WHERE v.id=? GROUP BY v.id`, m.VoiceCall).Scan(&card.Live, &card.Started, &card.Duration, &card.Count, &card.Last); err != nil {
 			return err
 		}
 		turns, err := s.voicePage(m.VoiceCall, card.Last, 0, 2)
@@ -75,11 +76,12 @@ func (s *Store) voicePage(call, through int64, offset, limit int) ([]voiceTurn, 
 // 阅读器首次取轻量时间索引和落点附近一页原话。搜索只返回命中发言的序号，
 // 拖动、跳转和继续滚动按需取正文，不把整理稿或整场原文灌进聊天列表。
 type voicePage struct {
+	Live     bool        `json:"live"`
 	Last     int64       `json:"last_seq,omitempty"`
 	Duration int64       `json:"duration_ms,omitempty"`
 	Offset   int         `json:"offset"`
 	Turns    []voiceTurn `json:"turns"`
-	Timeline [][3]int64  `json:"timeline,omitempty"`
+	Timeline [][4]int64  `json:"timeline,omitempty"`
 	Replies  []string    `json:"replies,omitempty"`
 }
 
@@ -125,7 +127,7 @@ func (a *API) voiceTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	const size = 48
-	var page voicePage
+	page := voicePage{Live: live}
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	page.Offset = max(0, offset)
 	if q.Has("index") {
@@ -140,16 +142,16 @@ func (a *API) voiceTranscript(w http.ResponseWriter, r *http.Request) {
 		target := q.Get("message")
 		for rows.Next() {
 			var id string
-			var entry [3]int64
-			var seq int64
-			if err = rows.Scan(&id, &entry[0], &entry[1], &entry[2], &seq); err != nil {
+			// 序号只标识同一句发言。补到更早的片段后，时间轴的行号会改变。
+			var entry [4]int64
+			if err = rows.Scan(&id, &entry[0], &entry[1], &entry[2], &entry[3]); err != nil {
 				a.fail(w, err)
 				return
 			}
 			if id == target {
 				page.Offset = max(0, len(page.Timeline)-size/2)
 			}
-			page.Last = max(page.Last, seq)
+			page.Last = max(page.Last, entry[3])
 			page.Timeline = append(page.Timeline, entry)
 		}
 		if err = rows.Err(); err != nil {
@@ -160,7 +162,7 @@ func (a *API) voiceTranscript(w http.ResponseWriter, r *http.Request) {
 		through = page.Last
 		if !live {
 			// 语音连接接收内容不等于本人听完。另存可展开的答复，绝不冒充实际说过的话。
-			replies, err := s.db.Query(`SELECT r.body FROM voice_replies r JOIN voice_requests q USING(work_id)
+			replies, err := s.db.Query(`SELECT r.body FROM voice_replies r JOIN voice_requests q ON q.work_id=r.request_id
  WHERE q.call_id=? AND NOT r.call_only AND r.delivery IN ('voice','detail') ORDER BY r.rowid`, call)
 			if err != nil {
 				a.fail(w, err)

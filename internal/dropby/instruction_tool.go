@@ -9,7 +9,7 @@ import (
 // 文字发言产生聊天工作，通话中只有实际委托给后台的真人原话才产生请求。
 // 关联原房间和原通话，普通转写、成员自己的话、一般研究的引用都不能代替它。
 const humanRequests = ` FROM messages m
- JOIN work w ON w.source_id=m.id AND w.conversation_id=m.conversation_id
+ JOIN work w ON coalesce(w.original_source_id,w.source_id)=m.id AND w.conversation_id=m.conversation_id
  LEFT JOIN voice_turns t ON t.message_id=m.id
  WHERE m.conversation_id=? AND m.author_id='user'
  AND ((t.call_id IS NULL AND w.kind='chat') OR EXISTS(

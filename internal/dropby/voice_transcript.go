@@ -30,9 +30,52 @@ CREATE INDEX IF NOT EXISTS voice_card_turns ON voice_turns(call_id);
 CREATE TABLE IF NOT EXISTS voice_requests(
  call_id INTEGER NOT NULL REFERENCES voice_calls(id) ON DELETE CASCADE, delegation TEXT NOT NULL,
  work_id TEXT NOT NULL UNIQUE REFERENCES work(id) ON DELETE CASCADE, PRIMARY KEY(call_id,delegation));
-CREATE TABLE IF NOT EXISTS voice_replies(
- work_id TEXT PRIMARY KEY REFERENCES voice_requests(work_id) ON DELETE CASCADE,
- body TEXT NOT NULL, call_only INTEGER NOT NULL, delivery TEXT NOT NULL);`
+`
+
+// 一次电话委托可以恢复多项工作，同一项工作也能在不同的电话中继续。
+// 每次交代与每项工作的组合只交付一次，保留当时的通话和委托号供以后回看。
+const voiceReplySchema = `CREATE TABLE IF NOT EXISTS voice_replies(
+ request_id TEXT NOT NULL REFERENCES voice_requests(work_id) ON DELETE CASCADE,
+ work_id TEXT NOT NULL REFERENCES work(id) ON DELETE CASCADE,
+ body TEXT NOT NULL, call_only INTEGER NOT NULL, delivery TEXT NOT NULL,
+ PRIMARY KEY(request_id,work_id));`
+
+// 旧答复和已发消息归原始电话。只有尚在执行的工作需要按最近一次明确恢复
+// 确定去向。整次升级在同一个事务内完成，重启不会把已经切回文字的工作改回电话。
+func (s *Store) initVoiceDelivery() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var ready, legacy bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('voice_replies') WHERE name='request_id'),
+ EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='voice_replies')`).Scan(&ready, &legacy); err != nil {
+		return err
+	}
+	if ready {
+		return nil
+	}
+	if _, err = tx.Exec(`ALTER TABLE work ADD COLUMN voice_request_id TEXT;
+ ALTER TABLE messages ADD COLUMN voice_request_id TEXT;
+ CREATE INDEX messages_voice_request ON messages(voice_request_id,seq) WHERE voice_request_id IS NOT NULL;`); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err = tx.Exec(`ALTER TABLE voice_replies RENAME TO prior_voice_replies;` + voiceReplySchema + `
+  INSERT INTO voice_replies(request_id,work_id,body,call_only,delivery)
+  SELECT work_id,work_id,body,call_only,delivery FROM prior_voice_replies ORDER BY rowid;
+  DROP TABLE prior_voice_replies;
+  UPDATE messages SET voice_request_id=work_id WHERE work_id IN (SELECT work_id FROM voice_requests);
+  UPDATE work SET voice_request_id=root_id WHERE root_id IN (SELECT work_id FROM voice_requests)
+  AND (id=root_id OR (original_source_id IS NOT NULL AND source_id=(SELECT coalesce(r.original_source_id,r.source_id) FROM work r WHERE r.id=work.root_id)));`); err != nil {
+			return err
+		}
+	} else if _, err = tx.Exec(voiceReplySchema); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 type voiceRecord struct {
 	id           int64

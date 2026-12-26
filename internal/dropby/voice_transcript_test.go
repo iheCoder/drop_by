@@ -284,7 +284,7 @@ func TestVoiceDelegation(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "交给电话的结论。" + strings.Repeat("这段很长。", 155)
-	if err = s.saveVoiceReply(tx, v, id, Outcome{Reply: body, Outcome: "内部记录"}); err != nil {
+	if err = s.saveVoiceReply(tx, v, id, Outcome{voiceRequest: id, Reply: body, Outcome: "内部记录"}); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -790,5 +790,130 @@ func TestVoiceMissedNotification(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 先收到委托，字幕却按“新话题、原问题”的顺序到达。两项委托分别等待，
+// 其中一项有了原话不能清空另一项。服务端已发 close 后也可能收到挂断前的委托。
+func TestVoiceOutOfOrderAndClosing(t *testing.T) {
+	for _, mode := range []string{"交错到达", "收尾时补到原请求", "缺失原话"} {
+		t.Run(mode, func(t *testing.T) {
+			s, c, m, v := voiceFixture(t)
+			cfg := testConfig()
+			e := NewEngine(s, nil, cfg)
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			run, hangup := context.WithCancel(ctx)
+			defer hangup()
+			call, err := s.reserveCall(withUsageCall(ctx, usageCall{member: m.ID, room: c.ID}), cfg, voiceCost(liveInitialSeconds), "live", liveModel, "voice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.finishUsageCall(call, "", false)
+			conn, peer := voiceSockets(t, ctx)
+			done := make(chan error, 1)
+			go func() { done <- e.watchVoice(run, conn, cfg, call, time.Now(), 2*time.Second, v, func(Artifact) {}) }()
+			send := func(event liveEvent) {
+				t.Helper()
+				if err := wsjson.Write(ctx, peer, event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			delegate := func(id string, at int64) {
+				event := liveEvent{Type: "session.delegation.created", Offset: at}
+				event.Delegation.ID = id
+				send(event)
+			}
+			part := func(at int64, body string) {
+				send(liveEvent{Type: "session.input_transcript.delta", EventID: fmt.Sprint(at), Start: at, End: at + 100, Delta: body})
+			}
+			if mode == "收尾时补到原请求" {
+				hangup()
+				var closeEvent liveEvent
+				if err = wsjson.Read(ctx, peer, &closeEvent); err != nil || closeEvent.Type != "session.close" {
+					t.Fatal(closeEvent, err)
+				}
+			}
+			delegate("first", 1200)
+			if mode == "交错到达" {
+				delegate("second", 4200)
+			}
+			part(4000, "新话题")
+			if mode != "缺失原话" {
+				part(1000, "原问题")
+			}
+			delegate("first", 1200) // 上游重发同一编号
+			end := liveEvent{Type: "session.closed"}
+			seconds := int64(5)
+			end.Usage.Seconds = &seconds
+			send(end)
+			select {
+			case err = <-done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if mode == "缺失原话" {
+				if err == nil || !strings.Contains(err.Error(), "未收到对应的语音转写") {
+					t.Fatal(err)
+				}
+				tasks, err := s.Works(c.ID)
+				if err != nil || len(tasks) != 0 {
+					t.Fatal(tasks, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.endVoice(v, 5*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"first": "原问题"}
+			if mode == "交错到达" {
+				want["second"] = "新话题"
+			}
+			for id, body := range want {
+				var got string
+				if err = s.db.QueryRow(`SELECT m.body FROM voice_requests q JOIN work w ON q.work_id=w.id JOIN messages m ON w.source_id=m.id
+ WHERE q.call_id=? AND q.delegation=?`, v.id, id).Scan(&got); err != nil || got != body {
+					t.Fatal(id, got, err)
+				}
+			}
+		})
+	}
+}
+
+// 服务中断前收到无时间戳的片段，恢复后的时长和进行中都可能是零。
+// 卡片、阅读器要同时根据真实通话状态判断，不用时长代替状态。
+func TestVoiceZeroDurationState(t *testing.T) {
+	s, c, _, v := voiceFixture(t)
+	if err := s.recordFragment(v, liveEvent{Type: "session.input_transcript.delta", Delta: "你好"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.syncRoomVoice(c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(NewEngine(s, nil, testConfig()))
+	for _, live := range []bool{true, false} {
+		if !live {
+			if err := s.recoverVoice(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path := "/api/conversations/" + c.ID
+		var list struct{ Messages []Message }
+		res := preferenceRequest(h, "GET", path, nil)
+		if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil || len(list.Messages) != 1 {
+			t.Fatal(list, err)
+		}
+		card := list.Messages[0].VoiceTime
+		if card == nil || card.Live != live || card.Duration != 0 {
+			t.Fatal(card)
+		}
+		res = preferenceRequest(h, "GET", path+"/voice/1?index", nil)
+		var page voicePage
+		if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || page.Live != live || page.Duration != 0 || !strings.Contains(res.Body.String(), `"live":`) {
+			t.Fatal(page, err)
+		}
 	}
 }

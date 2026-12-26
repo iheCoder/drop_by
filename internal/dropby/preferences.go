@@ -151,7 +151,7 @@ func applyPreferenceUpdates(tx *sql.Tx, c Conversation, sourceID string, updates
 // 人物编辑，也避免请求恰好等待预算/退出时丢掉先后关系。
 func markIdentityRetry(tx *sql.Tx, memberID, exceptRoom string) error {
 	_, err := tx.Exec(`UPDATE work SET result=? || CASE WHEN result='' THEN '' ELSE char(10)||result END
-WHERE (kind='chat' OR EXISTS (SELECT 1 FROM voice_requests WHERE work_id=work.id))
+WHERE (kind='chat' OR voice_request_id IS NOT NULL)
 AND status IN ('pending','running','waiting_budget','paused') AND conversation_id<>?
 AND conversation_id IN (SELECT conversation_id FROM participants WHERE member_id=?)
 AND substr(result,1,length(?))<>?`, identityRevisionRetry, exceptRoom, memberID, identityRevisionRetry, identityRevisionRetry)
