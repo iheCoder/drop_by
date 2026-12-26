@@ -2,9 +2,29 @@ import Network
 import SwiftUI
 import WebKit
 
+// WebKit 在窗口激活后会接管鼠标事件。只把页面预留的顶部空白交给系统拖动。
+private final class WindowDragArea: NSView {
+    static let height = 36
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+}
+
 private struct WebContent: NSViewRepresentable {
     let view: WKWebView
-    func makeNSView(context: Context) -> WKWebView { view }
+    func makeNSView(context: Context) -> WKWebView {
+        let strip = WindowDragArea()
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(strip)
+        NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: view.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            strip.heightAnchor.constraint(equalToConstant: CGFloat(WindowDragArea.height))
+        ])
+        return view
+    }
     func updateNSView(_ view: WKWebView, context: Context) {}
 }
 
@@ -13,6 +33,7 @@ struct ChatScreen: View {
     var body: some View {
         ZStack {
             WebContent(view: page.view)
+                .ignoresSafeArea(.container, edges: .top)
             if let reason = page.problem {
                 ContentUnavailableView {
                     Label("暂时连不上 Drop By", systemImage: "bubble.left.and.exclamationmark.bubble.right")
@@ -65,6 +86,23 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         // 聊天数据可能晚于页面到达。只在输入框首次露出和窗口唤回时聚焦，保留搜索、编辑和选区。
         config.userContentController.addUserScript(WKUserScript(source: """
             (() => {
+                // 仅在 Mac 窗口内让背景铺满标题栏。用剩余高度约束聊天区，
+                // 沿用网页在宽窄窗口下各自的底部留白和通话布局。
+                const style = document.createElement('style');
+                style.textContent = `
+                    :root body { height:100dvh; --drag-height:\(WindowDragArea.height)px; }
+                    :root body:not(.voice-docked) { padding-top:var(--drag-height); }
+                    :root body.voice-docked { --call-space:calc(67px + var(--drag-height)); }
+                    :root #voice-island { top:calc(8px + var(--drag-height)); }
+                    :root body .app { max-height:100%; }
+                    /* 模态窗口相对整个视口定位，矮窗口下也要让顶部按钮避开拖动区。 */
+                    :root dialog:modal {
+                        top:var(--drag-height) !important;
+                        max-height:calc(100dvh - var(--drag-height)) !important;
+                    }
+                `;
+                document.head.append(style);
+
                 const bar = document.getElementById('composer-wrap');
                 const input = document.getElementById('message-input');
                 if (!bar || !input) return;

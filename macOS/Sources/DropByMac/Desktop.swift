@@ -67,10 +67,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         let screen = NSScreen.main?.visibleFrame ?? .zero
         let size = CGSize(width: min(1260, screen.width * 0.92), height: min(840, screen.height * 0.9))
         window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Drop By"
-        // 浮光目前始终是浅色界面，系统深色模式下也给标题栏留出连贯的拖动区域。
+        // 系统窗口菜单仍能识别聊天窗口，页面背景直接延伸到原生红绿灯下方。
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
         window.appearance = NSAppearance(named: .aqua)
         window.titlebarAppearsTransparent = true
         window.backgroundColor = NSColor(srgbRed: 0.92, green: 0.95, blue: 0.95, alpha: 1)
