@@ -342,14 +342,16 @@ async function loadConversation(id, preserve, signal) {
       if (sequence !== loadSequence || selected !== id) return;
       incoming.push(...page.messages);
     }
-    const combined = new Map(messages.map(m => [m.id, m]));
+    // 通话的身份由通话号决定，里面某段原话的顺序只影响转写阅读器。
+    const key = m => m.voice_call ? 'call-'+m.voice_call : m.id;
+    const combined = new Map(messages.map(m => [key(m), m]));
     for (const [id, card] of Object.entries(data.historical_cards || {})) {
       if (combined.has(id)) combined.get(id).card = card;
     }
     // 命中靠近末尾时，前后文可能不足整页。刷新不能偷偷在顶部补入更早的消息，
     // 否则同一个 scrollTop 会落到另一条消息上。只有点“查看更早”才往前翻。
     const first = messages[0]?.seq || 0;
-    for (const m of incoming) if (m.seq >= first) combined.set(m.id, m);
+    for (const m of incoming) if (m.seq >= first) combined.set(key(m), m);
     messages = [...combined.values()].filter(m => !m.id.startsWith('budget_')).sort((a, b) => a.seq - b.seq);
   }
   await displayConversation(data, sequence, reset);
@@ -389,6 +391,7 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   $('show-status').hidden = false;
   $('work-count').textContent = roomData.plans?.length || '';
   renderMemberPresence();
+  if (panelView === 'transcript') document.querySelector('.call-reader')?.dispatchEvent(new Event('callupdate'));
   if (panelView === 'activity') void refreshActivityHead();
   if (panelView === 'activity-detail') void refreshActivityDetail();
   if (panelView === 'status') refreshStatus();

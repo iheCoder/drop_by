@@ -36,6 +36,9 @@ func voiceMessage(role, body string) liveMessage {
 }
 
 func (s *Store) voiceHistory(room string, m Member) ([]liveMessage, error) {
+	if err := s.syncRoomVoice(room, ""); err != nil {
+		return nil, err
+	}
 	focus, err := s.personalActivity(m.ID)
 	if err != nil {
 		return nil, err
@@ -72,7 +75,7 @@ func (s *Store) voiceHistory(room string, m Member) ([]liveMessage, error) {
 	rows, err := s.db.Query(`SELECT m.author_id,coalesce(v.clean,m.body) FROM messages m
  LEFT JOIN voice_turns v ON v.message_id=m.id
  WHERE m.conversation_id=? AND m.author_id IN ('user',?) AND m.body<>''
- AND (m.seq>? OR m.id IN (SELECT value FROM json_each(?))) ORDER BY m.seq DESC LIMIT ?`, room, m.ID, after, asJSON(kept), liveHistoryMessages)
+ AND (m.seq>? OR m.id IN (SELECT value FROM json_each(?))) ORDER BY rtrim(m.created_at,'Z') DESC,m.seq DESC LIMIT ?`, room, m.ID, after, asJSON(kept), liveHistoryMessages)
 	if err != nil {
 		return nil, err
 	}

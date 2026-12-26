@@ -572,7 +572,7 @@ func costSum(ctx context.Context, db costDB, where string, args []any) (costTota
  coalesce(sum(CASE WHEN `+costEstimate+` THEN output_tokens ELSE 0 END),0),
  coalesce(sum(CASE WHEN `+costEstimate+` AND reasoning_tokens IS NOT NULL THEN reasoning_tokens ELSE 0 END),0),
  coalesce(sum(CASE WHEN `+costEstimate+` AND reasoning_tokens IS NOT NULL THEN 1 ELSE 0 END),0),
- coalesce(sum(CASE WHEN `+costEstimate+` AND purpose NOT IN ('search','read_page') AND reasoning_tokens IS NULL THEN 1 ELSE 0 END),0)
+ coalesce(sum(CASE WHEN `+costEstimate+` AND purpose NOT IN ('search','read_page','voice') AND reasoning_tokens IS NULL THEN 1 ELSE 0 END),0)
  FROM usage_calls`+where, args...).Scan(
 		&t.EstimateMicros, &t.EstimateCalls, &t.RunningMicros, &t.RunningCalls, &t.UnverifiedMicros, &t.UnverifiedCalls,
 		&t.NotSentCalls, &t.ReleasedCalls, &t.InputTokens, &t.CachedTokens, &t.CacheWriteTokens, &t.OutputTokens,

@@ -428,19 +428,22 @@ func TestVoiceWorkAfterHangup(t *testing.T) {
 }
 
 // 用实际调度入口走到成员完成事务。结束回执和后台工作的先后顺序不固定。
-// 只在电话里说、主动发过文字和单纯的工作记录都不能被当成待补发的消息。
+// 进度不能挡住结论。只在电话说、主动发过的同一句话和内部记录都不能补发。
 func TestVoiceDeliveryChoices(t *testing.T) {
 	const answer = "十分钟的话，先算算返工的镜头。"
 	for _, tc := range []struct {
-		name                            string
-		before, only, send, skip, plain bool
-		count                           int
+		name                      string
+		before, only, skip, plain bool
+		send                      string
+		count                     int
 	}{
 		{name: "先挂断", before: true, count: 1},
 		{name: "已算完还没交给电话", count: 1},
 		{name: "只在电话说", before: true, only: true},
 		{name: "挂断时待交付的口头话", only: true},
-		{name: "主动发过文字", before: true, send: true, count: 1},
+		{name: "已发相同答复", before: true, send: answer, count: 1},
+		{name: "先挂断后收到不同答复", before: true, send: "我正在比较。", count: 2},
+		{name: "答复待转达时挂断", send: "我正在比较。", count: 2},
 		{name: "只有内部结果", skip: true},
 		{name: "直接说的一句话", plain: true, count: 1},
 	} {
@@ -468,9 +471,9 @@ func TestVoiceDeliveryChoices(t *testing.T) {
 				if strings.Count(wire[0].Content, voiceDeliveryPrompt) != 1 || strings.Contains(wire[0].Content, "消息通过 send_message 发出") || strings.Contains(asJSON(wire), "处理这次电话中与触发原话相关的请求") {
 					t.Fatal(wire)
 				}
-				if tc.send && !posted {
+				if tc.send != "" && !posted {
 					posted = true
-					return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{answer}})}}, nil
+					return ChatMessage{Role: "assistant", ToolCalls: []ToolCall{toolCall("send_message", map[string]any{"messages": []string{tc.send}})}}, nil
 				}
 				if tc.plain {
 					return ChatMessage{Role: "assistant", Content: answer}, nil
@@ -491,26 +494,60 @@ func TestVoiceDeliveryChoices(t *testing.T) {
 			if err = e.process(t.Context(), jobs[0]); err != nil {
 				t.Fatal(err)
 			}
-			check := func(want int) {
+			check := func(want int, last string) {
 				t.Helper()
 				var count int
 				var text string
-				if err := s.db.QueryRow("SELECT count(*),coalesce(max(body),'') FROM messages WHERE conversation_id=? AND author_id=?", c.ID, m.ID).Scan(&count, &text); err != nil || count != want || count > 0 && text != answer {
+				if err := s.db.QueryRow("SELECT count(*),coalesce(group_concat(body,'' ORDER BY seq),'') FROM messages WHERE conversation_id=? AND author_id=?", c.ID, m.ID).Scan(&count, &text); err != nil || count != want || text != last {
 					t.Fatal("私聊", count, text, err)
 				}
 			}
 			if !tc.before {
-				check(0)
+				if tc.send != "" {
+					check(1, tc.send)
+				} else {
+					check(0, "")
+				}
 			}
 			finish()
 			finish()
-			check(tc.count)
+			want := ""
+			if tc.count == 1 {
+				want = answer
+			}
+			if tc.count == 2 {
+				want = tc.send + answer
+			}
+			check(tc.count, want)
 			res := preferenceRequest(NewHandler(e), "GET", "/api/conversations/"+c.ID+"/voice/1?index", nil)
 			if res.Code != 200 || strings.Contains(res.Body.String(), answer) || strings.Contains(res.Body.String(), "已经查到") {
 				t.Fatal(res.Body.String())
 			}
 		})
 	}
+}
+
+func voiceSockets(t *testing.T, ctx context.Context) (*websocket.Conn, *websocket.Conn) {
+	t.Helper()
+	// 本地两端使用同一套事件格式，可以直接核对发给电话的内容。
+	serverSide := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		serverSide <- conn
+	}))
+	t.Cleanup(server.Close)
+	client, _, err := websocket.Dial(ctx, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.CloseNow() })
+	remote := <-serverSide
+	t.Cleanup(func() { remote.CloseNow() })
+	return client, remote
 }
 
 // 走真实的委托事件、作品公开回执和浏览器阅读请求。只有语音供应商在本机模拟。
@@ -529,24 +566,7 @@ func TestVoiceReading(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.finishUsageCall(call, "", false)
-	// 本地两端使用同一套事件格式，可以直接核对发给电话的内容。
-	serverSide := make(chan *websocket.Conn, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		serverSide <- conn
-	}))
-	defer server.Close()
-	client, _, err := websocket.Dial(ctx, server.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.CloseNow()
-	remote := <-serverSide
-	defer remote.CloseNow()
+	client, remote := voiceSockets(t, ctx)
 	artifacts := make(chan Artifact, 4)
 	done := make(chan error, 1)
 	go func() {
@@ -667,5 +687,108 @@ func TestVoiceReading(t *testing.T) {
 	}
 	if res := preferenceRequest(handler, "POST", path, page); res.Code != 404 {
 		t.Fatal("结束后仍在发送选段")
+	}
+}
+
+// 委托先于第一句转写，发送作品入口时其他房间占满通知队列。工作完成后
+// 不再发任何同房间提醒，电话仍要在下一个续费点取到原答复。
+func TestVoiceMissedNotification(t *testing.T) {
+	s, c, m, v := voiceFixture(t)
+	cfg := testConfig()
+	e := NewEngine(s, modelFunc(func(_ context.Context, _ []ChatMessage, _ []ToolDefinition, _ bool) (ChatMessage, error) {
+		return jsonReply(Outcome{Outcome: "写好了", Reply: "结论在第二节。"}), nil
+	}), cfg)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	call, err := s.reserveCall(withUsageCall(ctx, usageCall{member: m.ID, room: c.ID}), cfg, voiceCost(liveInitialSeconds), "live", liveModel, "voice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.finishUsageCall(call, "", false)
+	client, remote := voiceSockets(t, ctx)
+	ready, leave := e.Hub.Subscribe()
+	defer leave()
+	blocked, resume := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- e.watchVoice(ctx, client, cfg, call, time.Now().Add(-13*time.Second), time.Second, v, func(_ Artifact) {
+			close(blocked)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	for _, frame := range []string{
+		`{"type":"session.delegation.created","offset_ms":900,"delegation":{"id":"write"}}`,
+		`{"type":"session.input_transcript.delta","start_ms":10,"end_ms":800,"delta":"写篇东西"}`,
+	} {
+		if err := remote.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	jobs, err := s.Works(c.ID)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(jobs, err)
+	}
+	w := jobs[0]
+	raw, err := e.Tools.Execute(ctx, c, m, w, toolCall("save_artifact", map[string]string{"title": "光", "content": "这是正文", "format": "markdown"}))
+	var saved struct {
+		Run string `json:"tool_run_id"`
+	}
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Run == "" {
+		t.Fatal(raw, err)
+	}
+	if err := s.Publish(Message{ID: newID("msg"), AuthorID: m.ID, ConversationID: c.ID, Body: "作品", Evidence: []string{saved.Run}, CreatedAt: now(), workID: w.ID}, c.Revision); err != nil {
+		t.Fatal(err)
+	}
+	e.Hub.Publish(c.ID)
+	select {
+	case <-blocked:
+	case err := <-done:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// 先清掉作品保存时可能已排队的同房间提醒。若留着一条，它就能
+	// 顺便读到稍后才提交的结论，测试也就没有模拟到真正的通知丢失。
+	e.Hub.mu.Lock()
+	for sub := range e.Hub.subscribers {
+		for len(sub) > 0 {
+			<-sub
+		}
+	}
+	e.Hub.mu.Unlock()
+	for range cap(ready) {
+		e.Hub.Publish("other")
+	}
+	if ok, err := s.Claim(w.ID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := e.process(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	e.Hub.Publish(c.ID)
+	close(resume)
+	var got map[string]any
+	if err := wsjson.Read(ctx, remote, &got); err != nil || got["delegation_id"] != "write" || got["content"] != "结论在第二节。" {
+		t.Fatal(got, err)
+	}
+	var reserved int64
+	if err := s.db.QueryRow("SELECT reserved_micros FROM usage_calls WHERE id=?", call.id).Scan(&reserved); err != nil || reserved != voiceCost(30) {
+		t.Fatal(reserved, err)
+	}
+	if err := remote.Write(ctx, websocket.MessageText, []byte(`{"type":"session.closed","usage":{"seconds":16}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

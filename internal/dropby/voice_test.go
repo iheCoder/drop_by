@@ -120,6 +120,11 @@ func TestVoiceDirect(t *testing.T) {
 	if err != nil || len(report.Entries) != 1 {
 		t.Fatal(report, err)
 	}
+	// 按秒计费的语音没有推理 token，不应混入模型漏报统计。
+	total, err := costSum(t.Context(), s.db, "", nil)
+	if err != nil || total.ReasoningMissing != 0 || total.EstimateCalls != 1 {
+		t.Fatal(total, err)
+	}
 	charge := report.Entries[0]
 	if charge.VoiceSeconds != 22 || charge.CostMicros != 18333 || charge.Status != "settled" || charge.Purpose != "voice" || charge.MemberID != m.ID || charge.ConversationID != c.ID || charge.ReservedMicros != 0 {
 		t.Fatal(charge)

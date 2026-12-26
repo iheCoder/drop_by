@@ -14,6 +14,11 @@ import (
 	"github.com/tiktoken-go/tokenizer/codec"
 )
 
+// 初次入队和真正执行之前使用同一个时间点找真人原话。转写可能迟于委托到达，
+// 后来切换话题说的新话则不能替换这次请求。
+const voiceSource = `SELECT t.message_id FROM voice_turns t JOIN messages m ON m.id=t.message_id
+ WHERE t.call_id=? AND m.author_id='user' AND (?=0 OR t.start_ms<=?) ORDER BY t.start_ms DESC,m.seq DESC LIMIT 1`
+
 // client delegation 只给出委托号和通话时间，没有任务正文。先保存通话中双方的原话，
 // 再用对应真人发言作为来由，交给既有的成员队列。任务与电话连接的生命周期分开。
 func (s *Store) voiceWork(v voiceRecord, event liveEvent) (string, error) {
@@ -34,17 +39,9 @@ func (s *Store) voiceWork(v voiceRecord, event liveEvent) (string, error) {
 		return "", err
 	}
 	var source string
-	err = tx.QueryRow(`SELECT t.message_id FROM voice_turns t JOIN messages m ON m.id=t.message_id
- WHERE t.call_id=? AND m.author_id='user' AND (?=0 OR t.start_ms<=?) ORDER BY t.start_ms DESC,m.seq DESC LIMIT 1`, v.id, event.Offset, event.Offset).Scan(&source)
+	err = tx.QueryRow(voiceSource, v.id, event.Offset, event.Offset).Scan(&source)
 	if err != nil {
 		return "", err
-	}
-	var paused bool
-	if err = tx.QueryRow("SELECT research_paused FROM conversations WHERE id=?", v.room).Scan(&paused); err != nil {
-		return "", err
-	}
-	if paused {
-		return "", errors.New("研究已暂停")
 	}
 	w := Work{ID: s.ids.New("work"), ConversationID: v.room, MemberID: v.member, Kind: "research", SourceID: source, Status: "pending", DueAt: time.Now().UnixMilli(), CreatedAt: now(),
 		Reason: "语音通话中的请求"}
@@ -55,7 +52,7 @@ func (s *Store) voiceWork(v voiceRecord, event liveEvent) (string, error) {
 	if err = insertWork(tx, w); err != nil {
 		return "", err
 	}
-	if _, err = tx.Exec("INSERT INTO voice_requests(call_id,delegation,work_id) VALUES(?,?,?)", v.id, event.Delegation.ID, w.ID); err != nil {
+	if _, err = tx.Exec("INSERT INTO voice_requests(call_id,delegation,work_id,offset_ms) VALUES(?,?,?,?)", v.id, event.Delegation.ID, w.ID, event.Offset); err != nil {
 		return "", err
 	}
 	return w.ID, tx.Commit()
@@ -77,11 +74,12 @@ func (s *Store) saveVoiceReply(tx *sql.Tx, v voiceRecord, work string, out Outco
 	return s.finishVoiceReplies(tx, v)
 }
 
-// 只有尚未尝试交回电话的答复才能转文字。已经交给语音连接的答复可能只听了一半，
-// 在转写外单独提供原答复。明确只在电话说的内容不做文字交付。
+// 只处理尚未转达的答复。进度或作品不能代替最终答复，只有同一成员
+// 在同一工作里发到原私聊的相同正文才算交过。已经交给连接的答复
+// 可能只听了一半，另在详情提供原文。只在电话说的内容不补发。
 func (s *Store) finishVoiceReplies(tx *sql.Tx, v voiceRecord) error {
 	rows, err := tx.Query(`SELECT r.work_id,r.body,r.call_only,
- EXISTS(SELECT 1 FROM messages m WHERE m.work_id=r.work_id AND m.author_id=? AND m.conversation_id=?)
+ EXISTS(SELECT 1 FROM messages m WHERE m.work_id=r.work_id AND m.author_id=? AND m.conversation_id=? AND m.body=r.body)
  FROM voice_replies r JOIN voice_requests q ON q.work_id=r.work_id
  WHERE q.call_id=? AND r.delivery='pending' ORDER BY r.rowid`, v.member, v.room, v.id)
 	if err != nil {

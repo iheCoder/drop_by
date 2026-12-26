@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS voice_turns(
  call_id INTEGER NOT NULL REFERENCES voice_calls(id) ON DELETE CASCADE,
  start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, clean TEXT);
 CREATE INDEX IF NOT EXISTS voice_call_turns ON voice_turns(call_id,start_ms);
+CREATE INDEX IF NOT EXISTS voice_card_turns ON voice_turns(call_id);
 CREATE TABLE IF NOT EXISTS voice_requests(
  call_id INTEGER NOT NULL REFERENCES voice_calls(id) ON DELETE CASCADE, delegation TEXT NOT NULL,
  work_id TEXT NOT NULL UNIQUE REFERENCES work(id) ON DELETE CASCADE, PRIMARY KEY(call_id,delegation));
@@ -143,6 +144,34 @@ func (s *Store) flushRoomVoice(tx *sql.Tx, room string) error {
 	return nil
 }
 
+// 文字排队和立即重拨时，前一通的最后几个片段可能刚到。只处理已经收到的
+// 原话，不等待最终用量，也不要求通话整理完成。
+func (s *Store) syncRoomVoice(room, startingWork string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = s.flushRoomVoice(tx, room); err != nil {
+		return err
+	}
+	// 成员排队时可能还没有那句真人转写。只在第一次开工前校正，
+	// 工作已经改约或有断点时，不动它当时的来由。
+	if startingWork != "" {
+		var call, offset int64
+		if err = tx.QueryRow("SELECT call_id,offset_ms FROM voice_requests WHERE work_id=?", startingWork).Scan(&call, &offset); err != nil {
+			return err
+		}
+		if offset > 0 {
+			if _, err = tx.Exec(`UPDATE work SET source_id=(`+voiceSource+`)
+ WHERE id=? AND conversation_id=? AND attempts=1 AND original_source_id IS NULL`, call, offset, offset, startingWork, room); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
 // 断网也能从已经收到的片段恢复。通话展示时长按实际交流计，不能拿含最低计费的秒数代替。
 func (s *Store) endVoice(v voiceRecord, duration time.Duration) error {
 	tx, err := s.db.Begin()
@@ -258,7 +287,7 @@ func (e *Engine) cleanLines(ctx context.Context, lines []voiceLine) error {
 
 func (e *Engine) cleanVoice(ctx context.Context, v voiceRecord) error {
 	s := e.Store
-	rows, err := s.db.QueryContext(ctx, `SELECT m.id,m.author_id,m.body FROM voice_turns t JOIN messages m ON m.id=t.message_id WHERE t.call_id=? ORDER BY m.seq`, v.id)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id,m.author_id,m.body FROM voice_turns t JOIN messages m ON m.id=t.message_id WHERE t.call_id=? ORDER BY t.start_ms,t.rowid`, v.id)
 	if err != nil {
 		return err
 	}

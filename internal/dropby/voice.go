@@ -20,6 +20,13 @@ import (
 const liveModel = "gpt-live-1.2"
 const liveInitialSeconds = 15
 
+func (v voiceSettings) connectTimeout() time.Duration {
+	if v.ConnectTimeout > 0 {
+		return v.ConnectTimeout
+	}
+	return 30 * time.Second
+}
+
 func voiceCost(seconds int64) int64 { return (seconds*50_000 + 30) / 60 }
 
 // 只读私聊现场，不启动普通文字行动。语音与成员队列独立，只有实际委托才排队。
@@ -98,10 +105,7 @@ func (a *API) serveVoice(w http.ResponseWriter, r *http.Request, room string, m 
 		a.engine.Hub.Publish(room)
 	}()
 
-	timeout := cfg.Voice.ConnectTimeout
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
+	timeout := cfg.Voice.connectTimeout()
 	client := serviceClient(&http.Client{Timeout: timeout})
 	endpoint := provider.BaseURL + "/live/sessions"
 	body := map[string]any{"session": session, "transport": map[string]string{"type": "webrtc", "sdp": sdp}}
@@ -182,6 +186,7 @@ type liveEvent struct {
 	Delegation struct{ ID, Target string }
 	Usage      struct{ Seconds *int64 }
 	Reason     string
+	Error      struct{ Message string }
 }
 
 // 读取与续费、挂断分开，所有写入共用同一个事件循环。音频副本和累计秒数不落盘。
@@ -231,6 +236,53 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 	disconnected := ctx.Done()
 	var deadline <-chan struct{}
 	var stopErr error
+	// Hub 只用来尽快通知。其他房间挤满通知队列时，续费时也从相同的
+	// 交付记录补读；已转达的答复和作品不会重复出现在电话里。
+	deliver := func() {
+		if len(jobs) == 0 || disconnected == nil || ctx.Err() != nil {
+			return
+		}
+		send, cancel := context.WithTimeout(ctx, timeout)
+		sendErr := s.voiceUpdates(send, conn, v)
+		cancel()
+		if sendErr != nil {
+			slog.Warn("答复已保存在通话详情", "call_id", v.id, "error", sendErr)
+		}
+		items, err := s.voiceArtifacts(ctx, v, lastShare)
+		if err != nil {
+			slog.Warn("读取通话作品失败", "call_id", v.id, "error", err)
+		}
+		for _, item := range items {
+			lastShare = item.Seq
+			for _, a := range item.Artifacts {
+				shared[a.ID] = true
+				report(a)
+			}
+		}
+	}
+	// 若委托先于第一段真人字幕，保留当时的阅读位置，下一段输入到达
+	// 再按委托时间关联；后面新说的话仍受原始时间点约束。
+	var waiting []liveEvent
+	delegate := func(event liveEvent, wait bool) {
+		id := event.Delegation.ID
+		_, err := s.voiceWork(v, event)
+		if errors.Is(err, sql.ErrNoRows) && wait {
+			waiting = append(waiting, event)
+			return
+		}
+		if err != nil {
+			slog.Warn("通话委托未入队", "call_id", v.id, "error", err)
+			reason := "后台工作未能启动。"
+			if errors.Is(err, sql.ErrNoRows) {
+				reason = "还没收到对应转写，请对方再说一次。"
+			}
+			send, cancel := context.WithTimeout(ctx, timeout)
+			_ = voiceUpdate(send, conn, id, "commentary", reason)
+			cancel()
+		} else {
+			e.Hub.Publish(v.room)
+		}
+	}
 	for {
 		select {
 		case q := <-reader.updates:
@@ -252,24 +304,8 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 			q.result <- err
 			continue
 		case changed := <-changes:
-			if changed == v.room && len(jobs) > 0 && disconnected != nil {
-				send, cancel := context.WithTimeout(ctx, timeout)
-				sendErr := s.voiceUpdates(send, conn, v)
-				cancel()
-				if sendErr != nil {
-					slog.Warn("答复已保存在通话详情", "call_id", v.id, "error", sendErr)
-				}
-				items, err := s.voiceArtifacts(ctx, v, lastShare)
-				if err != nil {
-					slog.Warn("读取通话作品失败", "call_id", v.id, "error", err)
-				}
-				for _, item := range items {
-					lastShare = item.Seq
-					for _, a := range item.Artifacts {
-						shared[a.ID] = true
-						report(a)
-					}
-				}
+			if changed == v.room {
+				deliver()
 			}
 			continue
 		case event, ok := <-events:
@@ -281,6 +317,11 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 				if err := s.recordFragment(v, event); err != nil {
 					stopErr = errors.Join(stopErr, err)
 					slog.Error("保存通话片段失败", "call_id", v.id, "error", err)
+				} else if event.Type == "session.input_transcript.delta" && event.Delta != "" && len(waiting) > 0 {
+					for _, pending := range waiting {
+						delegate(pending, false)
+					}
+					waiting = nil
 				}
 				continue
 			case "session.delegation.created":
@@ -289,33 +330,25 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 					continue
 				}
 				event.reading = reading
-				_, err := s.voiceWork(v, event)
-				if err != nil {
-					slog.Warn("通话委托未入队", "call_id", v.id, "error", err)
-					reason := "后台工作未能启动。"
-					if errors.Is(err, sql.ErrNoRows) {
-						reason = "还没收到对应转写，请对方再说一次。"
-					}
-					send, cancel := context.WithTimeout(ctx, timeout)
-					_ = voiceUpdate(send, conn, id, "commentary", reason)
-					cancel()
-				} else {
-					jobs[id] = true
-					e.Hub.Publish(v.room)
-				}
+				jobs[id] = true
+				delegate(event, true)
 				continue
 			case "error":
-				slog.Warn("语音服务返回事件错误", "call_id", v.id, "event_id", event.EventID)
+				provider := cfg.Models.Providers[firstValue(cfg.Voice.Provider, defaultModelProvider)]
+				slog.Warn("语音服务返回事件错误", "call_id", v.id, "event_id", event.EventID, "error", scrub(event.Error.Message, provider.apiKey))
 				continue
+			}
+			if len(waiting) > 0 {
+				stopErr = errors.Join(stopErr, errors.New("通话结束时未收到对应的语音转写，后台工作未能启动"))
 			}
 			seconds := event.Usage.Seconds
 			if seconds == nil || *seconds < 0 {
-				return errors.New("通话已结束，未收到最终用量")
+				return errors.Join(stopErr, errors.New("通话已结束，未收到最终用量"))
 			}
 			err := s.settleCall(call, voiceCost(*seconds), responseUsage{VoiceSeconds: *seconds}, event.Reason)
 			return errors.Join(stopErr, err)
 		case <-deadline:
-			return errors.New("通话已断开，未收到结束回执")
+			return errors.Join(stopErr, errors.New("通话已断开，未收到结束回执"))
 		case <-disconnected:
 		case <-renew.C:
 			var renewErr error
@@ -323,6 +356,7 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 			stopErr = errors.Join(stopErr, renewErr)
 			if renewErr == nil {
 				renew.Reset(next())
+				deliver()
 				continue
 			}
 		}
@@ -332,7 +366,7 @@ func (e *Engine) watchVoice(ctx context.Context, conn *websocket.Conn, cfg Confi
 		grace, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		if err := wsjson.Write(grace, conn, map[string]string{"type": "session.close"}); err != nil {
-			return fmt.Errorf("未能确认挂断：%w", err)
+			return errors.Join(stopErr, fmt.Errorf("未能确认挂断：%w", err))
 		}
 		deadline = grace.Done()
 	}
@@ -349,7 +383,7 @@ func (s *Store) extendVoice(cfg Config, call usageReservation, reserved int64) (
 		return reserved, err
 	}
 	defer tx.Rollback()
-	_, remaining, err := weeklyBalance(tx, cfg, day)
+	_, remaining, err := weeklyBalance(tx, cfg, day, time.Now())
 	if err != nil {
 		return reserved, err
 	}

@@ -2,6 +2,7 @@ package dropby
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,9 +105,13 @@ func (s *Store) reserveContextAt(ctx context.Context, c Config, cost int64, at t
 	return reservation.day, err
 }
 
-// 新调用和正在通话的续费都在持有写事务后读余额，避免竞争同一笔额度。
-func weeklyBalance(tx queryRower, c Config, at time.Time) (limit, remaining int64, err error) {
-	start, end := budgetWeek(at)
+// 新调用和续费先取得写事务再读余额。账单归属按请求开始日，临时额度是否
+// 仍然有效按本次预留时刻判断，跨日或跨周也不移动原账单。
+func weeklyBalance(tx *sql.Tx, c Config, started, at time.Time) (limit, remaining int64, err error) {
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO usage(day) VALUES(?)`, started.Format(usageDate)); err != nil {
+		return 0, 0, err
+	}
+	start, end := budgetWeek(started)
 	var total int64
 	if err = tx.QueryRow(`SELECT coalesce(sum(cost_micros),0) FROM usage WHERE day>=? AND day<?`, start.Format("2006-01-02"), end.Format("2006-01-02")).Scan(&total); err != nil {
 		return 0, 0, err
@@ -139,11 +144,7 @@ func (s *Store) reserveBudget(ctx context.Context, c Config, cost int64, at time
 		return reservation, err
 	}
 	defer tx.Rollback()
-	// 先持有写事务，避免多个调用先读到同一个旧余额再各自获准。
-	if _, err = tx.Exec(`INSERT OR IGNORE INTO usage(day) VALUES(?)`, day); err != nil {
-		return reservation, err
-	}
-	limit, remaining, err := weeklyBalance(tx, c, at)
+	limit, remaining, err := weeklyBalance(tx, c, at, at)
 	if err != nil {
 		return reservation, err
 	}

@@ -12,7 +12,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   const original = window.fetch;
   const audio = new AudioContext();
   try {
-    let channel, microphone, permission, posts = 0, onclose, shareWork;
+    let channel, microphone, permission, posts = 0, onclose, shareWork, failCall, gathering=false;
     const reading=[], transcriptQueries=[];
     const stream = () => {
       const source = audio.createMediaStreamDestination().stream;
@@ -21,7 +21,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
     navigator.mediaDevices.getUserMedia = async () => permission ? permission() : stream();
     window.RTCPeerConnection = class {
-      iceGatheringState='complete';
+      iceGatheringState=gathering?'gathering':'complete';
       createDataChannel() {
         return channel = { readyState:'open',send(data) {
           if (JSON.parse(data).type==='session.close') onclose();
@@ -46,6 +46,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       return Promise.resolve(new Response(new ReadableStream({start(ctrl) {
         ctrl.enqueue(encoder.encode('{"sdp":"answer","call_id":2,"connect_ms":5000}\n'));
         shareWork=()=>ctrl.enqueue(encoder.encode('{"artifact":{"id":"demo","version":1,"title":"小屋"}}\n'));
+        failCall=()=>{ctrl.enqueue(encoder.encode('{"error":"本周剩余额度不足，通话已结束"}\n'));ctrl.close()};
         onclose=()=>{ctrl.enqueue(encoder.encode('{"closed":true}\n'));ctrl.close();};
       }})));
     };
@@ -92,6 +93,41 @@ window.addEventListener('DOMContentLoaded', async () => {
     query.value='';query.dispatchEvent(new Event('input'));
     check(!result.textContent && !document.querySelector('.call-words mark'),'清空后仍显示旧结果');
     dismissPanel();
+    // 阅读器打开后补到两段，第一段插在前面，最后一段正好是搜索目标。
+    // 时间条、计数、高亮和挂断后的答复应与新索引同一时刻切换。
+    const fetchVoice=window.fetch, liveCard=messages.find(m=>m.voice_call===1);
+    const page=await (await original('/api/conversations/'+selected+'/voice/1?index')).json();
+    let newer=false, finished=false;
+    window.fetch=async (path,opts)=>{
+      const url=new URL(path,location.href);
+      if (!url.pathname.endsWith('/voice/1')) return fetchVoice(path,opts);
+      if (url.searchParams.has('q')) {
+        check(+url.searchParams.get('through')===page.last_seq+2,'搜索未绑定新索引');
+        return Response.json([3]);
+      }
+      const p=structuredClone(page);
+      p.duration_ms=0;
+      if (newer) {
+        p.last_seq+=2;
+        p.turns.unshift({id:'earlier',author_id:'user',body:'补录',start_ms:0});
+        p.turns.push({id:'latest',author_id:'user',body:'灵动岛',start_ms:6600});
+        p.timeline.unshift([0,50,1]);p.timeline.push([6600,6900,1]);
+      }
+      if (finished) {p.duration_ms=7000;p.replies=['工作已完成'];}
+      return Response.json(p);
+    };
+    await openVoiceHistory(liveCard);
+    newer=true;
+    $('call-find').click();
+    $('call-query').value='灵动岛';
+    $('call-query').dispatchEvent(new Event('input'));
+    await wait(()=>document.querySelector('.call-turn.found mark')?.textContent==='灵动岛','新增转写未命中');
+    check($('call-now').textContent==='00:06' && document.querySelector('.call-head small').textContent.includes('4 段'),'时间轴或计数未更新');
+    finished=true;
+    document.querySelector('.call-reader').dispatchEvent(new Event('callupdate'));
+    await wait(()=>document.querySelector('.call-scroll footer')?.textContent.includes('工作已完成'),'挂断后阅读器未显示答复');
+    dismissPanel();
+    window.fetch=fetchVoice;
     const phone = $('start-call');
     check(!phone.hidden && phone.form === $('composer') && phone.type==='button' && phone.nextElementSibling===$('send'),'电话应在发送左边，不能提交草稿');
     editProfile(room('direct').member_ids[0]);
@@ -197,6 +233,37 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('island-end').click();
     check($('voice-island').hidden && !$('voice-call').open && microphone.readyState==='ended' && !$('voice-lines').textContent && posts===1,'挂断未清理或重复拨号');
     check($('message-input').value==='还没写好的消息','打电话把输入框草稿发出或清空了');
+
+    // 两条连接结束的先后都可能发生。上一通较晚到达的错误只能提示，不能关新电话。
+    const dial=async()=>{
+      $('start-call').click();
+      await wait(()=>$('voice-status').textContent==='正在听','未重新接通');
+    };
+    $('toast').textContent='';
+    await dial();
+    const delayed=failCall;
+    emit({type:'session.closed'});
+    check(!$('voice-call').open && microphone.readyState==='ended','挂断没有释放麦克风');
+    await dial();
+    delayed();
+    await wait(()=>$('toast').textContent.includes('剩余额度不足'),'结束后漏掉服务端错误');
+    check($('voice-call').open && microphone.enabled,'旧错误挂断了新电话');
+    $('toast').textContent='';
+    failCall();
+    await wait(()=>!$('voice-call').open && $('toast').textContent.includes('剩余额度不足'),'服务端先结束缺少提示');
+
+    const priorPosts=posts;
+    gathering=true;
+    state.voice_connect_ms=80;
+    $('start-call').click();
+    await wait(()=>!$('voice-call').open,'本机收集连接信息卡住');
+    check($('toast').textContent.includes('没有接通') && posts===priorPosts && microphone.readyState==='ended','本机超时未释放或发出请求');
+    gathering=false;
+    window.fetch=(path,opts)=>String(path).endsWith('/voice') ? Promise.resolve(new Response('<html>gateway</html>',{status:502})) : fetchVoice(path,opts);
+    $('start-call').click();
+    await wait(()=>!$('voice-call').open,'非 JSON 接入错误未退出');
+    check($('toast').textContent.includes('502') && !$('toast').textContent.includes('JSON'),'代理错误显示了内部解析异常');
+    window.fetch=fetchVoice;
   } catch(e) { error=e.stack || String(e); }
   await audio.close();
   await original('/result?error='+encodeURIComponent(error),{method:'POST'});

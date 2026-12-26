@@ -108,7 +108,7 @@ const voiceUI = (() => {
     sound.autoplay = true;
     const path = `/api/conversations/${room}/voice`;
     let pc, events, mic, audio, meterFrame, clock, connectTimer, releaseTimer;
-    let connected = false, ended = false, released = false, timeout, began;
+    let connected = false, ended = false, released = false, timeout, began, notice='';
     let myVolume, theirVolume, lastVoice = 0;
     const status = $('voice-status');
     const mute = $('voice-mute'), captions = $('voice-captions');
@@ -186,27 +186,42 @@ const voiceUI = (() => {
       await pc.setLocalDescription(await pc.createOffer());
       if (ended) return;
       // 供应商一次接收整个 offer，等所有本地候选地址收集完成再发出。
-      if (pc.iceGatheringState !== 'complete') await new Promise((resolve,reject) => {
-        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
-        controller.signal.onabort = () => reject(controller.signal.reason);
-      });
+      if (pc.iceGatheringState !== 'complete') {
+        // 建连信息尚未发送，沿用服务端配置的等待时间。超时退出会释放麦克风。
+        connectTimer=setTimeout(()=>hangup('电话没有接通，请检查网络后重拨'),state.voice_connect_ms);
+        await new Promise((resolve,reject) => {
+          pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
+          controller.signal.onabort = () => reject(controller.signal.reason);
+        });
+        clearTimeout(connectTimer);
+        pc.onicegatheringstatechange = controller.signal.onabort = null;
+      }
       if (ended) return;
       const offer = {sdp:pc.localDescription.sdp};
       const response = await fetch(path, {method:'POST',headers:{'Content-Type':'application/json'},
         signal:controller.signal,body:JSON.stringify(offer)});
-      if (!response.ok) throw new Error((await response.json()).error || '未能接通电话');
+      if (!response.ok) {
+        const problem = await response.json().catch(()=>null);
+        throw new Error(problem?.error || `未能接通电话（HTTP ${response.status}）`);
+      }
 
       // 首行提供 WebRTC 应答。继续读取，直到服务端确认结束或报告控制连接异常。
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = '';
-      while (!released) {
+      // WebRTC 的结束事件会先释放麦克风和界面。HTTP 仍需接收这通电话
+      // 最终的结算或保存错误，不能借此结束用户刚拨出的下一通。
+      while (true) {
         const {done,value} = await reader.read();
         if (done) { if (!ended) hangup('通话服务已断开'); return; }
         const lines = (buffer+value).split('\n');
         buffer = lines.pop();
         for (const line of lines) {
           const event = JSON.parse(line);
-          if (event.error) throw new Error(event.error);
+          if (event.error) {
+            if (event.error!==notice) toast(event.error);
+            finish();
+            return;
+          }
           if (event.closed) { finish(); return; }
           if (event.artifact && !ended) addWork(event.artifact);
           if (event.sdp && !ended) {
@@ -335,7 +350,7 @@ const voiceUI = (() => {
       dialog.close();
       captionBox.replaceChildren();
       dialog.removeAttribute('style');
-      if (reason) toast(reason);
+      if (reason) { notice=reason; toast(reason); }
       if (!finalized && connected && events.readyState === 'open') {
         events.send(JSON.stringify({type:'session.close'}));
         releaseTimer = setTimeout(release,timeout);

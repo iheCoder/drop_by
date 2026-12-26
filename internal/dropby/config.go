@@ -190,6 +190,15 @@ func (raw configFile) resolve(getenv func(string) string) (Config, error) {
 		SearchKey:             fileValue(raw.Search.APIKey, getenv("DROPBY_SEARCH_KEY"), getenv("DEEPSEEK_API_KEY")),
 		ToolCostMicros:        750,
 	}
+	if c.Voice.ConnectTimeout < 0 {
+		return c, errors.New("voice.connect_timeout 不能为负数")
+	}
+	switch c.Voice.SpeechEagerness {
+	case "", "low", "medium", "high":
+	default:
+		// 接入点可以扩展可选值。提醒排查拼写，保留用户显式选项。
+		slog.Warn("voice.speech_eagerness 不在已知的 low、medium、high 中，将原样传递", "value", c.Voice.SpeechEagerness)
+	}
 	if timeout := c.Capabilities.Market.Timeout; timeout != nil && *timeout < 0 {
 		return c, errors.New("capabilities.market.timeout 不能为负数")
 	}

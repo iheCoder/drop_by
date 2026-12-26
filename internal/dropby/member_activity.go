@@ -113,7 +113,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 				// 发出消息本身不唤醒自己；同一批通知中别人后来的回应仍应被看见。
 				seen[id] = max(seen[id], sourceSeq)
 				var later int
-				if err := e.Store.db.QueryRow(`SELECT count(*) FROM messages WHERE conversation_id=? AND author_id<>? AND NOT EXISTS(SELECT 1 FROM voice_turns WHERE message_id=messages.id) AND seq>?`, c.ID, id, seen[id]).Scan(&later); err != nil {
+				if err := e.Store.db.QueryRow(`SELECT count(*) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>? AND seq>?`, c.ID, id, seen[id]).Scan(&later); err != nil {
 					return err
 				}
 				if later == 0 {
@@ -134,7 +134,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		if err = e.Store.db.QueryRow(`SELECT count(*) FROM participation WHERE work_id=? AND member_id=? AND action<>'error'`, w.ID, id).Scan(&handled); err != nil {
 			return err
 		}
-		if err = e.Store.db.QueryRow(`SELECT count(*) FROM messages WHERE conversation_id=? AND author_id<>? AND NOT EXISTS(SELECT 1 FROM voice_turns WHERE message_id=messages.id) AND seq>?`, c.ID, id, seen[id]).Scan(&unseen); err != nil {
+		if err = e.Store.db.QueryRow(`SELECT count(*) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>? AND seq>?`, c.ID, id, seen[id]).Scan(&unseen); err != nil {
 			return err
 		}
 		// 已在运行中的交流读过这批消息，持久通知只需确认消费，不再重复叫一次模型。
@@ -161,7 +161,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 			if r.err != nil {
 				// 只记下失败时已到达的位置；之后的新消息仍可触发本人。
 				var latest int64
-				if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM messages WHERE conversation_id=? AND author_id<>? AND NOT EXISTS(SELECT 1 FROM voice_turns WHERE message_id=messages.id)`, c.ID, r.member).Scan(&latest); err != nil {
+				if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>?`, c.ID, r.member).Scan(&latest); err != nil {
 					return err
 				}
 				if cp, err := e.Store.loadAction(w.ID, r.member); err == nil {
@@ -186,7 +186,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 				continue
 			}
 			var latest int64
-			if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM messages WHERE conversation_id=? AND author_id<>? AND NOT EXISTS(SELECT 1 FROM voice_turns WHERE message_id=messages.id)`, c.ID, id).Scan(&latest); err != nil {
+			if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>?`, c.ID, id).Scan(&latest); err != nil {
 				return err
 			}
 			if latest > max(seen[id], failed[id]) {

@@ -348,7 +348,7 @@ const identityRevisionRetry = "人物设定已更新；沿用最新人物说明�
 // Finish 只更新 running，因此已被显式停止或替代的工作不会被重新复活。
 func (e *Engine) reconsiderAfterStale(w Work) (bool, string, error) {
 	var status, latestHuman, savedResult string
-	err := e.Store.db.QueryRow(`SELECT status,coalesce((SELECT id FROM messages WHERE conversation_id=? AND author_id='user' AND NOT EXISTS (SELECT 1 FROM voice_turns WHERE message_id=messages.id) ORDER BY seq DESC LIMIT 1),''),result FROM work WHERE id=?`, w.ConversationID, w.ID).Scan(&status, &latestHuman, &savedResult)
+	err := e.Store.db.QueryRow(`SELECT status,coalesce((`+latestHumanRequest+`),''),result FROM work WHERE id=?`, w.ConversationID, w.ID).Scan(&status, &latestHuman, &savedResult)
 	if err != nil {
 		return false, "", err
 	}
@@ -458,7 +458,8 @@ func (e *Engine) applyControl(ctx context.Context, c Conversation, w Work, reque
 			return err
 		}
 		if control.Research == "pause" {
-			if _, err := tx.Exec(`UPDATE work SET status='stopped' WHERE conversation_id=? AND kind IN ('research','revisit') AND status IN ('pending','running','waiting_budget','paused')`, c.ID); err != nil {
+			// 负责落实这句指示的委托还要把操作回执交回电话。其他研究照常停止。
+			if _, err := tx.Exec(`UPDATE work SET status='stopped' WHERE conversation_id=? AND id<>? AND kind IN ('research','revisit') AND status IN ('pending','running','waiting_budget','paused')`, c.ID, w.ID); err != nil {
 				return err
 			}
 		}
@@ -532,7 +533,9 @@ func (e *Engine) process(ctx context.Context, w Work) error {
 	if w.MemberID != "" && !contains(c.MemberIDs, w.MemberID) {
 		return nil
 	}
-	if c.ResearchPaused && (w.Kind == "research" || w.Kind == "revisit") {
+	// 电话委托借用成员的研究队列。暂停时仍可用同一套工具处理记忆和恢复指示，
+	// 搜索、创作等能力沿用暂停状态下的实际工具目录。
+	if c.ResearchPaused && w.voiceCall == 0 && (w.Kind == "research" || w.Kind == "revisit") {
 		return nil
 	}
 	if c.DiscussionPaused && w.Kind != "research" && w.Kind != "explore" && w.Kind != "revisit" {
@@ -776,6 +779,17 @@ func (e *Engine) actLocked(ctx context.Context, c Conversation, m Member, w Work
 	cp, loadErr := e.Store.loadAction(w.ID, m.ID)
 	if loadErr != nil && !errors.Is(loadErr, sql.ErrNoRows) {
 		return Outcome{}, loadErr
+	}
+	// 等待成员执行权期间补到的原话也要赶上这次回答。先校正新委托来源，
+	// 下方再统一读取工作，已开始的行动始终保留原来引用的消息编号。
+	if c.Kind == "direct" && (w.Kind == "chat" || w.voiceCall != 0) {
+		var starting string
+		if w.voiceCall != 0 && loadErr != nil {
+			starting = w.ID
+		}
+		if err := e.Store.syncRoomVoice(c.ID, starting); err != nil {
+			return Outcome{}, err
+		}
 	}
 	// 调度取到工作后，成员可能还在等前一场聊天结束。首次开工和断点恢复
 	// 都在拿到成员执行权后读当前交代，避免用排队时的旧方向开始。

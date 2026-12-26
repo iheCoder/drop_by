@@ -67,11 +67,8 @@ async function openVoiceHistory(m, target = '') {
   const current = () => scroller.isConnected && selected===room;
   const initial=await api(path+'?index&message='+encodeURIComponent(target));
   if (!current() || !initial.timeline?.length) return;
-  const times=initial.timeline, duration=Math.max(meta.duration_ms,...times.map(t=>t[1]),1);
-  $('call-duration').textContent = callClock(duration);
-  seek.max=duration;
-  footer.innerHTML=`<div>${meta.duration_ms?'通话结束　'+timeLabel(Date.parse(meta.started)+meta.duration_ms):'通话中'}</div>`+
-    (initial.replies||[]).map(body=>`<details><summary>查看后台答复原文</summary><p>${escapeHTML(body)}</p></details>`).join('');
+  let times, duration, through, live;
+  const snapshot=()=> `&through=${through}`;
   let first, end, locatedAt, load=0, busy=false, search=0, hits=[], hit=0, term='', dragging=false;
   const row = i=>pages.querySelector(`[data-turn="${i}"]`);
   function insert(page,mode) {
@@ -135,7 +132,7 @@ async function openVoiceHistory(m, target = '') {
     busy=true;
     try {
       if (!row(i)) {
-        const page=await api(path+'?offset='+Math.max(0,i-12));
+        const page=await api(path+'?offset='+Math.max(0,i-12)+snapshot());
         if (!current() || token!==load) return;
         insert(page,'replace');
       }
@@ -147,7 +144,7 @@ async function openVoiceHistory(m, target = '') {
     busy=true;
     const token=++load;
     try {
-      const page=await api(path+'?offset='+(up?Math.max(0,first-48):end));
+      const page=await api(path+'?offset='+(up?Math.max(0,first-48):end)+snapshot());
       if(!current() || token!==load)return;
       if(up)page.turns=page.turns.slice(0,first-page.offset);
       insert(page,up?'up':'down');
@@ -168,10 +165,36 @@ async function openVoiceHistory(m, target = '') {
   };
   // 两种颜色对应头像与气泡，进度只用于定位原话，不模拟音频回放。
   const canvas=seek.previousElementSibling, pen=canvas.getContext('2d');
-  canvas.width=1800;canvas.height=12;
-  for (const [start,stop,mine] of times){
-    pen.fillStyle=mine?'#65b7a7':'#ad95d2';
-    pen.beginPath();pen.roundRect(1800*start/duration,0,Math.max(4,1800*(stop-start)/duration),12,5);pen.fill();
+  function setIndex(page) {
+    times=page.timeline;
+    through=page.last_seq;
+    live=!page.duration_ms;
+    duration=times.reduce((d,t)=>Math.max(d,t[1]),page.duration_ms||1);
+    seek.max=duration;
+    $('call-duration').textContent=callClock(duration);
+    document.querySelector('.call-head small').textContent=`${dateLabel(meta.started)}　${timeLabel(meta.started)} · ${times.length} 段对话`;
+    footer.innerHTML=`<div>${live?'通话中':'通话结束　'+timeLabel(Date.parse(meta.started)+page.duration_ms)}</div>`+
+      (page.replies||[]).map(body=>`<details><summary>查看后台答复原文</summary><p>${escapeHTML(body)}</p></details>`).join('');
+    canvas.width=1800;canvas.height=12;
+    for (const [start,stop,mine] of times){
+      pen.fillStyle=mine?'#65b7a7':'#ad95d2';
+      pen.beginPath();pen.roundRect(1800*start/duration,0,Math.max(4,1800*(stop-start)/duration),12,5);pen.fill();
+    }
+  }
+  // 收到新片段后，原话可能向后移动。用正在看的原话 ID 保持阅读位置，
+  // 同时换掉现有页和时间轴，旧页请求不能再覆盖新内容。
+  async function refreshIndex(token) {
+    const anchor=pages.querySelector('.found') || [...pages.children].find(el=>el.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top);
+    const id=anchor?.dataset.line||'';
+    const page=await api(path+'?index&message='+encodeURIComponent(id));
+    if (!current() || token!==search || !page.timeline?.length || (through===page.last_seq && !page.duration_ms)) return;
+    load++;busy=false;
+    const y=anchor?.getBoundingClientRect().top;
+    setIndex(page);
+    insert(page,'replace');
+    const i=page.turns.findIndex(t=>t.id===id);
+    if (i>=0) scroller.scrollTop+=row(first+i).getBoundingClientRect().top-y;
+    position(times[first+Math.max(i,0)][0]);
   }
   seek.oninput=()=>{dragging=true;position(+seek.value)};
   seek.onchange=()=>{
@@ -198,22 +221,26 @@ async function openVoiceHistory(m, target = '') {
     pages.querySelector('.found')?.classList.remove('found');
     for (const mark of pages.querySelectorAll('mark')) mark.replaceWith(mark.textContent);
   }
-  async function findText(retry=false) {
+  async function findText(retry=false, update=false) {
     const value=query.value.trim();
     if (value===term && (!retry || searching)) return;
+    const selectedLine=update && pages.querySelector('.found')?.dataset.line;
     reset();
     term=value;
-    if (!term) return;
+    if (!term && !update) return;
     const token=search;
     searching=true;
-    count.textContent='搜索中…';
+    if (term) count.textContent='搜索中…';
     try {
-      const result=await api(path+'?q='+encodeURIComponent(term));
+      if (live) await refreshIndex(token);
+      if (!current() || search!==token || !term) return;
+      const result=await api(path+'?q='+encodeURIComponent(term)+snapshot());
       if (!current() || search!==token) return;
       hits=result;
       $('call-prev').disabled=$('call-next').disabled=hits.length<2;
       if (hits.length) {
         markHits();
+        if (selectedLine) hit=Math.max(0,hits.findIndex(i=>row(i)?.dataset.line===selectedLine));
         navigate(0);
       } else count.textContent='无结果';
     } catch(e) {
@@ -248,6 +275,12 @@ async function openVoiceHistory(m, target = '') {
   };
   $('call-next').onclick=()=>navigate(1);
   $('call-prev').onclick=()=>navigate(-1);
+  setIndex(initial);
+  scroller.parentElement.addEventListener('callupdate',()=>{
+    if (!current() || !live || composing || searching || dragging) return;
+    const latest=messages.find(item=>item.voice_call===m.voice_call)?.voice_time;
+    if (latest && (latest.last_seq>through || latest.duration_ms)) void findText(true,true);
+  });
   reset();insert(initial,'replace');position(0);
   if (target) {
     const i=initial.turns.findIndex(t=>t.id===target);

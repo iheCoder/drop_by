@@ -34,7 +34,8 @@ func (s *Store) initProactivity() error {
 		{"work", "root_id", "TEXT NOT NULL DEFAULT ''"},
 		{"work", "autonomous", "INTEGER NOT NULL DEFAULT 0"},
 		{"work", "context_sources", "TEXT NOT NULL DEFAULT '[]'"},
-		{"work", "original_source_id", "TEXT"}, // NULL 表示这项工作还没有被改约过。
+		{"work", "original_source_id", "TEXT"},                        // NULL 表示这项工作还没有被改约过。
+		{"voice_requests", "offset_ms", "INTEGER NOT NULL DEFAULT 0"}, // 旧委托没有保存通话时间点，沿用已关联的原话。
 		{"conversations", "idle_rounds", "INTEGER NOT NULL DEFAULT 0"},
 		{"usage", "autonomous_cost_micros", "INTEGER NOT NULL DEFAULT 0"},
 		{"usage", "unsettled_micros", "INTEGER NOT NULL DEFAULT 0"},
