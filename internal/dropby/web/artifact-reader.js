@@ -5,7 +5,8 @@ let readerOrigin = null, pickedPassage = null, pickingPassage = false;
 const narrowReader = matchMedia('(max-width:760px)');
 function syncReaderBackground() {
   const app = document.querySelector('.app');
-  const covered = panelView.startsWith('artifact') && (narrowReader.matches || app.classList.contains('artifact-expanded'));
+  voiceUI.readingChanged();
+  const covered = (panelView.startsWith('artifact') || panelView==='transcript') && (narrowReader.matches || app.classList.contains('artifact-expanded'));
   for (const el of [$('main'),$('sidebar'),app.querySelector('.app-rail')]) el.inert = covered;
   if (covered && app.querySelector('#main :focus,.sidebar :focus,.app-rail :focus')) $('panel-title').focus({preventScroll:true});
 }
@@ -249,6 +250,7 @@ function renderArtifactDraft() {
 }
 function updateReadingActions() {
   shell.classList.toggle("picking-quote",pickingPassage);
+  voiceUI.refreshSelection();
   const actions = $('artifact-reading-actions');
   actions.querySelector('[data-action="continue-artifact"]').textContent = pickedPassage ? '引用这段' : activePage && isAppPage(activePage) ? '聊这个应用' : '聊这篇';
   actions.querySelector('[data-action="pick-artifact-quote"]').setAttribute('aria-pressed',String(pickingPassage));

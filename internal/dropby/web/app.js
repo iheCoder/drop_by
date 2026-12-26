@@ -200,7 +200,7 @@ async function syncMessages(checkOnly = false) {
           const {last_seq} = await api(`/api/conversations/${room}/latest`, {signal});
           if (selected !== room) return;
           // 浏览历史片段时，末行本来就不是会话末尾。用侧栏已同步的序号检测新消息。
-          const known = hasLater ? state.conversations.find(c => c.id === room)?.last_seq : messages.at(-1)?.seq;
+          const known = hasLater ? state.conversations.find(c => c.id === room)?.last_seq : latestLoadedSequence();
           needsRefresh = roomData?.conversation.id !== room || last_seq > (known || 0);
         }
         if (needsRefresh) await refresh(signal);
@@ -251,6 +251,7 @@ function renderSidebar() {
 }
 function renderWelcome() {
   $('main').classList.remove('is-archived');
+  $('start-call').hidden = true;
   $('welcome').hidden = false; $('chat-body').hidden = true; $('composer-wrap').hidden = true; $('archived-bar').hidden = true; $('show-boards').hidden = true; $('show-artifacts').hidden = true; $('show-activity').hidden = true; $('show-status').hidden = true;
   $('room-title').textContent = '有空，来坐坐'; $('room-subtitle').textContent = '从认识一位朋友开始';
   renderHeaderPeople(null); delete $('chat-header').dataset.kind; $('room-details').disabled = true;
@@ -341,14 +342,16 @@ async function loadConversation(id, preserve, signal) {
       if (sequence !== loadSequence || selected !== id) return;
       incoming.push(...page.messages);
     }
-    const combined = new Map(messages.map(m => [m.id, m]));
+    // 通话的身份由通话号决定，里面某段原话的顺序只影响转写阅读器。
+    const key = m => m.voice_call ? 'call-'+m.voice_call : m.id;
+    const combined = new Map(messages.map(m => [key(m), m]));
     for (const [id, card] of Object.entries(data.historical_cards || {})) {
       if (combined.has(id)) combined.get(id).card = card;
     }
     // 命中靠近末尾时，前后文可能不足整页。刷新不能偷偷在顶部补入更早的消息，
     // 否则同一个 scrollTop 会落到另一条消息上。只有点“查看更早”才往前翻。
     const first = messages[0]?.seq || 0;
-    for (const m of incoming) if (m.seq >= first) combined.set(m.id, m);
+    for (const m of incoming) if (m.seq >= first) combined.set(key(m), m);
     messages = [...combined.values()].filter(m => !m.id.startsWith('budget_')).sort((a, b) => a.seq - b.seq);
   }
   await displayConversation(data, sequence, reset);
@@ -364,6 +367,7 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   roomData = data;
   const c = data.conversation, id = c.id;
   $('chat-header').dataset.kind=c.kind;
+  $('start-call').hidden = c.kind !== 'direct';
   const archived = Boolean(data.conversation.archived_at);
   $('main').classList.toggle('is-archived', archived);
   $('chat-header').classList.toggle('room-archived', archived);
@@ -387,6 +391,7 @@ async function displayConversation(data, sequence, reset, targetID = '') {
   $('show-status').hidden = false;
   $('work-count').textContent = roomData.plans?.length || '';
   renderMemberPresence();
+  if (panelView === 'transcript') document.querySelector('.call-reader')?.dispatchEvent(new Event('callupdate'));
   if (panelView === 'activity') void refreshActivityHead();
   if (panelView === 'activity-detail') void refreshActivityDetail();
   if (panelView === 'status') refreshStatus();
@@ -406,7 +411,13 @@ async function displayConversation(data, sequence, reset, targetID = '') {
     if ($('panel-content').dataset.profileSignature !== signature) renderFriendProfile(id);
   }
   if (activePage) syncArtifact();
-  return renderMessages(reset, {targetID});
+  const call = targetID && messages.find(m=>m.voice_time?.target===targetID);
+  const target = renderMessages(reset, {targetID:call ? '' : targetID});
+  if (call) {
+    $('call-'+call.voice_call)?.scrollIntoView({block:'center',behavior:'instant'});
+    return openVoiceHistory(call,targetID);
+  }
+  return target;
 }
 
 function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
@@ -430,7 +441,7 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
       !prior.artifacts?.length && !m.artifacts?.length &&
       Math.floor(Date.parse(prior.created_at)/60000)===Math.floor(Date.parse(m.created_at)/60000);
   }
-  const lastHumanSeq = Math.max(0, ...messages.filter(m => m.author_id === 'user').map(m => m.seq));
+  const lastHumanSeq = Math.max(0, ...messages.filter(m => m.author_id === 'user' && !m.voice_call).map(m => m.seq));
   // 只展示公开消息明确分享的成果版本。安静研究保存的作品留在成果集合里，
   // 不因数据库多了一份草稿，就替角色自动在群里发布内容。
   closeMessageMenu();
@@ -438,12 +449,17 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
   const listOffsets = [...$('messages').querySelectorAll('.voter-fold:not([inert]) ul')].map(el => [el.id,el.scrollTop]);
   const voteFocus = document.activeElement.closest?.('[data-vote-option],.inline-voters')?.id;
   const relayPosition = rememberRelayPosition();
+  const expandedCalls = new Set([...$('messages').querySelectorAll('.call-record[open]')].map(el => el.id));
   const threadHTML = messages.length ? messages.map(m => {
     // 隐藏的旧预算记录不占用当天的分隔线。
     if (m.author_id === 'system' && m.id.startsWith('budget_')) return '';
     const date = chatDateLabel(new Date(m.created_at), today);
     const divider = date !== lastDate ? `<div class="date-divider">${date}</div>` : '';
     lastDate = date;
+    if (m.voice_call) {
+      previous = null;
+      return divider + voiceRecordCard(m, expandedCalls);
+    }
     if (m.author_id === 'system') {
       previous=null;
       if (m.body.startsWith('这次运行暂未完成')) return `${divider}<details class="system-message" id="message-${escapeHTML(m.id)}"><summary>${chatTimestamp(m.created_at, today, true)} 的一次行动中断了 · 查看当时记录</summary><p>${escapeHTML(m.body)}</p><button class="quiet" data-action="activity">查看动态</button></details>`;
@@ -480,10 +496,14 @@ function renderMessages(scrollToBottom, {targetID, keepTop} = {}) {
   updateLatestButton();
   return target;
 }
+// 卡片以第一句参与翻页，已读位置要覆盖最后一句，不能把电话中途的文字跳过去。
+function latestLoadedSequence() {
+  return messages.reduce((seq,m)=>Math.max(seq,m.seq,m.voice_time?.last_seq || 0),0);
+}
 function updateLatestButton() {
   const body = $('chat-body'), away = hasLater || body.scrollHeight - body.scrollTop - body.clientHeight >= 110;
   $('latest-messages').hidden = !away || !messages.length;
-  const last = messages.at(-1)?.seq || 0;
+  const last = hasLater ? messages.at(-1)?.seq || 0 : latestLoadedSequence();
   if (!away && selected && last > (seen[selected] || 0) && !document.hidden && body.getClientRects().length) {
     seen[selected] = last;
     localStorage.setItem('dropby-seen', JSON.stringify(seen));
@@ -497,6 +517,13 @@ async function jumpToMessage(id) {
   // 引用也可能来自当前历史片段之后。已有行直接定位，未加载的行按 ID 读取上下文。
   // 加载中的作品也不能盖住这次跳转。页面内定位不会经过 openRoom，
   // 因此在这里让先前的会话请求失效，不必重新请求已有的消息。
+  const preview = messages.find(m=>m.voice_time?.preview.some(line=>line.id===id));
+  if (preview) {
+    roomNavigation++;
+    readingRequest++;
+    $('call-'+preview.voice_call)?.scrollIntoView({block:'center',behavior:'instant'});
+    return openVoiceHistory(preview,id);
+  }
   let target = $(`message-${id}`);
   if (target) {
     roomNavigation++;
@@ -557,7 +584,8 @@ function showPanel(title, description, body, view = '') {
   $('artifact-reading-actions').hidden = true;
   if (!view.startsWith('artifact:')) readerOrigin = null;
   const app=document.querySelector('.app');
-  app.classList.toggle('artifact-open',view.startsWith('artifact:'));
+  app.classList.toggle('transcript-open',view==='transcript');
+  app.classList.toggle('artifact-open',view.startsWith('artifact:') || view==='transcript');
   if (!view.startsWith('artifact:')) app.classList.remove('artifact-expanded');
   $('panel-title').textContent=title;
   $('panel-content').innerHTML=`${description ? `<p class="panel-description">${escapeHTML(description)}</p>` : ''}${body}`;
@@ -572,12 +600,20 @@ function dismissPanel(restoreFocus = true) {
   closePanel(restoreFocus);
 }
 function closePanel(restoreFocus = false) {
+  // 分栏打开和关闭都会让长消息重新折行，返回时让这张通话卡留在原来的高度。
+  const callCard=panelView==='transcript' && $(document.querySelector('.call-reader')?.dataset.cardId);
+  const cardTop=callCard && !narrowReader.matches ? callCard.getBoundingClientRect().top : null;
   clearReadingUI();
   $('artifact-reading-actions').hidden = true; readerOrigin = null;
   disposeActivity();
   setPanelReturn();
-  $('inspector').hidden=true; $('panel-content').replaceChildren(); document.querySelector('.app').classList.remove('panel-open','artifact-open','artifact-expanded');
+  $('inspector').hidden=true; $('panel-content').replaceChildren(); document.querySelector('.app').classList.remove('panel-open','artifact-open','artifact-expanded','transcript-open');
   panelRequest++; panelView=''; syncPanelButtons(); avatarRequest++; avatarLoading=false; syncReaderBackground();
+  if (cardTop!=null) $('chat-body').scrollTop+=callCard.getBoundingClientRect().top-cardTop;
+  if (restoreFocus && callCard) {
+    callCard.querySelector(callCard.open?'.call-read':'summary').focus({preventScroll:true});
+    return;
+  }
   if(restoreFocus) (panelInvoker?.isConnected && panelInvoker.getClientRects().length ? panelInvoker : $('message-input')).focus();
 }
 
@@ -665,6 +701,7 @@ function editProfile(id) {
   showWorkspace('编辑朋友', '', `<form id="profile-form" data-id="${m.id}">
     <section class="friend-edit-portrait">${avatarEditor(m,m.name+'的头像')}</section>
     <label class="field"><span>名字</span><input name="name" maxlength="24" required value="${escapeHTML(m.name)}" autocomplete="off"></label>
+    ${voiceChoice(m)}
     <label class="field"><span class="friend-field-name">${friendGlyph('fingerprint')}自我介绍与特质</span><textarea name="profile" rows="8">${escapeHTML(m.profile)}</textarea><small class="field-hint">这就是 TA 交流和行动时使用的人物说明。性格、兴趣、判断和相处方式，都可以直接调整。</small></label>
     <div data-domain-profiles hidden>${domains.map(domainProfileStore).join('')}</div>
     <div data-domain-view></div>
@@ -672,7 +709,7 @@ function editProfile(id) {
   </form>`, 'edit-profile');
   renderDomainEditor();
   // 只提交用户实际改过的字段，避免头像修改覆盖同时从聊天中学到的新偏好。
-  profileBaseline = {name:m.name.trim(),profile:m.profile.trim(),domain_profiles:domains,profile_revision:m.profile_revision || 0,color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
+  profileBaseline = {voice:m.voice || '',name:m.name.trim(),profile:m.profile.trim(),domain_profiles:domains,profile_revision:m.profile_revision || 0,color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
 }
 
 // 历史按需读取。恢复先放回同一个编辑器，用户仍可修改，保存仍基于当前版本。
@@ -785,6 +822,7 @@ document.addEventListener('click', async event => {
     if (action === 'reply') { replyTo = messages.find(m => m.id === id); renderReply(); $('message-input').focus(); }
     if (action === 'clear-reply') { replyTo = null; renderReply(); }
     if (action === 'jump-message') await jumpToMessage(id);
+    if (action === 'voice-history') await openVoiceHistory(messages.find(m=>String(m.voice_call)===id));
     if (action === 'answer-question') {
       const question = messages.find(m => m.id === id);
       if (!question || question.question_status !== 'open' || sending) return;
@@ -831,7 +869,7 @@ document.addEventListener('submit', async event => {
       const m = await post('/api/members', {name:data.get('name').trim(),direction:data.get('direction').trim(),color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon});
       await openDirect(m.id); $('message-input').focus();
     } else if (form.id === 'profile-form') {
-      const values = {name:data.get('name').trim(),profile:data.get('profile').trim(),color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
+      const values = {voice:data.get('voice'),name:data.get('name').trim(),profile:data.get('profile').trim(),color:avatarColor,avatar:avatarData,avatar_icon:avatarIcon};
       const changes = Object.fromEntries(Object.entries(values).filter(([key,value]) => value !== profileBaseline?.[key]));
       const collected = collectDomainProfiles(form);
       if (collected.error) {
@@ -875,7 +913,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     // 纸墙和放大的纸使用原生浮层，让 Escape 只关闭最上面的一层。
     if (document.querySelector('.wb-menu:popover-open,.wb-wall:popover-open,.wb-wall[open],.wb-zoom[open]')) return;
-    if ($('crop-dialog').open || $('chat-image-viewer').open) return;
+    if ($('voice-picker').open || $('voice-call').open || $('crop-dialog').open || $('chat-image-viewer').open) return;
     if (closeTransient(true)) { event.preventDefault(); return; }
     if (!$('mention-options').hidden) $('mention-options').hidden = true;
     else if (panelView === 'activity-detail') backToActivity();

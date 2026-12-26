@@ -37,7 +37,7 @@ func (e *Engine) completeMemberModel(ctx context.Context, c Conversation, seen *
 		all, err := e.Store.messagesAfter(c.ID, *seen, 0, -1)
 		var human []model.Update
 		for _, msg := range all {
-			if msg.AuthorID == "user" {
+			if msg.AuthorID == "user" && msg.VoiceCall == 0 {
 				// Text-only steering must not acknowledge an image it did not deliver.
 				if len(msg.Images) > 0 {
 					break

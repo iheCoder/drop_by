@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS participants(conversation_id TEXT NOT NULL REFERENCES
 CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES conversations(id), author_id TEXT NOT NULL,
  body TEXT NOT NULL, reply_to TEXT NOT NULL DEFAULT '', mentions TEXT NOT NULL DEFAULT '[]', evidence TEXT NOT NULL DEFAULT '[]', notify INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_room_seq ON messages(conversation_id,seq);
+CREATE INDEX IF NOT EXISTS messages_room_time ON messages(conversation_id,rtrim(created_at,'Z'),seq);
 CREATE TABLE IF NOT EXISTS message_images(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
  position INTEGER NOT NULL,name TEXT NOT NULL,mime TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(message_id,position));
 CREATE TABLE IF NOT EXISTS message_media(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS memories(id TEXT PRIMARY KEY, member_id TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS work(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL,
  instruction TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', source_id TEXT NOT NULL, status TEXT NOT NULL, due_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS work_due ON work(status,due_at);
+CREATE INDEX IF NOT EXISTS work_source ON work(source_id);
 CREATE TABLE IF NOT EXISTS participation(work_id TEXT NOT NULL REFERENCES work(id), member_id TEXT NOT NULL, action TEXT NOT NULL,
  reason TEXT NOT NULL, selected INTEGER NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS working_contexts(conversation_id TEXT NOT NULL, member_id TEXT NOT NULL REFERENCES members(id), seen INTEGER NOT NULL, messages TEXT NOT NULL, PRIMARY KEY(conversation_id,member_id));
@@ -118,7 +120,7 @@ CREATE TABLE IF NOT EXISTS generated_images(run_id TEXT NOT NULL REFERENCES tool
 CREATE TABLE IF NOT EXISTS artifacts(id TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id), member_id TEXT NOT NULL,
  title TEXT NOT NULL, content TEXT NOT NULL, source_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(id,version));
 CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, cost_micros INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0);
-`)
+` + voiceSchema)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -144,6 +146,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 		return nil, err
 	}
 	if err = s.initIM(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.initVoiceDelivery(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -204,6 +210,10 @@ CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, calls INTEGER NOT NULL DE
 	// 进程退出不等于工作完成。只读网络行动可再次执行，已保存的工具记录会回到上下文。
 	_, err = db.Exec(`UPDATE work SET status='pending', result=CASE WHEN result='' THEN '上次运行因服务退出中断；继续前请检查已有工具结果和最新聊天。' ELSE result END WHERE status='running'`)
 	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.recoverVoice(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -367,7 +377,12 @@ func (s *Store) Conversations() ([]Conversation, error) {
 		if e != nil {
 			return nil, e
 		}
-		e = s.db.QueryRow(`SELECT CASE WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' WHEN mime LIKE 'video/%' THEN '[视频]' ELSE '[文件] '||name END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),(SELECT '[白板] '||json_extract(quotes,'$[0].title') FROM message_board_quotes WHERE message_id=messages.id),'') END,seq FROM messages WHERE conversation_id=? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
+		// 预览看实际发生时间，增量同步仍用最后写入的序号。UTC 时间去掉结尾的 Z
+		// 再比较，整秒不会排到同一秒的小数部分之后。
+		e = s.db.QueryRow(`SELECT CASE WHEN EXISTS(SELECT 1 FROM voice_turns WHERE message_id=messages.id) THEN '[语音通话]' WHEN body<>'' THEN body WHEN EXISTS(SELECT 1 FROM message_images WHERE message_id=messages.id) THEN '[图片]' ELSE coalesce((SELECT CASE WHEN mime LIKE 'audio/%' THEN '[音频]' WHEN mime LIKE 'video/%' THEN '[视频]' ELSE '[文件] '||name END FROM message_media WHERE message_id=messages.id ORDER BY position LIMIT 1),(SELECT '《'||json_extract(quote,'$.title')||'》' FROM message_artifact_quotes WHERE message_id=messages.id),(SELECT '[白板] '||json_extract(quotes,'$[0].title') FROM message_board_quotes WHERE message_id=messages.id),'') END,
+ (SELECT seq FROM messages WHERE conversation_id=?1 AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq DESC LIMIT 1)
+ FROM messages WHERE conversation_id=?1 AND NOT (author_id='system' AND substr(id,1,7)='budget_')
+ ORDER BY rtrim(created_at,'Z') DESC,seq DESC LIMIT 1`, id).Scan(&c.LastMessage, &c.LastSeq)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
@@ -388,7 +403,10 @@ func (s *Store) latestMessageSeq(ctx context.Context, room string) (int64, error
 }
 
 func (s *Store) Messages(room string, before int64, limit int) ([]Message, error) {
-	return s.messagesAfter(room, 0, before, limit)
+	if before <= 0 {
+		before = 1 << 62
+	}
+	return s.chatMessagePage(room, 0, before, limit, false)
 }
 
 // 行动读取按已交付位置续接；limit=-1 使用 SQLite 的无条数上限查询。
@@ -396,16 +414,31 @@ func (s *Store) messagesAfter(room string, after, before int64, limit int) ([]Me
 	if before <= 0 {
 		before = 1 << 62
 	}
-	return s.chatMessagePage(room, after, before, limit, false)
+	// 自动交付使用轻微整理后的说法。界面、主动读取和引用仍从 messages 取原文。
+	result, err := s.chatMessagePage(room, after, before, limit, false)
+	for i := range result {
+		if result[i].voiceClean != "" {
+			result[i].Body = result[i].voiceClean
+		}
+	}
+	return result, err
 }
 
 // 最近消息从末尾取；按成员给出的起点续读时从最早的新增开始取，避免漏掉中间的发言。
 func (s *Store) chatMessagePage(room string, after, before int64, limit int, forward bool) ([]Message, error) {
+	return s.queryChatPage(room, after, before, limit, forward, false)
+}
+
+func (s *Store) queryChatPage(room string, after, before int64, limit int, forward, cards bool) ([]Message, error) {
+	var visible string
+	if cards {
+		visible = voiceCardFilter
+	}
 	order := "DESC"
 	if forward {
 		order = "ASC"
 	}
-	rows, e := s.db.Query(`SELECT `+chatMessageColumns+` FROM (SELECT * FROM messages WHERE conversation_id=? AND seq>? AND seq<? AND NOT (author_id='system' AND substr(id,1,7)='budget_') ORDER BY seq `+order+` LIMIT ?) m LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY m.seq`, room, after, before, limit)
+	rows, e := s.db.Query(`SELECT `+chatMessageColumns+` FROM (SELECT * FROM messages WHERE conversation_id=? AND seq>? AND seq<? AND NOT (author_id='system' AND substr(id,1,7)='budget_') `+visible+` ORDER BY seq `+order+` LIMIT ?) m LEFT JOIN message_questions q ON q.message_id=m.id ORDER BY m.seq`, room, after, before, limit)
 	if e != nil {
 		return nil, e
 	}
@@ -436,7 +469,13 @@ func (s *Store) attachChatMessageDetails(result []Message) error {
 // 列表和按 ID 回读共用消息解码，保留引用、问题和原始作者信息。
 const boardQuotesColumn = `(SELECT quotes FROM message_board_quotes WHERE message_id=m.id)`
 const artifactQuoteColumn = `(SELECT quote FROM message_artifact_quotes WHERE message_id=m.id)`
-const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)),
+
+// 转写和发送的消息共用原话编号。原文回读用 messages，只有实际发送才会
+// 唤醒文字聊天、计入发送动态。把后者放在一个查询中，避免各入口分别判断。
+const sentMessages = `(SELECT * FROM messages
+ WHERE NOT EXISTS (SELECT 1 FROM voice_turns WHERE message_id=messages.id))`
+
+const chatMessageColumns = `m.seq,m.id,m.conversation_id,m.author_id,m.body,coalesce((SELECT call_id FROM voice_turns WHERE message_id=m.id),0),coalesce((SELECT clean FROM voice_turns WHERE message_id=m.id),''),m.reply_to,m.mentions,m.evidence,m.notify,m.created_at,COALESCE(q.question,''),COALESCE(q.status,''), (SELECT json_group_array(json_object('name',name,'mime',mime,'width',width,'height',height)) FROM (SELECT name,mime,width,height FROM message_images WHERE message_id=m.id ORDER BY position)),
  (SELECT json_group_array(json_object('position',position,'name',name,'mime',mime,'size',size)) FROM (SELECT position,name,mime,size FROM message_media WHERE message_id=m.id ORDER BY position)),
  COALESCE((SELECT card FROM message_cards WHERE message_id=m.id),''),` + artifactQuoteColumn + `,` + boardQuotesColumn + `,` + historicalCitations
 
@@ -444,7 +483,7 @@ func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	var m Message
 	var mentions, evidence, question, images, media, card, sources string
 	var quote, boards []byte
-	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote, &boards, &sources); e != nil {
+	if e := row.Scan(&m.Seq, &m.ID, &m.ConversationID, &m.AuthorID, &m.Body, &m.VoiceCall, &m.voiceClean, &m.ReplyTo, &mentions, &evidence, &m.Notify, &m.CreatedAt, &question, &m.QuestionStatus, &images, &media, &card, &quote, &boards, &sources); e != nil {
 		return m, e
 	}
 	if sources != "" && sources != "[]" {
@@ -487,7 +526,10 @@ func scanChatMessage(row interface{ Scan(...any) error }) (Message, error) {
 	return m, nil
 }
 func insertMessage(tx *sql.Tx, m Message) error {
-	_, e := tx.Exec(`INSERT INTO messages(id,conversation_id,author_id,body,reply_to,mentions,evidence,notify,created_at,work_id,inline_html) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.ConversationID, m.AuthorID, m.Body, m.ReplyTo, asJSON(m.Mentions), asJSON(m.Evidence), m.Notify, m.CreatedAt, m.workID, m.inlineHTML)
+	// 发送时记下当轮委托。工作以后可能改由另一通电话继续，先前分享的作品不能跟着转移。
+	// 挂断时补发的回复自带当时的委托号，即使同项工作已经开始下一轮也不变。
+	_, e := tx.Exec(`INSERT INTO messages(id,conversation_id,author_id,body,reply_to,mentions,evidence,notify,created_at,work_id,inline_html,voice_request_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,coalesce(nullif(?,''),(SELECT voice_request_id FROM work WHERE id=?)))`, m.ID, m.ConversationID, m.AuthorID, m.Body, m.ReplyTo, asJSON(m.Mentions), asJSON(m.Evidence), m.Notify, m.CreatedAt, m.workID, m.inlineHTML, m.voiceRequest, m.workID)
 	if e != nil {
 		return e
 	}
@@ -517,7 +559,7 @@ func insertMessage(tx *sql.Tx, m Message) error {
 			return e
 		}
 	}
-	_, e = tx.Exec(`UPDATE conversations SET updated_at=? WHERE id=?`, m.CreatedAt, m.ConversationID)
+	_, e = tx.Exec(`UPDATE conversations SET updated_at=?1 WHERE id=?2 AND rtrim(updated_at,'Z')<rtrim(?1,'Z')`, m.CreatedAt, m.ConversationID)
 	return e
 }
 
@@ -551,6 +593,9 @@ func (s *Store) addUserMessage(m Message, stopRevision *int64) error {
 		if exists == 0 {
 			return fmt.Errorf("引用消息不属于当前聊天")
 		}
+	}
+	if e = s.flushRoomVoice(tx, m.ConversationID); e != nil {
+		return e
 	}
 	if e = insertMessage(tx, m); e != nil {
 		return e
@@ -747,16 +792,17 @@ func insertWork(tx *sql.Tx, w Work) error {
 	if w.RootID == "" {
 		w.RootID = w.ID
 	}
-	_, e := tx.Exec(`INSERT INTO work(id,conversation_id,member_id,kind,instruction,reason,source_id,status,due_at,created_at,root_id,autonomous,assigned_by,parent_id,first_speakers,context_sources) VALUES(?,nullif(?,''),?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, w.ID, w.ConversationID, w.MemberID, w.Kind, w.Instruction, w.Reason, w.SourceID, w.Status, w.DueAt, w.CreatedAt, w.RootID, w.Autonomous, w.AssignedBy, w.ParentID, asJSON(w.FirstSpeakers), asJSON(w.ContextSources))
+	_, e := tx.Exec(`INSERT INTO work(id,conversation_id,member_id,kind,instruction,reason,source_id,status,due_at,created_at,root_id,autonomous,assigned_by,parent_id,first_speakers,context_sources,voice_request_id) VALUES(?,nullif(?,''),?,?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,''))`, w.ID, w.ConversationID, w.MemberID, w.Kind, w.Instruction, w.Reason, w.SourceID, w.Status, w.DueAt, w.CreatedAt, w.RootID, w.Autonomous, w.AssignedBy, w.ParentID, asJSON(w.FirstSpeakers), asJSON(w.ContextSources), w.voiceRequest)
 	return e
 }
 
-const workColumns = `id,coalesce(conversation_id,''),member_id,kind,instruction,reason,source_id,status,due_at,attempts,result,created_at,root_id,autonomous,assigned_by,parent_id,first_speakers,budget_required,context_sources,coalesce(original_source_id,'')`
+const workColumns = `id,coalesce(conversation_id,''),member_id,kind,instruction,reason,source_id,status,due_at,attempts,result,created_at,root_id,autonomous,assigned_by,parent_id,first_speakers,budget_required,context_sources,coalesce(original_source_id,''),
+ coalesce(voice_request_id,''),coalesce((SELECT call_id FROM voice_requests WHERE work_id=voice_request_id),0)`
 
 func scanWork(rows interface{ Scan(...any) error }) (Work, error) {
 	var w Work
 	var audience, sources string
-	e := rows.Scan(&w.ID, &w.ConversationID, &w.MemberID, &w.Kind, &w.Instruction, &w.Reason, &w.SourceID, &w.Status, &w.DueAt, &w.Attempts, &w.Result, &w.CreatedAt, &w.RootID, &w.Autonomous, &w.AssignedBy, &w.ParentID, &audience, &w.BudgetRequired, &sources, &w.OriginalSourceID)
+	e := rows.Scan(&w.ID, &w.ConversationID, &w.MemberID, &w.Kind, &w.Instruction, &w.Reason, &w.SourceID, &w.Status, &w.DueAt, &w.Attempts, &w.Result, &w.CreatedAt, &w.RootID, &w.Autonomous, &w.AssignedBy, &w.ParentID, &audience, &w.BudgetRequired, &sources, &w.OriginalSourceID, &w.voiceRequest, &w.voiceCall)
 	decode(audience, &w.FirstSpeakers)
 	if e == nil {
 		e = json.Unmarshal([]byte(sources), &w.ContextSources)

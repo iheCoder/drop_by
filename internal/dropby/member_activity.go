@@ -113,7 +113,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 				// 发出消息本身不唤醒自己；同一批通知中别人后来的回应仍应被看见。
 				seen[id] = max(seen[id], sourceSeq)
 				var later int
-				if err := e.Store.db.QueryRow(`SELECT count(*) FROM messages WHERE conversation_id=? AND author_id<>? AND seq>?`, c.ID, id, seen[id]).Scan(&later); err != nil {
+				if err := e.Store.db.QueryRow(`SELECT count(*) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>? AND seq>?`, c.ID, id, seen[id]).Scan(&later); err != nil {
 					return err
 				}
 				if later == 0 {
@@ -134,7 +134,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 		if err = e.Store.db.QueryRow(`SELECT count(*) FROM participation WHERE work_id=? AND member_id=? AND action<>'error'`, w.ID, id).Scan(&handled); err != nil {
 			return err
 		}
-		if err = e.Store.db.QueryRow(`SELECT count(*) FROM messages WHERE conversation_id=? AND author_id<>? AND seq>?`, c.ID, id, seen[id]).Scan(&unseen); err != nil {
+		if err = e.Store.db.QueryRow(`SELECT count(*) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>? AND seq>?`, c.ID, id, seen[id]).Scan(&unseen); err != nil {
 			return err
 		}
 		// 已在运行中的交流读过这批消息，持久通知只需确认消费，不再重复叫一次模型。
@@ -161,7 +161,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 			if r.err != nil {
 				// 只记下失败时已到达的位置；之后的新消息仍可触发本人。
 				var latest int64
-				if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM messages WHERE conversation_id=? AND author_id<>?`, c.ID, r.member).Scan(&latest); err != nil {
+				if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>?`, c.ID, r.member).Scan(&latest); err != nil {
 					return err
 				}
 				if cp, err := e.Store.loadAction(w.ID, r.member); err == nil {
@@ -186,7 +186,7 @@ func (e *Engine) converse(ctx context.Context, c Conversation, w Work) error {
 				continue
 			}
 			var latest int64
-			if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM messages WHERE conversation_id=? AND author_id<>?`, c.ID, id).Scan(&latest); err != nil {
+			if err := e.Store.db.QueryRow(`SELECT coalesce(max(seq),0) FROM `+sentMessages+` WHERE conversation_id=? AND author_id<>?`, c.ID, id).Scan(&latest); err != nil {
 				return err
 			}
 			if latest > max(seen[id], failed[id]) {
@@ -368,7 +368,12 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 		if _, err := tx.Exec(`DELETE FROM action_checkpoints WHERE work_id=? AND member_id=?`, w.ID, m.ID); err != nil {
 			return err
 		}
-		if w.Kind == "research" {
+		if w.Kind == "research" || out.voiceCall != 0 {
+			if out.voiceCall != 0 && strings.TrimSpace(out.Reply) != "" {
+				if err := e.Store.saveVoiceReply(tx, voiceRecord{id: out.voiceCall, room: c.ID, member: m.ID}, w.ID, out); err != nil {
+					return err
+				}
+			}
 			// 完成的是本次行动。结果可以说明还有哪些事没做，后续安排由成员通过工具明确发起。
 			if _, err := tx.Exec(`UPDATE work SET status='done',result=?,due_at=? WHERE id=? AND status='running'`, out.Outcome, time.Now().UnixMilli(), w.ID); err != nil {
 				return err
@@ -387,6 +392,9 @@ func (e *Engine) memberAction(ctx context.Context, c Conversation, m Member, w W
 	if msg != nil {
 		noteSentMessage(ctx, m.ID, c.ID, target.ID, msg.ID, false)
 		e.Hub.Publish(target.ID)
+	}
+	if out.voiceCall != 0 {
+		e.Hub.Publish(c.ID)
 	}
 	noteParticipation(ctx, m.ID, recordedAction, out.Outcome)
 	return out.seen, nil

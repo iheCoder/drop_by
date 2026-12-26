@@ -136,7 +136,7 @@ WITH scope AS MATERIALIZED (
  AND (:only='' OR w.id=:only)
 ), room_messages AS MATERIALIZED (
  SELECT id,author_id,created_at,work_id
- FROM messages WHERE conversation_id=:room AND author_id NOT IN ('user','system')
+ FROM `+sentMessages+` WHERE conversation_id=:room AND author_id NOT IN ('user','system')
 ), receipts AS (
  SELECT m.id,min(t.work_id) AS work_id FROM tool_runs t
  JOIN room_messages m ON m.author_id=t.member_id AND m.work_id=''
@@ -524,6 +524,8 @@ func (a *API) loadActivity(c Conversation, k activityKey, events []observe.Activ
 			d.At = w.CreatedAt
 		}
 		switch {
+		case w.voiceCall != 0:
+			d.Trigger = "通话委托"
 		case w.AssignedBy != "":
 			d.Trigger = "协作安排"
 		case w.Kind == "research" || w.Kind == "revisit":

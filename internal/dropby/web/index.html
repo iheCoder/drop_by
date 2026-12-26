@@ -59,6 +59,10 @@
   <script src="/search-location.js" defer></script>
   <script src="/whiteboards.js" defer></script>
   <script src="/search.js" defer></script>
+  <link rel="stylesheet" href="/voice.css">
+  <script src="/voice-picker.js" defer></script>
+  <script src="/voice.js" defer></script>
+  <script src="/voice-history.js" defer></script>
 </head>
 <body>
   <svg id="island-paints" width="0" height="0" aria-hidden="true" focusable="false"></svg>
@@ -121,7 +125,7 @@
           <input type="file" id="image-file" multiple hidden>
           <label class="sr-only" for="message-input">写消息</label>
           <textarea id="message-input" rows="1" maxlength="8000" placeholder="说点什么…" spellcheck="false"></textarea>
-          <div class="composer-bottom"><button class="icon-button" type="button" id="open-cards" aria-label="发起互动" title="发起互动" aria-expanded="false" aria-controls="card-picker"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><use href="/island-material.svg#deck"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片、音视频或文件" title="添加图片、音视频或文件"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
+          <div class="composer-bottom"><button class="icon-button" type="button" id="open-cards" aria-label="发起互动" title="发起互动" aria-expanded="false" aria-controls="card-picker"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><use href="/island-material.svg#deck"/></svg></button><button class="icon-button" type="button" id="attach-image" aria-label="添加图片、音视频或文件" title="添加图片、音视频或文件"><svg class="icon material-icon"><use href="/island-material.svg#image"/></svg></button><span id="composer-hint">Enter 发送 <span class="desktop-hint">· Shift + Enter 换行</span></span><button class="icon-button emoji-trigger" type="button" data-action="emoji-menu" aria-label="选择表情"><svg class="icon material-icon"><use href="/island-material.svg#smile"/></svg></button><button type="button" class="icon-button" id="start-call" hidden aria-label="语音通话" title="语音通话"><svg class="icon" aria-hidden="true"><use href="/icons.svg#phone"/></svg></button><button class="send" id="send" type="submit" aria-label="发送消息" disabled><svg class="icon material-icon"><use href="/island-material.svg#send"/></svg></button></div>
           <div id="card-picker" role="group" aria-label="选择互动类型" hidden></div>
         </form>
       </footer>
@@ -138,7 +142,7 @@
     <aside id="inspector" class="inspector" aria-labelledby="panel-title" hidden>
       <div class="panel-heading"><div class="panel-title-group"><button id="panel-back" type="button" class="icon-button" data-action="activity-back" aria-label="返回行动" title="返回行动" hidden><svg class="icon"><use href="/icons.svg#arrow-left"/></svg></button><h2 id="panel-title" tabindex="-1"></h2></div><button class="icon-button" data-action="close-panel" aria-label="关闭详情"><svg class="icon"><use href="/icons.svg#x"/></svg></button></div>
       <div id="panel-content" class="panel-content"></div>
-      <footer id="artifact-reading-actions" hidden><span id="reading-selection" role="status"></span><div><button class="secondary" type="button" data-action="pick-artifact-quote" aria-pressed="false">选句聊聊</button><button class="primary" type="button" data-action="continue-artifact">聊这篇</button></div></footer>
+      <footer id="artifact-reading-actions" hidden><span id="reading-selection" role="status"></span><div><button class="secondary" type="button" data-action="pick-artifact-quote" aria-pressed="false">选句聊聊</button><button class="primary" type="button" id="voice-passage" hidden>通话里聊这段</button><button class="primary" type="button" data-action="continue-artifact">聊这篇</button></div></footer>
     </aside>
   </div>
   <div id="person-popover" class="person-popover" popover="auto" role="dialog" aria-label="朋友资料"></div>
@@ -172,10 +176,33 @@
       <p id="search-status" role="status"></p>
     </div>
   </dialog>
+  <dialog id="voice-picker" aria-labelledby="voice-picker-title"></dialog>
+  <div id="voice-island" role="group" aria-label="正在通话" hidden>
+    <button type="button" id="voice-restore" title="展开通话"><span id="island-person"></span><span class="island-label"><strong id="island-name"></strong><time id="island-time"></time></span>
+      <span class="island-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span></button>
+    <button type="button" id="island-mute" aria-label="静音"></button>
+    <button type="button" id="island-end" aria-label="挂断" title="挂断"><svg class="icon"><use href="/icons.svg#phone"/></svg></button>
+  </div>
+  <dialog id="voice-call" aria-labelledby="voice-name">
+    <div class="voice-top"><button type="button" id="voice-collapse" class="icon-button" title="收起通话" aria-label="收起通话"><svg class="icon"><use href="/icons.svg#chevron-down"/></svg></button><span>语音通话</span><time id="voice-time"></time></div>
+    <div class="voice-friend">
+      <div id="voice-portrait"></div>
+      <h2 id="voice-name"></h2>
+      <div id="voice-status" role="status"></div>
+      <div id="voice-works" hidden></div>
+      <button type="button" id="voice-play" class="secondary" hidden>点此播放声音</button>
+    </div>
+    <div class="voice-transcript"><div id="voice-lines"></div></div>
+    <div class="voice-controls">
+      <button type="button" id="voice-mute"></button>
+      <button type="button" id="hang-up"><svg class="icon" aria-hidden="true"><use href="/icons.svg#phone"/></svg><span>挂断</span></button>
+      <button type="button" id="voice-captions" aria-controls="voice-lines"><svg class="icon" aria-hidden="true"><use href="/icons.svg#captions"/></svg><span>字幕</span></button>
+    </div>
+  </dialog>
   <dialog id="crop-dialog" class="crop-dialog" aria-labelledby="crop-title"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <dialog id="chat-image-viewer" aria-label="图片预览"><button type="button" id="image-viewer-close" class="icon-button" aria-label="关闭图片"><svg class="icon"><use href="/icons.svg#x"/></svg></button><img id="viewed-chat-image" alt=""></dialog>
-  <div id="selection-tools" hidden><button id="take-quote">引用到聊天</button><button id="revise-quote">请人修改</button><button id="copy-words">复制</button></div>
+  <div id="selection-tools" hidden><button id="voice-quote" type="button" hidden>通话里聊这段</button><button id="take-quote">引用到聊天</button><button id="revise-quote">请人修改</button><button id="copy-words">复制</button></div>
   <div id="portrait-tip" role="tooltip" hidden></div>
 </body>
 </html>

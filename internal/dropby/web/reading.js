@@ -234,6 +234,7 @@ function clearReadingUI(){
 }
 function presentArticle(a){
   activePage=a;
+  voiceUI.readingChanged();
   const html=a.format==='html', title=displayTitle(a.title);
   readerToolbar(a);
   const body=$('artifact-quote-text').querySelector('.markdown');
@@ -304,7 +305,9 @@ function showSelection(range){
   if(!rect.width)return;
   tools.hidden=false;
   tools.style.left=Math.max(8,Math.min(innerWidth-tools.offsetWidth-8,rect.x+(rect.width-tools.offsetWidth)/2))+'px';
-  tools.style.top=Math.max(8,Math.min(innerHeight-tools.offsetHeight-8,rect.top<65?rect.bottom+6:rect.top-tools.offsetHeight-8))+'px';
+  const top=$('voice-island').hidden ? 8 : $('voice-island').getBoundingClientRect().bottom+8;
+  const above=rect.top-tools.offsetHeight-8;
+  tools.style.top=Math.max(top,Math.min(innerHeight-tools.offsetHeight-8,above<top?rect.bottom+6:above))+'px';
 }
 $('take-quote').onclick=carryArtifactQuote;
 $('copy-words').onclick=async()=>{

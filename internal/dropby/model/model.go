@@ -124,6 +124,7 @@ func IncompleteError(reason string) error {
 }
 
 type Tokens struct {
+	VoiceSeconds int64 `json:"voice_seconds,omitempty"` // 实时语音按最终回执秒数结算。
 	// 生成中已执行的托管网页搜索，随同一张结算回执持久化。
 	WebSearchCalls int `json:"web_search_calls,omitempty"`
 	InputTokens    int `json:"input_tokens"`

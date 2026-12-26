@@ -2,6 +2,7 @@ package dropby
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,11 +105,31 @@ func (s *Store) reserveContextAt(ctx context.Context, c Config, cost int64, at t
 	return reservation.day, err
 }
 
+// 新调用和续费先取得写事务再读余额。账单归属按请求开始日，临时额度是否
+// 仍然有效按本次预留时刻判断，跨日或跨周也不移动原账单。
+func weeklyBalance(tx *sql.Tx, c Config, started, at time.Time) (limit, remaining int64, err error) {
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO usage(day) VALUES(?)`, started.Format(usageDate)); err != nil {
+		return 0, 0, err
+	}
+	start, end := budgetWeek(started)
+	var total int64
+	if err = tx.QueryRow(`SELECT coalesce(sum(cost_micros),0) FROM usage WHERE day>=? AND day<?`, start.Format("2006-01-02"), end.Format("2006-01-02")).Scan(&total); err != nil {
+		return 0, 0, err
+	}
+
+	// 在同一笔预留事务里读上限，避免保存新档位时这次预留还看着旧配置。
+	limit, _, err = budgetLimit(tx, c, at)
+	if err != nil {
+		return 0, 0, err
+	}
+	return limit, max(int64(0), limit-total), nil
+}
+
 func (s *Store) reserveBudget(ctx context.Context, c Config, cost int64, at time.Time, call *usageCall) (usageReservation, error) {
 	at = at.In(time.Local)
 	day := at.Format("2006-01-02")
 	reservation := usageReservation{day: day}
-	start, end := budgetWeek(at)
+	_, end := budgetWeek(at)
 	autonomous := autonomyRoot(ctx) != ""
 	var autoCost int64
 	if autonomous {
@@ -123,23 +144,12 @@ func (s *Store) reserveBudget(ctx context.Context, c Config, cost int64, at time
 		return reservation, err
 	}
 	defer tx.Rollback()
-	// 先持有写事务，避免多个调用先读到同一个旧余额再各自获准。
-	if _, err = tx.Exec(`INSERT OR IGNORE INTO usage(day) VALUES(?)`, day); err != nil {
-		return reservation, err
-	}
-	var total int64
-	if err = tx.QueryRow(`SELECT coalesce(sum(cost_micros),0) FROM usage WHERE day>=? AND day<?`, start.Format("2006-01-02"), end.Format("2006-01-02")).Scan(&total); err != nil {
-		return reservation, err
-	}
-
-	// 在同一笔预留事务里读上限，避免保存新档位时这次预留还看着旧配置。
-	limit, _, err := budgetLimit(tx, c, at)
+	limit, remaining, err := weeklyBalance(tx, c, at, at)
 	if err != nil {
 		return reservation, err
 	}
 	// 站点总额度先判断。自主探索还要放进探索周额度和滚动窗口。
 	reset := end.Format("1月2日 15:04 MST")
-	remaining := max(int64(0), limit-total)
 	if remaining == 0 {
 		return reservation, &budgetRejection{required: cost, message: fmt.Sprintf("本周 $%.2f 运行预算已用完，未完工作已保留，%s 恢复。", float64(limit)/1e6, reset)}
 	}
