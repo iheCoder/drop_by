@@ -51,22 +51,6 @@ private struct ShortcutSettings: View {
     }
 }
 
-private struct WindowSwitch: View {
-    @ObservedObject var desktop: Desktop
-    var body: some View {
-        let hint = desktop.compact ? "展开为大窗" : "切换到小窗"
-        Button { desktop.resize() } label: {
-            Image(systemName: desktop.compact ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
-                .frame(width: 30, height: 23).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(hint)
-        .help(hint + "  ⇧⌘M")
-        .disabled(desktop.fullScreen)
-        .padding(.trailing, 6)
-    }
-}
-
 @MainActor
 final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     let page = ChatPage()
@@ -79,8 +63,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         }
     }
     @Published var conflict = false
-    @Published var compact = false
-    @Published var fullScreen = false
     private var largeFrame: CGRect?
     private var smallFrame: CGRect?
 
@@ -107,14 +89,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         window.center()
         window.setFrameAutosaveName("DropByChat")
         window.delegate = self
-        windowDidResize(notification)
-
-        let accessory = NSTitlebarAccessoryViewController()
-        accessory.layoutAttribute = .right
-        let button = NSHostingView(rootView: WindowSwitch(desktop: self))
-        button.frame.size = button.fittingSize
-        accessory.view = button
-        window.addTitlebarAccessoryViewController(accessory)
 
         conflict = !shortcut.enable(enabled)
         show()
@@ -156,18 +130,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         }
     }
 
-    func windowDidResize(_ notification: Notification) {
-        // 对齐浮光的窄屏断点。手动拖动边框也会同步标题栏按钮。
-        let narrow = window.contentLayoutRect.width <= 760
-        if compact != narrow { compact = narrow }
-    }
-
-    func windowDidEnterFullScreen(_ notification: Notification) { fullScreen = true }
-    func windowDidExitFullScreen(_ notification: Notification) { fullScreen = false }
-
     func resize() {
-        guard !fullScreen, let screen = window.screen ?? NSScreen.main else { return }
+        guard !window.styleMask.contains(.fullScreen), let screen = window.screen ?? NSScreen.main else { return }
         show()
+        // 按当前宽度判断，手动拖过窗口后也与浮光的窄屏布局一致。
+        let compact = window.contentLayoutRect.width <= 760
         if compact { smallFrame = window.frame } else { largeFrame = window.frame }
         let destination = Self.frame(compact: !compact, previous: compact ? largeFrame : smallFrame,
                                      visible: screen.visibleFrame)
