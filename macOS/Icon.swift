@@ -1,6 +1,6 @@
-import AppKit
+import SwiftUI
 
-// 直接沿用站点的 d. 图形，保留 Dock 图标四周的透明留白。
+// 用同一张方形原画生成各档 Mac 图标，在打包时统一留白、裁出连续圆角。
 let source = NSImage(contentsOfFile: CommandLine.arguments[1])!
 let directory = URL(fileURLWithPath: CommandLine.arguments[2])
 for point in [16, 32, 128, 256, 512] {
@@ -11,13 +11,23 @@ for point in [16, 32, 128, 256, 512] {
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        let margin = CGFloat(side) * 0.092
+        NSGraphicsContext.current?.imageInterpolation = .high
+        let margin = CGFloat(side) * 100 / 1024
+        let rect = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: margin, dy: margin)
+        let tile = RoundedRectangle(cornerRadius: rect.width * 0.225, style: .continuous)
+        let outline = NSBezierPath(cgPath: tile.path(in: rect).cgPath)
+
+        // 阴影跟随圆角底板，不能被后面的图像裁剪掉。
+        NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.21)
         shadow.shadowOffset = CGSize(width: 0, height: -margin * 0.18)
         shadow.shadowBlurRadius = margin * 0.35
         shadow.set()
-        let rect = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: margin, dy: margin)
+        outline.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        outline.addClip()
         source.draw(in: rect)
         NSGraphicsContext.restoreGraphicsState()
         let suffix = scale == 1 ? "" : "@2x"
