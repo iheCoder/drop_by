@@ -75,6 +75,15 @@ dialog img{display:block;max-width:93vw;max-height:94dvh}
 @media(max-width:680px){.top{font-size:12px}.top b{font-size:18px}h1{font-size:46px}h1 br{display:block}.wrap,main,nav,footer{width:89%}.cover{padding:36px 0}.cover p{margin:18px 0}.stage{padding:15px}.stage .row{font-size:12px}.steps button{font-size:12px}section,.split{display:block}section{padding:40px 0}.num{font-size:26px;margin-bottom:12px}figure{width:min(78%,270px);margin:28px auto 0}body{font-size:16px}dt{float:none;width:auto}dd{margin-left:0}.sample{padding:16px}table{font-size:13px}td,th{padding:8px 2px}footer{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){.cursor:before{transition:none}}
 @media print{aside,.steps,dialog,header a{display:none}section{display:block;padding:22px 0}header,.stage{print-color-adjust:exact;-webkit-print-color-adjust:exact}figure,table,.sample,.stage,h2,h3{break-inside:avoid}h2,h3{break-after:avoid}body{font-size:12pt}details>*{display:block}}
+.rounds{background:#e6f2eb;border-radius:14px;padding:clamp(16px,3vw,26px);margin:26px 0}
+.route-label{font-size:13px;color:var(--dim);letter-spacing:.06em}
+.route-options{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 18px}
+.route-options button{background:transparent;border:1px solid #9ebeb1;padding:8px 14px;border-radius:24px;font:inherit;font-size:15px}
+.route-options button:hover{border-color:var(--green)}
+.route-options button[aria-pressed=true]{background:var(--green);color:white;border-color:var(--green)}
+.route-out{border-top:1px solid #bad5c9;padding-top:15px}
+.route-out strong{display:block;color:var(--green);margin-bottom:4px}
+@media(max-width:460px){.route-options{display:grid;grid-template-columns:1fr 1fr}.route-options button{padding:8px 4px;font-size:14px}.route-options button:last-child{grid-column:1/-1}}
 </style>
 <header id="top"><div class="wrap">
 <div class="top"><b>Drop By</b><span>私聊实时语音　/　开发手记</span><time>2026.12.26</time></div>
@@ -97,7 +106,7 @@ dialog img{display:block;max-width:93vw;max-height:94dvh}
 <output id="explain" aria-live="polite">论文答案到了。你那句关于灵动岛的问题还要两秒才说完，阿苇接下来先聊了灵动岛。</output>
 <small>实线表示发言，斜纹表示后台工作。保留实测相对时间，人物和对话用示例重述。</small></div>
 </div></div></header>
-<aside><nav><a href="#start">01　拨电话</a><a href="#context">02　带上什么</a><a href="#clean">03　留下什么</a><a href="#delivery">04　多出的消息</a><a href="#island">05　收起通话</a><a href="#call">06　两次接话</a><a href="#review">07　评审复盘</a><a href="#log">08　开发记录</a></nav></aside>
+<aside><nav><a href="#start">01　拨电话</a><a href="#context">02　带上什么</a><a href="#clean">03　留下什么</a><a href="#delivery">04　多出的消息</a><a href="#island">05　收起通话</a><a href="#call">06　两次接话</a><a href="#review">07　评审复盘</a><a href="#resume">08　继续研究</a><a href="#log">09　开发记录</a></nav></aside>
 <main>
 <section id="start"><div class="num">01</div><article><h2>电话为什么从右上角搬了下来？</h2>
 <div class="split"><div><p>最初想做的事很容易描述。和一个朋友打字聊到一半，觉得说起来更快，点一下就能开口。说完挂掉，回到原来的聊天里接着说。</p>
@@ -200,19 +209,51 @@ dialog img{display:block;max-width:93vw;max-height:94dvh}
 <p>通话界面和麦克风可以马上关闭。服务端晚到的余额不足或保存失败仍会提示，上一通的回执也不会动到下一通。续费仍算在原通话发生的那一周，临时额度按续费当时是否有效来判断。</p>
 <p class="note">这轮修复沿用原有角色、提示词和工具。没有增加模型总结、语义去重或新的口语指令分类。声音和插话的主观体验仍需要靠真人通话来判断。</p>
 </article></section>
-<section id="log"><div class="num">08</div><article><h2>下次从哪里接着做？</h2>
+<section id="resume"><div class="num">08</div><article>
+<h2>昨天的论文，<span style="display:inline-block">今天在哪儿接着聊？</span></h2>
+<p class="note">PR #11　·　第二轮评审　·　以下用示例对话重现问题</p>
+<p>昨天那通电话里，你请朋友找一篇论文。今天又问了一句。</p>
+<blockquote>再帮我查查，有没有人把它的实验做出来过？</blockquote>
+<p>朋友沿用昨天的资料，很快找到了。接下来有两种出错的方式。昨天交过答案的，今天保存第二份答复时撞上了数据库里的唯一编号。昨天只查资料、没留下答复的，今天倒是顺利完成了，答案却突然出现在文字私聊里。</p>
+<p>第二种更容易漏掉。我们在测试里特意去掉第一份答复，才发现程序一直在看昨天的电话。它一看电话已经挂断，就把今天的答案转成了文字。你此刻还在电话那头等着听呢。</p>
+<div class="rounds">
+  <div class="route-label">同一份研究　/　换个方式继续</div>
+  <div class="route-options" role="group" aria-label="这次怎么交代">
+    <button type="button" aria-pressed="false" data-target="文字私聊" data-result="朋友在私聊里发来复现结果。昨天电话里的答复仍能在原记录里找到。">今天打字</button>
+    <button type="button" aria-pressed="true" data-target="今天的电话" data-result="朋友在这通电话里告诉你复现结果。可以接着追问，私聊里没有多出一条相同的答复。">今天打电话</button>
+    <button type="button" aria-pressed="false" data-target="挂断后的原私聊" data-result="朋友还在查，你先挂了。结论出来后，他把这次的普通答复发回原私聊。">说完先挂了</button>
+  </div>
+  <div class="route-out" aria-live="polite"><strong>今天的电话</strong><p>朋友在这通电话里告诉你复现结果。可以接着追问，私聊里没有多出一条相同的答复。</p></div>
+</div>
+<p>我们把“继续哪件事”和“这一回交给谁”分开记。研究沿用原来的工作编号，答复同时记下这次委托的编号。一通电话里让他把两份研究都接着做，两份结论可以分别回来。断线重试同一轮工作，已经交过的那一份也不会再发一次。角色自己另约到明天做的事仍是独立的安排。</p>
+<h3>三句话说得快一点，结果就变了</h3>
+<div class="sample"><div><b>第一句</b>先暂停研究吧。</div><div><b>第二句</b>对了，记住我喜欢桂花。</div><div><b>第三句</b>算了，刚才的研究还是继续吧。</div></div>
+<p>原来的测试每说一句都等角色处理完。一旦让后两句在第一句执行完之前排进队列，暂停操作就把它们一起停掉了。两项工作的执行次数都是 0。</p>
+<p>电话委托借用了后台研究的队列。现在暂停会停掉原来的研究和预约，后来交代的请求仍然轮得到。轮到第二句时，研究仍在暂停，角色可以记住桂花。轮到第三句时，他可以恢复研究。两种说话节奏都放进了回归测试。</p>
+<h3>正在看的那一句，和搜到的那一句</h3>
+<p>搜“灵动岛”，选中第 2 处，往前翻一页看看当时在说什么。这时候再补两段字幕，原来会跳回第 1 处。现在高亮跟着发言编号，页面跟着你正在读的原话。补录之后仍显示 <strong>2 / 3</strong>，按回车去第 3 处。</p>
+<p>测试又赶上了打开面板的缩放动画。同一句话在刷新后挪了约 27 像素。我们改用布局位置计算滚动距离，自动化测试直接比较刷新前后那一句在窗口里的位置。</p>
+<details><summary>挂断和转写挤在一起时，会发生什么？</summary>
+<p>搜索还没返回或手指正在拖时间条，阅读器会记下这次更新。放手或查完再补齐。浏览器实测从 170 段更新到 172 段，也看到了结束状态。即使通话中断、时长为零，卡片和阅读器仍以实际状态为准。</p>
+<p>如果委托先到，后一个话题的字幕先回来，前一个问题继续等。挂断前交代、收尾时才到的有效委托仍然能执行。到最后还没有对应原话时会提示未启动。没有额外加一个猜测时间差的规则。</p></details>
+<details><summary>回归检查了哪些真实记录？</summary>
+<p>在旧库的隔离副本上执行升级并再次打开。6 份答复的正文、电话专用标记和交付状态都与升级前一致，2 条关联消息也留在各自原来的委托里。任务恢复用模拟模型走实际工具、调度和本机通话连接，另在三个窗口宽度下验证阅读器。没有重新发起付费通话。</p></details>
+</article></section>
+<section id="log"><div class="num">09</div><article><h2>下次从哪里接着做？</h2>
 <p>先听听更长的电话。聊上半小时后，再提开场那句话，看看朋友还能不能接住。再留意不同角色拿到同一类研究结果后，各自会怎样说，尤其是你还没说完的时候。眼下先把这些现象记下来，给下一次判断留个参照。</p>
 <h3>2026 年 12 月 26 日的开发记录</h3>
 <dl><dt><a href="https://github.com/iheCoder/drop_by/commit/4f94f8eef8b5d3c3aa2f52e1688c48304ceba6e1"><code>4f94f8e</code></a></dt><dd>00:12　拨通第一版。实时语音、角色音色、双向字幕和按秒结算。</dd>
 <dt><a href="https://github.com/iheCoder/drop_by/commit/4c7de4f61155f8a125534436ab2b51a4e2c667fc"><code>4c7de4f</code></a></dt><dd>00:45　移动电话入口，拆开试听和选择，加入 39 段本地中文样音。</dd>
 <dt><a href="https://github.com/iheCoder/drop_by/commit/f69d448832423fd5562fef2b18ee0c8287b1703c"><code>f69d448</code></a></dt><dd>10:47　接通上下文和后台工具，加入转写、悬浮通话、作品阅读和搜索修复。</dd>
-<dt><a href="https://github.com/iheCoder/drop_by/commit/c33f049e7d44b834787d1b300c987096fb813983"><code>c33f049</code></a></dt><dd>首轮评审后，统一请求来源与消息判断，修复交付、重拨、转写、连接和预算。</dd></dl>
+<dt><a href="https://github.com/iheCoder/drop_by/commit/c33f049e7d44b834787d1b300c987096fb813983"><code>c33f049</code></a></dt><dd>首轮评审后，统一请求来源与消息判断，修复交付、重拨、转写、连接和预算。</dd>
+<dt><a href="https://github.com/iheCoder/drop_by/commit/0ca4cfb481754d91b69cc1a238369c1b2ea96cb4"><code>0ca4cfb</code></a></dt><dd>第二轮评审后，让恢复的工作回到本次交代它的地方，修复暂停、字幕乱序和阅读位置。</dd></dl>
 <details><summary>回查实现与验证范围</summary>
 <p>以下链接指向首轮修复后的实现。<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/voice.go">实时连接与指令</a>、<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/voice_context.go">开场历史</a>、<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/voice_transcript.go">转写整理</a>、<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/voice_work.go">后台答复</a>、<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/engine.go">交付提示词</a>、<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/voice_reading.go">作品选段</a>、<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/web/voice-history.js">记录搜索</a>。</p>
-<p>复盘时对照了转写、请求、工具回执和账本。公开版使用示例人物和转述，三张截图均来自演示数据。图中时间取自发言区间和队列时间，按秒显示。浏览器另用模拟数据验证 30、60、120 分钟记录的阅读和搜索、悬浮切换及作品选段。本轮在隔离库和本机模拟服务上验证交付、控制、预算及连接。核对了 <a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/voice_integration_test.go">文字与电话交替的用例</a>和<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/testdata/voice-check.js">浏览器用例</a>。首轮修复后通过 Go 全量测试、语音专项竞态检查、静态检查和服务构建。</p></details>
+<p>复盘时对照了转写、请求、工具回执和账本。公开版使用示例人物和转述，三张截图均来自演示数据。图中时间取自发言区间和队列时间，按秒显示。浏览器另用模拟数据验证 30、60、120 分钟记录的阅读和搜索、悬浮切换及作品选段。首轮在隔离库和本机模拟服务上验证交付、控制、预算及连接。核对了 <a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/voice_integration_test.go">文字与电话交替的用例</a>和<a href="https://github.com/iheCoder/drop_by/blob/c33f049e7d44b834787d1b300c987096fb813983/internal/dropby/testdata/voice-check.js">浏览器用例</a>。首轮修复后通过 Go 全量测试、语音专项竞态检查、静态检查和服务构建。</p></details>
+<p>第二轮的实现和回归用例可对照 <a href="https://github.com/iheCoder/drop_by/blob/0ca4cfb481754d91b69cc1a238369c1b2ea96cb4/internal/dropby/voice_work.go">答复交付</a>、<a href="https://github.com/iheCoder/drop_by/blob/0ca4cfb481754d91b69cc1a238369c1b2ea96cb4/internal/dropby/voice_resume_test.go">跨电话恢复与旧库升级</a>、<a href="https://github.com/iheCoder/drop_by/blob/0ca4cfb481754d91b69cc1a238369c1b2ea96cb4/internal/dropby/voice_integration_test.go">暂停和继续</a>、<a href="https://github.com/iheCoder/drop_by/blob/0ca4cfb481754d91b69cc1a238369c1b2ea96cb4/internal/dropby/testdata/voice-check.js">浏览器交互</a>。</p>
 </article></section>
 </main>
-<footer><span>Drop By　/　私聊语音 · 首轮评审修订版</span><a href="https://github.com/iheCoder/drop_by/pull/11">查看 PR #11 ↗</a><a href="#top">回到开头 ↑</a></footer>
+<footer><span>Drop By　/　私聊语音 · 第二轮评审修订版</span><a href="https://github.com/iheCoder/drop_by/pull/11">查看 PR #11 ↗</a><a href="#top">回到开头 ↑</a></footer>
 <dialog aria-label="界面截图，点击或按 Esc 关闭"><img alt=""></dialog>
 <script>
 const steps=document.querySelectorAll('.steps button');
@@ -221,6 +262,12 @@ steps.forEach(b=>b.onclick=()=>{
   document.querySelector('.cursor').style.setProperty('--pos',(Number(b.dataset.t)-148)/76*100+'%');
   document.querySelector('output').textContent=b.dataset.copy;
 });
+const destinations=document.querySelectorAll('.route-options button');
+destinations.forEach(button=>button.addEventListener('click',()=>{
+  destinations.forEach(option=>option.setAttribute('aria-pressed',String(option===button)));
+  document.querySelector('.route-out strong').textContent=button.dataset.target;
+  document.querySelector('.route-out p').textContent=button.dataset.result;
+}));
 const viewer=document.querySelector('dialog');
 document.querySelectorAll('figure button').forEach(b=>b.onclick=()=>{
   const pic=viewer.querySelector('img');
