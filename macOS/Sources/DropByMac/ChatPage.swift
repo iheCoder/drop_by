@@ -62,10 +62,28 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        if let file = Bundle.main.url(forResource: "Session", withExtension: "js"),
-           let script = try? Self.sessionScript(at: file, for: url) {
-            config.userContentController.addUserScript(script)
-        }
+        // 聊天数据可能晚于页面到达。只在输入框首次露出和窗口唤回时聚焦，保留搜索、编辑和选区。
+        config.userContentController.addUserScript(WKUserScript(source: """
+            (() => {
+                const bar = document.getElementById('composer-wrap');
+                const input = document.getElementById('message-input');
+                if (!bar || !input) return;
+                window.focusDropByComposer = () => {
+                    if (document.activeElement === document.body && getSelection().isCollapsed &&
+                        !document.querySelector('dialog[open], .sidebar.open, .panel-open') &&
+                        input.getClientRects().length && getComputedStyle(input).visibility === 'visible') {
+                        input.focus({preventScroll:true});
+                    }
+                };
+                if (!bar.hidden) return window.focusDropByComposer();
+                const observer = new MutationObserver(() => {
+                    if (bar.hidden) return;
+                    observer.disconnect();
+                    window.focusDropByComposer();
+                });
+                observer.observe(bar, {attributeFilter:['hidden']});
+            })();
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
         view.navigationDelegate = self
@@ -78,14 +96,6 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                 NSApp.dockTile.badgeLabel = self.capturing ? "通话中" : nil
             }
         }
-    }
-
-    // 仅在聊天主页启用本机草稿保存和恢复。把脚本放在独立作用域内，避免与网页变量重名。
-    static func sessionScript(at file: URL, for url: URL) throws -> WKUserScript {
-        let script = try String(contentsOf: file, encoding: .utf8)
-        let home = String(decoding: try JSONEncoder().encode(url.absoluteString), as: UTF8.self)
-        return WKUserScript(source: "((home) => {\n\(script)\n})(\(home));",
-                            injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     func load() {
@@ -121,29 +131,6 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     func hangUp() {
         view.evaluateJavaScript("document.getElementById('hang-up')?.click()")
-    }
-
-    // WebContent 无响应时也必须能结束 AppKit 的 terminateLater。WebKit 的回调本身
-    // 不支持取消，超时后只放行一次，迟到的结果不能再次退出或挂断仍在进行的电话。
-    func runForExit(_ script: String, timeout: Duration) async -> String? {
-        await withCheckedContinuation { reply in
-            var finished = false
-            let timer = Task { @MainActor in
-                do { try await Task.sleep(for: timeout) } catch { return }
-                guard !finished else { return }
-                finished = true
-                reply.resume(returning: "页面响应超时，草稿保存或消息发送结果尚未确认。")
-            }
-            view.callAsyncJavaScript(script, in: nil, in: .page) { result in
-                guard !finished else { return }
-                finished = true
-                timer.cancel()
-                switch result {
-                case let .success(value): reply.resume(returning: value as? String)
-                case let .failure(error): reply.resume(returning: "未能保存本机草稿。\n" + error.localizedDescription)
-                }
-            }
-        }
     }
 
     // 作品内部的页面、视频嵌入都交还 WebKit。点开外链和原图用系统浏览器，

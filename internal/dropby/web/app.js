@@ -18,7 +18,6 @@ let chatDay = new Date().toDateString();
 let domainEditorIndex = null, domainEditorFresh = false;
 let avatarRequest = 0, avatarLoading = false;
 const drafts = new Map();
-let pendingSubmission = null;
 const notificationCursor = {};
 const avatarPresets = [['portrait-sky','晴空'],['portrait-cat','墨镜猫'],['portrait-traveler','旅人'],['cat','小猫'],['fox','狐狸'],['bear','小熊'],['rabbit','兔子'],['owl','猫头鹰'],['sprout','嫩芽'],['flower','花朵'],['sun','太阳'],['moon','月亮'],['cloud','云朵'],['ghost','小幽灵'],['orbit','星球']];
 const colors = [['jade','青绿'],['apricot','杏橙'],['blue','雾蓝'],['rose','玫瑰'],['violet','浅紫'],['moss','苔绿']];
@@ -259,23 +258,7 @@ function renderWelcome() {
 
 // 草稿属于具体会话。切换聊天时保留输入和引用，回来后可以接着写。
 function rememberDraft() {
-  // 启动时 selected 只是上次的选择，尚未载入的输入框不代表该会话的草稿。
-  if (!roomData || selected !== roomData.conversation.id) return;
-  const skills = skillPicker.picks(), body = $('message-input').value;
-  if (body || replyTo || artifactQuoteDraft || imageDraft.length || boardDraft.length || skills.length) {
-    drafts.set(selected, {skills, body, reply:replyTo, images:imageDraft, artifact:artifactQuoteDraft, boards:boardDraft});
-  } else drafts.delete(selected);
-}
-function restoreDraft(id) {
-  const draft = drafts.get(id);
-  replyTo = draft?.reply || null;
-  artifactQuoteDraft = draft?.artifact || null;
-  boardDraft = draft?.boards || [];
-  skillPicker.restore(draft?.skills);
-  $('message-input').value = draft?.body || '';
-  setImageDraft(draft?.images || []);
-  renderReply();
-  sizeComposer();
+  if (selected) drafts.set(selected, {skills:skillPicker.picks(), body: $('message-input').value, reply: replyTo, images: imageDraft, artifact: artifactQuoteDraft, boards: boardDraft});
 }
 function sizeComposer() {
   const input = $('message-input'); input.style.height = 'auto';
@@ -295,6 +278,9 @@ function selectRoom(id) {
   if (id !== selected) {
     skillPicker.close();
     rememberDraft(); closePanel(); selected = id; messages = []; renderedMessages = ''; hasLater = false;
+    const draft = drafts.get(id); replyTo = draft?.reply || null; artifactQuoteDraft = draft?.artifact || null; boardDraft = draft?.boards || [];
+    skillPicker.restore(draft?.skills);
+    $('message-input').value = draft?.body || ''; setImageDraft(draft?.images || []); renderReply(); sizeComposer();
   }
   localStorage.setItem('dropby-room', id); $('sidebar').classList.remove('open'); $('mobile-nav').setAttribute('aria-expanded','false'); renderSidebar();
 }
@@ -376,17 +362,14 @@ async function displayConversation(data, sequence, reset, targetID = '') {
     hasEarlier = data.has_earlier;
     hasLater = !!data.has_later;
   }
-  const c = data.conversation, id = c.id;
-  const changedRoom = roomData?.conversation.id !== id;
   roomData = data;
+  const c = data.conversation, id = c.id;
   $('chat-header').dataset.kind=c.kind;
   $('start-call').hidden = c.kind !== 'direct';
   const archived = Boolean(data.conversation.archived_at);
   $('main').classList.toggle('is-archived', archived);
   $('chat-header').classList.toggle('room-archived', archived);
   $('welcome').hidden = true; $('chat-body').hidden = false; $('composer-wrap').hidden = archived; $('archived-bar').hidden = !archived;
-  // 首次载入、回退到可用会话和手动切群共用这一处。普通刷新不能覆盖正在输入的内容。
-  if (changedRoom) restoreDraft(id);
   $('room-title').textContent = c.name; $('room-details').disabled = false;
   renderHeaderPeople(c);
   const paused = [c.discussion_paused && '讨论已暂停', c.research_paused && '研究已停止'].filter(Boolean);
@@ -972,10 +955,8 @@ async function sendMessage(body, quotedID = '', clearDraft = true) {
       // 标注画面随引用一起发送，移除引用或发送失败时与草稿保持一致。
       if (quote?.snapshot) form.append('attachments',quote.snapshot.file);
       files.forEach(file => form.append('attachments',file));
-      pendingSubmission = api(path,{method:'POST',body:form});
-    } else pendingSubmission = post(path,data);
-    // 退出只等 POST 的结果。回执到达后先同步清理对应草稿，后续刷新聊天可以独立完成。
-    try { await pendingSubmission; } finally { pendingSubmission = null; }
+      await api(path,{method:'POST',body:form});
+    } else await post(path,data);
     if (id === selected) {
       if (clearDraft && $('message-input').value === original && artifactQuoteDraft === quote && boardDraft === boards && replyTo === reply && imageDraft === files && skillPicker.picks() === skills) {
         $('message-input').value = ''; skillPicker.restore(); setImageDraft([]); drafts.delete(id);

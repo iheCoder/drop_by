@@ -88,12 +88,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         conflict = !shortcut.enable(enabled)
         show()
         page.load()
-        if conflict {
-            let alert = NSAlert()
-            alert.messageText = "未能注册 ⌃⌥D"
-            alert.informativeText = "请检查是否被其他应用占用。仍可用 Dock 打开聊天，在设置中重新开启快捷键。"
-            alert.beginSheetModal(for: window)
-        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -123,35 +117,5 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         } else {
             show()
         }
-    }
-
-    private var terminating = false
-
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if terminating { return .terminateLater }
-        guard page.ready else { return .terminateNow }
-        terminating = true
-        Task {
-            if let warning = await page.runForExit("return await window.saveDropBySession?.()", timeout: .seconds(5)) {
-                show()
-                let alert = NSAlert()
-                alert.messageText = "仍然退出 Drop By？"
-                alert.informativeText = warning
-                alert.addButton(withTitle: "返回聊天")
-                alert.addButton(withTitle: "退出")
-                if alert.runModal() != .alertSecondButtonReturn {
-                    terminating = false
-                    sender.reply(toApplicationShouldTerminate: false)
-                    return
-                }
-            }
-            // 只有确定退出才挂断。让页面有机会发出结束通话的消息，异常页面不能拖住退出。
-            _ = await page.runForExit("""
-                document.getElementById('hang-up')?.click();
-                await window.finishDropBySubmission?.();
-                """, timeout: .seconds(1))
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
     }
 }

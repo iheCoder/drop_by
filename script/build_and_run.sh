@@ -22,13 +22,12 @@ contents="$stage/Drop By.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$stage/DropBy.iconset"
 cp "$binary" "$contents/MacOS/"
 cp macOS/Info.plist "$contents/"
-cp macOS/Session.js "$contents/Resources/"
 swift macOS/Icon.swift macOS/AppIcon.png "$stage/DropBy.iconset"
 iconutil -c icns "$stage/DropBy.iconset" -o "$contents/Resources/DropBy.icns"
 codesign --force --sign - "$stage/Drop By.app"
 codesign --verify --strict "$stage/Drop By.app"
 
-# 只退出这次要重建的客户端。让客户端先保存草稿，绝不向同名的 Go 服务发信号。
+# 只退出这次要重建的客户端，不向同名的 Go 服务发信号。
 if [[ -d "$destination" ]]; then
   swift - "$destination" "$mode" <<'SWIFT'
 import AppKit
@@ -43,7 +42,7 @@ for running in NSRunningApplication.runningApplications(withBundleIdentifier: "a
     running.terminate()
     let end = Date().addingTimeInterval(10)
     while !running.isTerminated && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-    if !running.isTerminated { print("请先在 Drop By 里完成未保存的操作并退出。"); exit(1) }
+    if !running.isTerminated { print("请先退出正在运行的 Drop By。"); exit(1) }
 }
 SWIFT
 fi
