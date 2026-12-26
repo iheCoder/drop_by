@@ -12,11 +12,15 @@ final class Shortcut {
         self.action = action
     }
 
-    func enable(_ enabled: Bool) -> Bool {
+    private func unregister() {
         if let registration { UnregisterEventHotKey(registration) }
         if let handler { RemoveEventHandler(handler) }
         registration = nil
         handler = nil
+    }
+
+    func enable(_ enabled: Bool) -> Bool {
+        unregister()
         guard enabled else { return true }
 
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -34,7 +38,9 @@ final class Shortcut {
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return false }
         let key = EventHotKeyID(signature: 0x44704279, id: 1)
-        return RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(controlKey | optionKey), key,
-                                   target, 0, &registration) == noErr
+        let registered = RegisterEventHotKey(UInt32(kVK_ANSI_D), UInt32(controlKey | optionKey), key,
+                                             target, 0, &registration) == noErr
+        if !registered { unregister() }
+        return registered
     }
 }

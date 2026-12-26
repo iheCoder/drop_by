@@ -29,12 +29,17 @@ codesign --force --sign - "$stage/Drop By.app"
 codesign --verify --strict "$stage/Drop By.app"
 
 # 只退出这次要重建的客户端。让客户端先保存草稿，绝不向同名的 Go 服务发信号。
-if [[ "$mode" != --build && -d "$destination" ]]; then
-  swift - "$destination" <<'SWIFT'
+if [[ -d "$destination" ]]; then
+  swift - "$destination" "$mode" <<'SWIFT'
 import AppKit
 let target = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
 for running in NSRunningApplication.runningApplications(withBundleIdentifier: "ai.dropby.mac")
     where running.bundleURL?.standardizedFileURL == target {
+    // 单独构建不应中断正在使用的调试副本，也不能替换它的资源目录。
+    if CommandLine.arguments[2] == "--build" {
+        print("调试副本正在运行，请先退出再构建。")
+        exit(1)
+    }
     running.terminate()
     let end = Date().addingTimeInterval(10)
     while !running.isTerminated && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
@@ -48,7 +53,13 @@ if [[ -e "$destination" ]]; then
   [[ "$(plutil -extract CFBundleIdentifier raw "$destination/Contents/Info.plist")" == ai.dropby.mac ]] || exit 1
   mv "$destination" "$stage/previous.app"
 fi
-mv "$stage/Drop By.app" "$destination" || { mv "$stage/previous.app" "$destination"; exit 1; }
+if ! mv "$stage/Drop By.app" "$destination"; then
+  if [[ -e "$stage/previous.app" ]]; then
+    # 回滚本身失败时留下原应用，不能被清理临时目录的 trap 一起删除。
+    mv "$stage/previous.app" "$destination" || { trap - EXIT; echo "原应用保留在 $stage/previous.app" >&2; }
+  fi
+  exit 1
+fi
 echo "$destination"
 if [[ "$mode" == --build ]]; then exit 0; fi
 launch=(/usr/bin/open -n)

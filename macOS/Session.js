@@ -28,6 +28,7 @@ async function session(value) {
 window.focusDropByComposer = () => {
   const input = document.getElementById('message-input');
   if (document.activeElement === document.body && input?.getClientRects().length &&
+      getComputedStyle(input).visibility === 'visible' &&
       !document.querySelector('dialog[open], .sidebar.open, .panel-open') && getSelection().isCollapsed) {
     input.focus({preventScroll:true});
   }

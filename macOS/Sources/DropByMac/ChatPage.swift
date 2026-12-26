@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import WebKit
 
@@ -40,10 +41,24 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     private var observation: NSKeyValueObservation?
     private let downloads = Downloads()
 
+    // 调试地址沿用 Go 的本机 host:port 格式，只对本次启动有效。URL(string:) 也会
+    // 接受空主机或多拼了一次 http:// 的地址，不能只根据是否返回 nil 判断。
+    static func serviceURL(_ address: String?) -> URL {
+        let standard = URL(string: "http://127.0.0.1:8090/")!
+        guard let address, let url = URL(string: "http://\(address)/"),
+              let host = url.host?.lowercased(), let port = url.port, (1...65535).contains(port),
+              url.user == nil, url.password == nil, url.path == "/", url.query == nil, url.fragment == nil
+        else { return standard }
+        let v6 = IPv6Address(host)
+        let v4 = IPv4Address(host) ?? v6?.asIPv4
+        guard host == "localhost" || v4?.rawValue.first == 127 || v6?.isLoopback == true else { return standard }
+        // 与 WebKit 的 location.href 一致，默认 HTTP 端口不显式保留。
+        let name = v6 == nil ? host : "[\(host)]"
+        return URL(string: "http://\(name)\(port == 80 ? "" : ":\(port)")/") ?? standard
+    }
+
     override init() {
-        // 和已有 Go 服务使用同一回环地址。所有相对 API、SSE 和作品 iframe 继续同源。
-        let address = ProcessInfo.processInfo.environment["DROPBY_ADDR"] ?? "127.0.0.1:8090"
-        url = URL(string: "http://\(address)/") ?? URL(string: "http://127.0.0.1:8090/")!
+        url = Self.serviceURL(ProcessInfo.processInfo.environment["DROPBY_ADDR"])
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -99,6 +114,8 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        capturing = false
+        NSApp.dockTile.badgeLabel = nil
         load()
     }
 
@@ -135,9 +152,10 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     static func route(home: URL, destination: URL, main: Bool?, download: Bool) -> Route {
         if download { return .download }
         if main == false { return .page }
+        let scheme = destination.scheme?.lowercased()
         if main == true && destination.host == home.host && destination.port == home.port
-            && destination.scheme == home.scheme && destination.path == home.path { return .page }
-        switch destination.scheme {
+            && scheme == home.scheme?.lowercased() && destination.path == home.path { return .page }
+        switch scheme {
         case "http", "https", "mailto": return .browser
         case "blob", "data": return .download
         default: return .cancel
@@ -159,6 +177,17 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         case .download: return .download
         case .cancel: return .cancel
         }
+    }
+
+    // 互动作品的 window.open 可能直接请求新窗口，沿用普通外链的处理方式。
+    // 不创建第二个 WebView，也不改变作品 iframe 原有的沙箱权限。
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let target = action.request.url,
+           Self.route(home: url, destination: target, main: nil, download: action.shouldPerformDownload) == .browser {
+            NSWorkspace.shared.open(target)
+        }
+        return nil
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {

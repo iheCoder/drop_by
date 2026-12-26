@@ -217,6 +217,8 @@ const chatCover = new MutationObserver(updateLatestButton);
 chatCover.observe($('sidebar'), {attributeFilter:['class']});
 chatCover.observe($('inspector'), {attributeFilter:['hidden']});
 chatCover.observe($('main'), {attributeFilter:['inert']});
+// 技能目录通过 visibility 遮住聊天，关掉时主区域尺寸和焦点都可能没变化。
+chatCover.observe($('capability-page'), {attributeFilter:['hidden']});
 window.addEventListener('focus', () => { checkVisibleReads(); userReads.sync(); });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { checkVisibleReads(); userReads.sync(); }

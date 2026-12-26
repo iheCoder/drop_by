@@ -4,6 +4,17 @@ import WebKit
 
 @MainActor
 struct MacTests {
+    @Test func serviceAddress() {
+        let standard = "http://127.0.0.1:8090/"
+        for invalid in [nil, "", ":8091", "http://127.0.0.1:8091", "localhost:99999", "example.org:8091", "127.0.0.1:8091/a"] {
+            #expect(ChatPage.serviceURL(invalid).absoluteString == standard)
+        }
+        for address in ["localhost:8768", "127.0.0.2:8768", "[::1]:8768"] {
+            #expect(ChatPage.serviceURL(address).absoluteString == "http://\(address)/")
+        }
+        #expect(ChatPage.serviceURL("localhost:80").absoluteString == "http://localhost/")
+    }
+
     @Test func linksAndFrames() {
         // 同一地址可能是页面内的播放器，也可能是用户点开的链接，区别在目标窗口。
         let home = URL(string: "http://127.0.0.1:8081/")!
@@ -13,6 +24,9 @@ struct MacTests {
         }
         #expect(route("/#message-input") == .page)
         #expect(route("https://example.org", main: nil) == .browser)
+        #expect(route("HTTPS://example.org", main: nil) == .browser)
+        #expect(route("mailto:someone@example.org", main: nil) == .browser)
+        #expect(route("about:blank", main: nil) == .cancel)
         #expect(route("https://example.org", main: false) == .page)
         #expect(route("/api/artifacts/one/preview", main: false) == .page)
         #expect(route("/api/artifacts/one/download", download: true) == .download)
