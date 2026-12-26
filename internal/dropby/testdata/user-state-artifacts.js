@@ -1,4 +1,6 @@
-// 阅读位置仍然由当前页面独立保存，不随已读版次上传。
+// 老浏览器留下了不存在的版次和未经服务器确认的已读提示，都不能盖住真实提醒。
+localStorage.setItem('dropby-artifact-read:paper', '999');
+localStorage.setItem('dropby-read-snapshot', JSON.stringify({artifacts:{paper:999}, notices:['work_failed']}));
 localStorage.setItem('dropby-artifact-place:old@1', '{"index":8,"scrolled":true}');
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -13,7 +15,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   const count = () => Number($('artifact-count').textContent);
   let error = '';
   try {
-    await wait(() => roomData && !syncingMessages && !refreshTimer, '会话未打开');
+    await wait(() => roomData && !syncingMessages && !refreshTimer && count() === 1, '会话未打开或旧记录盖住未读');
     const initial = await snapshot();
     if (count() !== 1 || initial.artifacts.paper !== 1 || initial.artifacts.old || initial.notices.length ||
         JSON.stringify(initial).includes('scrolled')) throw Error('未沿用服务端记录或传输了阅读位置');

@@ -1,4 +1,17 @@
-// 在首屏消息到达前先打开搜索，确认被挡住的消息不会提前清掉另一端的提醒。
+// 已读请求暂时都挂起，聊天接口照常工作。浏览器遗留的记录不应再次上传。
+const oldRead = 'dropby-pending-read:{"room":"old","seq":999}';
+localStorage.setItem(oldRead, '1');
+const realFetch = window.fetch, reads = '/api/user-state';
+let release;
+const blocked = new Promise(resolve => { release = resolve; });
+const writes = [];
+window.fetch = async (url, options) => {
+  if (url !== reads) return realFetch(url, options);
+  if (options.body) writes.push(JSON.parse(options.body));
+  await blocked;
+  throw Error('模拟进度服务不可用');
+};
+
 window.addEventListener('DOMContentLoaded', async () => {
   const wait = async (test, message) => {
     const start = performance.now();
@@ -10,46 +23,48 @@ window.addEventListener('DOMContentLoaded', async () => {
   let error = '';
   try {
     $('chat-search').click();
-    await wait(() => roomData && messages.length && stream.readyState === 1, '聊天未加载');
+    await wait(() => roomData && messages.length && stream.readyState === 1, '进度请求阻塞了聊天');
     const first = selected, other = state.conversations.find(c => c.id !== first);
-    const last = latestLoadedSequence(), dot = () => document.querySelector('[data-id="'+other.id+'"] .unread');
-    const snapshot = () => api('/api/user-state');
-    if (!$('global-search').open || seen[first] || (await snapshot()).chats[first]) throw Error('搜索遮挡时误读');
-    // 暂时拒收已读提交。此时本页能记录已读，独立的服务端回读尚未推进。
-    const send = window.fetch;
-    let attempts = 0;
-    window.fetch = (url, options) => {
-      if (url === '/api/user-state' && options?.method === 'POST') {
-        attempts++;
-        return Promise.reject(Error('模拟进度连接断开'));
-      }
-      return send(url, options);
-    };
+    const dot = () => document.querySelector('[data-id="'+other.id+'"] .unread');
+    const snapshot = () => realFetch(reads).then(r => r.json());
+    if (writes.length || seen[first] || seen.old) throw Error('搜索遮挡时误读或导入了旧记录');
+
+    // 发出并回读一条真实消息。同步失败只影响服务端进度，当前页面仍然记录最新位置。
     $('global-search').close();
-    await wait(() => attempts && seen[first] === last, '断线时本页进度丢失');
-    if ((await snapshot()).chats[first]) throw Error('进度未隔离');
-    window.fetch = send;
-    window.dispatchEvent(new Event('online'));
-    await wait(async () => (await snapshot()).chats[first] === last, '关闭搜索未推进聊天已读');
+    const input = $('message-input');
+    input.value = '进度库出错时的消息';
+    input.dispatchEvent(new Event('input'));
+    $('send').click();
+    await wait(() => !sending && messages.at(-1)?.body === '进度库出错时的消息', '聊天未能收发');
+    const last = latestLoadedSequence();
+    release();
+    await wait(() => !document.documentElement.classList.contains('loading-reads'), '已读请求未结束');
+    if (seen[first] !== last || (await snapshot()).chats[first] || writes.at(-1)?.chats?.[first] !== last)
+      throw Error('未隔离本页与服务端的进度');
+    if (localStorage.getItem(oldRead) !== '1' || localStorage.getItem('dropby-read-snapshot') ||
+        Object.keys(localStorage).some(k => k !== oldRead && k.startsWith('dropby-pending-read:')))
+      throw Error('改写了浏览器已读存储');
 
-    // 另一端提交后只更新红点，不切走当前群，不丢失输入、焦点或消息节点。
-    const input = $('message-input'), node = $('messages').lastElementChild;
-    input.value = '这一段还没有写完'; input.focus();
-    if (!dot()) throw Error('未读群缺少红点');
-    // 模拟另一端写入。当前窗口必须靠事件本身消除红点，不额外读进度接口。
-    let pulls = 0;
+    // 重连只需要提交这个群最新的序号。另一端读了其他群则直接收到推送。
+    const requests = [];
     window.fetch = (url, options) => {
-      if (url === '/api/user-state' && !options?.method) pulls++;
-      return send(url, options);
+      if (url === reads) requests.push(options.body);
+      return realFetch(url, options);
     };
-    await post('/api/user-state', {chats:{[other.id]:other.last_seq}});
-    await wait(() => !dot(), '未收到另一端的已读变化');
-    window.fetch = send;
-    if (pulls) throw Error('已读推送触发了重复请求');
-    if (selected !== first || input.value !== '这一段还没有写完' || document.activeElement !== input ||
-        node !== $('messages').lastElementChild || seen[first] !== last) throw Error('共享进度干扰了当前聊天');
+    input.value = '这一段还没有写完'; input.focus();
+    window.dispatchEvent(new Event('online'));
+    await wait(async () => (await snapshot()).chats[first] === last, '恢复后没有补交最新进度');
+    if (requests.length !== 1 || requests[0] !== JSON.stringify({chats:{[first]:last}}) || !dot())
+      throw Error('补交了多余记录或丢失未读提醒');
 
-    // 技能页用 visibility 遮挡聊天。保持焦点和窗口尺寸不变，收到新消息后仅撤去遮挡。
+    const node = $('messages').lastElementChild;
+    await realFetch(reads, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({chats:{[other.id]:other.last_seq}})});
+    await wait(() => !dot(), '未收到另一端的已读变化');
+    if (requests.length !== 1 || selected !== first || input.value !== '这一段还没有写完' ||
+        document.activeElement !== input || node !== $('messages').lastElementChild || !$('message-sync-notice').hidden)
+      throw Error('推送引起重复请求或打断了聊天');
+
+    // 技能页通过 visibility 遮住聊天，撤掉遮挡时焦点和窗口尺寸都不变。
     $('capability-page').hidden = false;
     await post('/api/conversations/'+first+'/messages',{body:'浏览技能时到达的消息'});
     await wait(() => latestLoadedSequence() > last, '技能页后面的新消息未载入');
@@ -58,5 +73,5 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('capability-page').hidden = true;
     await wait(async () => (await snapshot()).chats[first] === latest, '关闭技能页未自动推进已读');
   } catch (e) { error = e.message; }
-  await fetch('/result?error='+encodeURIComponent(error), {method:'POST'});
+  await realFetch('/result?error='+encodeURIComponent(error), {method:'POST'});
 });

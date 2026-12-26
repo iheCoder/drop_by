@@ -133,11 +133,6 @@ func TestUserStateUnavailable(t *testing.T) {
 	}
 }
 
-func TestUserStateSlowBrowser(t *testing.T) {
-	s, _, _ := readTestRooms(t)
-	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/user-state-slow.js")
-}
-
 func TestUserStateBrowser(t *testing.T) {
 	s, _, _ := readTestRooms(t)
 	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/user-state-check.js")
@@ -201,12 +196,6 @@ func TestUserStateArtifactsAndNotices(t *testing.T) {
 	if err := s.db.QueryRow("SELECT status,result FROM work WHERE id=?", work.ID).Scan(&status, &detail); err != nil || status != work.Status || detail != work.Result {
 		t.Fatalf("查看提示不应改变原任务: %s %s %v", status, detail, err)
 	}
-}
-
-// 浏览器真实刷新后进度服务不可用，验证最近确认的进度、旧键、待补交记录和后续批次。
-func TestUserStateReloadBrowser(t *testing.T) {
-	s, _, _ := readTestRooms(t)
-	runReaderBrowser(t, NewEngine(s, nil, testConfig()), "testdata/user-state-reload.js")
 }
 
 // 只读备份可以与已读写入重叠。让第二个连接实际持有读事务，单纯打开连接不产生读锁。
