@@ -4,17 +4,15 @@ cd "$(dirname "$0")/.."
 mode=${1:-run}
 case "$mode" in
   run|--verify|--build|--install) ;;
-  *) echo "usage: $0 [--build|--verify|--install [浏览器进度.json]]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--build|--verify|--install]" >&2; exit 2 ;;
 esac
 bundle="$PWD/dist/Drop By.app"
 destination="$bundle"
-seed=""
+configuration=debug
 if [[ "$mode" == --install ]]; then
   destination="$HOME/Applications/Drop By.app"
-  if [[ -n "${2:-}" ]]; then seed=$(realpath "$2"); fi
+  configuration=release
 fi
-configuration=debug
-if [[ "$mode" == --install ]]; then configuration=release; fi
 swift build --package-path macOS -c "$configuration" --product DropByMac
 binary=$(swift build --package-path macOS -c "$configuration" --show-bin-path)/DropByMac
 mkdir -p dist
@@ -56,7 +54,6 @@ if [[ "$mode" == --build ]]; then exit 0; fi
 launch=(/usr/bin/open -n)
 if [[ -n "${DROPBY_ADDR:-}" ]]; then launch+=(--env "DROPBY_ADDR=$DROPBY_ADDR"); fi
 launch+=("$destination")
-if [[ -n "$seed" ]]; then launch+=(--args --import-state "$seed"); fi
 "${launch[@]}"
 if [[ "$mode" == --verify ]]; then
   sleep 2

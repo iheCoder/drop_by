@@ -1,14 +1,6 @@
-// 仅在聊天主页执行。先还原外部导入的浏览器进度，再让网页读取自己的已读标记。
-// 同一个站点一旦在客户端使用过，就不再用旧快照覆盖用户后来看到的位置。
 if (location.href.split('#')[0] !== home) return;
-if (!localStorage.getItem('dropby-artifact-since')) {
-  for (const [key, value] of Object.entries(seed)) {
-    const store = key.startsWith('dropby-draft:') ? sessionStorage : localStorage;
-    if (store.getItem(key) === null) store.setItem(key, value);
-  }
-}
 
-// 普通关窗、切换大小都保留原页面。只有退出客户端时，才需要把网页的会话内草稿带到下次。
+// 关窗会保留原页面。只有退出客户端时，才需要把网页的会话内草稿带到下次。
 // IndexedDB 原生支持 File，不把附件拷成大串文本，也不会在用户发送前上传给服务端。
 const opened = new Promise((resolve, reject) => {
   const request = indexedDB.open('dropby-mac');

@@ -47,12 +47,9 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        let controller = config.userContentController
         if let file = Bundle.main.url(forResource: "Session", withExtension: "js"),
-           let script = try? String(contentsOf: file, encoding: .utf8) {
-            let source = Self.sessionSource(script, for: url, arguments: CommandLine.arguments)
-            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
-                                                   forMainFrameOnly: true))
+           let script = try? Self.sessionScript(at: file, for: url) {
+            config.userContentController.addUserScript(script)
         }
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
@@ -68,21 +65,12 @@ final class ChatPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         }
     }
 
-    static func sessionSource(_ script: String, for url: URL, arguments: [String]) -> String {
-        // 可选的一次性迁移。只接收调用者指定的 Drop By 状态文件，客户端不扫描浏览器。
-        var seed: [String:String] = [:]
-        if let i = arguments.firstIndex(of: "--import-state"), i + 1 < arguments.count,
-           let data = try? Data(contentsOf: URL(fileURLWithPath: arguments[i + 1])),
-           let items = try? JSONDecoder().decode([String:String].self, from: data) {
-            seed = items.filter { key, _ in
-                ["dropby-room", "dropby-seen", "dropby-read-reply-notices", "dropby-artifact-since",
-                 "dropby.memory_desk.v1"].contains(key)
-                    || ["dropby-artifact-read:", "dropby-artifact-place:", "dropby-app-slot:", "dropby-draft:"]
-                        .contains { key.hasPrefix($0) }
-            }
-        }
-        let spec = try! JSONSerialization.data(withJSONObject: [url.absoluteString, seed] as [Any])
-        return "((home, seed) => {\n\(script)\n})(...\(String(decoding: spec, as: UTF8.self)));"
+    // 仅在聊天主页启用本机草稿保存和恢复。把脚本放在独立作用域内，避免与网页变量重名。
+    static func sessionScript(at file: URL, for url: URL) throws -> WKUserScript {
+        let script = try String(contentsOf: file, encoding: .utf8)
+        let home = String(decoding: try JSONEncoder().encode(url.absoluteString), as: UTF8.self)
+        return WKUserScript(source: "((home) => {\n\(script)\n})(\(home));",
+                            injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     func load() {

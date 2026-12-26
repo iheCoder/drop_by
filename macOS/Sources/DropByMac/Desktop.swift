@@ -14,8 +14,6 @@ struct DropByApp: App {
                 Button("打开 Drop By") { desktop.show() }.keyboardShortcut("0")
             }
             CommandMenu("聊天") {
-                Button("切换小窗与大窗") { desktop.resize() }
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
                 HangUpCommand(page: desktop.page)
             }
         }
@@ -40,7 +38,6 @@ private struct ShortcutSettings: View {
                 Text("全局快捷键注册失败。请检查其他应用是否占用，解除占用后重新开启。")
                     .foregroundStyle(.orange)
             }
-            LabeledContent("切换小窗与大窗", value: "⇧ ⌘ M")
             LabeledContent("当前服务", value: desktop.page.url.absoluteString)
             Text("关闭窗口会保留聊天和通话。退出客户端会挂断电话，本机服务仍会继续运行。")
                 .font(.callout).foregroundStyle(.secondary)
@@ -63,11 +60,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         }
     }
     @Published var conflict = false
-    private var largeFrame: CGRect?
-    private var smallFrame: CGRect?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 始终由同一个窗口托管同一份页面。切换大小、关窗、从 Dock 回来都不导航。
+        // 始终由同一个窗口托管同一份页面。关窗、从 Dock 回来都不导航。
         NSApp.setActivationPolicy(.regular)
         let screen = NSScreen.main?.visibleFrame ?? .zero
         let size = CGSize(width: min(1260, screen.width * 0.92), height: min(840, screen.height * 0.9))
@@ -128,32 +123,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, Observab
         } else {
             show()
         }
-    }
-
-    func resize() {
-        guard !window.styleMask.contains(.fullScreen), let screen = window.screen ?? NSScreen.main else { return }
-        show()
-        // 按当前宽度判断，手动拖过窗口后也与浮光的窄屏布局一致。
-        let compact = window.contentLayoutRect.width <= 760
-        if compact { smallFrame = window.frame } else { largeFrame = window.frame }
-        let destination = Self.frame(compact: !compact, previous: compact ? largeFrame : smallFrame,
-                                     visible: screen.visibleFrame)
-        window.setFrame(destination, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-    }
-
-    // 第一次小窗靠右，大窗居中。以后还给用户自己调整过的位置，并适配外接显示器的变化。
-    static func frame(compact: Bool, previous: CGRect?, visible: CGRect) -> CGRect {
-        var frame = previous ?? CGRect(origin: .zero, size: compact ? CGSize(width: 480, height: 720)
-                                                                    : CGSize(width: 1260, height: 870))
-        frame.size.width = min(frame.width, visible.width)
-        frame.size.height = min(frame.height, visible.height)
-        if previous == nil || !visible.intersects(frame) {
-            frame.origin.x = compact ? visible.maxX - frame.width - 20 : visible.midX - frame.width / 2
-            frame.origin.y = visible.midY - frame.height / 2
-        }
-        frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
-        frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
-        return frame
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
