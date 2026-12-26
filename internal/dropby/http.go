@@ -822,7 +822,7 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	stream, closeStream := a.engine.Hub.Subscribe()
 	defer closeStream()
-	// 已读变化只提醒界面重新核对进度，不唤醒群聊、语音和正在执行的工作。
+	// 已读变化只更新各端的提示，不唤醒群聊、语音和正在执行的工作。
 	progress, closeProgress := a.engine.Hub.subscribe(a.engine.Hub.userState)
 	defer closeProgress()
 	apps, closeApps := a.engine.Hub.subscribe(a.engine.Hub.apps)
@@ -850,8 +850,8 @@ func (a *API) events(w http.ResponseWriter, r *http.Request) {
 		case <-presence:
 			writePresence()
 			flusher.Flush()
-		case <-progress:
-			io.WriteString(w, "event: user-state\ndata: {}\n\n")
+		case snapshot := <-progress:
+			fmt.Fprintf(w, "event: user-state\ndata: %s\n\n", snapshot)
 			flusher.Flush()
 		case key := <-apps:
 			fmt.Fprintf(w, "event: app-state\ndata: %s\n\n", key)

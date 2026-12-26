@@ -100,6 +100,11 @@ const userReads = (() => {
     sync();
   }
 
+  function receive(snapshot) {
+    apply(snapshot);
+    return cache(snapshot);
+  }
+
   async function submit(batch) {
     const options = {signal:AbortSignal.timeout(8_000)};
     if (batch.length) {
@@ -114,9 +119,7 @@ const userReads = (() => {
       options.method = 'POST';
       options.body = body;
     }
-    const snapshot = await api('/api/user-state', options);
-    apply(snapshot);
-    await cache(snapshot);
+    await receive(await api('/api/user-state', options));
     // 前几批成功后若断线，只重试余下部分。请求期间新产生的更高序号仍需另行提交。
     for (const item of batch) {
       if (pending.get(item.id) === item) pending.delete(item.id);
@@ -203,7 +206,7 @@ const userReads = (() => {
     record({notice:id});
   }
 
-  return {start, sync, visible, chat, article, unseen, notice, retry: () => { if (retry) sync(); }};
+  return {start, sync, receive, visible, chat, article, unseen, notice, retry: () => { if (retry) sync(); }};
 })();
 
 // 关闭遮挡或重新切回前台时，即使没有下一条新消息，也要重新判断。

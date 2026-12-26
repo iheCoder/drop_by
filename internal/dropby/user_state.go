@@ -124,7 +124,8 @@ func (a *API) userState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
-		a.engine.Hub.publish(a.engine.Hub.userState, "")
+		// 直接复用这次回执。所有窗口通过原有事件流更新红点，不必各自再请求一次。
+		a.engine.Hub.publish(a.engine.Hub.userState, snapshot)
 	}
 	respond(w, http.StatusOK, json.RawMessage(snapshot))
 }

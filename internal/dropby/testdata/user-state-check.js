@@ -36,8 +36,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     const input = $('message-input'), node = $('messages').lastElementChild;
     input.value = '这一段还没有写完'; input.focus();
     if (!dot()) throw Error('未读群缺少红点');
+    // 模拟另一端写入。当前窗口必须靠事件本身消除红点，不额外读进度接口。
+    let pulls = 0;
+    window.fetch = (url, options) => {
+      if (url === '/api/user-state' && !options?.method) pulls++;
+      return send(url, options);
+    };
     await post('/api/user-state', {chats:{[other.id]:other.last_seq}});
     await wait(() => !dot(), '未收到另一端的已读变化');
+    window.fetch = send;
+    if (pulls) throw Error('已读推送触发了重复请求');
     if (selected !== first || input.value !== '这一段还没有写完' || document.activeElement !== input ||
         node !== $('messages').lastElementChild || seen[first] !== last) throw Error('共享进度干扰了当前聊天');
 
