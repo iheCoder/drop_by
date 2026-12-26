@@ -5,11 +5,11 @@
 const seen = {};
 const readReplyNotices = new Set();
 const userReads = (() => {
-  const prefix = 'dropby-pending-read:';
+  const prefix = 'dropby-pending-read:', cacheKey = 'dropby-read-snapshot';
   const pending = new Map();
   const opened = {};
   let since = 0;
-  let legacy, running = false, again = false, retry = false;
+  let running = false, again = false, retry = false;
 
   function advance(positions, id, value) {
     if (!Number.isSafeInteger(value) || value <= (positions[id] || 0)) return false;
@@ -17,97 +17,157 @@ const userReads = (() => {
     return true;
   }
 
-  function previousReads() {
-    const chats = {}, artifacts = {}, notices = [];
-    try {
-      for (const [id, seq] of Object.entries(JSON.parse(localStorage.getItem('dropby-seen') || '{}'))) {
-        advance(chats, id, seq);
+  function stored(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+    catch { return fallback; }
+  }
+
+  // 缓存只用于下次启动，不随旧版数据一起上传。跨页的响应可能乱序，写入前合并
+  // 同一站点上其他窗口已经确认的进度，不能让晚到的旧快照把新位置抹掉。
+  async function cache(snapshot) {
+    function save() {
+      const last = stored(cacheKey, {});
+      for (const kind of ['chats','artifacts']) {
+        for (const [id, value] of Object.entries(last[kind] || {})) advance(snapshot[kind], id, value);
       }
-    } catch { /* 旧键损坏不应阻止从其他端恢复。 */ }
-    try {
-      for (const id of JSON.parse(localStorage.getItem('dropby-read-reply-notices') || '[]')) {
-        if (typeof id === 'string') notices.push(id);
-      }
-    } catch { /* 即使旧提示损坏，也继续合并聊天和作品。 */ }
-    const readPrefix = 'dropby-artifact-read:';
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(readPrefix)) advance(artifacts, key.slice(readPrefix.length), Number(localStorage.getItem(key)));
+      if (Array.isArray(last.notices)) snapshot.notices = [...new Set([...snapshot.notices, ...last.notices])];
+      if (Number.isSafeInteger(last.since) && last.since > 0 && (!snapshot.since || last.since < snapshot.since)) snapshot.since = last.since;
+      localStorage.setItem(cacheKey, JSON.stringify(snapshot));
     }
-    // 各端只提供首次开始提醒的时间，不能用新设备的安装日覆盖已有起点。
-    const original = Number(localStorage.getItem('dropby-artifact-since'));
-    const start = Number.isSafeInteger(original) && original > 0 ? original : Date.now();
-    if (!original) localStorage.setItem('dropby-artifact-since', String(start));
-    return {chats, artifacts, notices, since:start};
+    try {
+      if (navigator.locks) await navigator.locks.request(cacheKey, save);
+      else save();
+    } catch { /* 本机没有可用空间时仍使用本次服务端快照。 */ }
+  }
+
+  function remove(key) {
+    try { localStorage.removeItem(key); } catch { /* 下次重发相同的进度也不会倒退。 */ }
+  }
+
+  // 每群、每篇只补交最高位置。仍以具体序号作为落盘键，防止其他窗口的旧回执
+  // 删除正在写入的新位置。先写新键再清旧键，故障期间不会随消息数增长。
+  function queue(change, key) {
+    let id, value;
+    if (change.room) { id = 'chat:' + change.room; value = change.seq; }
+    else if (change.artifact) { id = 'artifact:' + change.artifact; value = change.version; }
+    else if (change.notice) { id = 'notice:' + change.notice; value = 1; }
+    else if (change.since) { id = 'since'; value = change.since; }
+    if (!Number.isSafeInteger(value) || value <= 0) return;
+    const old = pending.get(id);
+    if (old && value <= old.value) {
+      if (key && old.key && key !== old.key) remove(key);
+      else if (key) old.key = key;
+      return;
+    }
+    pending.set(id, {id, value, change, key:key || old?.key});
+    if (key && old?.key) remove(old.key);
+  }
+
+  function delta(batch) {
+    const result = {chats:{}, artifacts:{}, notices:[]};
+    for (const {change} of batch) {
+      if (change.room) result.chats[change.room] = change.seq;
+      if (change.artifact) result.artifacts[change.artifact] = change.version;
+      if (change.notice) result.notices.push(change.notice);
+      if (change.since) result.since = change.since;
+    }
+    return result;
   }
 
   function apply(snapshot) {
     let changed = false;
-    for (const [id, seq] of Object.entries(snapshot.chats)) {
+    for (const [id, seq] of Object.entries(snapshot.chats || {})) {
       if (advance(seen, id, seq)) changed = true;
     }
     if (changed && state.conversations.length) renderSidebar();
 
-    const earlier = snapshot.since > 0 && (!since || snapshot.since < since);
+    const earlier = Number.isSafeInteger(snapshot.since) && snapshot.since > 0 && (!since || snapshot.since < since);
     if (earlier) since = snapshot.since;
     let refresh = earlier;
-    for (const [id, version] of Object.entries(snapshot.artifacts)) {
+    for (const [id, version] of Object.entries(snapshot.artifacts || {})) {
       if (advance(opened, id, version)) refresh = true;
     }
     if (refresh && roomData) refreshBadges();
-    for (const id of snapshot.notices) acknowledge(id);
+    if (Array.isArray(snapshot.notices)) for (const id of snapshot.notices) acknowledge(id);
   }
 
-  // 每次未确认的变化单独落盘。关窗与提交并发时，只清除本次收到回执的记录。
-  // 同一会话的较早进度迟到也不会倒退，页面重开可以安全重发。
   function record(change) {
     const key = prefix + JSON.stringify(change);
-    pending.set(key, change);
-    try { localStorage.setItem(key, '1'); } catch { /* 本页仍会发送并补交。 */ }
+    try {
+      localStorage.setItem(key, '1');
+      queue(change, key);
+    } catch { queue(change); }
     sync();
+  }
+
+  async function submit(batch) {
+    const options = {signal:AbortSignal.timeout(8_000)};
+    if (batch.length) {
+      const body = JSON.stringify(delta(batch));
+      // 与 Go readBody 的 100 KiB 上限一致，按实际 UTF-8 字节拆分，不能按作品数量估算。
+      if (batch.length > 1 && new TextEncoder().encode(body).length > 100 * 1024) {
+        const mid = Math.floor(batch.length / 2);
+        await submit(batch.slice(0,mid));
+        await submit(batch.slice(mid));
+        return;
+      }
+      options.method = 'POST';
+      options.body = body;
+    }
+    const snapshot = await api('/api/user-state', options);
+    apply(snapshot);
+    await cache(snapshot);
+    // 前几批成功后若断线，只重试余下部分。请求期间新产生的更高序号仍需另行提交。
+    for (const item of batch) {
+      if (pending.get(item.id) === item) pending.delete(item.id);
+      if (item.key) remove(item.key);
+    }
   }
 
   async function sync() {
     if (running) { again = true; return; }
     running = true;
+    again = false;
     try {
-      do {
-        again = false;
-        const batch = [...pending];
-        const delta = {chats:{...legacy?.chats}, artifacts:{...legacy?.artifacts},
-          notices:[...(legacy?.notices || [])], since:legacy?.since};
-        for (const [,change] of batch) {
-          if (change.room) advance(delta.chats, change.room, change.seq);
-          if (change.artifact) advance(delta.artifacts, change.artifact, change.version);
-          if (change.notice) delta.notices.push(change.notice);
-        }
-        const options = {signal:AbortSignal.timeout(8_000)};
-        if (legacy || batch.length) {
-          options.method = 'POST';
-          options.body = JSON.stringify(delta);
-        }
-        const snapshot = await api('/api/user-state', options);
-        legacy = null;
-        for (const [key] of batch) {
-          pending.delete(key);
-          try { localStorage.removeItem(key); } catch { /* 下次重发仍是相同的进度。 */ }
-        }
-        apply(snapshot);
-        retry = false;
-      } while (again);
+      await submit([...pending.values()]);
+      retry = false;
     } catch (error) {
       if (!retry) console.warn('已读进度暂未同步，将在恢复连接后重试', error);
       retry = true;
     } finally {
+      document.documentElement.classList.remove('loading-reads');
       running = false;
+      // 失败回调与网络恢复可能同时到达，不能丢掉等待中的 online 或新进度。
+      if (again) sync();
     }
   }
 
   function start() {
-    legacy = previousReads();
-    for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(prefix)) continue;
-      try { pending.set(key, JSON.parse(key.slice(prefix.length))); } catch { /* 保留无法解析的本地记录。 */ }
+    // 全新设备尚不清楚其他端看过什么。只暂缓展示未确认的提示，聊天和交互不等进度。
+    const cached = stored(cacheKey, null);
+    if (cached) apply(cached);
+    else document.documentElement.classList.add('loading-reads');
+    for (const [room, seq] of Object.entries(stored('dropby-seen', {}))) queue({room, seq});
+    const notices = stored('dropby-read-reply-notices', []);
+    if (Array.isArray(notices)) for (const notice of notices) {
+      if (typeof notice === 'string') queue({notice});
     }
+    const readPrefix = 'dropby-artifact-read:';
+    let start = since || Date.now();
+    try {
+      const original = Number(localStorage.getItem('dropby-artifact-since'));
+      if (Number.isSafeInteger(original) && original > 0) start = original;
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(readPrefix)) queue({artifact:key.slice(readPrefix.length), version:Number(localStorage.getItem(key))});
+        if (key.startsWith(prefix)) {
+          try { queue(JSON.parse(key.slice(prefix.length)), key); } catch { /* 忽略损坏的单条记录。 */ }
+        }
+      }
+      if (original !== start) localStorage.setItem('dropby-artifact-since', String(start));
+    } catch { /* 本机存储不可用仍继续恢复服务端进度。 */ }
+    queue({since:start});
+    // 首屏直接使用本机已知的进度。服务端较慢或离线时不影响红点、作品及失败提示。
+    apply(delta(pending.values()));
     sync();
   }
 

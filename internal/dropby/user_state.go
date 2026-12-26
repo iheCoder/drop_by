@@ -21,6 +21,8 @@ func (s *Store) userStateDB() (*sql.DB, error) {
 		return nil, fmt.Errorf("打开用户进度库: %w", err)
 	}
 	if _, err = db.Exec(`
+PRAGMA busy_timeout=5000;
+PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS chat_reads(conversation_id TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS artifact_reads(artifact_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS read_notices(work_id TEXT PRIMARY KEY);
